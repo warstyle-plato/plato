@@ -130,3 +130,10 @@ def test_22_column_native_workbook_caches_work_zero_and_negative_deviation():
     assert values['O7'].value is None and values['R7'].value is None
     assert 'Работы без материалов'==values['K5'].value
     assert values.auto_filter.ref.startswith('A6:V')
+
+
+def test_source_reference_does_not_replace_the_component_name_in_plan_or_deviation_basis():
+    value=parts({'work_amount':0,'sources':[{'source':{'filename':'Учебная.xlsx','sheet':'1','row':42}}]})
+    assert 'Учебная.xlsx' in value['work']['comments']['fact']
+    assert 'стоимость работ действующей РДС' in value['work']['comments']['planned']
+    assert 'стоимости работ минус план' in value['work']['comments']['deviation']
