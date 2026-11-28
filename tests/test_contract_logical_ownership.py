@@ -243,7 +243,7 @@ def test_page_opens_each_raw_card_without_assigning_its_money_to_the_logical_par
         expect(row.locator('.term .contract-badge')).to_have_text('Не определён')
         expect(row.locator('.contract-register-finish')).to_have_attribute('data-finish-state', 'unknown')
         expect(row.locator('.term')).to_contain_text('Принадлежность источника срока требует уточнения')
-        expect(row.locator('.contract-schedule')).to_have_text('Проверить исходные карточки')
+        expect(row.locator('.contract-schedule > .contract-risk')).to_have_text('Проверить исходные карточки')
         expect(row).to_contain_text('Финансовый источник, срок и общий прогноз между карточками не выбраны')
         row.locator('.contract-open').click()
         expect(page.locator('.contract-ownership-source')).to_be_visible()

@@ -31,18 +31,24 @@ def test_native_ks6_zero_is_visible_with_its_canonical_basis_and_unchanged_physi
         shown = page.locator('#contractComparisonRows [data-rds-position="0:0"]')
         actual = shown.locator('[data-label="Факт по загруженным КС"]')
         expect(actual.locator('.contract-compare-number')).to_have_text('0 м3')
-        expect(actual.locator('.contract-ks-reporting-basis')).to_have_text(raw['ks_reporting']['basis_note'])
-        expect(actual).to_contain_text('не подтверждённый физический ноль')
+        expect(actual.locator('.contract-ks-reporting-short')).to_have_text(
+            'Учтено по загруженным КС; это не подтверждение физического нуля на площадке.')
+        basis = actual.locator('.contract-ks-reporting-details')
+        assert basis.get_attribute('open') is None
+        expect(basis.locator('.contract-ks-reporting-full')).to_be_hidden()
+        basis.locator(':scope > summary').click()
+        expect(basis.locator('.contract-ks-reporting-full')).to_have_text(raw['ks_reporting']['basis_note'])
+        expect(basis.locator('.contract-ks-reporting-full')).to_be_visible()
         if mode == 'independent_cash_zero':
-            expect(actual).to_contain_text('Стоимость работ и поставки: 0 ₽')
+            expect(actual).to_contain_text('Всего работ и материалов: 0 ₽')
             expect(actual).to_contain_text('не выведен из объёма работ')
             expect(shown.locator('[data-label="Отклонение"]')).to_contain_text('-500 ₽')
         elif raw['fact'] is None:
-            expect(actual).to_contain_text('Стоимость работ и поставки: Неизвестно')
+            expect(actual).to_contain_text('Всего работ и материалов: Неизвестно')
         else:
             assert raw['fact'] >= 0
             expected = page.evaluate('(value)=>contractMoney(value)', raw['fact'])
-            expect(actual).to_contain_text('Стоимость работ и поставки: ' + expected)
+            expect(actual).to_contain_text('Всего работ и материалов: ' + expected)
         if mode == 'accounted_material_positive':
             assert cached['fact']['statement_components']['cash']['source']['material'] == 100
         expect(shown.locator('[data-label="Прогноз окончания"]')).to_contain_text('нет подтверждённого темпа')
@@ -106,7 +112,13 @@ def test_ks6_projection_rejects_unqualified_quantity_and_never_masks_raw_positiv
         # positive row value on the actual rendered surface.
         page.evaluate('''row=>renderContractComparison({lines:[],cut:'2026-03-05'},null,null,{available:true,layout:'rds-plan-fact-v3',cut:'2026-03-05',rows:[row]})''', quantity_only[-1])
         actual = page.locator('#contractComparisonRows [data-label="Факт по загруженным КС"]')
-        expect(actual).to_contain_text('Стоимость работ и поставки: 29 ₽')
+        combined = actual.locator('[data-money-component="combined"]')
+        expect(combined).to_contain_text('Всего работ и материалов: 29 ₽')
+        expect(combined).not_to_be_visible()
+        actual.locator('.contract-money-secondary > summary').click()
+        expect(combined).to_be_visible()
+        expect(actual.locator('[data-money-component="work"]')).to_contain_text('Работы без материалов: Неизвестно')
+        expect(actual.locator('[data-money-component="material"]')).to_contain_text('Материалы: Неизвестно')
         expect(actual).not_to_contain_text('Полная стоимость работ и материалов')
         assert not errors
 

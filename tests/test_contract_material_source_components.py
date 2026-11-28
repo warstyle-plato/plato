@@ -207,15 +207,15 @@ def test_reported_cash_summary_is_shared_by_card_register_and_native_workbook(mo
     wb=openpyxl.load_workbook(io.BytesIO(raw),data_only=False)
     sheet=wb.active
     label=next(c for row in sheet for c in row if c.value=='Материалы по исходной КС-6а')
-    assert sheet.cell(label.row,12).value==300 and sheet.cell(label.row,12).data_type=='n'
+    assert sheet.cell(label.row,15).value==300 and sheet.cell(label.row,15).data_type=='n'
     values=openpyxl.load_workbook(io.BytesIO(raw),data_only=True).active
     assert not any(c.data_type=='e' for book_sheet in wb for row in book_sheet for c in row)
-    assert values.cell(label.row,12).value==300
+    assert values.cell(label.row,15).value==300
     formulas=[c for row in sheet for c in row if c.data_type=='f']
     assert formulas
     for cell in formulas:
-        assert cell.column in (10,13,16)  # Trusted quantity, money and finish-date deviations.
-        if cell.column==16:
+        assert cell.column in (10,13,16,19,22)  # Trusted quantity, money and finish-date deviations.
+        if cell.column==22:
             planned_finish=values.cell(cell.row,5).value
             actual_finish=values.cell(cell.row,15).value
             expected=(actual_finish-planned_finish).days if actual_finish is not None and planned_finish is not None else None

@@ -22,7 +22,7 @@ def card(preview=True):
                           'company_rows': [{'date': '2026-11-27', 'workers': 4,
                                             'itr': 1, 'candidates': []}]}
     return {'ok': True, 'pending': False, 'documents': [], 'gpr': state,
-            'gpr_export': {'schema': 'contract-gpr-performance-xlsx-v13',
+            'gpr_export': {'schema': 'contract-gpr-performance-xlsx-v14',
                            'available': True, 'mode': 'preview' if preview else 'active',
                            'draft': preview, 'revision': 'd' * 64,
                            'filename': 'synthetic-draft.xlsx',

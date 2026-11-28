@@ -168,7 +168,7 @@ def test_unknown_zero_and_full_monetary_completion_keep_distinct_deadline_eviden
         done = '[data-label="Выполнено по накопительным"]'
         expect(unknown_more.locator('.contract-money-forecast')).to_contain_text(unknown_forecast["reason"])
         expect(unknown_row.locator('.term')).to_contain_text('01.09.2026')
-        expect(unknown_row.locator('.contract-schedule')).to_have_text('Проверить документы')
+        expect(unknown_row.locator('.contract-schedule > .contract-risk')).to_have_text('Проверить документы')
         expect(unknown_more.locator(done)).not_to_contain_text('%')
         expect(unknown_row.locator('.contract-money')).not_to_contain_text('%')
         assert 'Срок прошёл на 66 дн.' not in unknown_row.inner_text() + unknown_more.inner_text()
@@ -269,7 +269,7 @@ def test_real_page_shows_signal_strip_risk_filter_and_unworked_advance(project, 
         late, late_more = named(page, 'LATE')
         expect(late.locator('.term .contract-badge')).to_have_text('30.11.2026')
         expect(late.locator('.term .contract-finish-source')).to_have_text('По договору')
-        expect(late.locator('.contract-schedule')).to_have_text('Проверить документы')
+        expect(late.locator('.contract-schedule > .contract-risk')).to_have_text('Проверить документы')
         expect(late).not_to_contain_text('по темпу: 24.02.2027')
         expect(late_more).to_contain_text('Прогноз окончания: 24.02.2027')
         expect(late_more).to_contain_text('риск неотработки аванса')

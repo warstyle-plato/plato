@@ -31,7 +31,7 @@ def test_contract_answers_are_visible_and_calculation_details_are_optional(width
         first = page.locator(f'tr[data-contract-id="{CONTRACT}"]')
         expect(first.locator('.term .contract-badge')).to_have_text('30.11.2026')
         expect(first.locator('.term .contract-finish-source')).to_have_text('По договору')
-        expect(first.locator('.contract-schedule')).to_have_text('Проверить документы')
+        expect(first.locator('.contract-schedule > .contract-risk')).to_have_text('Проверить документы')
         visible = first.inner_text()
         assert '25%' in visible and 'задержка 15 дн.' not in visible
         for private in ('technical-source.xlsx', 'Темп работ', 'Проверочное основание', '01.09.2026'):
