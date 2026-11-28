@@ -167,13 +167,15 @@ def test_price_only_reference_needs_typed_current_execution_and_document_ownersh
 def test_native_page_formats_the_server_projection_without_mixing_money_basis():
     import developaid_monitor_page as page
     from tests import page_blocks
-    row = source_row(); display.attach({'rows': [row]}, CUT)
+    row = source_row()
+    row['schedule_control']['components']['work'].update(counted=403.4, readiness=.4034)
+    display.attach({'rows': [row]}, CUT)
     script = 'console.log(JSON.stringify([contractMoneyBrief(row,row.completion_ratio),contractRegisterGprPlanFactHtml({})]))'
     out, _ = page_blocks.run('const row='+json.dumps(row)+';', script, page=page.MONITOR_PAGE)
     html = json.loads(out)
     compact = ''.join(html[0].split())
-    assert '21,6%' in compact and 'план60%·факт40%' in compact
-    assert '-20п.п.' in compact.replace('\u2212', '-') and '35из46' in compact
+    assert '21,6%' in compact and 'план60%·факт40,3%' in compact
+    assert '-19,7п.п.' in compact.replace('\u2212', '-') and '35из46' in compact
     assert 'без материалов' in html[0] and 'готовность всего договора не определена' in html[0]
     assert 'data-gpr-plan-fact-state="unknown"' in html[1]
     assert 'план и факт не определены' in html[1]
