@@ -441,11 +441,11 @@ def _completed(store, ticket, owner, purpose):
     raise AssertionError('Local native job did not complete')
 
 
-def test_retained_display_snapshot_is_not_relabelled_and_fresh_admission_builds_once(tmp_path):
+@pytest.mark.parametrize('old_schema', ['contract-register-display-v1', 'contract-register-display-v2'])
+def test_retained_display_snapshot_is_not_relabelled_and_fresh_admission_builds_once(tmp_path, old_schema):
     import developaid_management_report_jobs as jobs
     import developaid_contract_control as control
-    old_schema = 'contract-register-display-v1'
-    assert display.SCHEMA == 'contract-register-display-v2'
+    assert display.SCHEMA == 'contract-register-display-v3'
     old = {'ok': True, 'register': {'rows': [], 'display_schema': old_schema},
            'contract_calculation_revision': control.CALCULATION_REVISION}
     store, owner, purpose = jobs.Store(tmp_path), 'synthetic-owner', 'monitor-cumulative-v1:contracts'
