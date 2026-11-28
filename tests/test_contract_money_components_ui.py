@@ -37,3 +37,50 @@ def test_component_notes_and_values_are_literal_not_html():
     html=page_blocks.run_json('const row='+json.dumps(row)+';',
         'console.log(JSON.stringify({html:contractRdsMoneyHtml(row,"fact")}));',page=MONITOR_PAGE)['html']
     assert '<img' not in html and '&lt;img' in html
+
+
+def reported_zero_row():
+    note='Подробное основание: '+('Данные прочитанной ведомости сохранены. '*40)+' <img src=x onerror=alert(1)>'
+    return {'code':'rds:0:1','name':'Учебная работа','display_code':'1.1','state':'behind','ks_reporting':True,
+        'rds':{'estimate':0,'index':1,'unit':'м2','contract_quantity':10,'plan_quantity':5,
+            'plan_quantity_ratio':.5,'fact_quantity':0,'fact_quantity_ratio':0,'quantity_deviation':-5,
+            'ks_reporting_note':note,'money_components':{'schema':'rds-money-components-v1',
+                'work':{'planned':100,'fact':0,'deviation':-100,'comments':{'fact':'Работы по КС.'}},
+                'material':{'planned':200,'fact':None,'deviation':None},
+                'combined':{'planned':300,'fact':None,'deviation':None}}}},note
+
+
+def test_native_row_keeps_work_cash_before_qualified_source_note_and_full_basis_is_escaped():
+    row,note=reported_zero_row()
+    html=page_blocks.run_json('const data='+json.dumps(row,ensure_ascii=False)+';',
+        'console.log(JSON.stringify({html:contractRdsComparisonRow(data)}));',page=MONITOR_PAGE)['html']
+    actual=html.split('data-label="Факт по загруженным КС"',1)[1].split('</td>',1)[0]
+    assert actual.index('data-money-component="work"') < actual.index('contract-ks-reporting-basis')
+    assert 'Работы без материалов: 0 ₽' in actual
+    assert 'Учтено по загруженным КС; это не подтверждение физического нуля на площадке.' in actual
+    assert '<details class="contract-comparison-reason contract-ks-reporting-details">' in actual
+    assert 'Основание учтённого факта' in actual and '<img' not in actual and '&lt;img' in actual
+    assert note.replace('<','&lt;').replace('>','&gt;') in actual
+
+
+def test_native_mobile_row_keeps_zero_visible_and_can_expand_the_entire_source_basis():
+    from playwright.sync_api import expect
+    from tests.test_monitor_cumulative_controls import browser_page
+    row,note=reported_zero_row()
+    with browser_page(390) as (page,_,errors):
+        page.evaluate("""data=>{const host=document.createElement('div');host.id='moneyRowProof';host.className='contract-modal';
+            host.innerHTML='<table class="contract-table contract-comparison"><tbody>'+contractRdsComparisonRow(data)+'</tbody></table>';
+            document.body.appendChild(host)}""",row)
+        actual=page.locator('#moneyRowProof [data-label="Факт по загруженным КС"]')
+        work=actual.locator('[data-money-component="work"]')
+        short=actual.locator('.contract-ks-reporting-short')
+        detail=actual.locator('.contract-ks-reporting-details')
+        expect(work).to_contain_text('Работы без материалов: 0 ₽')
+        expect(short).to_be_visible()
+        assert work.bounding_box()['y']+work.bounding_box()['height'] <= short.bounding_box()['y']
+        assert not detail.evaluate('element=>element.open')
+        expect(detail.locator('.contract-ks-reporting-full')).not_to_be_visible()
+        detail.locator('summary').click()
+        expect(detail.locator('.contract-ks-reporting-full')).to_have_text(note)
+        assert actual.locator('img').count()==0
+        assert not errors
