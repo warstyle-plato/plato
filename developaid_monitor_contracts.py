@@ -561,6 +561,11 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
     result["source"] = _source(item.get("source") or ledger.get("source"), "Накопительная ведомость работ")
     result["source"].update(snapshot_id=ledger.get("archive_snapshot_id"),
                             file_sha256=ledger.get("file_sha256"), source_date=ledger.get("source_date"))
+    if 'reported_component_amounts' in result:
+        result['reported_component_amounts']['source'] = {
+            'source_date': result['source'].get('source_date'),
+            'snapshot_id': result['source'].get('snapshot_id'),
+            'file_sha256': result['source'].get('file_sha256'), 'source': dict(result['source'])}
     for field in ("object_scope", "system_scope", "site_scope"):
         result["ledger_"+field] = ledger.get(field) or ""
     result["period_year"] = ledger.get("period_year")
