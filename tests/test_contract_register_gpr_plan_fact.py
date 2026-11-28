@@ -169,12 +169,19 @@ def test_native_page_formats_the_server_projection_without_mixing_money_basis():
     from tests import page_blocks
     row = source_row()
     row['schedule_control']['components']['work'].update(counted=403.4, readiness=.4034)
-    display.attach({'rows': [row]}, CUT)
+    row['contract_date'] = '2026-01-01'
+    display.attach({'rows': [row]}, '2026-11-07')
     script = 'console.log(JSON.stringify([contractMoneyBrief(row,row.completion_ratio),contractRegisterGprPlanFactHtml({})]))'
-    out, _ = page_blocks.run('const row='+json.dumps(row)+';', script, page=page.MONITOR_PAGE)
+    setup = ('const row='+json.dumps(row)+';const NativeDate=Date;globalThis.Date=class extends NativeDate{'
+             'constructor(...args){super(...(args.length?args:["2031-02-03T12:00:00Z"]))}'
+             'static now(){return new NativeDate("2031-02-03T12:00:00Z").valueOf()}};')
+    out, _ = page_blocks.run(setup, script, page=page.MONITOR_PAGE)
     html = json.loads(out)
     compact = ''.join(html[0].split())
     assert '21,6%' in compact and 'план60%·факт40,3%' in compact
+    assert 'Работы по ГПР на 07.11.2026:' in html[0]
+    assert 'Работы по ГПР на 01.01.2026' not in html[0]
+    assert 'Работы по ГПР на 03.02.2031' not in html[0]
     assert '-19,7п.п.' in compact.replace('\u2212', '-') and '35из46' in compact
     assert 'без материалов' in html[0] and 'готовность всего договора не определена' in html[0]
     assert 'data-gpr-plan-fact-state="unknown"' in html[1]
