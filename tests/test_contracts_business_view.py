@@ -240,7 +240,7 @@ def test_passed_contract_deadline_stays_in_attention_count_filter_and_next_step(
         expect(passed.locator('.term .contract-badge')).to_have_text('01.11.2026')
         expect(passed.locator('.term .contract-finish-source')).to_have_text('По договору')
         expect(passed.locator('.term .attention')).to_have_count(1)
-        expect(passed.locator('.contract-schedule')).to_have_text('Проверить документы')
+        expect(passed.locator('.contract-schedule > .contract-risk')).to_have_text('Проверить документы')
         expect(passed.locator('.contract-attention')).to_have_text('Срок прошёл')
         more = opened(page, CONTRACT)
         expect(more.locator('.contract-next')).to_have_text(

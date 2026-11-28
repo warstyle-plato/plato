@@ -171,18 +171,69 @@ def test_native_page_formats_the_server_projection_without_mixing_money_basis():
     row['schedule_control']['components']['work'].update(counted=403.4, readiness=.4034)
     row['contract_date'] = '2026-01-01'
     display.attach({'rows': [row]}, '2026-11-07')
-    script = 'console.log(JSON.stringify([contractMoneyBrief(row,row.completion_ratio),contractRegisterGprPlanFactHtml({})]))'
+    script = 'console.log(JSON.stringify([contractMoneyBrief(row,row.completion_ratio),contractRegisterGprPlanFactHtml(row),contractRegisterGprPlanFactHtml({})]))'
     setup = ('const row='+json.dumps(row)+';const NativeDate=Date;globalThis.Date=class extends NativeDate{'
              'constructor(...args){super(...(args.length?args:["2031-02-03T12:00:00Z"]))}'
              'static now(){return new NativeDate("2031-02-03T12:00:00Z").valueOf()}};')
     out, _ = page_blocks.run(setup, script, page=page.MONITOR_PAGE)
     html = json.loads(out)
-    compact = ''.join(html[0].split())
-    assert '21,6%' in compact and 'план60%·факт40,3%' in compact
-    assert 'Работы по ГПР на 07.11.2026:' in html[0]
-    assert 'Работы по ГПР на 01.01.2026' not in html[0]
-    assert 'Работы по ГПР на 03.02.2031' not in html[0]
+    assert '21,6%' in html[0] and 'contract-register-gpr-plan-fact' not in html[0]
+    compact = ''.join(html[1].split())
+    assert 'План60%·факт40,3%' in compact
+    assert 'На 07.11.2026' in html[1]
+    assert 'На 01.01.2026' not in html[1] and 'На 03.02.2031' not in html[1]
     assert '-19,7п.п.' in compact.replace('\u2212', '-') and '35из46' in compact
-    assert 'без материалов' in html[0] and 'готовность всего договора не определена' in html[0]
-    assert 'data-gpr-plan-fact-state="unknown"' in html[1]
-    assert 'план и факт не определены' in html[1]
+    assert 'без материалов' in html[1] and 'готовность всего договора не определена' in html[1]
+    assert 'data-gpr-plan-fact-state="unknown"' in html[2]
+    assert 'План и факт не определены' in html[2]
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_register_keeps_gpr_values_visible_compact_and_separate_from_money_closure(width):
+    from playwright.sync_api import expect
+    from tests.test_monitor_cumulative_controls import browser_page, CONTRACT
+
+    row = source_row()
+    row.update(id=CONTRACT, contractor='Учебный подрядчик', contract='Д-01',
+               contract_date='2026-01-01', subject='Монтаж фасада', deadline='2027-04-30')
+    register = {'rows': [row], 'cut': CUT}
+    display.attach(register, CUT)
+    with browser_page(width) as (page, responses, errors):
+        responses.data.update(register)
+        page.locator('#cut').fill(CUT)
+        page.locator('#contractsTab').click()
+        line = page.locator(f'tr[data-contract-id="{CONTRACT}"]')
+        graph = line.locator('.contract-schedule .contract-register-gpr-plan-fact')
+        expect(graph.locator('.contract-gpr-plan-date')).to_have_text(
+            'На 28.11.2026 · работы без материалов')
+        expect(graph.locator('.contract-gpr-plan-values')).to_have_text('План 60 % · факт 40 % · −20 п.п.')
+        details = graph.locator('details')
+        expect(details.locator(':scope > summary')).to_have_text('35 из 46 работ · частично')
+        assert details.get_attribute('open') is None
+        expect(details.locator('.contract-sub')).to_be_hidden()
+        expect(line.locator('.contract-money')).not_to_contain_text('План')
+        expect(line.locator('.contract-money')).not_to_contain_text('факт 40')
+        assert line.evaluate('(r)=>r.getBoundingClientRect().height') <= (420 if width == 390 else 80)
+        # The card's act refresh updates only its monetary evidence; it cannot
+        # erase the separate canonical work-plan projection in the register.
+        before = graph.inner_html()
+        page.evaluate('id=>updateContractActEvidence(id,{control:{act_evidence:{count:0,total:null}}})', CONTRACT)
+        assert graph.inner_html() == before
+        details.locator(':scope > summary').click()
+        expect(details).to_contain_text('готовность всего договора не определена')
+        # A price-only warning keeps the independently validated GPR values.
+        # Existing source warnings may make this exceptional row taller; the
+        # new GPR projection keeps the same compact block and folded caveat.
+        warning = price_only_warning_row()
+        warning.update({key: row[key] for key in ('id', 'contractor', 'contract', 'contract_date', 'subject', 'deadline')})
+        responses.data['rows'] = [warning]
+        display.attach(responses.data, CUT)
+        page.locator('#contractsRefresh').click()
+        expect(graph.locator('.contract-gpr-plan-values')).to_have_text('План 60 % · факт 40 % · −20 п.п.')
+        expect(graph.locator('.contract-gpr-price-caveat')).to_be_hidden()
+        assert graph.evaluate('(g)=>g.getBoundingClientRect().height') <= 55
+        details.locator(':scope > summary').click()
+        expect(graph.locator('.contract-gpr-price-caveat')).to_have_text(
+            warning['register_display']['gpr_plan_fact']['price_caveat'])
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+        assert not errors

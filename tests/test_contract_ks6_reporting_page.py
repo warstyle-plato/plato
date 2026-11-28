@@ -31,18 +31,24 @@ def test_native_ks6_zero_is_visible_with_its_canonical_basis_and_unchanged_physi
         shown = page.locator('#contractComparisonRows [data-rds-position="0:0"]')
         actual = shown.locator('[data-label="Факт по загруженным КС"]')
         expect(actual.locator('.contract-compare-number')).to_have_text('0 м3')
-        expect(actual.locator('.contract-ks-reporting-basis')).to_have_text(raw['ks_reporting']['basis_note'])
-        expect(actual).to_contain_text('не подтверждённый физический ноль')
+        expect(actual.locator('.contract-ks-reporting-short')).to_have_text(
+            'Учтено по загруженным КС; это не подтверждение физического нуля на площадке.')
+        basis = actual.locator('.contract-ks-reporting-details')
+        assert basis.get_attribute('open') is None
+        expect(basis.locator('.contract-ks-reporting-full')).to_be_hidden()
+        basis.locator(':scope > summary').click()
+        expect(basis.locator('.contract-ks-reporting-full')).to_have_text(raw['ks_reporting']['basis_note'])
+        expect(basis.locator('.contract-ks-reporting-full')).to_be_visible()
         if mode == 'independent_cash_zero':
-            expect(actual).to_contain_text('Стоимость работ и поставки: 0 ₽')
+            expect(actual).to_contain_text('Всего работ и материалов: 0 ₽')
             expect(actual).to_contain_text('не выведен из объёма работ')
             expect(shown.locator('[data-label="Отклонение"]')).to_contain_text('-500 ₽')
         elif raw['fact'] is None:
-            expect(actual).to_contain_text('Стоимость работ и поставки: Неизвестно')
+            expect(actual).to_contain_text('Всего работ и материалов: Неизвестно')
         else:
             assert raw['fact'] >= 0
             expected = page.evaluate('(value)=>contractMoney(value)', raw['fact'])
-            expect(actual).to_contain_text('Стоимость работ и поставки: ' + expected)
+            expect(actual).to_contain_text('Всего работ и материалов: ' + expected)
         if mode == 'accounted_material_positive':
             assert cached['fact']['statement_components']['cash']['source']['material'] == 100
         expect(shown.locator('[data-label="Прогноз окончания"]')).to_contain_text('нет подтверждённого темпа')
