@@ -47,7 +47,7 @@ def test_exact_preview_draft_preserves_sources_flags_and_three_native_sheets(car
     before = copy.deepcopy(result)
     native = {p.name: p.read_bytes() for p in card[0].iterdir() if p.is_file()}
     meta = export.select_snapshot(result, PROJECT, CUT, ROW['id'], result['gpr_export']['revision'])
-    assert meta['schema'] == 'contract-gpr-performance-xlsx-v13'
+    assert meta['schema'] == 'contract-gpr-performance-xlsx-v14'
     assert meta['mode'] == 'preview' and meta['draft'] is True
     assert meta['gpr_binding']['source'] == result['gpr']['preview']['source']
     assert 'ЧЕРНОВИК' in meta['filename'] and 'contract-gpr-draft-' in export.disposition(meta)
@@ -221,14 +221,14 @@ def test_native_preview_rechecks_sources_after_book_generation(card, monkeypatch
 
 
 @pytest.mark.parametrize('legacy_revision', ['contract-gpr-source-material-components-v5',
-                                          'contract-gpr-source-material-components-v6'])
-def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_v7_nonce_builds_once(card, monkeypatch, legacy_revision):
+                                          'contract-gpr-source-material-components-v6', 'contract-gpr-source-material-components-v7'])
+def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_v8_nonce_builds_once(card, monkeypatch, legacy_revision):
     import main
     import developaid_contract_control as control
     import developaid_management_report_jobs as jobs
     import developaid_monitor as monitor
     current_revision = control.CALCULATION_REVISION
-    assert current_revision == 'contract-gpr-source-material-components-v7'
+    assert current_revision == 'contract-gpr-source-material-components-v8'
     pending_card(card)
     monkeypatch.setenv('DEVELOPAID_ADMIN_KEY', KEY)
     monkeypatch.setattr(contracts, 'build', lambda *args, **kwargs: {'rows': [copy.deepcopy(ROW)], 'cut': CUT})
@@ -236,9 +236,10 @@ def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_v7_nonce_bu
     base = {'key': KEY, 'session': 'synthetic-owner', 'project': PROJECT, 'cut': CUT, 'contract_id': ROW['id']}
     old_ticket, new_ticket = 'a'*32, 'b'*32
     # v5 had a visible preview but no download; v6 admitted preview downloads
-    # while lacking the source-backed KS-6a reporting-zero projection.
+    # while lacking the source-backed KS-6a reporting-zero projection; v7 still mixed monetary components.
     with monkeypatch.context() as legacy:
         legacy.setattr(control, 'CALCULATION_REVISION', legacy_revision)
+        legacy.setattr(export, 'SCHEMA', 'contract-gpr-performance-xlsx-v13')
         if legacy_revision.endswith('-v5'):
             legacy.setattr(export, 'bind_snapshot', lambda *args, **kwargs: {
                 'available': False, 'detail': 'Действующий ГПР не определён. Проверьте документы договора.'})
@@ -246,7 +247,7 @@ def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_v7_nonce_bu
     assert old['ok'] and not old['pending']
     assert old['contract_calculation_revision'] == legacy_revision
     assert old['gpr']['preview']
-    assert old['gpr_export']['available'] is legacy_revision.endswith('-v6')
+    assert old['gpr_export']['available'] is (not legacy_revision.endswith('-v5'))
     store = jobs.Store(monitor._SNAPSHOT_DIR/'.cumulative_jobs')
     old_bytes = {suffix: store._path(old_ticket, suffix).read_bytes() for suffix in ('json', 'result')}
     source_bytes = {p.name: p.read_bytes() for p in card[0].iterdir() if p.is_file()}

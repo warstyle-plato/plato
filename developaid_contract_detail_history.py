@@ -373,6 +373,8 @@ def _project(records, cut, identity, identity_valid):
         str(record['provenance']['source_date'] or ''), _digest(record['provenance'])))
     newest = records[-1]
     result = copy.deepcopy(newest['view'])
+    if isinstance(result.get('reported_component_amounts'), dict):
+        result['reported_component_amounts']['source'] = copy.deepcopy(newest['provenance'])
     history_records = [candidate for record in records for candidate in [record, *record['aliases']]]
     result['history_sources'] = _unique([_history(record) for record in history_records])
     result['detail_history_key'] = _digest(identity) if identity_valid else None

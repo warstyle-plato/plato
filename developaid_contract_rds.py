@@ -19,6 +19,7 @@ KS_REPORTING_NOTICE = ('Факт по загруженным и прочитан
     'Непрочитанный или неоднозначный источник остаётся неизвестным.')
 KS_REPORTING_FIELDS = ('fact_quantity', 'fact_quantity_ratio', 'quantity_deviation', 'fact', 'deviation')
 SCHEDULE_REPORTING_SCHEMA = 'rds-schedule-reporting-v1'
+MONEY_COMPONENTS_SCHEMA = 'rds-money-components-v1'
 SCHEDULE_REPORTING_NOTICE = ('Отставание по объёму — разница с днём, когда план достиг учтённого физического объёма. '
     'Дни после срока ГПР считаются отдельно. Если завершение по КС не подтверждено, это календарный срок без '
     'подтверждения закрытия, а не доказанная физическая просрочка. Минимум не является прогнозом даты окончания.')
@@ -206,13 +207,126 @@ def _ks6_reporting(row, fact, identity, sources, *, group, unread, observed):
     return values
 
 
+def _source_component_zero(row, fact, identity, sources, component):
+    """An independently labelled annual zero, never a split of a combined zero."""
+    report = row.get('ks_reporting') or {}
+    items = sources.get(identity) or []
+    if (report.get('schema') != KS_REPORTING_SCHEMA or report.get('state') != 'reported_work_zero'
+            or len(items) != 1 or report.get('sources') != [items[0].get('source')]):
+        return None
+    item = items[0]
+    value = item.get('reported_component_amounts') or {}
+    if not isinstance(value, dict):
+        return None
+    provenance = value.get('source') or {}
+    source = item.get('source') or {}
+    if not isinstance(provenance, dict) or not isinstance(source, dict) or not isinstance(provenance.get('source'), dict):
+        return None
+    coordinate = value.get(component+'_cell')
+    amount_cells = set(re.findall(r'[A-Z]+[1-9][0-9]*', str(source.get('completed_amount_cell') or '')))
+    if (value.get('schema') != 'ks6-annual-source-components-v1'
+            or value.get('basis') != 'labelled_annual_work_material_columns' or value.get('split') is not True
+            or type(value.get('year')) is not int or value['year'] != item.get('period_year')
+            or not _numeric(value.get(component)) or value[component] != 0
+            or provenance.get('source_date') != source.get('source_date')
+            or provenance.get('snapshot_id') != source.get('snapshot_id')
+            or provenance.get('file_sha256') != source.get('file_sha256')
+            or not all((provenance.get('source') or {}).get(key) == source.get(key)
+                       for key in ('filename', 'sheet', 'row'))
+            or not isinstance(coordinate, str)
+            or not re.fullmatch(r'[A-Z]+'+str(source.get('row')), coordinate)
+            or {value.get('work_cell'), value.get('material_cell')} != amount_cells
+            or len(amount_cells) != 2
+            or coordinate == value.get(('material' if component == 'work' else 'work')+'_cell')):
+        return None
+    reason = ('Нулевой денежный итог '+('работ' if component == 'work' else 'материалов')+
+        ' прочитан в отдельной подписанной графе годовой КС-6а: '+source['filename']+', лист '+source['sheet']+
+        ', '+coordinate+', источник от '+source['source_date']+'. Это учёт по исходной ведомости, '
+        'не оплата и не новая оценка исторического факта по ценам текущей РДС.')
+    return {'value': 0.0, 'basis': 'annual_source_component_zero', 'note': reason,
+            'source': source.copy(), 'cell': coordinate}
+
+
+def _money_components(position, row, observed, share, fact, identity, sources, *, observation_conflict=False):
+    """Use the existing plan share and complete native component valuations only."""
+    result = {'schema': MONEY_COMPONENTS_SCHEMA}
+    report = row.get('ks_reporting') or {}
+    for component, label in (('work', 'работ'), ('material', 'материалов')):
+        total = (position.get('amount') or {}).get(component)
+        planned = total*share if _numeric(total) and _numeric(share) else None
+        actual = observed.get(component+'_amount') if observed and not observation_conflict else None
+        actual = actual if _numeric(actual) else None
+        basis = 'historical_rds_component' if actual is not None else 'unknown'
+        note = ('Стоимость '+label+' по редакциям РДС соответствующих периодов КС. '+
+                '; '.join((observed or {}).get('priced_editions') or [])) if actual is not None else (
+                'Полная стоимость '+label+' по периодам КС не подтверждена. '+
+                ' '.join((observed or {}).get('reasons') or []))
+        if actual is not None:
+            refs = []
+            for entry in (observed or {}).get('sources') or []:
+                source = entry.get('source') or {}
+                if source.get('filename') and source.get('sheet') and source.get('row'):
+                    label = str(source['filename'])+', лист '+str(source['sheet'])+', строка '+str(source['row'])
+                    if entry.get('start') or entry.get('end'):
+                        label += ', период '+str(entry.get('start') or 'начало не указано')+' — '+str(entry.get('end') or 'конец не указан')
+                    if label not in refs:
+                        refs.append(label)
+            if refs:
+                note += ' Источники расчёта: '+'; '.join(refs)+'.'
+        witness = None
+        if observation_conflict:
+            note = 'Несколько записей оценки относятся к одной позиции РДС; денежный факт компонента требует сверки.'
+        if actual is None and not observed and not observation_conflict:
+            witness = _source_component_zero(row, fact, identity, sources, component)
+            if witness:
+                actual, basis, note = witness['value'], witness['basis'], witness['note']
+            elif (report.get('schema') == KS_REPORTING_SCHEMA and report.get('basis') == 'loaded_ks2'
+                    and report.get('state') == 'unreported_zero' and report.get('fact') == 0):
+                actual, basis = 0.0, 'unreported_loaded_ks2'
+                note = 'В прочитанном комплекте КС-2 эта позиция не предъявлена: учтено 0. Это не оплата.'
+        delta = actual-planned if actual is not None and planned is not None else None
+        plan_note = ('Та же доля плана строки ГПР на дату среза, умноженная на стоимость '+label+
+            ' действующей РДС. План и факт показаны в рублях, материалы отделены от работ.')
+        if planned is None:
+            plan_note = 'План стоимости '+label+' не определён: нет стоимости компонента РДС или принятой датированной связи ГПР.'
+        result[component] = {'planned': planned, 'fact': actual, 'deviation': delta, 'basis': basis,
+            'comments': {'planned': plan_note, 'fact': note,
+                         'deviation': 'Факт стоимости '+label+' минус план этого же компонента. '+
+                             ('' if delta is not None else 'План или полный факт компонента не подтверждён. ')},
+            **({'source_zero': witness} if witness else {})}
+    combined = reporting_row(row)
+    result['combined'] = {field: combined.get(field) for field in ('planned', 'fact', 'deviation')}
+    result['combined'].update(basis='qualified_combined_rds', comments={field:
+        (combined.get('comments') or {}).get(field) or 'Полная стоимость работ и материалов по прежнему расчёту РДС.'
+        for field in ('planned', 'fact', 'deviation')})
+    return result
+
+
 def reporting_row(row):
     """The page and workbook consume the same server projection; raw physical data stays intact."""
     view = row.get('ks_reporting')
-    if not isinstance(view, dict) or view.get('schema') != KS_REPORTING_SCHEMA:
-        return row
-    return {**row, **{key: view[key] for key in KS_REPORTING_FIELDS if key in view},
-            'comments': {**(row.get('comments') or {}), **(view.get('comments') or {})}}
+    result = row
+    if isinstance(view, dict) and view.get('schema') == KS_REPORTING_SCHEMA:
+        result = {**row, **{key: view[key] for key in KS_REPORTING_FIELDS if key in view},
+                  'comments': {**(row.get('comments') or {}), **(view.get('comments') or {})}}
+    money = row.get('money_components') or {}
+    if not isinstance(money, dict):
+        money = {}
+    comments = dict(result.get('comments') or {})
+    output = dict(result)
+    for component in ('work', 'material', 'combined'):
+        value = money.get(component) or {} if money.get('schema') == MONEY_COMPONENTS_SCHEMA else {}
+        if not isinstance(value, dict):
+            value = {}
+        for field in ('planned', 'fact', 'deviation'):
+            key = component+'_'+field
+            output[key] = value.get(field) if _numeric(value.get(field)) else (
+                result.get(field) if component == 'combined' else None)
+            comments[key] = (value.get('comments') or {}).get(field) or (
+                (comments.get(field) or 'Сумма работ и материалов по прежнему расчёту РДС.') if component == 'combined'
+                else 'Раздельная стоимость не подготовлена. Откройте карточку заново.')
+    output['comments'] = comments
+    return output
 
 
 def _day(value):
@@ -328,6 +442,8 @@ def build(listed: dict) -> dict:
         return {**unavailable, 'detail': 'Откройте карточку заново, чтобы подготовить таблицу по позициям РДС.'}
     observations = {(item['estimate'], item['index']): item for item in fact['rds_positions']
                     if item.get('estimate_sha256') == document['sha256']}
+    observation_counts = Counter((item['estimate'], item['index']) for item in fact['rds_positions']
+                                 if item.get('estimate_sha256') == document['sha256'])
     unread = {(item['estimate'], item['index']): item for item in fact.get('rds_unread') or []
               if item.get('estimate_sha256') == document['sha256']}
     bindings = {(item['estimate'], item['index']): item for item in current['position_links']}
@@ -364,9 +480,11 @@ def build(listed: dict) -> dict:
                        estimate=estimate_index, index=index, source_sha256=document['sha256'], comments=comments,
                        contract_quantity=position.get('quantity'))
             targets = binding.get('lines') or [] if binding and binding.get('status') in ('confirmed', 'proposed') else []
+            money_share = None
             if targets and all(target['code'] in scheduled and scheduled[target['code']].get('start') and
                                scheduled[target['code']].get('finish') for target in targets):
                 share = sum(target['share']*plan.done(scheduled[target['code']], day, start) for target in targets)
+                money_share = share
                 row['plan_quantity'] = position['quantity']*share if position.get('quantity') is not None else None
                 whole = (position.get('amount') or {}).get('total')
                 row['planned'] = whole*share if whole is not None else None
@@ -521,6 +639,8 @@ def build(listed: dict) -> dict:
                     unread=unread.get(identity), observed=observed)
             if report is not None:
                 row['ks_reporting'] = report
+            row['money_components'] = _money_components(position, row, observed, money_share, fact, identity, ks6_sources,
+                observation_conflict=observation_counts[identity] > 1)
             row['schedule_reporting'] = _schedule_reporting(row, cut, full_schedule_link=(
                 len(targets) == 1 and targets[0].get('share') == 1 and source_codes[targets[0]['code']] == 1))
             rows.append(row)
@@ -528,6 +648,8 @@ def build(listed: dict) -> dict:
             'estimate_title': document.get('title') or '', 'estimate_sha256': document['sha256'],
             'source': fact.get('source'), 'source_note': fact.get('source_note') or '',
             'ks_reporting': {'schema': KS_REPORTING_SCHEMA, 'notice': KS_REPORTING_NOTICE},
+            'money_components': {'schema': MONEY_COMPONENTS_SCHEMA,
+                'notice': 'Стоимость работ показана отдельно от материалов. Неизвестная стоимость одного компонента не скрывает известный другой; общий итог сохраняет прежние основания.'},
             'schedule_reporting': {'schema': SCHEDULE_REPORTING_SCHEMA, 'notice': SCHEDULE_REPORTING_NOTICE},
             'date_assumption': schedule.get('assumption') or '',
             'plan_assumption': listed['plan'].get('assumption') or '',

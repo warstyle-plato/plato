@@ -32,7 +32,7 @@ import developaid_monitor_archive_cache as archive_cache
 import developaid_contract_stage_profile as stage_profile
 
 MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
-PARSER_SCHEMA = 5
+PARSER_SCHEMA = 6
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES = 100
@@ -1252,6 +1252,7 @@ def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
                         planned_cost_method = 'reconciled_residual'
                 else:
                     item_warnings.append('Подписанные плановые стоимости СМР и материалов не сходятся с полной стоимостью позиции; веса выполнения не использованы.')
+        annual_parts = _money_pair_columns(qhead, year_col+2) if split else {}
         items.append({'position': position, 'name': name, 'period_year': int(year_label[:4]),
                       'scope': scope, 'unit': unit if unit_known else '', 'plan_quantity': plan,
                       'section_path': parents, 'context_headings': list(context_headings),
@@ -1269,6 +1270,14 @@ def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
                       'completed_amount_basis': completed_amount_basis,
                       'completed_work_amount': completed_work, 'completed_material_amount': completed_material,
                       'amount_split': split and completed_work is not None and completed_material is not None,
+                      'reported_component_amounts': {
+                          'schema': 'ks6-annual-source-components-v1',
+                          'basis': 'labelled_annual_work_material_columns', 'split': bool(annual_parts),
+                          'year': int(year_label[:4]),
+                          'work': _number(at(annual_parts['work'])) if annual_parts else None,
+                          'material': _number(at(annual_parts['material'])) if annual_parts else None,
+                          'work_cell': _cell(annual_parts['work']+1, ri) if annual_parts else None,
+                          'material_cell': _cell(annual_parts['material']+1, ri) if annual_parts else None},
                       'periods': periods, 'warnings': item_warnings,
                       'source': _source(filename, sheet, ri,
                                         unit_cell=_cell(unit_col+1, ri),

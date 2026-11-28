@@ -550,6 +550,11 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
                "planned_material_amount", "planned_cost_split", "planned_work_amount_basis", "planned_cost_method",
                "completed_amount_derivation", "duplicate_of", "duplicate_proof", "duplicate_note",
                "duplicate_source_fingerprint")}
+    witness = item.get('reported_component_amounts')
+    if (isinstance(witness, dict) and witness.get('schema') == 'ks6-annual-source-components-v1'
+            and witness.get('basis') == 'labelled_annual_work_material_columns'):
+        result['reported_component_amounts'] = {key: witness[key] for key in (
+            'schema', 'basis', 'split', 'year', 'work', 'material', 'work_cell', 'material_cell') if key in witness}
     if _duplicates is None:
         _duplicates = ledgers.verified_duplicate_sources(ledger.get('items') or []) if item.get('is_duplicate') else {}
     result['is_duplicate'] = ledgers._duplicate_key(dict(item, period_year=ledger.get('period_year'))) in _duplicates

@@ -1494,7 +1494,7 @@ function contractWorkforceShell(){return '<details class="contract-card-section"
 function contractGprDate(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value.slice(8,10)+'.'+value.slice(5,7)+'.'+value.slice(0,4):dt(value)}
 function contractGprToday(){const now=new Date();return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')}
 function contractGprRange(value){if(value==null)return 'не указано';if(typeof value==='object')return value.min===value.max?String(value.min):String(value.min)+'–'+String(value.max);return String(value)}
-function contractGprExportVersionCurrent(binding){return binding?.schema==='contract-gpr-performance-xlsx-v13'}
+function contractGprExportVersionCurrent(binding){return binding?.schema==='contract-gpr-performance-xlsx-v14'}
 function contractGprExportFormatNotice(){return 'Формат общей книги обновлён. Обновите страницу и откройте карточку снова перед скачиванием.'}
 function contractGprExportAvailable(state,binding){return !!(contractGprExportVersionCurrent(binding)&&binding?.available&&binding.ticket&&((binding.mode==='active'&&binding.draft===false&&state?.source)||(binding.mode==='preview'&&binding.draft===true&&!state?.source&&state?.preview)))}
 function renderContractGpr(state){
@@ -1582,15 +1582,20 @@ function contractRdsComparisonState(state,rds,cut){
  })})};
 }
 function contractScheduleReportingHtml(item){return item&&typeof item.text==='string'?'<div class="contract-sub" data-schedule-kind="'+esc(item.kind||'')+'">'+esc(item.text)+(item.basis?'<details class="contract-comparison-reason"><summary>Основание оценки</summary><div>'+esc(item.basis)+'</div></details>':'')+'</div>':''}
+function contractRdsMoneyHtml(row,field){
+ const source=row.money_components,number=value=>typeof value==='number'&&Number.isFinite(value),parts=source?.schema==='rds-money-components-v1'?source:null;
+ const item=(key,label)=>{const value=parts?.[key],amount=number(value?.[field])?value[field]:null,note=value?.comments?.[field]||'Раздельная стоимость не подготовлена. Откройте карточку заново.';return '<div class="contract-sub contract-money-component" data-money-component="'+key+'" data-money-field="'+field+'">'+esc(label+': '+(amount==null?'Неизвестно':contractMoney(amount)))+(amount==null?'<details class="contract-comparison-reason"><summary>Почему неизвестно</summary><div>'+esc(note)+'</div></details>':'<details class="contract-comparison-reason"><summary>Основание суммы</summary><div>'+esc(note)+'</div></details>')+'</div>'};
+ return item('work',field==='deviation'?'Отклонение работ':'Работы без материалов')+'<details class="contract-comparison-reason contract-money-secondary"><summary>Материалы и полный итог</summary>'+item('material',field==='deviation'?'Отклонение материалов':'Материалы')+item('combined',field==='deviation'?'Отклонение полного итога':'Всего работ и материалов')+'</details>';
+}
 function contractRdsComparisonRow(row){
  const r=row.rds,c=r.comments||{},schedule=r.schedule_reporting?.schema==='rds-schedule-reporting-v1'?r.schedule_reporting:null,cell=(label,body)=>'<td data-label="'+label+'">'+body+'</td>',number=value=>'<div class="contract-compare-number">'+esc(value==null?'Неизвестно':numberWithUnit(value,r.unit))+'</div>',
  money=(value,label)=>'<div class="contract-sub">'+esc(label+': '+(value==null?'Неизвестно':contractMoney(value)))+'</div>',
  share=(value,label)=>value==null?'':'<div class="contract-sub">'+esc(label+': '+contractShare(value))+'</div>',
  reason=(value,key)=>value==null&&c[key]?'<details class="contract-comparison-reason"><summary>Почему неизвестно</summary><div class="contract-sub">'+esc(c[key])+'</div></details>':'';
  const name='<div class="contract-compare-main"><b>'+esc(row.display_code||'')+' '+esc(row.name)+'</b></div><div class="contract-sub">Позиция действующей РДС'+(r.unit?' · '+esc(r.unit):'')+'</div>',
- planned=number(r.plan_quantity)+share(r.plan_quantity_ratio,'План, доля объёма РДС')+reason(r.plan_quantity,'plan_quantity')+money(r.planned,'Стоимость работ и поставки'),
- actual=number(r.fact_quantity)+share(r.fact_quantity_ratio,'Доля объёма РДС по КС')+(row.ks_reporting?'<div class="contract-sub contract-ks-reporting-basis">'+esc(r.ks_reporting_note||'Учтено по загруженным КС. Это не подтверждение физического нуля на площадке.')+'</div>':'')+reason(r.fact_quantity,'fact_quantity')+money(r.fact,'Стоимость работ и поставки')+reason(r.fact,'fact'),
- delta=number(r.quantity_deviation)+reason(r.quantity_deviation,'quantity_deviation')+money(r.deviation,'Отклонение стоимости')+(schedule?contractScheduleReportingHtml(schedule.current):r.day_deviation==null?'':'<div class="contract-sub">Сдвиг к плану: '+esc(contractSigned(r.day_deviation,contractDays))+'</div>'),
+ planned=number(r.plan_quantity)+share(r.plan_quantity_ratio,'План, доля объёма РДС')+reason(r.plan_quantity,'plan_quantity')+contractRdsMoneyHtml(r,'planned'),
+ actual=number(r.fact_quantity)+share(r.fact_quantity_ratio,'Доля объёма РДС по КС')+(row.ks_reporting?'<div class="contract-sub contract-ks-reporting-basis">'+esc(r.ks_reporting_note||'Учтено по загруженным КС. Это не подтверждение физического нуля на площадке.')+'</div>':'')+reason(r.fact_quantity,'fact_quantity')+contractRdsMoneyHtml(r,'fact'),
+ delta=number(r.quantity_deviation)+reason(r.quantity_deviation,'quantity_deviation')+contractRdsMoneyHtml(r,'deviation')+(schedule?contractScheduleReportingHtml(schedule.current):r.day_deviation==null?'':'<div class="contract-sub">Сдвиг к плану: '+esc(contractSigned(r.day_deviation,contractDays))+'</div>'),
  due=esc(r.finish?dt(r.finish):'Неизвестен')+reason(r.finish,'finish'),
  forecast=schedule?contractScheduleReportingHtml(schedule.finish)+contractScheduleReportingHtml(schedule.delay):r.forecast_finish?esc(dt(r.forecast_finish)):'<span class="contract-compare-unknown">Не рассчитан</span>';
  return '<tr data-comparison-code="'+esc(row.code)+'" data-comparison-state="'+esc(row.state)+'" data-rds-position="'+esc(String(r.estimate??0)+':'+String(r.index??''))+'">'+cell('Работа или поставка / единица',name)+cell('Всего по договору',number(r.contract_quantity))+cell('План на дату',planned)+cell('Факт по загруженным КС',actual)+cell('Отклонение',delta)+cell('Срок строки',due)+cell('Прогноз окончания',forecast)+'</tr>';

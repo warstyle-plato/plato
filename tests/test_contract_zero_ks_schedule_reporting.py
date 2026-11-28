@@ -166,12 +166,12 @@ def test_excel_cached_values_and_formats_preserve_qualified_bound_and_unknown_da
     before = copy.deepcopy(cached)
     cached_sheet = workbook(cached, data_only=True)
     formulas = workbook(cached, data_only=False)
-    assert [cached_sheet.cell(7, col).value for col in (6, 8, 10, 14, 16)] == [179.45, 0, -179.45, 28, 28]
-    assert 'не подтверждено' in cached_sheet['N7'].number_format
-    assert 'не менее' in cached_sheet['P7'].number_format and 'по КС' in cached_sheet['P7'].number_format
-    assert 'нет подтверждённого темпа' in cached_sheet['O7'].value
-    assert formulas['P7'].data_type == 'n'  # A bound is not a fake date-minus-deadline formula.
-    assert 'не доказывает физическую просрочку' in formulas['P7'].comment.text
+    assert [cached_sheet.cell(7, col).value for col in (6, 8, 10, 20, 22)] == [179.45, 0, -179.45, 28, 28]
+    assert 'не подтверждено' in cached_sheet['T7'].number_format
+    assert 'не менее' in cached_sheet['V7'].number_format and 'по КС' in cached_sheet['V7'].number_format
+    assert 'нет подтверждённого темпа' in cached_sheet['U7'].value
+    assert formulas['V7'].data_type == 'n'  # A bound is not a fake date-minus-deadline formula.
+    assert 'не доказывает физическую просрочку' in formulas['V7'].comment.text
     assert formulas['J7'].data_type == formulas['M7'].data_type == 'f'
     assert not any(cell.data_type == 'e' for row in cached_sheet for cell in row)
     assert cached == before
@@ -179,10 +179,10 @@ def test_excel_cached_values_and_formats_preserve_qualified_bound_and_unknown_da
 
 def test_excel_explicit_zero_and_completed_row_keep_physical_lag_and_point_delay_separate():
     zero = workbook(source_card(quantity=0), data_only=True)
-    assert zero['N7'].value == 49 and zero['P7'].value == 28
+    assert zero['T7'].value == 49 and zero['V7'].value == 28
     done = workbook(source_card(quantity=179.45), data_only=True)
-    assert done['N7'].value == 0 and done['P7'].value == -5
-    assert done['O7'].value.date().isoformat() == '2026-10-26'
+    assert done['T7'].value == 0 and done['V7'].value == -5
+    assert done['U7'].value.date().isoformat() == '2026-10-26'
 
 
 def test_old_v9_snapshot_is_rejected_instead_of_exporting_blank_overdue_columns(monkeypatch):
@@ -200,4 +200,4 @@ def test_old_projection_fails_visible_calendar_bound_assertion(monkeypatch):
     monkeypatch.setattr(export, 'SCHEDULE_REPORTING_SCHEMA', 'old-schema-without-calendar-exposure')
     sheet = workbook(cached, data_only=True)
     with pytest.raises(AssertionError):
-        assert sheet['N7'].value == 28 and sheet['P7'].value == 28
+        assert sheet['T7'].value == 28 and sheet['V7'].value == 28

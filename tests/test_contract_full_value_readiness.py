@@ -104,7 +104,7 @@ def test_component_rows_count_source_coverage_once_and_export_each_contribution(
     cached=native_card()
     meta=cached['comparison_export']; rds=cached['rds_comparison']
     book=load_workbook(io.BytesIO(export.workbook(meta,rds,rds['rows'])),data_only=True)
-    assert len(book.worksheets)==1 and book.active.max_column==16
+    assert len(book.worksheets)==1 and book.active.max_column==22
     assert book.active.max_row==8
     assert not any('— поставка материалов' in str(cell.value) for row in book.active for cell in row)
 
