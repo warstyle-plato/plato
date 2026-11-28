@@ -1252,6 +1252,7 @@ def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
                         planned_cost_method = 'reconciled_residual'
                 else:
                     item_warnings.append('Подписанные плановые стоимости СМР и материалов не сходятся с полной стоимостью позиции; веса выполнения не использованы.')
+        annual_parts = _money_pair_columns(qhead, year_col+2) if split else {}
         items.append({'position': position, 'name': name, 'period_year': int(year_label[:4]),
                       'scope': scope, 'unit': unit if unit_known else '', 'plan_quantity': plan,
                       'section_path': parents, 'context_headings': list(context_headings),
@@ -1271,12 +1272,12 @@ def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
                       'amount_split': split and completed_work is not None and completed_material is not None,
                       'reported_component_amounts': {
                           'schema': 'ks6-annual-source-components-v1',
-                          'basis': 'labelled_annual_work_material_columns', 'split': bool(split),
+                          'basis': 'labelled_annual_work_material_columns', 'split': bool(annual_parts),
                           'year': int(year_label[:4]),
-                          'work': _number(at(year_col+3)) if split else None,
-                          'material': _number(at(year_col+2)) if split else None,
-                          'work_cell': _cell(year_col+4, ri) if split else None,
-                          'material_cell': _cell(year_col+3, ri) if split else None},
+                          'work': _number(at(annual_parts['work'])) if annual_parts else None,
+                          'material': _number(at(annual_parts['material'])) if annual_parts else None,
+                          'work_cell': _cell(annual_parts['work']+1, ri) if annual_parts else None,
+                          'material_cell': _cell(annual_parts['material']+1, ri) if annual_parts else None},
                       'periods': periods, 'warnings': item_warnings,
                       'source': _source(filename, sheet, ri,
                                         unit_cell=_cell(unit_col+1, ri),
