@@ -316,7 +316,7 @@ def test_two_sheet_export_preserves_current_source_and_disjoint_bars(card):
     row = next(row for row in book['ГПР'] if row[1].value == 'Учебная работа')
     colored = [cell.fill.fgColor.rgb for cell in row[6:27]]
     assert colored[:7] == ['00E4DFEC']*7 and colored[7:14] == ['00000000']*7 and colored[14:] == ['00D9D9D9']*7
-    assert book['Выполнение'].max_column == 16
+    assert book['Выполнение'].max_column == 22
 
 
 def operation_projection_case():

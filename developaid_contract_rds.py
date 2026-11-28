@@ -275,11 +275,11 @@ def _money_components(position, row, observed, share, fact, identity, sources, *
                 if not isinstance(source, dict):
                     continue
                 if source.get('filename') and source.get('sheet') and source.get('row'):
-                    label = str(source['filename'])+', лист '+str(source['sheet'])+', строка '+str(source['row'])
+                    reference_label = str(source['filename'])+', лист '+str(source['sheet'])+', строка '+str(source['row'])
                     if entry.get('start') or entry.get('end'):
-                        label += ', период '+str(entry.get('start') or 'начало не указано')+' — '+str(entry.get('end') or 'конец не указан')
-                    if label not in refs:
-                        refs.append(label)
+                        reference_label += ', период '+str(entry.get('start') or 'начало не указано')+' — '+str(entry.get('end') or 'конец не указан')
+                    if reference_label not in refs:
+                        refs.append(reference_label)
             if refs:
                 note += ' Источники расчёта: '+'; '.join(refs)+'.'
         witness = None
