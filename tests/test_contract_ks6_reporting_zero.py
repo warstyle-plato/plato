@@ -119,7 +119,8 @@ def test_independent_native_cash_zero_can_fill_reported_money_without_repricing_
     table = cached['rds_comparison']
     raw = export.workbook(cached['comparison_export'], table, table['rows'])
     sheet = load_workbook(io.BytesIO(raw), data_only=True).active
-    assert sheet['L7'].value == 0 and sheet['M7'].value == -500
+    assert sheet['R7'].value == 0 and sheet['S7'].value == -500
+    assert sheet['L7'].value is None  # Combined zero is not a separately witnessed work zero.
     assert cached == before
 
 

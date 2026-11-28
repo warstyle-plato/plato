@@ -216,9 +216,14 @@ def _source_component_zero(row, fact, identity, sources, component):
         return None
     item = items[0]
     value = item.get('reported_component_amounts') or {}
+    if not isinstance(value, dict):
+        return None
     provenance = value.get('source') or {}
     source = item.get('source') or {}
+    if not isinstance(provenance, dict) or not isinstance(source, dict) or not isinstance(provenance.get('source'), dict):
+        return None
     coordinate = value.get(component+'_cell')
+    amount_cells = set(re.findall(r'[A-Z]+[1-9][0-9]*', str(source.get('completed_amount_cell') or '')))
     if (value.get('schema') != 'ks6-annual-source-components-v1'
             or value.get('basis') != 'labelled_annual_work_material_columns' or value.get('split') is not True
             or type(value.get('year')) is not int or value['year'] != item.get('period_year')
@@ -230,6 +235,8 @@ def _source_component_zero(row, fact, identity, sources, component):
                        for key in ('filename', 'sheet', 'row'))
             or not isinstance(coordinate, str)
             or not re.fullmatch(r'[A-Z]+'+str(source.get('row')), coordinate)
+            or {value.get('work_cell'), value.get('material_cell')} != amount_cells
+            or len(amount_cells) != 2
             or coordinate == value.get(('material' if component == 'work' else 'work')+'_cell')):
         return None
     reason = ('Нулевой денежный итог '+('работ' if component == 'work' else 'материалов')+
@@ -254,6 +261,18 @@ def _money_components(position, row, observed, share, fact, identity, sources, *
                 '; '.join((observed or {}).get('priced_editions') or [])) if actual is not None else (
                 'Полная стоимость '+label+' по периодам КС не подтверждена. '+
                 ' '.join((observed or {}).get('reasons') or []))
+        if actual is not None:
+            refs = []
+            for entry in (observed or {}).get('sources') or []:
+                source = entry.get('source') or {}
+                if source.get('filename') and source.get('sheet') and source.get('row'):
+                    label = str(source['filename'])+', лист '+str(source['sheet'])+', строка '+str(source['row'])
+                    if entry.get('start') or entry.get('end'):
+                        label += ', период '+str(entry.get('start') or 'начало не указано')+' — '+str(entry.get('end') or 'конец не указан')
+                    if label not in refs:
+                        refs.append(label)
+            if refs:
+                note += ' Источники расчёта: '+'; '.join(refs)+'.'
         witness = None
         if observation_conflict:
             note = 'Несколько записей оценки относятся к одной позиции РДС; денежный факт компонента требует сверки.'
@@ -291,10 +310,14 @@ def reporting_row(row):
         result = {**row, **{key: view[key] for key in KS_REPORTING_FIELDS if key in view},
                   'comments': {**(row.get('comments') or {}), **(view.get('comments') or {})}}
     money = row.get('money_components') or {}
+    if not isinstance(money, dict):
+        money = {}
     comments = dict(result.get('comments') or {})
     output = dict(result)
     for component in ('work', 'material', 'combined'):
         value = money.get(component) or {} if money.get('schema') == MONEY_COMPONENTS_SCHEMA else {}
+        if not isinstance(value, dict):
+            value = {}
         for field in ('planned', 'fact', 'deviation'):
             key = component+'_'+field
             output[key] = value.get(field) if _numeric(value.get(field)) else (
