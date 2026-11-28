@@ -31,9 +31,19 @@ def _hash(value):
 
 
 def execution_token(row):
+    def without_new_component_witness(value):
+        # Annual cell evidence is additive parser metadata. Existing source
+        # hashes, quantities, cash, dates and history remain part of the token.
+        if isinstance(value, dict):
+            return {key: without_new_component_witness(item) for key, item in value.items()
+                    if key != 'reported_component_amounts'}
+        if isinstance(value, list):
+            return [without_new_component_witness(item) for item in value]
+        return value
     values = {key: row.get(key) for key in EXECUTION_FIELDS}
-    values['physical_items'] = [{key: value for key, value in item.items() if key != 'quantity_cut'}
-                               for item in row.get('physical_items') or []]
+    values['physical_items'] = [without_new_component_witness(
+        {key: value for key, value in item.items() if key != 'quantity_cut'})
+        for item in row.get('physical_items') or []]
     values['closing_observations'] = [source for source in row.get('financial_sources') or []
                                       if str(source.get('label') or '').startswith('Сводная')]
     return store.digest({'schema': SCHEMA, 'execution': values})
