@@ -98,6 +98,7 @@ def test_independent_source_component_zero_is_not_a_combined_zero_inference():
 
 @pytest.mark.parametrize('change',[lambda x:x.update(split=False),lambda x:x.update(year=2025),
     lambda x:x.update(work_cell='AX32'),lambda x:x['source'].update(file_sha256='e'*64),
+    lambda x:x.update(material_cell=[]),lambda x:x.update(material_cell='AV31'),
     lambda x:x.update(work=None)])
 def test_incomplete_or_foreign_source_witness_is_unknown(change):
     def apply(item):

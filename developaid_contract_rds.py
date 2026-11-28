@@ -223,7 +223,12 @@ def _source_component_zero(row, fact, identity, sources, component):
     if not isinstance(provenance, dict) or not isinstance(source, dict) or not isinstance(provenance.get('source'), dict):
         return None
     coordinate = value.get(component+'_cell')
-    amount_cells = set(re.findall(r'[A-Z]+[1-9][0-9]*', str(source.get('completed_amount_cell') or '')))
+    money_reference = source.get('completed_amount_cell')
+    if (not all(isinstance(value.get(key+'_cell'), str) for key in ('work','material'))
+            or not isinstance(money_reference, str)
+            or not re.fullmatch(r'[A-Z]+'+str(source.get('row'))+r'\s*\+\s*[A-Z]+'+str(source.get('row')), money_reference)):
+        return None
+    amount_cells = set(re.findall(r'[A-Z]+[1-9][0-9]*', money_reference))
     if (value.get('schema') != 'ks6-annual-source-components-v1'
             or value.get('basis') != 'labelled_annual_work_material_columns' or value.get('split') is not True
             or type(value.get('year')) is not int or value['year'] != item.get('period_year')
@@ -264,7 +269,11 @@ def _money_components(position, row, observed, share, fact, identity, sources, *
         if actual is not None:
             refs = []
             for entry in (observed or {}).get('sources') or []:
+                if not isinstance(entry, dict):
+                    continue
                 source = entry.get('source') or {}
+                if not isinstance(source, dict):
+                    continue
                 if source.get('filename') and source.get('sheet') and source.get('row'):
                     label = str(source['filename'])+', лист '+str(source['sheet'])+', строка '+str(source['row'])
                     if entry.get('start') or entry.get('end'):
