@@ -11,7 +11,7 @@ import json
 import math
 import re
 
-SCHEMA = 'contract-register-display-v2'
+SCHEMA = 'contract-register-display-v3'
 _BASES = {'with_vat', 'without_vat', 'unspecified'}
 _UNSAFE = {'annual_evidence_conflict', 'source_qualification_conflict',
            'position_source_unverified', 'source_positions_missing',
@@ -334,10 +334,79 @@ def finish(row):
     return empty
 
 
+def gpr_plan_fact(row, cut):
+    """Display the canonical cost-weighted work component on its matched scope.
+
+    The separate monetary closure percentage may include materials and another
+    denominator. It is never an input to this plan/fact comparison.
+    """
+    empty = {'state': 'unknown', 'cut': _day(cut), 'basis': 'cost_weighted_work',
+             'why': 'План и факт работ по ГПР не получены. Обновите договоры.'}
+    ownership, choice = row.get('logical_ownership') or {}, row.get('source_correction') or {}
+    if ownership and (not choice or ownership.get('resolution_kind') != 'source_correction'
+            or ownership.get('decision_id') != choice.get('decision_id')
+            or ownership.get('financial_acceptance_required') is not False):
+        return {**empty, 'why': 'Принадлежность источников договору требует уточнения.'}
+    price_caveat = False
+    if choice.get('warning'):
+        freshness = choice.get('role_freshness') or {}
+        execution, roles = (choice.get('provenance') or {}).get('execution') or {}, choice.get('roles') or {}
+        price_caveat = (freshness.get('execution') is True and freshness.get('price') is False
+            and choice.get('source_policy') == 'follow_selected_native_v1' and _prior_choice_proven(row)
+            and execution.get('raw_id') == roles.get('execution_raw_id')
+            and isinstance(roles.get('documents_raw_id'), str)
+            and re.fullmatch(r'[a-f0-9]{64}', roles['documents_raw_id']) is not None
+            and bool(ownership))
+        why = ('Подтверждение источника цены устарело; вес работ в сравнении плана и факта требует проверки.'
+               if freshness.get('price') is False else
+               'Источник выполнения изменился. Подтвердите актуальный источник факта.'
+               if freshness.get('execution') is False else
+               'Источники изменились. Подтвердите актуальный выбор источников.')
+        if not price_caveat:
+            return {**empty, 'why': why}
+    control = row.get('schedule_control') or {}
+    component = (control.get('components') or {}).get('work') or {}
+    if not empty['cut']:
+        return {**empty, 'why': 'Дата сравнения с ГПР не подтверждена.'}
+    if not component:
+        note = control.get('note')
+        return {**empty, 'why': note if isinstance(note, str) and 0 < len(note) <= 160 else
+                'Расчёт работ по ГПР недоступен; причина указана в карточке договора.' if note else empty['why']}
+    coverage = control.get('coverage') or {}
+    sha = ((control.get('gpr_binding') or {}).get('source') or {}).get('sha256')
+    if (not isinstance(sha, str) or not re.fullmatch(r'[a-f0-9]{64}', sha)
+            or sha != coverage.get('schedule_sha256')
+            or (control.get('gpr_reference') or {}).get('anchor_missing') is True):
+        return {**empty, 'why': 'Действующий источник ГПР или основание его дат не подтверждены.'}
+    source_sha = (control.get('schedule_source') or {}).get('sha256')
+    if source_sha is not None and source_sha != sha:
+        return {**empty, 'why': 'Источник расчёта работ отличается от действующего ГПР.'}
+    calculated, whole, unknown = (coverage.get(key) for key in ('calculated', 'source_works', 'unknown'))
+    if (coverage.get('source_known') is not True or type(coverage.get('partial')) is not bool
+            or any(type(value) is not int for value in (calculated, whole, unknown))
+            or not 0 < calculated <= whole or unknown < 0
+            or not coverage['partial'] and (calculated != whole or unknown)):
+        return {**empty, 'why': 'Состав сопоставленных работ ГПР не подтверждён.'}
+    amount, planned, counted, plan_ratio, fact_ratio = (component.get(key) for key in
+        ('amount', 'planned', 'counted', 'plan_share', 'readiness'))
+    if (not _ratio(plan_ratio, planned, amount) or not _ratio(fact_ratio, counted, amount)
+            or not 0 <= plan_ratio <= 1 or not 0 <= fact_ratio <= 1):
+        return {**empty, 'why': 'Нет сопоставимой стоимости работ для плана и факта по ГПР.'}
+    partial = bool(coverage['partial'] or calculated < whole or unknown
+        or control.get('incomplete') or control.get('preliminary')
+        or (control.get('left_out') or {}).get('count') or control.get('data_gaps'))
+    return {'state': 'known', 'cut': empty['cut'], 'basis': empty['basis'],
+            'plan_ratio': plan_ratio, 'fact_ratio': fact_ratio,
+            'deviation_pp': (fact_ratio-plan_ratio)*100,
+            'calculated': calculated, 'source_works': whole, 'partial': partial,
+            **({'price_caveat': 'Полная цена договора требует сверки. План и факт работ показаны по стоимости сопоставленных работ РДС.'}
+               if price_caveat else {})}
+
+
 def attach(register, cut):
     """Add presentation DTOs only; keep every original financial/legal field."""
     for row in register.get('rows') or []:
         row['register_display'] = {'schema': SCHEMA, 'completion': completion(row, cut), 'finish': finish(row),
-                                   'statements': qualified_statements(row, cut)}
+                                   'statements': qualified_statements(row, cut), 'gpr_plan_fact': gpr_plan_fact(row, cut)}
     register['display_schema'] = SCHEMA
     return register
