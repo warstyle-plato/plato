@@ -106,7 +106,13 @@ def test_ks6_projection_rejects_unqualified_quantity_and_never_masks_raw_positiv
         # positive row value on the actual rendered surface.
         page.evaluate('''row=>renderContractComparison({lines:[],cut:'2026-03-05'},null,null,{available:true,layout:'rds-plan-fact-v3',cut:'2026-03-05',rows:[row]})''', quantity_only[-1])
         actual = page.locator('#contractComparisonRows [data-label="Факт по загруженным КС"]')
-        expect(actual).to_contain_text('Стоимость работ и поставки: 29 ₽')
+        combined = actual.locator('[data-money-component="combined"]')
+        expect(combined).to_contain_text('Всего работ и материалов: 29 ₽')
+        expect(combined).not_to_be_visible()
+        actual.locator('.contract-money-secondary > summary').click()
+        expect(combined).to_be_visible()
+        expect(actual.locator('[data-money-component="work"]')).to_contain_text('Работы без материалов: Неизвестно')
+        expect(actual.locator('[data-money-component="material"]')).to_contain_text('Материалы: Неизвестно')
         expect(actual).not_to_contain_text('Полная стоимость работ и материалов')
         assert not errors
 

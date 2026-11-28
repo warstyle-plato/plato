@@ -70,7 +70,7 @@ def test_explicit_zero_unknown_and_material_cost_have_different_meanings():
     assert result['rows'][0]['rds']['fact_quantity'] is None
     assert result['rows'][1]['rds']['fact_quantity']==0
     assert '0 м2' in result['html'] and 'Неизвестно' in result['html']
-    assert 'Стоимость работ и поставки: 200' in result['html']
+    assert 'Всего работ и материалов: 200' in result['html']
     assert 'Доля объёма РДС по КС: 0 %' in result['html']
 
 

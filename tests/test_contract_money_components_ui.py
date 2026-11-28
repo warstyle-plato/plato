@@ -27,8 +27,11 @@ def test_missing_or_invalid_component_metadata_never_relabels_legacy_mixed_cash(
     row={'fact':9999,'money_components':metadata}
     out=page_blocks.run_json('const row='+json.dumps(row)+';',
         'console.log(JSON.stringify({html:contractRdsMoneyHtml(row,"fact")}));',page=MONITOR_PAGE)['html']
-    assert '9999' not in out and '9 999' not in out
-    assert 'Неизвестно' in out
+    work = out.split('data-money-component="work"', 1)[1].split('</div>', 1)[0]
+    combined = out.split('data-money-component="combined"', 1)[1].split('</div>', 1)[0]
+    assert '9999' not in work and '9 999' not in work
+    assert 'Работы без материалов: Неизвестно' in work
+    assert 'Всего работ и материалов: 9 999 ₽' in combined.replace('\xa0',' ')
 
 
 def test_component_notes_and_values_are_literal_not_html():
@@ -84,3 +87,25 @@ def test_native_mobile_row_keeps_zero_visible_and_can_expand_the_entire_source_b
         expect(detail.locator('.contract-ks-reporting-full')).to_have_text(note)
         assert actual.locator('img').count()==0
         assert not errors
+
+
+@pytest.mark.parametrize('field,canonical,stale', [('planned',100,90),('fact',29,0),('fact',-29,0),('deviation',-471,-500),('deviation',0,-500)])
+def test_conflicting_component_projection_cannot_mask_a_canonical_combined_amount(field,canonical,stale):
+    row={field:canonical,'money_components':{'schema':'rds-money-components-v1',
+        'work':{field:0},'material':{field:0},'combined':{field:stale}}}
+    html=page_blocks.run_json('const row='+json.dumps(row)+';',
+        'console.log(JSON.stringify({html:contractRdsMoneyHtml(row,'+json.dumps(field)+')}));',page=MONITOR_PAGE)['html']
+    work=html.split('data-money-component="work"',1)[1].split('</div>',1)[0]
+    material=html.split('data-money-component="material"',1)[1].split('</div>',1)[0]
+    combined=html.split('data-money-component="combined"',1)[1].split('</div>',1)[0]
+    assert 'Неизвестно' in work and 'Неизвестно' in material
+    assert str(canonical)+' ₽' in combined and 'не соответствует общему итогу' in html
+
+
+@pytest.mark.parametrize('amount',[True,False,'0'])
+def test_untyped_cash_does_not_display_as_a_component_number(amount):
+    row={'fact':amount,'money_components':{'schema':'rds-money-components-v1',
+        'work':{'fact':amount},'material':{'fact':amount},'combined':{'fact':amount}}}
+    html=page_blocks.run_json('const row='+json.dumps(row)+';',
+        'console.log(JSON.stringify({html:contractRdsMoneyHtml(row,"fact")}));',page=MONITOR_PAGE)['html']
+    assert html.count(': Неизвестно')==3 and '0 ₽' not in html

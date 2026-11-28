@@ -307,7 +307,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         letters = {field:get_column_letter(column) for field,column in COLUMN_INDEX.items()}
         def difference(actual,planned):
             a,b=letters[actual]+str(excel_row),letters[planned]+str(excel_row)
-            return f'=IF(COUNT({a},{b})<2,"",{a}-{b})'
+            return f'=IF(COUNT({b},{a})<2,"",{a}-{b})'
         formulas = {COLUMN_INDEX['quantity_deviation']:difference('fact_quantity','plan_quantity')}
         for component in ('work','material','combined'):
             formulas[COLUMN_INDEX[component+'_deviation']] = difference(component+'_fact',component+'_planned')

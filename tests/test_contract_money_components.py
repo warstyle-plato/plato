@@ -137,3 +137,49 @@ def test_source_reference_does_not_replace_the_component_name_in_plan_or_deviati
     assert 'Учебная.xlsx' in value['work']['comments']['fact']
     assert 'стоимость работ действующей РДС' in value['work']['comments']['planned']
     assert 'стоимости работ минус план' in value['work']['comments']['deviation']
+
+
+@pytest.mark.parametrize('field,canonical,stale', [('planned',100,90),('fact',29,0),('fact',-29,0),('deviation',-471,-500),('deviation',0,-500)])
+def test_inconsistent_component_projection_keeps_canonical_combined_and_unknown_split(field,canonical,stale):
+    row={field:canonical,'money_components':{'schema':rds.MONEY_COMPONENTS_SCHEMA,
+        'work':{field:0},'material':{field:0},'combined':{field:stale}}}
+    before=copy.deepcopy(row)
+    view=rds.reporting_row(row)
+    assert view['combined_'+field]==canonical
+    assert view['work_'+field] is view['material_'+field] is None
+    assert 'не соответствует общему итогу' in view['comments']['combined_'+field]
+    assert row==before
+
+
+@pytest.mark.parametrize('amount',[29,-29,0])
+def test_malformed_reporting_and_stale_components_cannot_mask_known_cash_in_native_book(amount):
+    cached,_=statement_card(cash_zero=True)
+    row=cached['rds_comparison']['rows'][0]
+    row.update(fact=amount,deviation=amount-500)
+    before=copy.deepcopy(row)
+    view=rds.reporting_row(row)
+    assert view['fact']==view['combined_fact']==amount and view['combined_deviation']==amount-500
+    assert view['work_fact'] is view['material_fact'] is None
+    raw=export.workbook(cached['comparison_export'],cached['rds_comparison'],cached['rds_comparison']['rows'])
+    sheet=openpyxl.load_workbook(io.BytesIO(raw),data_only=True).active
+    assert sheet['R7'].value==amount and sheet['S7'].value==amount-500
+    assert sheet['L7'].value is sheet['O7'].value is None
+    assert row==before
+
+
+@pytest.mark.parametrize('amount',[True,False,'0',float('nan')])
+def test_untyped_cash_never_becomes_a_known_component(amount):
+    view=rds.reporting_row({'fact':amount,'money_components':{'schema':rds.MONEY_COMPONENTS_SCHEMA,
+        'work':{'fact':amount},'material':{'fact':amount},'combined':{'fact':amount}}})
+    assert all(view[component+'_fact'] is None for component in ('work','material','combined'))
+
+
+@pytest.mark.parametrize('claimed',[False,'0',None])
+def test_ks6_reporting_cannot_replace_a_known_numeric_zero_with_untyped_cash(claimed):
+    cached,_=statement_card(cash_zero=True)
+    row=cached['rds_comparison']['rows'][0]
+    row.update(fact=0,deviation=-500)
+    row['ks_reporting']['fact']=claimed
+    view=rds.reporting_row(row)
+    assert type(view['fact']) is int and view['fact']==0
+    assert view['combined_fact']==0 and view['combined_deviation']==-500

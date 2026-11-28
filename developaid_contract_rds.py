@@ -316,10 +316,24 @@ def reporting_row(row):
     view = row.get('ks_reporting')
     result = row
     if isinstance(view, dict) and view.get('schema') == KS_REPORTING_SCHEMA:
-        result = {**row, **{key: view[key] for key in KS_REPORTING_FIELDS if key in view},
-                  'comments': {**(row.get('comments') or {}), **(view.get('comments') or {})}}
+        # A reporting zero cannot replace an independently known cash value.
+        # Keep the same precedence as the native page before consuming components.
+        fields = [key for key in KS_REPORTING_FIELDS if key in view]
+        if view.get('basis') != 'loaded_ks2' and any(
+                _numeric(row.get(key)) and (not _numeric(view.get(key)) or row[key] != view[key])
+                for key in ('fact', 'deviation') if key in view):
+            fields = [key for key in fields if key not in ('fact', 'deviation')]
+        result = {**row, **{key: view[key] for key in fields},
+                  'comments': {**(row.get('comments') or {}), **{
+                      key: value for key, value in (view.get('comments') or {}).items() if key in fields}}}
     money = row.get('money_components') or {}
     if not isinstance(money, dict):
+        money = {}
+    combined = money.get('combined') if isinstance(money.get('combined'), dict) else {}
+    conflict = money.get('schema') == MONEY_COMPONENTS_SCHEMA and any(
+        _numeric(result.get(key)) and _numeric(combined.get(key)) and result[key] != combined[key]
+        for key in ('planned', 'fact', 'deviation'))
+    if conflict:
         money = {}
     comments = dict(result.get('comments') or {})
     output = dict(result)
@@ -329,11 +343,12 @@ def reporting_row(row):
             value = {}
         for field in ('planned', 'fact', 'deviation'):
             key = component+'_'+field
-            output[key] = value.get(field) if _numeric(value.get(field)) else (
-                result.get(field) if component == 'combined' else None)
-            comments[key] = (value.get('comments') or {}).get(field) or (
+            canonical = component == 'combined' and _numeric(result.get(field))
+            output[key] = result[field] if canonical else value.get(field) if _numeric(value.get(field)) else None
+            comments[key] = ('Раздельная стоимость не соответствует общему итогу позиции. Откройте карточку заново.' if conflict else
+                (comments.get(field) if canonical else None) or (value.get('comments') or {}).get(field) or (
                 (comments.get(field) or 'Сумма работ и материалов по прежнему расчёту РДС.') if component == 'combined'
-                else 'Раздельная стоимость не подготовлена. Откройте карточку заново.')
+                else 'Раздельная стоимость не подготовлена. Откройте карточку заново.'))
     output['comments'] = comments
     return output
 
