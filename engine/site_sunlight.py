@@ -46,16 +46,32 @@ def _site_sunlight_osm(bounds):
 
 
 def _site_sunlight_land_point(lat,lng):
-    found=[_normalize_nspd_feature(f) for f in _nspd_point_features(lat,lng,timeout=4)]
-    if found and not any(r.get('kind')=='land' for r in found):
-        # Text search can identify only the building standing at a point. Ask
-        # the LAND layer beneath that same point instead of reporting no land.
-        x,y=site_sunlight.lonlat_to_mercator(lng,lat)
-        delta=.5/math.cos(math.radians(lat))
-        west,south=site_sunlight.mercator_to_lonlat(x-delta,y-delta)
-        east,north=site_sunlight.mercator_to_lonlat(x+delta,y+delta)
+    # The legacy point helper intentionally swallows provider exceptions for
+    # other callers. A source witness needs a distinct failure/empty contract.
+    x,y=site_sunlight.lonlat_to_mercator(lng,lat)
+    search_error=None
+    try:
+        found=[_normalize_nspd_feature(f) for f in _nspd_search_features(f'{lat} {lng}',timeout=4)]
+    except HTTPException as exc:
+        found=[];search_error=str(exc.detail)
+    matched=[]
+    for r in found:
+        if r.get('kind')!='land':continue
+        try:rings=site_sunlight._rings(r.get('contour_merc'),total=3000,per_ring=1500)
+        except site_sunlight.SunlightProblem:continue
+        if site_sunlight.point_in_rings((x,y),rings):matched.append(r)
+    if matched:return matched
+    # Text search may be genuinely empty or identify only the building at the
+    # point. The explicit LAND request must succeed before empty is a witness.
+    delta=.5/math.cos(math.radians(lat))
+    west,south=site_sunlight.mercator_to_lonlat(x-delta,y-delta)
+    east,north=site_sunlight.mercator_to_lonlat(x+delta,y+delta)
+    try:
         return _site_sunlight_nspd_layer((west,south,east,north),36048,timeout=4)
-    return found
+    except HTTPException as exc:
+        detail='Не удалось проверить земельный участок в контрольной точке: '+str(exc.detail)
+        if search_error:detail+='; поиск по координатам также не ответил: '+search_error
+        raise HTTPException(exc.status_code,detail) from None
 
 
 def _site_sunlight_collect(request):

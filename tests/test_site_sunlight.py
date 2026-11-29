@@ -424,7 +424,8 @@ def test_unavailable_cadastral_component_can_refresh_after_five_minutes(tmp_path
 def test_point_fallback_does_not_mistake_a_building_only_search_for_no_land(monkeypatch):
     import main
     core=main.core;calls=[]
-    monkeypatch.setattr(core,'_nspd_point_features',lambda lat,lng,**kw:[{'kind':'building'}])
+    monkeypatch.setattr(core,'_nspd_search_features',lambda query,**kw:[{'kind':'building'}])
+    monkeypatch.setattr(core,'_nspd_point_features',lambda *a,**kw:pytest.fail('sunlight must preserve errors without the legacy swallowing helper'))
     monkeypatch.setattr(core,'_normalize_nspd_feature',lambda feature:feature)
     monkeypatch.setattr(core,'_site_sunlight_nspd_layer',lambda bounds,layer,**kw:calls.append((bounds,layer,kw)) or [{'kind':'land'}])
     assert core._site_sunlight_land_point(55.75,37.6)==[{'kind':'land'}]
@@ -524,3 +525,40 @@ def test_source_lock_waiter_rejects_expired_unavailable_component(tmp_path,monke
     assert slept  # The stale unavailable record must not short-circuit waiting.
     assert ready['result']['quality']['status']=='ready'
     assert ready['result']['quality']['objects_count']==1
+
+
+def test_native_point_adapter_propagates_outage_instead_of_ok_empty(monkeypatch):
+    import main
+    from fastapi import HTTPException
+    core=main.core
+    def fail_search(*a,**kw):raise HTTPException(503,'coordinate search unavailable')
+    def fail_land(*a,**kw):raise HTTPException(503,'land WMS unavailable')
+    monkeypatch.setattr(core,'_nspd_search_features',fail_search)
+    monkeypatch.setattr(core,'_site_sunlight_nspd_layer',fail_land)
+    monkeypatch.setattr(core,'_land_fetch_json',fail_land)  # Legacy baseline fallback also fails.
+    with pytest.raises(HTTPException):core._site_sunlight_land_point(55.75,37.6)
+    out=s.collect_neighbors(s.normalize_request(payload()),lambda _:[],lambda _:{'elements':[]},
+                            lambda _:[],core._site_sunlight_land_point)
+    cad=out['cadastral_neighbors']
+    assert all(q['status']=='error' for q in cad['samples'])
+    assert cad['status']=='unavailable' and cad['candidates_count'] is None
+    assert cad['fetched_at'] is None and cad['checked_at']
+
+
+def test_native_point_adapter_keeps_successful_empty_distinct_from_error(monkeypatch):
+    import main
+    from fastapi import HTTPException
+    core=main.core;calls=[]
+    monkeypatch.setattr(core,'_nspd_search_features',lambda *a,**kw:[])
+    monkeypatch.setattr(core,'_site_sunlight_nspd_layer',lambda bounds,layer,**kw:calls.append((layer,kw)) or [])
+    assert core._site_sunlight_land_point(55.75,37.6)==[]
+    assert calls[-1]==(36048,{'timeout':4})
+    out=s.collect_neighbors(s.normalize_request(payload()),lambda _:[],lambda _:{'elements':[]},
+                            lambda _:[],core._site_sunlight_land_point)
+    cad=out['cadastral_neighbors']
+    assert all(q['status']=='ok' and q['records_count']==0 for q in cad['samples'])
+    assert cad['status']=='partial' and cad['candidates_count']==0 and not cad['complete']
+    assert cad['fetched_at']  # An actual successful query, still not inventory completeness.
+    def search_error(*a,**kw):raise HTTPException(503,'search failed')
+    monkeypatch.setattr(core,'_nspd_search_features',search_error)
+    assert core._site_sunlight_land_point(55.75,37.6)==[]  # Successful WMS empty is preserved.
