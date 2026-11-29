@@ -38,12 +38,12 @@ def result():
         'frames': [
             {'time': '09:00', 'solar_altitude_deg': 30, 'existing_shadows': [{'building_id': 'neighbor', 'dx': -45, 'dy': 10}],
              'proposed_shadows': [{'building_id': 'project:P1', 'dx': -20, 'dy': 10}],
-             'site_existing_shadow_pct': 21, 'site_with_project_shadow_pct': 35, 'neighbor_added_shadow_pct': 8},
+             'site_existing_shadow_pct': 21, 'site_with_project_shadow_pct': 35, 'neighbor_added_shadow_pct': 50, 'neighbor_added_shadow_count': 1, 'neighbor_compared_count': 2},
             {'time': '12:00', 'solar_altitude_deg': 46, 'existing_shadows': [{'building_id': 'neighbor', 'dx': -10, 'dy': 25}],
              'proposed_shadows': [{'building_id': 'project:P1', 'dx': -3, 'dy': 20}],
-             'site_existing_shadow_pct': 0, 'site_with_project_shadow_pct': 12, 'neighbor_added_shadow_pct': 0},
+             'site_existing_shadow_pct': 0, 'site_with_project_shadow_pct': 12, 'neighbor_added_shadow_pct': 0, 'neighbor_added_shadow_count': 0, 'neighbor_compared_count': 2},
             {'time': '20:00', 'solar_altitude_deg': -5, 'existing_shadows': [], 'proposed_shadows': [],
-             'site_existing_shadow_pct': None, 'site_with_project_shadow_pct': None, 'neighbor_added_shadow_pct': None},
+             'site_existing_shadow_pct': None, 'site_with_project_shadow_pct': None, 'neighbor_added_shadow_pct': None, 'neighbor_added_shadow_count': None, 'neighbor_compared_count': None},
         ],
         'quality': {'source': 'OpenStreetMap · резервный источник', 'complete': False, 'objects_count': 2,
                     'height_known': 0, 'height_estimated': 1, 'height_missing': 1,
@@ -178,6 +178,8 @@ def test_window_uses_current_geometry_and_real_plato_action(native, width):
     assert before == freeze(page)
     assert 'Не объявляй строительство разрешённым или запрещённым' in chats[0]['message']
     assert 'site_existing_shadow_pct' in chats[0]['message']
+    assert 'neighbor_added_shadow_count' in chats[0]['message']
+    assert 'neighbor_added_shadow_pct' not in chats[0]['message']
     expect(page.locator('#aiMessages .ai-msg.user').first).not_to_contain_text('site_existing_shadow_pct')
     assert all('site_existing_shadow_pct' not in h.get('content','') for h in chats[0]['history'])
     assert 'Нормативная граница застройки ИЖС не установлена' in chats[0]['message']
@@ -280,4 +282,23 @@ def test_ready_cache_shows_actual_source_time_and_manual_repeat_reaches_server(n
     expect(page.locator('#siteSunlightCache')).to_contain_text('Последняя попытка получить данные об окружении была 29.11.2026, 13:05')
     expect(page.locator('#siteSunlightCache')).not_to_contain_text('Данные об окружении получены')
     expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('Последняя попытка проверки соседних участков была 29.11.2026, 13:06')
+    page.keyboard.press('Escape');page.close()
+
+
+def test_neighbor_metric_counts_buildings_and_empty_sources_have_no_table(native):
+    from playwright.sync_api import expect
+    engine,base=native
+    page=engine.new_page(viewport={'width':390,'height':900})
+    answer=result();answer['frames'][1].update(neighbor_added_shadow_count=1,neighbor_compared_count=2,neighbor_added_shadow_pct=50)
+    page.route('**/site-massing/sunlight/build',lambda route:route.fulfill(json={'status':'ready','key':KEY,'result':answer}))
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    page.locator('#siteSunlightOpen').click()
+    expect(page.locator('#siteSunlightFrameSummary')).to_contain_text('затрагивает 1 из 2 учтённых соседних зданий')
+    expect(page.locator('#siteSunlightFrameSummary')).not_to_contain_text('50 %')
+    expect(page.locator('#siteSunlightFrameSummary')).to_contain_text('Влияние на окна соседних домов не проверено')
+    page.evaluate("()=>{siteSunlightState.data.frames[1].neighbor_added_shadow_count=null;siteSunlightDraw()}")
+    expect(page.locator('#siteSunlightFrameSummary')).to_contain_text('Не определено, сколько соседних зданий')
+    expect(page.locator('#siteSunlightFrameSummary')).not_to_contain_text('0 из')
+    page.evaluate("()=>{siteSunlightState.data.buildings=[];siteSunlightState.data.cadastral_neighbors={status:'unavailable',plots:[]};siteSunlightRender()}")
+    expect(page.locator('#siteSunlightResult table')).to_have_count(0)
     page.keyboard.press('Escape');page.close()

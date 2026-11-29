@@ -4148,7 +4148,7 @@ function siteSunlightRender(){
   '<ul class="site-sunlight-legend"><li><i class="sunlight-site"></i>Участок</li><li><i class="sunlight-existing"></i>Существующие здания</li><li><i class="sunlight-project"></i>Корпуса проекта</li><li><i class="sunlight-shadow"></i>Тень окружения</li><li><i class="sunlight-added"></i>Тень корпусов проекта</li><li><i class="sunlight-unknown"></i>Высота неизвестна</li></ul>'+
   '<p id="siteSunlightFrameSummary" class="site-sunlight-frame-summary"></p>'+
   '<div id="siteSunlightQuality" class="site-sunlight-quality">'+quality+(q.complete!==true?'<p>Полнота окружения не подтверждена.</p>':'')+'</div>'+siteSunlightList(q.warnings)+
-  siteSunlightCadastreHtml(r.cadastral_neighbors,r.timezone_offset_minutes)+'<details><summary>Исходные данные и границы проверки</summary>'+siteSunlightList(unique)+'<p>'+src+'</p><div class="site-sunlight-table-scroll"><table><thead><tr><th>Здание</th><th>Высота</th><th>Основание</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+  siteSunlightCadastreHtml(r.cadastral_neighbors,r.timezone_offset_minutes)+'<details><summary>Исходные данные и границы проверки</summary>'+siteSunlightList(unique)+src+sourceTable+'</details>';
  const retry=document.getElementById('siteSunlightRetry');retry.textContent='Повторить расчёт';retry.onclick=siteSunlightStart;
  siteSunlightDraw();
 }
@@ -4189,11 +4189,16 @@ function siteSunlightDraw(){
  document.getElementById('siteSunlightTimeValue').textContent=f.time||'—';
  document.getElementById('siteSunlightSunPosition').textContent=Number(f.solar_altitude_deg)>0?'Солнце над горизонтом: '+Number(f.solar_altitude_deg).toLocaleString('ru-RU',{maximumFractionDigits:1})+'°':'Солнце за горизонтом';
  const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?null:siteSunlightPercent(v);
- const ex=pct(f.site_existing_shadow_pct),withProject=pct(f.site_with_project_shadow_pct),neighbors=pct(f.neighbor_added_shadow_pct);
+ const ex=pct(f.site_existing_shadow_pct),withProject=pct(f.site_with_project_shadow_pct);
+ const count=v=>v!==null&&v!==undefined&&Number.isInteger(Number(v))&&Number(v)>=0?Number(v):null;
+ const affected=count(f.neighbor_added_shadow_count),compared=count(f.neighbor_compared_count);
+ const neighborSummary=affected===null||compared===null||affected>compared?'Не определено, сколько соседних зданий затрагивает проекция тени проекта.':
+  compared===0?'В полученных данных нет соседних зданий для такого сравнения.':
+  'Проекция тени проекта затрагивает '+affected+' из '+compared+' '+(compared%10===1&&compared%100!==11?'учтённого соседнего здания':'учтённых соседних зданий')+'.';
  document.getElementById('siteSunlightFrameSummary').textContent=Number(f.solar_altitude_deg)>0?
   (ex===null?'Для оценки тени от существующих зданий недостаточно данных.':'Соседние здания затеняют '+ex+' площади участка.')+' '+
   (withProject===null?'Для оценки тени с корпусами проекта недостаточно данных.':'С корпусами проекта в тени оказывается '+withProject+' площади участка.')+' '+
-  (neighbors===null?'Не определена площадь соседних зданий, на которую проект добавляет тень.':'Проект добавляет тень на '+neighbors+' учтённой площади соседних зданий.'):
+  neighborSummary+' Влияние на окна соседних домов не проверено.':
   'На это время расчёт дневных теней не показан.';
 }
 function siteSunlightAskPlato(){
@@ -4203,7 +4208,7 @@ function siteSunlightAskPlato(){
  const cad=r.cadastral_neighbors||{},plots=Array.isArray(cad.plots)?cad.plots:[];
  const cadFacts={status:cad.status||'not_checked',complete:cad.complete===true,plots_count:Array.isArray(cad.plots)?plots.length:null,izhs_vri_candidates_count:Array.isArray(cad.plots)?plots.filter(p=>p.vri_signal==='mentions_izhs').length:null,warnings:cad.warnings||[],missing:cad.missing||[],listed_plots_count:Array.isArray(cad.plots)?Math.min(20,plots.length):null,plots:plots.slice(0,20).map(p=>({cadastral_number:p.cadastral_number,permitted_use:p.permitted_use,vri_signal:p.vri_signal}))};
  const facts={result_key:r.key,layout:r.layout,cadastral_neighbors:cadFacts,boundary_note:siteSunlightContext().boundary_note,date:r.date,timezone_offset_minutes:r.timezone_offset_minutes,quality:r.quality,assessment:r.assessment,assumptions:r.assumptions,
-  frames:(r.frames||[]).map(f=>({time:f.time,site_existing_shadow_pct:f.site_existing_shadow_pct,site_with_project_shadow_pct:f.site_with_project_shadow_pct,neighbor_added_shadow_pct:f.neighbor_added_shadow_pct}))};
+  frames:(r.frames||[]).map(f=>({time:f.time,site_existing_shadow_pct:f.site_existing_shadow_pct,site_with_project_shadow_pct:f.site_with_project_shadow_pct,neighbor_added_shadow_count:f.neighbor_added_shadow_count,neighbor_compared_count:f.neighbor_compared_count}))};
  const question='Объясни, как окружающие здания и корпуса проекта влияют на солнце и тени. Какие варианты посадки и высоты стоит проверить?';
  const prompt='Ниже — результаты расчёта для текущего участка и текущей посадки. Они действуют только для этого запроса; не переноси сведения о другом участке из истории разговора. Ответь простыми словами и не показывай технический JSON. Не пересчитывай и не изменяй эти результаты. Объясни ограничения, какие данные нужны и какие варианты посадки или высоты стоит проверить. Не объявляй строительство разрешённым или запрещённым: отсутствуют нормативный расчёт по окнам и общая проверка ПЗЗ/ГПЗУ. Не меняй вводные проекта и не предлагай готовые применимые патчи.\n'+JSON.stringify(facts);
  siteSunlightClose();toggleAgent(true);askAgentQuick(question,'',{readOnly:true,contextMessage:prompt});
