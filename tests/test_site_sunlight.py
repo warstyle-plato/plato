@@ -470,3 +470,14 @@ def test_new_date_cannot_keep_a_source_alive_beyond_its_own_expiry(tmp_path):
     assert ready['cache']['result_expires_at']==ready['cache']['source_refresh_at']
     now[0]+=101;three=svc.build(payload(date='2026-04-23'));ex.run()
     assert three['key']!=two['key'] and len(calls)==2
+
+
+def test_failed_source_attempt_is_checked_time_not_a_fabricated_observation_date():
+    req=s.normalize_request(payload())
+    def fail(*a):raise RuntimeError('source unavailable')
+    source=s.collect_neighbors(req,fail,fail,fail,fail)
+    assert source['fetched_at'] is None and source['checked_at']
+    assert source['cadastral_neighbors']['fetched_at'] is None
+    assert source['cadastral_neighbors']['checked_at']
+    out=s.calculate(req,source)
+    assert out['quality']['fetched_at'] is None and out['quality']['checked_at']

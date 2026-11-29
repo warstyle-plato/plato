@@ -549,7 +549,7 @@ def calculate(request, neighbors):
              "height_missing":None if source_unavailable else missing,
              "proposed_height_missing":missing_project,"on_site_count":on_site,"on_site_excluded":excluded,
              "warnings":warnings,"missing":missing_items,"fetched_at":neighbors.get("fetched_at"),
-             "source_timestamp":neighbors.get("source_timestamp"),"radius_m":SOURCE_BUFFER_M}
+             "source_timestamp":neighbors.get("source_timestamp"),"checked_at":neighbors.get("checked_at"),"radius_m":SOURCE_BUFFER_M}
     assumptions=["Для анализа использован контур из текущего проекта; его границы этим расчётом не подтверждаются.",
         "Рельеф принят ровным; высоты отсчитываются от общей поверхности земли.",
         "При отсутствии высоты каждый надземный этаж принят равным 3 м. Это оценка, а не обмер.",
@@ -752,7 +752,7 @@ def collect_neighbors(request,nspd_fetch,osm_fetch,land_fetch=None,land_point_fe
     if nspd and nspd["buildings"]:
         nspd["complete"]=False;nspd["warnings"]=list(dict.fromkeys(fail));nspd["fetched_at"]=datetime.now(timezone.utc).isoformat();return _with_cadastral_neighbors(nspd,request,query_bounds,land_fetch,land_point_fetch)
     result={"buildings":[],"complete":False,"source":"Окружение не получено","warnings":list(dict.fromkeys(fail)),
-            "fetched_at":datetime.now(timezone.utc).isoformat(),"sources":[{"name":"НСПД","url":"https://nspd.gov.ru/"},
+            "fetched_at":None,"checked_at":datetime.now(timezone.utc).isoformat(),"sources":[{"name":"НСПД","url":"https://nspd.gov.ru/"},
                   {"name":"OpenStreetMap contributors / ODbL","url":"https://www.openstreetmap.org/copyright"}]}
     return _with_cadastral_neighbors(result,request,query_bounds,land_fetch,land_point_fetch)
 
@@ -858,10 +858,12 @@ def _with_cadastral_neighbors(result,request,query_bounds,land_fetch,land_point_
         data['missing'].append('Полнота кадастрового окружения по точечной выборке не подтверждена.')
         if not data['plots'] and all(q['status']!='ok' for q in samples):
             data['status']='unavailable';data['candidates_count']=None
+            data['checked_at']=data.get('fetched_at');data['fetched_at']=None
     if data is None:
         data={'status':'unavailable','complete':False,'plots':[],'candidates_count':None,
               'warnings':[],'missing':['Соседние участки и признаки ИЖС/садоводства по НСПД не проверены.'],
-              'source':'НСПД / ЕГРН: соседние земельные участки','fetched_at':datetime.now(timezone.utc).isoformat()}
+              'source':'НСПД / ЕГРН: соседние земельные участки','fetched_at':None,
+              'checked_at':datetime.now(timezone.utc).isoformat()}
     data['warnings']=list(dict.fromkeys(errors+data['warnings']))
     result['cadastral_neighbors']=data
     return result
