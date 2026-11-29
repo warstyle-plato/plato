@@ -986,6 +986,12 @@ def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = 
                     fresh['detail'] = 'Изменения сохранены. '+str(fresh.get('detail') or 'Откройте карточку заново.')
                     fresh['document_change_saved'] = True
                 result.update(fresh)
+            if operation == 'view' and result.get('ok') is True and isinstance(result.get('register'), dict):
+                # Calculation and the final ownership seal have completed.
+                # Only this new browser result omits engine-only annual-cell
+                # witnesses; native source data and document/export jobs keep them.
+                import developaid_contract_register_response as register_response
+                result['register'] = register_response.project(result['register'])
             return result
     except (ownership.OwnershipProblem, identity_store.IdentityProblem) as exc:
         return {'ok': False, 'detail': str(exc)}
