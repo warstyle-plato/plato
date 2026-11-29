@@ -698,7 +698,8 @@ def _krt_area_mismatch_note(contour_sqm: float, site_sqm: float) -> str:
             "квадратом той же площади, что в расчёте.")
 
 
-def _layout_site(x: dict[str, Any], massing: dict[str, Any]
+def _layout_site(x: dict[str, Any], massing: dict[str, Any], *,
+                 site_metadata: dict[str, Any] | None = None
                  ) -> tuple[list[list[list[float]]], dict[str, float], str, list[str], str,
                             list[float] | None] | None:
     """Участок схемы в метрах → (кольца, рамка, происхождение формы, пояснения,
@@ -813,6 +814,15 @@ def _layout_site(x: dict[str, Any], massing: dict[str, Any]
         notes.append(map_note)
     elif shape_origin == "contour" and parts.get("overlap"):
         notes.append(_site_overlap_note(parts))
+    if site_metadata is not None:
+        # Only expose the effective, anchored territory used by this layout.
+        # Raw lookup rings can include buildings, repeated or nested parcels.
+        site_metadata["site_rings_merc"] = [_ring_to_merc(ring, frame) for ring in rings] if frame else []
+        # KRT uses its own boundary (parts is empty), so saved lookup parcel
+        # IDs must not exclude unrelated land from a surrounding-land query.
+        numbers = ([p.get("number") for p in parts.get("parcels", [])]
+                   + [pair[0] for pair in parts.get("inside", [])]) if frame else []
+        site_metadata["site_cadastral_numbers"] = list(dict.fromkeys(str(n) for n in numbers if n))
     return rings, frame, shape_origin, notes, map_note, north
 
 
@@ -828,9 +838,11 @@ def site_massing_layout(x: dict[str, Any], massing: dict[str, Any],
     setback = float(massing.get("setback_m") or 0.0)
     given_limit = float(massing.get("max_storeys_allowed") or 0.0)
     limit = given_limit if given_limit > 0 else float(LAYOUT_STOREYS_LIMIT_DEFAULT)
-    site = _layout_site(x, massing)
+    site_metadata = {"site_rings_merc": [], "site_cadastral_numbers": []}
+    site = _layout_site(x, massing, site_metadata=site_metadata)
     if not site:
-        return {"buildings": [], "site_rings": [], "notes": [], "storeys_limit": limit}
+        return {"buildings": [], "site_rings": [], "notes": [], "storeys_limit": limit,
+                **site_metadata}
     rings, frame, shape_origin, notes, map_note, north = site
     approximate_note = krt_photo_outline_note(x)
     if approximate_note:
@@ -936,6 +948,7 @@ def site_massing_layout(x: dict[str, Any], massing: dict[str, Any],
                 "под участками школы и детского сада паркинг не строят. Плита на схеме показывает "
                 "это место; возможно, понадобится ещё один уровень.")
     return {
+        **site_metadata,
         "site_rings": [[[round(p[0], 2), round(p[1], 2)] for p in r] for r in rings],
         "site_shape_origin": shape_origin,
         # Почему корпусов нет на карте участка (схема — квадратом): страница
