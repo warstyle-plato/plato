@@ -1,0 +1,217 @@
+"""The sunlight window uses the current massing, preserves inputs and rejects stale replies."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tests'))
+import browser
+import main as wrapper
+
+core = wrapper.core
+KEY = 'a' * 40
+RING = [[4180000, 7500000], [4180080, 7500000], [4180080, 7500080], [4180000, 7500080]]
+PROJECT_RING = [[4180010, 7500010], [4180030, 7500010], [4180030, 7500030], [4180010, 7500030]]
+
+
+def result():
+    return {
+        'date': '2026-04-22', 'timezone_offset_minutes': 180,
+        'site': {'rings': [[[0, 0], [45, 0], [45, 45], [0, 45]]], 'area_sqm': 2025},
+        'buildings': [
+            {'id': 'neighbor', 'label': 'Соседний дом', 'rings': [[[55, 5], [65, 5], [65, 30], [55, 30]]],
+             'height_m': 30, 'height_source': 'OSM: этажность × 3 м', 'proposed': False},
+            {'id': 'unknown', 'label': '<img src=x onerror="window.sunlightXss=true">',
+             'rings': [[[-15, -5], [-5, -5], [-5, 10], [-15, 10]]],
+             'height_m': None, 'height_source': 'Нет данных', 'proposed': False},
+            {'id': 'project:P1', 'label': 'Корпус 1', 'rings': [[[8, 8], [20, 8], [20, 20], [8, 20]]],
+             'height_m': 24, 'height_source': 'Посадка: 8 этажей × 3 м', 'proposed': True},
+        ],
+        'frames': [
+            {'time': '09:00', 'solar_altitude_deg': 30, 'existing_shadows': [{'building_id': 'neighbor', 'dx': -45, 'dy': 10}],
+             'proposed_shadows': [{'building_id': 'project:P1', 'dx': -20, 'dy': 10}],
+             'site_existing_shadow_pct': 21, 'site_with_project_shadow_pct': 35, 'neighbor_added_shadow_pct': 8},
+            {'time': '12:00', 'solar_altitude_deg': 46, 'existing_shadows': [{'building_id': 'neighbor', 'dx': -10, 'dy': 25}],
+             'proposed_shadows': [{'building_id': 'project:P1', 'dx': -3, 'dy': 20}],
+             'site_existing_shadow_pct': 0, 'site_with_project_shadow_pct': 12, 'neighbor_added_shadow_pct': 0},
+            {'time': '20:00', 'solar_altitude_deg': -5, 'existing_shadows': [], 'proposed_shadows': [],
+             'site_existing_shadow_pct': None, 'site_with_project_shadow_pct': None, 'neighbor_added_shadow_pct': None},
+        ],
+        'quality': {'source': 'OpenStreetMap · резервный источник', 'complete': False, 'objects_count': 2,
+                    'height_known': 0, 'height_estimated': 1, 'height_missing': 1,
+                    'on_site_count': 3, 'on_site_excluded': 0,
+                    'warnings': ['Пространственный запрос НСПД не завершён.'], 'missing': ['Нет высоты одного дома.']},
+        'assessment': {'status': 'needs_data', 'title': 'Нужна дополнительная проверка',
+                       'summary': 'Нужно уточнить высоты и расположение окон.',
+                       'findings': ['В утренние часы есть затенение участка.'],
+                       'recommendations': ['Проверьте более низкий корпус.'],
+                       'missing': ['Неизвестно расположение окон.'], 'general_buildability': 'not_assessed'},
+        'assumptions': ['Рельеф принят ровным.'],
+        'sources': [{'name': 'OSM', 'url': 'https://www.openstreetmap.org/copyright'},
+                    {'name': 'Недопустимая ссылка', 'url': 'javascript:window.sunlightXss=true'}],
+        'explanation': {'author': 'engine', 'text': 'Оценка движка.'},
+    }
+
+
+SETUP = r"""() => {
+ openTab('tep');
+ inputs._land_lookup={results:[{found:true,cadastral_number:'77:00:0000000:1',contour_merc:[RING]}]};
+ landLookup=inputs._land_lookup;openedProject={id:'fixture-a',name:'Проверочный участок'};
+ lastResult=lastResult||{};lastResult.tep=lastResult.tep||{};
+ lastResult.tep.site_massing={scheme:{axonometry:{shapes:[{kind:'roof',points:[[0,0],[10,0],[10,10]],fill:'#ccc',stroke:'#222',width:1}],viewbox:[0,0,20,20]},
+  layout:{approximate_note:'Границы приблизительные по схеме решения',site_shape_origin:'krt_manual',buildings:[{id:'P1',label:'Корпус 1',ring_merc:PROJECT_RING,storeys_shown:8}],analysis_brief:['Проверочный вариант.']}}};
+ renderSiteMassingScheme(lastResult.tep.site_massing);
+}""".replace('PROJECT_RING', json.dumps(PROJECT_RING)).replace('RING', json.dumps(RING))
+
+
+def freeze(page):
+    return page.evaluate('JSON.stringify({inputs,tep,phasing,layout:siteMassingResult().scheme.layout})')
+
+
+@pytest.fixture
+def native(monkeypatch):
+    pytest.importorskip('playwright.sync_api')
+    from playwright.sync_api import sync_playwright
+    monkeypatch.setattr(core, '_MO_CALC_API_URL', '')
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
+    with browser.serve(core.app, port) as base, sync_playwright() as pw:
+        with pw.chromium.launch(executable_path=str(browser.chromium_or_skip())) as engine:
+            yield engine, base
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_window_uses_current_geometry_and_real_plato_action(native, width):
+    from playwright.sync_api import expect
+    engine, base = native
+    page = engine.new_page(viewport={'width': width, 'height': 900})
+    errors, builds, chats = [], [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.route('**/site-massing/sunlight/build', lambda route: (builds.append(route.request.post_data_json), route.fulfill(json={'status': 'ready', 'key': KEY, 'result': result()})))
+    def chat(route):
+        chats.append(route.request.post_data_json)
+        route.fulfill(json={'answer': 'Нужно уточнить высоты и окна. Предварительная оценка сохранена.', 'proposals': []})
+    page.route('**/agent/chat', chat)
+    page.route('**/agent/trace/**', lambda route: route.fulfill(json={'stage': 'done'}))
+    page.goto(base, wait_until='domcontentloaded'); browser.wait_for_result(page)
+    page.evaluate(SETUP)
+    before = freeze(page)
+    assert builds == []
+    page.locator('#siteSunlightOpen').click()
+    dialog = page.locator('#siteSunlightDialog')
+    expect(dialog).to_be_visible()
+    expect(page.locator('#siteSunlightAssessmentTitle')).to_have_text('Нужна дополнительная проверка')
+    assert len(builds) == 1
+    assert builds[0]['rings_merc'] == [RING]
+    assert builds[0]['buildings'][0]['ring_merc'] == PROJECT_RING
+    assert builds[0]['buildings'][0]['storeys'] == 8
+    assert builds[0]['clear_site'] is False
+    assert builds[0]['boundary_source']=='krt_manual'
+    assert builds[0]['boundary_note']=='Границы приблизительные по схеме решения'
+    expect(page.locator('#siteSunlightBoundary')).to_contain_text('Границы приблизительные')
+    assert set(builds[0]) == {'rings_merc', 'buildings', 'cadastral_numbers', 'date', 'timezone_offset_minutes', 'clear_site', 'boundary_source', 'boundary_note'}
+    assert before == freeze(page)
+    expect(page.locator('#siteSunlightClearSite')).not_to_be_checked()
+    expect(page.locator('#siteSunlightQuality')).to_contain_text('неизвестна: 1')
+    expect(page.locator('#siteSunlightQuality')).to_contain_text('исключено в этом сценарии: 0')
+    assert page.locator('#siteSunlightMap svg polygon').count() > 10
+    assert page.locator('#siteSunlightResult img').count() == 0
+    assert page.locator('#siteSunlightResult a[href^="javascript:"]').count() == 0
+    assert not page.evaluate('window.sunlightXss===true')
+    page.locator('#siteSunlightTime').focus();page.keyboard.press('End')
+    expect(page.locator('#siteSunlightSunPosition')).to_have_text('Солнце за горизонтом')
+    expect(page.locator('#siteSunlightFrameSummary')).to_contain_text('не показан')
+    page.locator('#siteSunlightTime').focus();page.keyboard.press('Home')
+    expect(page.locator('#siteSunlightTimeValue')).to_have_text('09:00')
+    page.locator('#siteSunlightClearSite').check()
+    expect(page.locator('#siteSunlightAssessmentTitle')).to_be_visible()
+    assert len(builds) == 2 and builds[-1]['clear_site'] is True
+    page.locator('#siteSunlightDate').fill('2026-08-22');page.locator('#siteSunlightDate').dispatch_event('change')
+    expect(page.locator('#siteSunlightAssessmentTitle')).to_be_visible()
+    assert builds[-1]['date'] == '2026-08-22'
+    assert before == freeze(page)
+    assert dialog.evaluate('(d)=>d.getBoundingClientRect().left>=0&&d.getBoundingClientRect().right<=innerWidth+1')
+    assert dialog.evaluate('(d)=>d.scrollWidth<=d.clientWidth+1')
+    assert page.locator('.site-sunlight-body').evaluate('(e)=>e.scrollHeight>e.clientHeight')
+    proof=os.environ.get('SITE_SUNLIGHT_PROOF_DIR')
+    if proof:
+        dest=Path(proof);dest.mkdir(parents=True,exist_ok=True)
+        page.locator('.site-sunlight-body').evaluate('(e)=>e.scrollTop=0')
+        dialog.screenshot(path=str(dest/f'dialog-top-{width}.png'))
+        page.locator('#siteSunlightMap').scroll_into_view_if_needed()
+        dialog.screenshot(path=str(dest/f'dialog-map-{width}.png'))
+    page.keyboard.press('Escape')
+    expect(dialog).not_to_be_visible()
+    expect(page.locator('#siteSunlightOpen')).to_be_focused()
+    assert page.evaluate('document.body.style.overflow') != 'hidden'
+    page.locator('#siteSunlightOpen').click()
+    expect(page.locator('#siteSunlightPlato')).to_be_visible()
+    page.locator('#siteSunlightPlato').click()
+    expect(dialog).not_to_be_visible()
+    expect(page.locator('#aiDrawer')).to_have_class(__import__('re').compile(r'.*open.*'))
+    expect(page.locator('#aiMessages')).to_contain_text('Предварительная оценка сохранена')
+    assert len(chats) == 1
+    assert before == freeze(page)
+    assert 'Не объявляй строительство разрешённым или запрещённым' in chats[0]['message']
+    assert 'site_existing_shadow_pct' in chats[0]['message']
+    assert not errors, errors
+    page.evaluate("()=>{document.getElementById('f_gc_fee_pct').value='9';askAgentQuick('Проверка обычного вопроса')}")
+    page.wait_for_function('()=>!aiBusy')
+    assert len(chats)==2 and chats[-1]['inputs']['gc_fee_pct']==9
+    assert page.evaluate('inputs.gc_fee_pct')==9
+    if proof:
+        (Path(proof)/f'native-window-{width}.json').write_text(json.dumps({'width':width,'builds':builds,'errors':errors,'readonly_plato_unchanged':True,'default_agent_sync_preserved':True,'gateway_calls':0},ensure_ascii=False,indent=2))
+    page.close()
+
+
+def test_old_reply_does_not_enter_another_project_and_missing_contour_is_explicit(native):
+    from playwright.sync_api import expect
+    engine, base = native
+    page = engine.new_page(viewport={'width': 390, 'height': 900})
+    builds = []
+    page.route('**/site-massing/sunlight/build', lambda route: (builds.append(route.request.post_data_json), route.fulfill(json={'status': 'pending', 'key': KEY})))
+    page.route('**/site-massing/sunlight/'+KEY, lambda route: route.fulfill(json={'status': 'ready', 'key': KEY, 'result': result()}))
+    page.goto(base, wait_until='domcontentloaded'); browser.wait_for_result(page);page.evaluate(SETUP)
+    page.locator('#siteSunlightOpen').click()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('Загружаем')
+    old_generation=page.evaluate('siteSunlightState.generation')
+    page.evaluate("()=>{openedProject={id:'another',name:'Другой проект'};inputs._land_lookup={results:[]};siteSunlightRefreshContext()}")
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('изменились')
+    page.evaluate("()=>siteSunlightReceive({status:'ready',key:'"+KEY+"',result:"+json.dumps(result(), ensure_ascii=False)+"},"+str(old_generation)+",0)")
+    expect(page.locator('#siteSunlightMap')).to_have_count(0)
+    page.locator('#siteSunlightRetry').click()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('нужен контур')
+    assert len(builds) == 1
+    page.close()
+
+
+def test_source_error_is_visible_and_can_be_retried_without_fabricated_zero(native):
+    from playwright.sync_api import expect
+    engine, base = native
+    page = engine.new_page(viewport={'width': 390, 'height': 900})
+    calls=[]
+    def build(route):
+        calls.append(route.request.post_data_json)
+        if len(calls)==1:
+            route.fulfill(status=503,json={'detail':'Источник окружения не ответил: срок ожидания истёк.'})
+        else:
+            answer=result();answer['quality']={'source':'Источник с неполными атрибутами'}
+            route.fulfill(json={'status':'ready','key':KEY,'result':answer})
+    page.route('**/site-massing/sunlight/build',build)
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    page.locator('#siteSunlightOpen').click()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('Источник окружения не ответил')
+    expect(page.locator('#siteSunlightMap')).to_have_count(0)
+    expect(page.locator('#siteSunlightRetry')).to_be_enabled()
+    page.locator('#siteSunlightRetry').click()
+    expect(page.locator('#siteSunlightQuality')).to_contain_text('Высота указана: нет данных')
+    expect(page.locator('#siteSunlightQuality')).to_contain_text('Полнота окружения не подтверждена')
+    page.keyboard.press('Escape');page.close()

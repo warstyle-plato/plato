@@ -1601,6 +1601,7 @@ function siteMassingOpenMap(){
  if(many)landMapFromTerritory();else landMapFromContour();
 }
 function renderSiteMassingScheme(m){
+ siteSunlightRefreshContext();
  const box=document.getElementById('siteMassingScheme');
  if(!box)return;
  const scheme=(m&&m.scheme)||{};const ax=scheme.axonometry||{};const layout=scheme.layout||{};
@@ -3965,4 +3966,190 @@ function syncTep(rerender=true){
  if(typeof renderPhaseObjects==='function')renderPhaseObjects();
  return inputsFilled;
 }
+// Солнце и тени открываются явно из текущей посадки. Окно не меняет вводные;
+// геометрия, Солнце и предварительная оценка приходят от одного владельца — движка.
+let siteSunlightState={generation:0,signature:'',controller:null,timer:null,key:'',data:null,opener:null,frame:6,all:false,overflow:''};
+function siteSunlightRing(r){return Array.isArray(r)&&r.length>=3&&r.every(p=>Array.isArray(p)&&p.length>=2&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1])))}
+function siteSunlightContext(){
+ const m=siteMassingResult()||{},layout=(m.scheme||{}).layout||{};
+ const saved=typeof inputs==='object'&&inputs&&inputs._land_lookup;
+ const found=(saved&&Array.isArray(saved.results)?saved.results:((typeof landLookup==='object'&&landLookup&&landLookup.results)||[])).filter(r=>r&&r.found!==false);
+ const krt=typeof krtSiteEffective==='function'?krtSiteEffective():null;
+ const rings=((krt&&krt.rings_merc)||found.flatMap(r=>r.contour_merc||[])).filter(siteSunlightRing);
+ const buildings=(layout.buildings||[]).filter(b=>siteSunlightRing(b.ring_merc)).map(b=>({
+  id:String(b.id||b.number||''),label:String(b.label||'Корпус'),ring_merc:b.ring_merc,
+  storeys:Number(b.storeys_shown||b.storeys||0),height_source:'storeys'}));
+ const cadastral_numbers=found.map(r=>String(r.cadastral_number||'')).filter(Boolean);
+ const project=typeof openedProject==='object'&&openedProject?openedProject:null;
+ const title=String(project&&project.name||cadastral_numbers.join(', ')||'Текущий участок');
+ const payload={rings_merc:rings,buildings,cadastral_numbers,boundary_source:String(layout.site_shape_origin||'current_project'),boundary_note:String(layout.approximate_note||'')};
+ const boundary_note=String(layout.approximate_note||'');
+ return {payload,title,boundary_note,signature:JSON.stringify([project&&project.id||'',title,payload,boundary_note,typeof calcRun==='number'?calcRun:0])};
+}
+function siteSunlightAbort(){
+ siteSunlightState.generation++;
+ if(siteSunlightState.controller)siteSunlightState.controller.abort();
+ if(siteSunlightState.timer)clearTimeout(siteSunlightState.timer);
+ siteSunlightState.controller=null;siteSunlightState.timer=null;
+}
+function siteSunlightDialog(){
+ let d=document.getElementById('siteSunlightDialog');if(d)return d;
+ d=document.createElement('dialog');d.id='siteSunlightDialog';d.className='site-sunlight-dialog';d.setAttribute('aria-labelledby','siteSunlightTitle');
+ d.innerHTML='<div class="site-sunlight-header"><div><h2 id="siteSunlightTitle">Солнце и тени</h2><p id="siteSunlightProject"></p></div><button type="button" class="btn" id="siteSunlightClose" autofocus onclick="siteSunlightClose()">Закрыть</button></div>'+
+  '<div class="site-sunlight-body"><div class="site-sunlight-controls"><label>Расчётная дата<input type="date" id="siteSunlightDate" onchange="siteSunlightStart()"></label>'+
+  '<label>Часовой пояс<select id="siteSunlightTimezone" onchange="siteSunlightStart()">'+Array.from({length:11},(_,i)=>'<option value="'+(i+2)*60+'"'+(i===1?' selected':'')+'>UTC+'+(i+2)+(i===1?' · Москва':'')+'</option>').join('')+'</select></label>'+
+  '<button type="button" class="btn" id="siteSunlightRetry" onclick="siteSunlightStart()">Обновить анализ</button></div>'+
+  '<p id="siteSunlightBoundary" class="site-sunlight-boundary"></p><label class="site-sunlight-clear-site"><input type="checkbox" id="siteSunlightClearSite" onchange="siteSunlightStart()">Считать участок освобождённым от существующих строений</label><div id="siteSunlightStatus" role="status" aria-live="polite"></div><div id="siteSunlightResult"></div></div>';
+ document.body.appendChild(d);d.addEventListener('cancel',e=>{e.preventDefault();siteSunlightClose()});
+ d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)siteSunlightClose()}});
+ d.querySelector('#siteSunlightDate').value=new Date().getFullYear()+'-04-22';return d;
+}
+function siteSunlightOpen(){
+ const d=siteSunlightDialog();if(d.open)return;
+ siteSunlightState.opener=document.activeElement;siteSunlightState.overflow=document.body.style.overflow;
+ document.body.style.overflow='hidden';d.showModal();siteSunlightStart();
+}
+function siteSunlightForget(){
+ const d=document.getElementById('siteSunlightDialog');if(d&&d.open)siteSunlightClose();else siteSunlightAbort();
+ siteSunlightState.signature='';siteSunlightState.key='';siteSunlightState.data=null;
+}
+function siteSunlightClose(){
+ const d=document.getElementById('siteSunlightDialog');siteSunlightAbort();
+ if(d&&d.open)d.close();document.body.style.overflow=siteSunlightState.overflow;
+ const target=siteSunlightState.opener;if(target&&target.isConnected)target.focus({preventScroll:true});
+}
+function siteSunlightRefreshContext(){
+ const d=document.getElementById('siteSunlightDialog');if(!d||!d.open||!siteSunlightState.signature)return;
+ if(siteSunlightContext().signature===siteSunlightState.signature)return;
+ siteSunlightAbort();siteSunlightState.signature='';siteSunlightState.key='';siteSunlightState.data=null;
+ document.getElementById('siteSunlightResult').replaceChildren();
+ document.getElementById('siteSunlightStatus').textContent='Участок или посадка изменились. Нажмите «Обновить анализ», чтобы проверить текущий вариант.';
+ document.getElementById('siteSunlightRetry').disabled=false;
+}
+function siteSunlightCurrent(g){
+ siteSunlightRefreshContext();
+ const d=document.getElementById('siteSunlightDialog');
+ return !!d&&d.open&&g===siteSunlightState.generation&&siteSunlightContext().signature===siteSunlightState.signature;
+}
+async function siteSunlightStart(){
+ const d=siteSunlightDialog();if(!d.open)return;
+ siteSunlightAbort();const g=siteSunlightState.generation,c=siteSunlightContext();
+ siteSunlightState.signature=c.signature;siteSunlightState.key='';siteSunlightState.data=null;siteSunlightState.all=false;
+ document.getElementById('siteSunlightProject').textContent=c.title;
+ document.getElementById('siteSunlightBoundary').textContent='Контур текущего проекта.'+(c.boundary_note?' '+c.boundary_note:'');
+ const output=document.getElementById('siteSunlightResult'),status=document.getElementById('siteSunlightStatus'),button=document.getElementById('siteSunlightRetry');output.replaceChildren();button.disabled=true;
+ if(typeof calcIdle==='function'&&!calcIdle()){status.textContent='Посадка обновляется. Дождитесь расчёта и нажмите «Обновить анализ».';button.disabled=false;return}
+ if(!c.payload.rings_merc.length){status.textContent='Для анализа нужен контур участка на карте. Получите его в карточке участка и откройте это окно снова.';button.disabled=false;return}
+ const date=document.getElementById('siteSunlightDate').value;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){status.textContent='Укажите расчётную дату.';button.disabled=false;return}
+ status.textContent='Загружаем соседние здания и рассчитываем тени. Это может занять несколько минут.';
+ const controller=new AbortController();siteSunlightState.controller=controller;
+ try{
+  const response=await fetch('/site-massing/sunlight/build',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
+   body:JSON.stringify({...c.payload,date,timezone_offset_minutes:Number(document.getElementById('siteSunlightTimezone').value),clear_site:document.getElementById('siteSunlightClearSite').checked})});
+  const data=await response.json();if(!siteSunlightCurrent(g))return;
+  if(!response.ok)throw new Error(typeof serverDetail==='function'?serverDetail(data)||'Не удалось начать анализ.':data.detail||'Не удалось начать анализ.');
+  siteSunlightReceive(data,g,0);
+ }catch(e){if(!siteSunlightCurrent(g)||e.name==='AbortError')return;siteSunlightError(e.message)}
+}
+function siteSunlightError(message){
+ document.getElementById('siteSunlightStatus').textContent=String(message||'Не удалось получить анализ. Повторите запрос.');
+ document.getElementById('siteSunlightRetry').disabled=false;
+}
+function siteSunlightReceive(answer,g,tries){
+ if(!siteSunlightCurrent(g))return;
+ if(answer.status==='ready'&&answer.result){
+  siteSunlightState.key=String(answer.key||'');siteSunlightState.data=answer.result;
+  document.getElementById('siteSunlightStatus').textContent='';document.getElementById('siteSunlightRetry').disabled=false;
+  const frames=answer.result.frames||[];const noon=frames.findIndex(f=>f.time==='12:00');siteSunlightState.frame=Math.max(0,noon);siteSunlightRender();return;
+ }
+ if(answer.status==='error'){siteSunlightError(answer.detail||'Анализ не завершён. Повторите запрос.');return}
+ const key=String(answer.key||'');if(answer.status!=='pending'||!/^[a-f0-9]{40}$/.test(key)){siteSunlightError('Сервис не вернул результат анализа. Повторите запрос.');return}
+ siteSunlightState.key=key;
+ if(tries>=120){siteSunlightError('Анализ ещё обрабатывается. Нажмите «Проверить готовность», чтобы получить результат.');const b=document.getElementById('siteSunlightRetry');b.textContent='Проверить готовность';b.onclick=()=>{b.disabled=true;siteSunlightPoll(g,0)};return}
+ siteSunlightState.timer=setTimeout(()=>siteSunlightPoll(g,tries+1),2000);
+}
+async function siteSunlightPoll(g,tries){
+ siteSunlightState.timer=null;if(!siteSunlightCurrent(g))return;
+ try{
+  const response=await fetch('/site-massing/sunlight/'+encodeURIComponent(siteSunlightState.key),{signal:siteSunlightState.controller.signal,cache:'no-store'});
+  const answer=await response.json();if(!siteSunlightCurrent(g))return;
+  if(!response.ok)throw new Error(typeof serverDetail==='function'?serverDetail(answer)||'Не удалось получить результат.':answer.detail||'Не удалось получить результат.');
+  siteSunlightReceive(answer,g,tries);
+ }catch(e){if(siteSunlightCurrent(g)&&e.name!=='AbortError')siteSunlightError(e.message)}
+}
+function siteSunlightList(rows){return Array.isArray(rows)&&rows.length?'<ul>'+rows.map(t=>'<li>'+escapeHtml(t)+'</li>').join('')+'</ul>':''}
+function siteSunlightPercent(v){return v===null||v===undefined||!Number.isFinite(Number(v))?'Нет данных':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:1})+' %'}
+function siteSunlightRender(){
+ const r=siteSunlightState.data;if(!r)return;const q=r.quality||{},a=r.assessment||{},frames=r.frames||[];
+ const frame=frames[Math.min(siteSunlightState.frame,Math.max(0,frames.length-1))]||{};
+ const count=v=>v!==null&&v!==undefined&&Number.isFinite(Number(v))?String(Number(v)):'нет данных';
+ const known=count(q.height_known),estimated=count(q.height_estimated),missing=count(q.height_missing);
+ const source=escapeHtml(q.source||'Источник не указан');
+ const quality='Окружение: '+source+'. Высота указана: '+known+'; оценена: '+estimated+'; неизвестна: '+missing+'.'+
+  (q.on_site_count!==undefined?' Строений внутри участка: '+count(q.on_site_count)+', исключено в этом сценарии: '+count(q.on_site_excluded)+'.':'');
+ const proof=(r.assumptions||[]).concat(q.missing||[],a.missing||[]);
+ const unique=[...new Set(proof.map(String))];
+ const src=(r.sources||[]).map(x=>{let url='';try{const u=new URL(x.url);if(u.protocol==='https:')url=u.href}catch(e){}return url?'<a href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(x.name||'Источник')+'</a>':escapeHtml(x.name||'Источник')}).join(' · ');
+ const rows=(r.buildings||[]).map(b=>'<tr><td>'+escapeHtml(b.label||b.id||'Здание')+(b.proposed?' <small>Проект</small>':'')+'</td><td>'+escapeHtml(b.height_m==null?'Неизвестна':Number(b.height_m).toLocaleString('ru-RU',{maximumFractionDigits:1})+' м')+'</td><td>'+escapeHtml(b.height_source||'Источник не указан')+'</td></tr>').join('');
+ document.getElementById('siteSunlightResult').innerHTML=
+  '<section class="site-sunlight-assessment" aria-labelledby="siteSunlightAssessmentTitle"><p class="site-sunlight-eyebrow">Предварительная оценка движка</p><h3 id="siteSunlightAssessmentTitle">'+escapeHtml(a.title||'Нужна дополнительная проверка')+'</h3><p>'+escapeHtml(a.summary||'Результат не определяет общую допустимость строительства.')+'</p>'+siteSunlightList(a.findings)+siteSunlightList(a.recommendations)+
+  '<p class="site-sunlight-limit">Общая допустимость строительства не подтверждена. ПЗЗ, ГПЗУ, ограничения участка и нормативную инсоляцию помещений нужно проверять отдельно.</p><button type="button" class="btn" id="siteSunlightPlato" onclick="siteSunlightAskPlato()">Объяснить с Платоном</button></section>'+
+  '<div class="site-sunlight-time"><label for="siteSunlightTime">Время <output id="siteSunlightTimeValue">'+escapeHtml(frame.time||'—')+'</output></label><input id="siteSunlightTime" type="range" min="0" max="'+Math.max(0,frames.length-1)+'" step="1" value="'+siteSunlightState.frame+'" oninput="siteSunlightSetFrame(this.value)"></div>'+
+  '<div class="site-sunlight-map-toolbar"><span id="siteSunlightSunPosition"></span><button class="btn" type="button" onclick="siteSunlightToggleExtent()" id="siteSunlightExtent">'+(siteSunlightState.all?'Приблизить участок':'Всё окружение')+'</button></div><div id="siteSunlightMap"></div>'+
+  '<ul class="site-sunlight-legend"><li><i class="sunlight-site"></i>Участок</li><li><i class="sunlight-existing"></i>Существующие здания</li><li><i class="sunlight-project"></i>Корпуса проекта</li><li><i class="sunlight-shadow"></i>Тень окружения</li><li><i class="sunlight-added"></i>Добавленная тень проекта</li><li><i class="sunlight-unknown"></i>Высота неизвестна</li></ul>'+
+  '<p id="siteSunlightFrameSummary" class="site-sunlight-frame-summary"></p>'+
+  '<p id="siteSunlightQuality" class="site-sunlight-quality">'+quality+(q.complete!==true?' Полнота окружения не подтверждена.':'')+'</p>'+siteSunlightList(q.warnings)+
+  '<details><summary>Исходные данные и границы проверки</summary>'+siteSunlightList(unique)+'<p>'+src+'</p><div class="site-sunlight-table-scroll"><table><thead><tr><th>Здание</th><th>Высота</th><th>Основание</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ const retry=document.getElementById('siteSunlightRetry');retry.textContent='Обновить анализ';retry.onclick=siteSunlightStart;
+ siteSunlightDraw();
+}
+function siteSunlightSetFrame(value){siteSunlightState.frame=Math.max(0,Math.floor(Number(value)||0));siteSunlightDraw()}
+function siteSunlightToggleExtent(){siteSunlightState.all=!siteSunlightState.all;document.getElementById('siteSunlightExtent').textContent=siteSunlightState.all?'Приблизить участок':'Всё окружение';siteSunlightDraw()}
+function siteSunlightPolygons(item){
+ if(Array.isArray(item.polygons))return item.polygons.filter(p=>siteSunlightRing(p.outer)).map(p=>({outer:p.outer,holes:(p.holes||[]).filter(siteSunlightRing)}));
+ return (item.rings||[]).filter(siteSunlightRing).map(outer=>({outer,holes:[]}));
+}
+function siteSunlightDraw(){
+ const r=siteSunlightState.data;if(!r)return;const f=(r.frames||[])[siteSunlightState.frame]||{},site=(r.site||{}).rings||[],bs=r.buildings||[];
+ const all=siteSunlightState.all?site.concat(bs.flatMap(b=>b.rings||[])):site;
+ const pts=all.flat().filter(p=>Array.isArray(p)&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1])));if(!pts.length){document.getElementById('siteSunlightMap').textContent='Нет контура для отображения.';return}
+ const xs=pts.map(p=>Number(p[0])),ys=pts.map(p=>Number(p[1]));
+ const padding=siteSunlightState.all?Math.max(12,(Math.max(...xs)-Math.min(...xs))*.04):100;
+ const x0=Math.min(...xs)-padding,y1=Math.max(...ys)+padding,w=Math.max(...xs)+padding-x0,h=y1-Math.min(...ys)+padding,u=Math.max(w,h)/600;
+ const xy=(p,dx=0,dy=0)=>(Number(p[0])+dx-x0).toFixed(2)+','+(y1-Number(p[1])-dy).toFixed(2);
+ const polygon=(ring,attrs='',dx=0,dy=0)=>siteSunlightRing(ring)?'<polygon points="'+ring.map(p=>xy(p,dx,dy)).join(' ')+'" '+attrs+'/>':'';
+ const compound=(poly,attrs='',dx=0,dy=0)=>'<path d="'+[poly.outer,...poly.holes].map(ring=>'M'+ring.map(p=>xy(p,dx,dy)).join('L')+'Z').join('')+'" fill-rule="evenodd" '+attrs+'/>';
+ const lookup=new Map(bs.map(b=>[String(b.id),b]));
+ const sweep=(vectors,colour)=>vectors.map(v=>{
+  const b=lookup.get(String(v.building_id));const dx=Number(v.dx),dy=Number(v.dy);if(!b||!Number.isFinite(dx)||!Number.isFinite(dy))return '';
+  return siteSunlightPolygons(b).map(poly=>{
+   let text=compound(poly,'fill="'+colour+'"')+compound(poly,'fill="'+colour+'"',dx,dy);
+   [poly.outer,...poly.holes].forEach(ring=>{for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];text+=polygon([a,b,[Number(b[0])+dx,Number(b[1])+dy],[Number(a[0])+dx,Number(a[1])+dy]],'fill="'+colour+'"')}});
+   return text;
+  }).join('');
+ }).join('');
+ const existing=sweep(f.existing_shadows||[],'white'),proposed=sweep(f.proposed_shadows||[],'white');
+ const rect='x="0" y="0" width="'+w+'" height="'+h+'"';
+ let svg='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Солнце и тени: '+escapeHtml(r.date||'')+', '+escapeHtml(f.time||'')+'"><defs><pattern id="sunlightHatch" width="'+u*6+'" height="'+u*6+'" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="'+u*6+'" height="'+u*6+'" fill="#f5f1ee"/><line x1="0" y1="0" x2="0" y2="'+u*6+'" stroke="#9d6873" stroke-width="'+u*2+'"/></pattern><mask id="sunlightExistingMask" maskUnits="userSpaceOnUse" '+rect+'>'+existing+'</mask><mask id="sunlightAddedMask" maskUnits="userSpaceOnUse" '+rect+'>'+proposed+sweep(f.existing_shadows||[],'black')+'</mask></defs>';
+ svg+=siteSunlightPolygons(r.site||{}).map(poly=>compound(poly,'fill="#fff2cd" stroke="#ac741f" stroke-width="'+u*1.5+'"')).join('');
+ svg+='<rect '+rect+' fill="#71899c" opacity=".36" mask="url(#sunlightExistingMask)"/><rect '+rect+' fill="#e59b43" opacity=".55" mask="url(#sunlightAddedMask)"/>';
+ bs.forEach(b=>{svg+=siteSunlightPolygons(b).map(poly=>compound(poly,'fill="'+(b.height_m==null?'url(#sunlightHatch)':b.proposed?'#2f6fb3':'#4d5d67')+'" stroke="#fff" stroke-width="'+u*.6+'"')).join('')});
+ svg+=siteSunlightPolygons(r.site||{}).map(poly=>compound(poly,'fill="none" stroke="#ac741f" stroke-width="'+u*1.5+'"')).join('');
+ const sx=u*12,sy=h-u*14,bar=Math.min(50,w*.25);svg+='<g fill="#23343c" font-size="'+u*12+'"><text x="'+(w-u*20)+'" y="'+u*20+'" text-anchor="middle">С ↑</text><path d="M'+sx+','+sy+'h'+bar+'" stroke="#23343c" stroke-width="'+u*2+'"/><text x="'+sx+'" y="'+(sy-u*5)+'">'+Math.round(bar)+' м</text></g></svg>';
+ document.getElementById('siteSunlightMap').innerHTML=svg;
+ document.getElementById('siteSunlightTimeValue').textContent=f.time||'—';
+ document.getElementById('siteSunlightSunPosition').textContent=Number(f.solar_altitude_deg)>0?'Солнце над горизонтом: '+Number(f.solar_altitude_deg).toLocaleString('ru-RU',{maximumFractionDigits:1})+'°':'Солнце за горизонтом';
+ document.getElementById('siteSunlightFrameSummary').textContent=Number(f.solar_altitude_deg)>0?'Площадь участка в тени: окружение — '+siteSunlightPercent(f.site_existing_shadow_pct)+', с корпусами проекта — '+siteSunlightPercent(f.site_with_project_shadow_pct)+'. Добавленная тень на соседних зданиях: '+siteSunlightPercent(f.neighbor_added_shadow_pct)+'.':'На это время расчёт дневных теней не показан.';
+}
+function siteSunlightAskPlato(){
+ siteSunlightRefreshContext();const r=siteSunlightState.data;if(!r)return;
+ if(typeof aiBusy!=='undefined'&&aiBusy){document.getElementById('siteSunlightStatus').textContent='Платон ещё отвечает на предыдущий вопрос. Дождитесь ответа и повторите.';return}
+ if(typeof askAgentQuick!=='function'||typeof toggleAgent!=='function'){siteSunlightError('Окно Платона пока недоступно. Оценка движка сохранена в этом окне.');return}
+ const facts={boundary_note:siteSunlightContext().boundary_note,date:r.date,timezone_offset_minutes:r.timezone_offset_minutes,quality:r.quality,assessment:r.assessment,assumptions:r.assumptions,
+  frames:(r.frames||[]).map(f=>({time:f.time,site_existing_shadow_pct:f.site_existing_shadow_pct,site_with_project_shadow_pct:f.site_with_project_shadow_pct,neighbor_added_shadow_pct:f.neighbor_added_shadow_pct}))};
+ const prompt='Объясни предварительную оценку солнца и теней для текущей посадки. Ниже — факты расчётного движка. Не пересчитывай и не изменяй их. Объясни ограничения, какие данные нужны и какие варианты посадки или высоты стоит проверить. Не объявляй строительство разрешённым или запрещённым: отсутствуют нормативный расчёт по окнам и общая проверка ПЗЗ/ГПЗУ. Не меняй вводные проекта и не предлагай готовые применимые патчи.\n'+JSON.stringify(facts);
+ siteSunlightClose();toggleAgent(true);askAgentQuick(prompt,'',{readOnly:true});
+}
+
 """

@@ -863,6 +863,7 @@ function forgetTerritoryState(){
 }
 
 function applyProjectSnapshot(data){
+ siteSunlightForget();
  // Итог переключателя населения относится к прежнему проекту.
  socialPopulationNoteText='';
  data=data||{};
@@ -1271,6 +1272,7 @@ function resetMoParams(){
  box.open=false;
 }
 function resetAll(){
+ siteSunlightForget();
  localStorage.removeItem('plato_v04');
  resetSalesPeriodCharts();
  // Открытая подсказка «i» говорит о числе прошлого проекта — закрыть.
