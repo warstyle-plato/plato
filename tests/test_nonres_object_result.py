@@ -206,7 +206,7 @@ def test_the_book_has_monthly_rows_per_object_that_add_up_to_the_total() -> None
                                          if sheet.cell(h, 1).value == "Месяц"), c).value
                 if header:
                     blocks[title][header] = blocks[title].get(header, 0.0) + float(sheet.cell(r, c).value or 0)
-    assert set(blocks) == {"все объекты вне ДДУ вместе", "Офисы", "Коммерция ОСЗ"}
+    assert set(blocks) == {"все объекты вне ДДУ вместе", "Офисы", "Отдельное торговое здание"}
     total = blocks.pop("все объекты вне ДДУ вместе")
     for header, value in total.items():
         assert sum(b.get(header, 0.0) for b in blocks.values()) == pytest.approx(value, rel=1e-9, abs=1.0)

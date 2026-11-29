@@ -33,10 +33,13 @@ def fixture_browser(browser, outcome):
     """Serve the actual report page and its JS; no live credentials or data."""
     from developaid_report_page import REPORT_PAGE
     import developaid_management_report as report
+    import developaid_admin_expenses as admin
+    from test_admin_expenses_source_scope import workbook
 
     html = report.render_html({"project": "Visual fixture", "kind": "week",
                                "start": "2026-11-01", "end": "2026-11-06",
-                               "findings": []})
+                               "findings": [],
+                               "admin_expenses": admin.read(workbook(None), cut="2026-11-06")})
 
     def reply(route):
         path = urlsplit(route.request.url).path
@@ -90,7 +93,9 @@ def test_a_report_request_failure_is_a_break(report_browser, tmp_path, outcome):
 def test_a_rendered_report_passes(report_browser, tmp_path):
     found = visual.check_team_report(fixture_browser(report_browser, "success"),
                                      "https://report-fixture.test", "fixture-key", tmp_path)
-    assert not [f for f in found if f.severity == visual.BREAK]
+    # Unknown source units stay unknown. Their visible explanation and the
+    # closed source details must not become jargon or an empty-section warning.
+    assert found == []
 
 
 def test_an_empty_success_response_does_not_pass_as_a_report(report_browser, tmp_path):

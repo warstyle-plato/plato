@@ -227,7 +227,7 @@ def _strategy_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
     if any(isinstance(p.get("llcr"), (int, float)) for p in paths):
         rows.append(row("llcr", "Покрытие кредита проектного финансирования (LLCR)",
                         lambda p: (_cmp_num(float(p["llcr"]), 2) + "x")
-                        if isinstance(p.get("llcr"), (int, float)) else "нет проектного финансирования"))
+                        if isinstance(p.get("llcr"), (int, float)) else "нет проектного финансирования", page_label="Покрытие проектного кредита за весь срок"))
     rows += _investor_rows(data, paths, row, rate)
     return rows
 
@@ -266,7 +266,8 @@ def _investor_rows(data: dict[str, Any], paths: list[dict[str, Any]], row: Calla
             page_label="Стоимость здания для покупателя-инвестора"),
         row("dscr_min", "Покрытие платежей по кредиту арендой (DSCR, наименьшее)",
             lambda p: (_cmp_num(float(p["dscr_min"]), 2) + "x") if isinstance(p.get("dscr_min"), (int, float))
-            else ("кредита под аренду нет" if rent(p) else "аренды нет")),
+            else ("кредита под аренду нет" if rent(p) else "аренды нет"),
+            page_label="Покрытие платежей по кредиту арендой — минимум по годам"),
     ]
 
 

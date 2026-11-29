@@ -104,6 +104,86 @@ def test_a_missing_required_block_is_a_break(scans) -> None:
         (pv.BREAK, "обязательный блок не показан", "Сравнение стратегий")]
 
 
+def test_closed_details_are_not_visible_empty_sections() -> None:
+    """Print styles can leave rectangles for contents of a closed details."""
+    from playwright.sync_api import sync_playwright
+    import browser
+
+    with sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as engine:
+        page = engine.new_page()
+        page.set_content('<details><summary>Подробнее</summary>'
+                         '<section><h3>Пустой раздел</h3></section>'
+                         '<p>Вводные · DSCR</p></details>')
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert scan['empty'] == []
+        assert not any('DSCR' in text['text'] for text in scan['texts'])
+        page.locator('summary').click()
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert [item['title'] for item in scan['empty']] == ['Пустой раздел']
+        assert 'section' in scan['empty'][0]['where']
+        assert any('DSCR' in text['text'] for text in scan['texts'])
+
+
+def test_unified_object_decision_requires_visible_verdict_and_report_values() -> None:
+    """A renamed report section is valid; deleting its result is not."""
+    from playwright.sync_api import sync_playwright
+    import browser
+
+    html = '<div id="iaVerdict"><h2 id="iaVerdictTitle">Экономика проходит</h2>' \
+        '<p id="iaVerdictLead">Чистая прибыль составляет 10 млн ₽.</p>' \
+        '<div id="iaVerdictStamp">Подбор выполнен.</div>' \
+        + ''.join('<div class="ia-verdict-cell"><span>Показатель</span><b>1,2</b></div>'
+                  for _ in range(4)) + '</div>' \
+        '<section id="rsObj-summary"><h2>Итог</h2><table>' \
+        + ''.join(f'<tr><td>Показатель {i}</td><td>{i} млн ₽</td></tr>' for i in range(3)) \
+        + '</table></section>'
+    with sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as engine:
+        page = engine.new_page()
+        page.set_content(html)
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert scan['blocks']['decision'] > 0
+        assert not pv.judge_scan(scan, 'объект', required=('verdict', 'decision'))
+        for mutation in ["document.getElementById('iaVerdict').remove()",
+                         "document.querySelector('#rsObj-summary table').remove()",
+                         "document.getElementById('iaVerdictLead').textContent=''",
+                         "document.querySelectorAll('#iaVerdict b').forEach(e=>e.textContent='')",
+                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.textContent='')"]:
+            page.set_content(html)
+            page.evaluate(mutation)
+            failures = pv.judge_scan(page.evaluate(pv.SCAN_JS, {}), 'объект', required=('decision',))
+            assert any(f.severity == pv.BREAK and f.where == 'Решение' for f in failures)
+
+
+def test_offcanvas_drawer_is_hidden_but_scrollable_content_is_checked() -> None:
+    from playwright.sync_api import sync_playwright
+    import browser
+
+    with sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as engine:
+        page = engine.new_page(viewport=pv.PHONE)
+        page.set_content('<aside id="drawer" style="position:fixed;right:0;top:0;'
+                         'width:300px;transform:translateX(110%)"><p>DSCR открытой панели</p></aside>'
+                         '<p style="margin-top:2000px">ГНС ниже первого экрана</p>')
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert not any('DSCR открытой панели' in t['text'] for t in scan['texts'])
+        assert any('ГНС ниже первого экрана' in t['text'] for t in scan['texts'])
+        assert any('ГНС' in f.kind for f in pv.judge_scan(scan, 'стенд'))
+        page.locator('#drawer').evaluate("e => e.style.transform = 'none'")
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert any('DSCR открытой панели' in t['text'] for t in scan['texts'])
+        assert any('DSCR' in f.kind for f in pv.judge_scan(scan, 'стенд'))
+        # A fixed child can escape an untransformed parent's box and remain
+        # visible. Its real bounds, rather than the parent alone, decide.
+        page.locator('#drawer').evaluate("""e => {
+            e.style.right = '-500px';
+            e.querySelector('p').style.cssText = 'position:fixed;left:0;top:0';
+        }""")
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert any('DSCR' in f.kind for f in pv.judge_scan(scan, 'стенд'))
+
+
 def test_the_same_number_matches_up_to_rounding() -> None:
     assert pv.same_number("1,23 млрд ₽", "Чистая прибыль проекта 1 234 млн ₽")
     assert pv.same_number("18,4%", "IRR проекта (до финансирования) 18,42 %")

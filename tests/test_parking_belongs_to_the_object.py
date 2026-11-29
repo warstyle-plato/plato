@@ -44,7 +44,7 @@ def _inputs(**over):
 TEP = {
     "ground_commercial": {"label": "Коммерция 1 эт.", "gns": 10_000},
     "offices": {"label": "Офисы", "gns": 100_000},
-    "standalone_retail": {"label": "Коммерция ОСЗ", "gns": 50_000},
+    "standalone_retail": {"label": "Отдельное торговое здание", "gns": 50_000},
 }
 
 

@@ -204,5 +204,5 @@ def test_a_project_without_extra_products_gets_no_empty_columns():
     titles = [sheet.cell(row=3, column=c).value for c in range(17, 30)]
     titles = [t for t in titles if isinstance(t, str)]
     assert titles, "разбивки нет вовсе"
-    for absent in ("Офисы", "Коммерция ОСЗ", "Наземный паркинг", "Кладовые"):
+    for absent in ("Офисы", "Отдельное торговое здание", "Наземный паркинг", "Кладовые"):
         assert not any(absent in t for t in titles), (absent, titles)

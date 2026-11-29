@@ -190,7 +190,7 @@ def test_the_model_sheets_hold_formulas_not_engine_numbers() -> None:
     рядах, подписанных «СЧИТАЕТ ДВИЖОК»."""
     content, _ = _book("офис и ТЦ в аренде")
     book = openpyxl.load_workbook(io.BytesIO(content))
-    assert "Коммерция ОСЗ" in book.sheetnames or any("ТЦ" in n or "Коммерц" in n for n in book.sheetnames)
+    assert "Отдельное торговое здание" in book.sheetnames or any("ТЦ" in n or "Отдельное торговое" in n for n in book.sheetnames)
     for name in book.sheetnames:
         if name in (ow.INPUTS_SHEET, ow.CHECK_SHEET, ow.SOURCES_SHEET, ow.GUIDE_SHEET):
             continue

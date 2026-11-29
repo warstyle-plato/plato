@@ -225,7 +225,8 @@ def entry_price_tiles(bundle: dict[str, Any], inputs: dict[str, Any],
     summary = result.get("summary") or {}
     metric = goal_seek_debt_metric(bundle)
     by_llcr = metric.get("key") == "llcr"
-    name = "DSCR" if metric.get("key") == "dscr" else "LLCR"
+    name = ("покрытие платежей по кредиту объектов" if metric.get("key") == "dscr"
+            else "покрытие кредита за весь срок")
     target = float(metric.get("target") or DEBT_METRIC_TARGET)
     target_text = f"{target:.2f}".replace(".", ",") + "x"
     goal = goal if isinstance(goal, dict) else None
@@ -236,14 +237,14 @@ def entry_price_tiles(bundle: dict[str, Any], inputs: dict[str, Any],
     weakest = _entry_price_weakest(bundle) if by_llcr and bundle.get("mode") == "phased" else None
     value = summary.get("llcr") if by_llcr else metric.get("value")
     if weakest:
-        cover = {"label": "LLCR (свод / слабейшая очередь)",
+        cover = {"label": "Покрытие кредита: весь проект и слабейшая очередь",
                  "value": f"{_tile_mult(value)} / {_tile_mult(weakest['llcr'])}",
-                 "note": f"Ориентир банка — {target_text}; судит свод, слабейшая — {weakest['name']}."}
+                 "note": f"Требование банка — {target_text} для всего проекта. Слабейшая очередь — {weakest['name']}."}
     elif metric.get("key"):
-        cover = {"label": "LLCR (расчётный)" if by_llcr else str(metric.get("label") or name),
+        cover = {"label": "Покрытие кредита за весь срок" if by_llcr else str(metric.get("label") or name),
                  "value": _tile_mult(value),
                  "note": f"Ориентир банка — {target_text}"
-                         + ("." if by_llcr else "; доход объекта на проценты и тело кредита.")}
+                         + ("." if by_llcr else ". Сравниваются доход объекта и платежи по процентам и основному долгу.")}
     else:
         # Причину называет движок (`debt_metric.reason`): у гостиницы, у
         # аренды без кредита и у прямой продажи она своя.
@@ -267,7 +268,7 @@ def entry_price_tiles(bundle: dict[str, Any], inputs: dict[str, Any],
         margin = {"label": "Запас к цене", "value": "—", "note": "Нет потолка — нет и запаса.", "wait": True}
     elif found:
         ceiling = {"label": "Максимум цены входа", "value": _tile_mln(found.get("variable")),
-                   "note": f"При {name} не ниже {target_text}" + (f" · {scope}" if scope else "") + "."}
+                   "note": f"Коэффициент «{name}» должен быть не ниже {target_text}." + (f" Проверяется {scope}." if scope else "")}
         if goal.get("non_monotonic") and goal.get("feasible_ranges"):
             # Решатель нашёл несколько отрезков цены, где порог держится:
             # показан наибольший, а отрезки названы.
@@ -278,7 +279,7 @@ def entry_price_tiles(bundle: dict[str, Any], inputs: dict[str, Any],
         change = float(found.get("change_abs") or 0.0)
         margin = {"label": "Запас к цене", "value": _tile_mln(change),
                   "note": "Цена ниже потолка." if change >= 0
-                  else f"Цена выше потолка — покупка не проходит по {name}."}
+                  else f"Цена выше потолка и не выполняет требование к показателю «{name}»."}
     elif refused:
         closest = goal.get("closest_tested") or {}
         who = _tile_scope_genitive(scope) if scope else "проекта"
@@ -287,7 +288,7 @@ def entry_price_tiles(bundle: dict[str, Any], inputs: dict[str, Any],
         got = "" if closest.get("metric") is None else " — там выходит " + _tile_mult(closest["metric"]) + (
             f" ({closest['scope_label']})" if closest.get("scope_label") and closest.get("scope_label") != scope else "")
         ceiling = {"label": "Максимум цены входа", "value": "не достигается", "wait": True,
-                   "note": f"{name} {target_text} у {who} не достигается {at}{got}."}
+                   "note": f"Коэффициент «{name}» у {who} не достигает {target_text} {at}{got}."}
         margin = {"label": "Запас к цене", "value": "—", "wait": True,
                   "note": "Порог не достигается ни при какой цене входа"
                           + (f" у {_tile_scope_genitive(scope)}" if scope else "") + " — дело не в цене."}
@@ -321,13 +322,13 @@ def entry_price_stamp(goal: dict[str, Any] | None, has_metric: bool = True) -> s
         pass
     version = goal["engine_version"]
     if goal.get("error"):
-        return f"Подбор не выполнен движком DevelopAid {version}: {goal.get('reason') or 'причина не указана'}"
-    text = (f"Подбор выполнен полным пересчётом модели DevelopAid {version} · {when}. "
+        return f"Подобрать цену не удалось в DevelopAid {version}: {goal.get('reason') or 'причина не указана'}"
+    text = (f"Подбор цены выполнен полным пересчётом модели DevelopAid {version}. Дата расчёта: {when}. "
             "Текущая модель не изменена.")
     if goal.get("threshold_beyond_bound"):
         text += " Порог упёрся в границу поиска — предел может лежать дальше."
     if goal.get("page_mismatch"):
-        text += (" Подбор со страницы относился к другим вводным, поэтому для этого "
+        text += (" Подбор со страницы относился к другим параметрам проекта, поэтому для этого "
                  "документа цена подобрана заново.")
     return text
 

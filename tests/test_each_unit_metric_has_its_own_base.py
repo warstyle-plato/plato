@@ -150,7 +150,7 @@ def test_the_pdf_names_each_base(single):
     text = re.sub(r"\s+", " ", pdf_text(pdf))
     for term in (tg.TOTAL_AREA, tg.SALEABLE_AREA, tg.CORE_ABOVE_AREA, tg.CORE_UNDER_AREA):
         assert f"м² {term.genitive}" in text, term.genitive
-    assert "наземной ГНС МКД" in text and "88,00" in text
+    assert "наземной площади жилых домов" in text and "88,00" in text
     assert "тыс ₽/м² наземной ГНС" not in text, "прежняя единая база вернулась"
 
 

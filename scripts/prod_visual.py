@@ -97,6 +97,21 @@ SCAN_JS = r"""(opts) => {
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
       const cs = getComputedStyle(e);
       if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      // An off-canvas fixed drawer has layout rectangles even when its
+      // transform puts the entire panel outside the screen. Ordinary content
+      // below the fold remains in scope: the user can scroll to it.
+      if (cs.position === 'fixed') {
+        const rect = e.getBoundingClientRect();
+        const own = el.getBoundingClientRect();
+        if ((rect.right <= 0 || rect.left >= vw)
+            && (own.right <= 0 || own.left >= vw)) return false;
+      }
+      // Closed details paint their summary only. Chromium can retain layout
+      // rectangles for the unpainted descendants (notably with print styles).
+      if (e.tagName === 'DETAILS' && !e.open && e !== el) {
+        const summary = [...e.children].find(c => c.tagName === 'SUMMARY');
+        if (!summary || !summary.contains(el)) return false;
+      }
     }
     return el.getClientRects().length > 0;
   };
@@ -181,14 +196,33 @@ SCAN_JS = r"""(opts) => {
   const miss = document.querySelector('.ia-missing');
   if (miss && shown(miss)) out.missing_layer = clean(miss.innerText).slice(0, 400);
   const verdict = document.getElementById('iaVerdict');
+  const verdictTiles = verdict ? [...verdict.querySelectorAll('.ia-verdict-cell')]
+    .filter(cell => shown(cell) && clean((cell.querySelector('span') || {}).textContent)
+      && clean((cell.querySelector('b') || {}).textContent)) : [];
   out.blocks.verdict = verdict && shown(verdict) ? {
     title: clean((document.getElementById('iaVerdictTitle') || {}).textContent),
     stamp: clean((document.getElementById('iaVerdictStamp') || {}).textContent),
-    tiles: [...verdict.querySelectorAll('.ia-verdict-cell')].length,
+    tiles: verdictTiles.length,
     ceiling: clean(([...verdict.querySelectorAll('.ia-verdict-cell')]
       .find(c => clean((c.querySelector('span') || {}).textContent) === 'Максимум цены входа') || {}).textContent)} : null;
-  const decision = document.getElementById('rsObj-decision');
-  out.blocks.decision = decision && shown(decision) ? clean(decision.innerText).length : null;
+  const legacyDecision = document.getElementById('rsObj-decision');
+  // Object reports now use the same «Итог» information architecture as
+  // housing. Require the visible decision and its numeric report, not an old
+  // section ID. Removing either real content must still fail the check.
+  const summary = document.getElementById('rsObj-summary');
+  const summaryRows = summary && [...summary.querySelectorAll('tr')]
+    .filter(row => { const cells = row.querySelectorAll('td');
+      return shown(row) && cells.length >= 2 && clean(cells[0].innerText)
+        && clean(cells[cells.length - 1].innerText); });
+  const summaryHasNumbers = summaryRows && summaryRows.some(row =>
+    /\d/.test(row.querySelector('td:last-child').innerText));
+  const lead = document.getElementById('iaVerdictLead');
+  const currentDecision = summary && shown(summary) && summaryRows.length >= 3 && summaryHasNumbers
+    && verdict && shown(verdict) && clean((document.getElementById('iaVerdictTitle') || {}).textContent)
+    && lead && shown(lead) && clean(lead.textContent) && verdictTiles.length >= 4;
+  out.blocks.decision = legacyDecision && shown(legacyDecision)
+    ? clean(legacyDecision.innerText).length
+    : currentDecision ? clean(summary.innerText).length + clean(verdict.innerText).length : null;
   const card = document.querySelector('[data-strategy-compare-card]');
   out.blocks.strategy = card && shown(card) ? card.querySelectorAll('tbody tr').length : null;
   return out;

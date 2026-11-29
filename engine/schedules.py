@@ -812,7 +812,7 @@ def social_required_program(
         people, population_basis, _ = moscow_social_population(
             apartments, n((t or {}).get("apartments") or {}, "units"), "flats_household")
         population = float(people)
-        population_note = "; население — " + population_basis
+        population_note = ". Население — " + population_basis
     return with_gap({
         "available": True,
         "source": "norm",
@@ -821,7 +821,7 @@ def social_required_program(
             + ("вторая" if zone_two else "первая")
             + " зона нормирования"
             + (f", район «{district}»" if district
-               else "; район не назван — принята первая зона")
+               else ". Район не назван — принята первая зона")
             + population_note
         ),
         "district": district,

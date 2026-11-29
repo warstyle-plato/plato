@@ -54,16 +54,16 @@ def _projection_model(projection, cut="", filename=""):
     eligible = version <= selected if version and selected else None
     reasons = []
     if version is None:
-        reasons.append('Дата версии текущей сохранённой финмодели не указана; '
-                       'эти значения не отнесены к выбранной дате.')
+        reasons.append('Дата версии текущей сохранённой финмодели не указана. '
+                       'Эти значения не отнесены к выбранной дате.')
     elif eligible is False:
-        reasons.append('Версия финмодели позже выбранного среза; её суммы не показаны как факт этого среза.')
+        reasons.append('Версия финмодели позже выбранного среза. Её суммы не показаны как факт этого среза.')
     elif selected is None:
-        reasons.append('Дата просмотра не определена; эти значения относятся только к сохранённой версии финмодели.')
+        reasons.append('Дата просмотра не определена. Эти значения относятся только к сохранённой версии финмодели.')
     if factor is None:
         reasons.append('Единицы денежных граф финмодели не подтверждены по шапке листа.'
                        if evidence.get('state') != 'ambiguous' else
-                       'В шапке листа указаны разные денежные единицы; масштаб сумм не подтверждён.')
+                       'В шапке листа указаны разные денежные единицы. Масштаб сумм не подтверждён.')
     allowed_factor = factor if eligible is not False else None
     rows = []
     for item in projection.get('rows') or []:
@@ -181,7 +181,7 @@ def tiles(model):
 
 def render(model, *, show_tiles=True):
     esc = lambda value: html.escape(str(value))
-    out = ['<section class="admin-expenses"><h3>Административные расходы · статья 2.6</h3>',
+    out = ['<section class="admin-expenses"><h3>Административные расходы по финмодели</h3>',
            '<p>Источник сумм — текущая сохранённая финмодель. Факт относится к этой версии книги.</p>']
     if show_tiles:
         out.append('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">')
