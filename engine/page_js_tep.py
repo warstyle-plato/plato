@@ -4192,9 +4192,9 @@ function siteSunlightDraw(){
  const ex=pct(f.site_existing_shadow_pct),withProject=pct(f.site_with_project_shadow_pct);
  const count=v=>v!==null&&v!==undefined&&Number.isInteger(Number(v))&&Number(v)>=0?Number(v):null;
  const affected=count(f.neighbor_added_shadow_count),compared=count(f.neighbor_compared_count);
- const neighborSummary=affected===null||compared===null||affected>compared?'Не определено, сколько соседних зданий затрагивает проекция тени проекта.':
-  compared===0?'В полученных данных нет соседних зданий для такого сравнения.':
-  'Проекция тени проекта затрагивает '+affected+' из '+compared+' '+(compared%10===1&&compared%100!==11?'учтённого соседнего здания':'учтённых соседних зданий')+'.';
+ const neighborSummary=affected===null||compared===null||affected>compared?'Не определено, сколько контуров соседних зданий затрагивает проекция тени проекта.':
+  compared===0?'В полученных данных нет контуров соседних зданий для такого сравнения.':
+  'Проекция тени проекта затрагивает '+affected+' из '+compared+' '+(compared%10===1&&compared%100!==11?'учтённого контура соседних зданий':'учтённых контуров соседних зданий')+'.';
  document.getElementById('siteSunlightFrameSummary').textContent=Number(f.solar_altitude_deg)>0?
   (ex===null?'Для оценки тени от существующих зданий недостаточно данных.':'Соседние здания затеняют '+ex+' площади участка.')+' '+
   (withProject===null?'Для оценки тени с корпусами проекта недостаточно данных.':'С корпусами проекта в тени оказывается '+withProject+' площади участка.')+' '+
