@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 PLACEHOLDER = "__DEVELOPAID_CONTOUR__"
+FONT_STACK = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif'
 
 # Роль — не отдел, а вопрос, с которым человек пришёл. Порядок тот же, что у
 # владельца: стройка, продажи, покупки. Статистика себестоимости стояла у
@@ -97,7 +98,7 @@ def rooms(assets: str = "/cabinet/assets") -> str:
 
 
 STYLE = """
-.contour{background:#fff;border:1px solid #dde5ed;border-radius:0;padding:12px 14px;
+.contour{box-sizing:border-box;font:15px/1.55 __MANAGEMENT_FONT__;color:#16202b;background:#fff;border:1px solid #dde5ed;border-radius:0;padding:12px 14px;
 margin:0 0 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
 .contour .role{border-left:3px solid #1367AE;padding-left:10px}
 .contour .role b{display:block;font-size:13px;color:#16202b}
@@ -106,9 +107,10 @@ margin:0 0 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,
 .contour a:hover{text-decoration:underline}
 .contour a span{display:block;font-size:11px;color:#5b6b7d}
 .contour .here{color:#16202b;font-weight:600;cursor:default}
+.contour .here span{font-weight:400}
 .contour .here:hover{text-decoration:none}
 @media print{.contour{display:none !important}}
-"""
+""".replace('__MANAGEMENT_FONT__', FONT_STACK)
 
 
 def markup(current: str = "") -> str:

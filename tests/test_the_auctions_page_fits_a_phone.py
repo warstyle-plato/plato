@@ -45,8 +45,7 @@ def test_the_page_does_not_scroll_sideways_on_a_phone(tmp_path):
     pw = pytest.importorskip("playwright.sync_api")
     import browser_launch
 
-    file = tmp_path / "auctions.html"
-    file.write_text(ui.auctions_page(None), encoding="utf-8")
+    html = ui.auctions_page(None)
     seen: dict[int, dict] = {}
     with pw.sync_playwright() as play:
         try:
@@ -56,10 +55,15 @@ def test_the_page_does_not_scroll_sideways_on_a_phone(tmp_path):
         try:
             for width in PHONES:
                 tab = browser.new_page(viewport={"width": width, "height": 844})
-                tab.goto(file.as_uri())
-                tab.wait_for_timeout(300)
-                tab.evaluate("()=>document.getElementById('tabKrt')?.click()")
-                tab.wait_for_timeout(200)
+                def respond(route):
+                    if route.request.resource_type == 'document':
+                        route.fulfill(content_type='text/html', body=html)
+                    else:
+                        route.fulfill(json={'projects': [], 'items': [], 'lots': [], 'rows': [], 'sources': []})
+                tab.route('**/*', respond)
+                tab.goto('http://stand.local/auctions')
+                tab.locator('#tabKrt').click()
+                tab.locator('#krtPanel:not(.hidden)').wait_for(state='visible')
                 seen[width] = tab.evaluate(
                     "()=>({doc:document.documentElement.scrollWidth,win:innerWidth,"
                     "filters:document.querySelector('#krtPanel .filters')?.scrollWidth||0})")

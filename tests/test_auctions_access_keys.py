@@ -95,7 +95,7 @@ def test_auctions_key_opens_auctions_and_closes_the_rest(registry_app, offline_k
     assert auctions.status_code == 200
     assert 'data-access="auctions"' in auctions.text
     assert 'class="contour"' not in auctions.text
-    assert '<a class="brand" href="/auctions"' in auctions.text
+    assert '<a class="management-brand" href="/auctions"' in auctions.text
 
     # Запросы, без которых страница торгов не работает, пропускаются.
     for method, path in (("GET", "/auctions/krt"), ("GET", "/land/basemap"),
@@ -293,7 +293,7 @@ def test_rendered_auctions_page_hides_and_server_refuses(registry_app, offline_k
                   fabHiddenByScope: (document.getElementById('accessScope')?.textContent
                                      || '').includes('platoFab'),
                   contour: !!document.querySelector('nav.contour'),
-                  brand: document.querySelector('a.brand')?.getAttribute('href'),
+                  brand: document.querySelector('a.management-brand')?.getAttribute('href'),
                   calcLinks: [...document.querySelectorAll('a[href]')]
                      .filter(a => a.offsetParent !== null)
                      .map(a => new URL(a.href, location.href))
