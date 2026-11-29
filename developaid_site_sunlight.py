@@ -966,11 +966,10 @@ class Service:
             active=self._clean();index=self.directory/f'input-{digest}.json';old=self._read(index)
             if old and re.fullmatch(r'[0-9a-f]{40}',str(old.get('key') or '')):
                 found=self._read(self.directory/f'job-{old["key"]}.json')
-                ttl=(PENDING_TTL if found and found.get('status')=='pending' else
-                     (300 if not ((found or {}).get('result') or {}).get('quality',{}).get('objects_count') or
-                      (((found or {}).get('result') or {}).get('cadastral_neighbors') or {}).get('status')=='unavailable' else JOB_TTL))
-                if found and found.get('status') in {'pending','ready'} and now-found.get('created_at',0)<ttl:
-                    return self._public(found)
+                until=(found.get('created_at',0)+PENDING_TTL if found and found.get('status')=='pending'
+                       else (found or {}).get('cache_until',0))
+                if found and found.get('status') in {'pending','ready'} and now<until:
+                    return self._public(found,reused=True)
             if active>=MAX_ACTIVE:raise SunlightProblem("Сейчас выполняется несколько анализов солнца и теней. Повторите запрос позже.",429)
             if not self._slots.acquire(blocking=False):
                 raise SunlightProblem('Исполнитель анализа занят. Повторите запрос позже.',429)
@@ -1017,7 +1016,10 @@ class Service:
             result=calculate(req,source);result['key']=key
             current=self._read(path)
             if not current or current.get('status')!='pending':return
-            self._write(path,{'key':key,'status':'ready','created_at':created,'result':result,'schema':SCHEMA})
+            source_ttl=SOURCE_TTL if source.get('buildings') and (source.get('cadastral_neighbors') or {}).get('status')!='unavailable' else 300
+            source_until=source.get('_cached_at',created)+source_ttl
+            self._write(path,{'key':key,'status':'ready','created_at':created,'result':result,'schema':SCHEMA,
+                              'cache_until':min(created+JOB_TTL,source_until),'source_refresh_at':source_until})
         except Exception as exc:
             logging.getLogger(__name__).exception('Background sunlight analysis failed')
             detail=exc.detail if isinstance(exc,SunlightProblem) else 'Не удалось обработать геометрию; повторите запрос или уточните контуры.'
@@ -1026,8 +1028,13 @@ class Service:
         finally:
             self._slots.release()
 
-    def _public(self,d):
-        return {k:d[k] for k in ('key','status','result','detail') if k in d}
+    def _public(self,d,reused=False):
+        out={k:d[k] for k in ('key','status','result','detail') if k in d}
+        if d.get('status')=='ready':
+            iso=lambda value:datetime.fromtimestamp(value,timezone.utc).isoformat() if isinstance(value,(float,int)) else None
+            out['cache']={'reused':reused,'result_expires_at':iso(d.get('cache_until')),
+                          'source_refresh_at':iso(d.get('source_refresh_at'))}
+        return out
 
     def poll(self,key):
         if not isinstance(key,str) or not re.fullmatch(r'[0-9a-f]{40}',key):

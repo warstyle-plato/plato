@@ -441,3 +441,32 @@ def test_admission_does_not_decode_all_retained_large_results(tmp_path):
         return read(path)
     svc._read=guarded
     assert svc.build(payload())['status']=='pending'
+
+
+def test_source_recovery_is_visible_after_honest_cooldown_without_force(tmp_path):
+    ex=DeferredExecutor();now=[1000.];recovered=[False];calls=[]
+    def collect(req):
+        calls.append(req)
+        if recovered[0]:
+            result=neighbors();result['cadastral_neighbors']={'status':'ready','complete':True,'plots':[],'missing':[]};return result
+        result=neighbors([],complete=False);result['cadastral_neighbors']={'status':'unavailable','complete':False,'plots':[],'missing':[]};return result
+    svc=s.Service(tmp_path,collect,executor=ex,clock=lambda:now[0])
+    one=svc.build(payload());ex.run();ready=svc.poll(one['key'])
+    assert ready['result']['quality']['status']=='unavailable'
+    assert ready['cache']['source_refresh_at']=='1970-01-01T00:21:40+00:00'
+    recovered[0]=True;now[0]+=100
+    same=svc.build(payload());assert same['key']==one['key'] and same['cache']['reused'] and len(calls)==1
+    now[0]+=201;new=svc.build(payload());ex.run();fresh=svc.poll(new['key'])
+    assert new['key']!=one['key'] and len(calls)==2
+    assert fresh['result']['quality']['status']=='ready'
+
+
+def test_new_date_cannot_keep_a_source_alive_beyond_its_own_expiry(tmp_path):
+    ex=DeferredExecutor();now=[1000.];calls=[]
+    svc=s.Service(tmp_path,lambda r:calls.append(r) or neighbors(),executor=ex,clock=lambda:now[0])
+    one=svc.build(payload());ex.run();now[0]+=s.SOURCE_TTL-100
+    two=svc.build(payload(date='2026-04-23'));ex.run();ready=svc.poll(two['key'])
+    assert len(calls)==1
+    assert ready['cache']['result_expires_at']==ready['cache']['source_refresh_at']
+    now[0]+=101;three=svc.build(payload(date='2026-04-23'));ex.run()
+    assert three['key']!=two['key'] and len(calls)==2
