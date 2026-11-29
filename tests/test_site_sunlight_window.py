@@ -235,4 +235,7 @@ def test_source_error_is_visible_and_can_be_retried_without_fabricated_zero(nati
     expect(page.locator('#siteSunlightQuality')).to_contain_text('Полнота окружения не подтверждена')
     expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('Не удалось проверить')
     expect(page.locator('#siteSunlightCadastreStatus')).not_to_contain_text('ИЖС: 0')
+    page.evaluate("()=>{siteSunlightState.data.cadastral_neighbors={status:'ready',complete:false};siteSunlightRender()}")
+    expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('не вернул перечень')
+    expect(page.locator('#siteSunlightCadastreStatus')).not_to_contain_text('участков: 0')
     page.keyboard.press('Escape');page.close()

@@ -4085,10 +4085,10 @@ function siteSunlightSourceLink(name,url){
 }
 function siteSunlightCadastreHtml(data){
  if(!data)return '<p id="siteSunlightCadastreStatus" class="site-sunlight-quality">Соседние участки по НСПД пока не проверены.</p>';
- const plots=Array.isArray(data.plots)?data.plots:[];
+ const hasPlots=Array.isArray(data.plots),plots=hasPlots?data.plots:[];
  const candidates=plots.filter(p=>p.vri_signal==='mentions_izhs').length;
  const ready=data.status==='ready',partial=data.status==='partial';
- const status=(ready?'По НСПД найдено соседних участков: '+plots.length+'.':
+ const status=(!hasPlots?'Сервис не вернул перечень соседних участков.':ready?'По НСПД найдено соседних участков: '+plots.length+'.':
   partial?'Соседние участки по НСПД проверены неполностью. Получено записей: '+plots.length+'.':'Не удалось проверить соседние участки по НСПД.')+
   (candidates>0?' Участков, ВРИ которых упоминает ИЖС: '+candidates+'.':'');
  const signal={mentions_izhs:'ВРИ упоминает ИЖС',mentions_gardening:'ВРИ упоминает садоводство',other_or_unclear:'Другой или неуточнённый ВРИ'};
@@ -4165,7 +4165,7 @@ function siteSunlightAskPlato(){
  if(typeof aiBusy!=='undefined'&&aiBusy){document.getElementById('siteSunlightStatus').textContent='Платон ещё отвечает на предыдущий вопрос. Дождитесь ответа и повторите.';return}
  if(typeof askAgentQuick!=='function'||typeof toggleAgent!=='function'){siteSunlightError('Окно Платона пока недоступно. Оценка движка сохранена в этом окне.');return}
  const cad=r.cadastral_neighbors||{},plots=Array.isArray(cad.plots)?cad.plots:[];
- const cadFacts={status:cad.status||'not_checked',complete:cad.complete===true,plots_count:plots.length,izhs_vri_candidates_count:plots.filter(p=>p.vri_signal==='mentions_izhs').length,warnings:cad.warnings||[],missing:cad.missing||[],listed_plots_count:Math.min(20,plots.length),plots:plots.slice(0,20).map(p=>({cadastral_number:p.cadastral_number,permitted_use:p.permitted_use,vri_signal:p.vri_signal}))};
+ const cadFacts={status:cad.status||'not_checked',complete:cad.complete===true,plots_count:Array.isArray(cad.plots)?plots.length:null,izhs_vri_candidates_count:Array.isArray(cad.plots)?plots.filter(p=>p.vri_signal==='mentions_izhs').length:null,warnings:cad.warnings||[],missing:cad.missing||[],listed_plots_count:Array.isArray(cad.plots)?Math.min(20,plots.length):null,plots:plots.slice(0,20).map(p=>({cadastral_number:p.cadastral_number,permitted_use:p.permitted_use,vri_signal:p.vri_signal}))};
  const facts={cadastral_neighbors:cadFacts,boundary_note:siteSunlightContext().boundary_note,date:r.date,timezone_offset_minutes:r.timezone_offset_minutes,quality:r.quality,assessment:r.assessment,assumptions:r.assumptions,
   frames:(r.frames||[]).map(f=>({time:f.time,site_existing_shadow_pct:f.site_existing_shadow_pct,site_with_project_shadow_pct:f.site_with_project_shadow_pct,neighbor_added_shadow_pct:f.neighbor_added_shadow_pct}))};
  const prompt='Объясни предварительную оценку солнца и теней для текущей посадки. Ниже — факты расчётного движка. Не пересчитывай и не изменяй их. Объясни ограничения, какие данные нужны и какие варианты посадки или высоты стоит проверить. Не объявляй строительство разрешённым или запрещённым: отсутствуют нормативный расчёт по окнам и общая проверка ПЗЗ/ГПЗУ. Не меняй вводные проекта и не предлагай готовые применимые патчи.\n'+JSON.stringify(facts);
