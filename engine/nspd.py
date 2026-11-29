@@ -624,7 +624,7 @@ def _normalize_nspd_feature(feature: dict[str, Any], query_number: str = "") -> 
     }
 
 
-def _nspd_search_features(query: str) -> list[dict[str, Any]]:
+def _nspd_search_features(query: str, *, timeout: float | None = None) -> list[dict[str, Any]]:
     cache_key = f"nspd:search:{query}"
     cached = _land_cache_get(cache_key)
     if cached is not None:
@@ -636,7 +636,7 @@ def _nspd_search_features(query: str) -> list[dict[str, Any]]:
     })
     payload = _land_fetch_json(
         f"{_NSPD_BASE_URL}/api/geoportal/v2/search/geoportal?{params}",
-        service="Сервис НСПД",
+        service="Сервис НСПД", **({"timeout": timeout} if timeout is not None else {}),
     )
     features = _nspd_features(payload)
     # Пустой ответ не кэшируется: НСПД отвечает не на каждый запрос, и
@@ -648,7 +648,7 @@ def _nspd_search_features(query: str) -> list[dict[str, Any]]:
     return features
 
 
-def _nspd_point_features(lat: float, lng: float) -> list[dict[str, Any]]:
+def _nspd_point_features(lat: float, lng: float, *, timeout: float | None = None) -> list[dict[str, Any]]:
     """Участки в точке: сначала поиск по координатам, затем WMS-запрос слоя ЗУ.
 
     Текстовый поиск «lat lng» и прежний GET /api/geoportal/v1/intersects на
@@ -657,7 +657,8 @@ def _nspd_point_features(lat: float, lng: float) -> list[dict[str, Any]]:
     «Земельные участки из ЕГРН» по пикселю тайла (сверено с pynspd 1.1.13).
     """
     try:
-        features = _nspd_search_features(f"{lat} {lng}")
+        features = (_nspd_search_features(f"{lat} {lng}", timeout=timeout) if timeout is not None
+                    else _nspd_search_features(f"{lat} {lng}"))
     except HTTPException:
         features = []
     if features:
@@ -698,7 +699,7 @@ def _nspd_point_features(lat: float, lng: float) -> list[dict[str, Any]]:
     try:
         payload = _land_fetch_json(
             f"{_NSPD_BASE_URL}/api/aeggis/v3/{_NSPD_LANDS_LAYER_ID}/wms?{params}",
-            service="Сервис НСПД",
+            service="Сервис НСПД", **({"timeout": timeout} if timeout is not None else {}),
         )
     except HTTPException:
         return []

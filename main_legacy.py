@@ -314,6 +314,8 @@ _engine_part("site_massing_layout")
 _engine_part("site_massing_blocks")
 _engine_part("site_massing_variants")
 _engine_part("site_massing_plan")
+# Явно открываемое окно солнца и теней: фоновая геометрия и источники окружения.
+_engine_part("site_sunlight")
 
 
 _engine_part("operating_model")
