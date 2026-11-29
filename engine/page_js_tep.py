@@ -3968,7 +3968,7 @@ function syncTep(rerender=true){
 }
 // Солнце и тени открываются явно из текущей посадки. Окно не меняет вводные;
 // геометрия, Солнце и предварительная оценка приходят от одного владельца — движка.
-let siteSunlightState={generation:0,signature:'',controller:null,timer:null,key:'',data:null,opener:null,frame:6,all:false,overflow:''};
+let siteSunlightState={generation:0,signature:'',controller:null,timer:null,key:'',data:null,cache:null,opener:null,frame:6,all:false,overflow:''};
 function siteSunlightRing(r){return Array.isArray(r)&&r.length>=3&&r.every(p=>Array.isArray(p)&&p.length>=2&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1])))}
 function siteSunlightContext(){
  const m=siteMassingResult()||{},layout=(m.scheme||{}).layout||{};
@@ -4001,7 +4001,7 @@ function siteSunlightDialog(){
  d.innerHTML='<div class="site-sunlight-header"><div><h2 id="siteSunlightTitle">Солнце и тени</h2><p id="siteSunlightProject"></p></div><button type="button" class="btn" id="siteSunlightClose" autofocus onclick="siteSunlightClose()">Закрыть</button></div>'+
   '<div class="site-sunlight-body"><div class="site-sunlight-controls"><label>Расчётная дата<input type="date" id="siteSunlightDate" onchange="siteSunlightStart()"></label>'+
   '<label>Часовой пояс<select id="siteSunlightTimezone" onchange="siteSunlightStart()">'+Array.from({length:11},(_,i)=>'<option value="'+(i+2)*60+'"'+(i===1?' selected':'')+'>UTC+'+(i+2)+(i===1?' · Москва':'')+'</option>').join('')+'</select></label>'+
-  '<button type="button" class="btn" id="siteSunlightRetry" onclick="siteSunlightStart()">Обновить анализ</button></div>'+
+  '<button type="button" class="btn" id="siteSunlightRetry" onclick="siteSunlightStart()">Рассчитать тени</button></div>'+
   '<p id="siteSunlightBoundary" class="site-sunlight-boundary"></p><label class="site-sunlight-clear-site"><input type="checkbox" id="siteSunlightClearSite" onchange="siteSunlightStart()">Считать участок освобождённым от существующих строений</label><div id="siteSunlightStatus" role="status" aria-live="polite"></div><div id="siteSunlightResult"></div></div>';
  document.body.appendChild(d);d.addEventListener('cancel',e=>{e.preventDefault();siteSunlightClose()});
  d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)siteSunlightClose()}});
@@ -4014,7 +4014,7 @@ function siteSunlightOpen(){
 }
 function siteSunlightForget(){
  const d=document.getElementById('siteSunlightDialog');if(d&&d.open)siteSunlightClose();else siteSunlightAbort();
- siteSunlightState.signature='';siteSunlightState.key='';siteSunlightState.data=null;
+ siteSunlightState.signature='';siteSunlightState.key='';siteSunlightState.data=null;siteSunlightState.cache=null;
 }
 function siteSunlightClose(){
  const d=document.getElementById('siteSunlightDialog');siteSunlightAbort();
@@ -4024,10 +4024,10 @@ function siteSunlightClose(){
 function siteSunlightRefreshContext(){
  const d=document.getElementById('siteSunlightDialog');if(!d||!d.open||!siteSunlightState.signature)return;
  if(siteSunlightContext().signature===siteSunlightState.signature)return;
- siteSunlightAbort();siteSunlightState.signature='';siteSunlightState.key='';siteSunlightState.data=null;
+ siteSunlightAbort();siteSunlightState.signature='';siteSunlightState.key='';siteSunlightState.data=null;siteSunlightState.cache=null;
  document.getElementById('siteSunlightResult').replaceChildren();
- document.getElementById('siteSunlightStatus').textContent='Участок или посадка изменились. Нажмите «Обновить анализ», чтобы проверить текущий вариант.';
- document.getElementById('siteSunlightRetry').disabled=false;
+ document.getElementById('siteSunlightStatus').textContent='Участок или посадка изменились. Нажмите «Рассчитать текущий вариант», чтобы проверить его.';
+ const button=document.getElementById('siteSunlightRetry');button.disabled=false;button.textContent='Рассчитать текущий вариант';button.onclick=siteSunlightStart;
 }
 function siteSunlightCurrent(g){
  siteSunlightRefreshContext();
@@ -4037,11 +4037,11 @@ function siteSunlightCurrent(g){
 async function siteSunlightStart(){
  const d=siteSunlightDialog();if(!d.open)return;
  siteSunlightAbort();const g=siteSunlightState.generation,c=siteSunlightContext();
- siteSunlightState.signature=c.signature;siteSunlightState.key='';siteSunlightState.data=null;siteSunlightState.all=false;
+ siteSunlightState.signature=c.signature;siteSunlightState.key='';siteSunlightState.data=null;siteSunlightState.cache=null;siteSunlightState.all=false;
  document.getElementById('siteSunlightProject').textContent=c.title;
  document.getElementById('siteSunlightBoundary').textContent='Контур текущего проекта.'+(c.boundary_note?' '+c.boundary_note:'')+(c.geometry_note?' '+c.geometry_note:'');
- const output=document.getElementById('siteSunlightResult'),status=document.getElementById('siteSunlightStatus'),button=document.getElementById('siteSunlightRetry');output.replaceChildren();button.disabled=true;
- if(typeof calcIdle==='function'&&!calcIdle()){status.textContent='Посадка обновляется. Дождитесь расчёта и нажмите «Обновить анализ».';button.disabled=false;return}
+ const output=document.getElementById('siteSunlightResult'),status=document.getElementById('siteSunlightStatus'),button=document.getElementById('siteSunlightRetry');output.replaceChildren();button.disabled=true;button.textContent='Рассчитать тени';button.onclick=siteSunlightStart;
+ if(typeof calcIdle==='function'&&!calcIdle()){status.textContent='Посадка обновляется. Дождитесь расчёта и нажмите «Рассчитать тени».';button.disabled=false;return}
  if(!c.payload.rings_merc.length){status.textContent='Для анализа нужен контур участка на карте. Получите его в карточке участка и откройте это окно снова.';button.disabled=false;return}
  const date=document.getElementById('siteSunlightDate').value;
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){status.textContent='Укажите расчётную дату.';button.disabled=false;return}
@@ -4057,12 +4057,12 @@ async function siteSunlightStart(){
 }
 function siteSunlightError(message){
  document.getElementById('siteSunlightStatus').textContent=String(message||'Не удалось получить анализ. Повторите запрос.');
- document.getElementById('siteSunlightRetry').disabled=false;
+ const button=document.getElementById('siteSunlightRetry');button.disabled=false;button.textContent='Повторить запрос';button.onclick=siteSunlightStart;
 }
 function siteSunlightReceive(answer,g,tries){
  if(!siteSunlightCurrent(g))return;
  if(answer.status==='ready'&&answer.result){
-  siteSunlightState.key=String(answer.key||'');siteSunlightState.data=answer.result;
+  siteSunlightState.key=String(answer.key||'');siteSunlightState.data=answer.result;siteSunlightState.cache=answer.cache||null;
   document.getElementById('siteSunlightStatus').textContent='';document.getElementById('siteSunlightRetry').disabled=false;
   const frames=answer.result.frames||[];const noon=frames.findIndex(f=>f.time==='12:00');siteSunlightState.frame=Math.max(0,noon);siteSunlightRender();return;
  }
@@ -4082,11 +4082,23 @@ async function siteSunlightPoll(g,tries){
  }catch(e){if(siteSunlightCurrent(g)&&e.name!=='AbortError')siteSunlightError(e.message)}
 }
 function siteSunlightList(rows){return Array.isArray(rows)&&rows.length?'<ul>'+rows.map(t=>'<li>'+escapeHtml(t)+'</li>').join('')+'</ul>':''}
+function siteSunlightCheckTime(value,offsetMinutes){
+ if(!value)return '';const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';
+ const offset=Number.isFinite(Number(offsetMinutes))?Number(offsetMinutes):0;
+ const shifted=new Date(d.getTime()+offset*60000),absolute=Math.abs(offset);
+ const zone='UTC'+(offset?(offset>0?'+':'−')+Math.floor(absolute/60)+(absolute%60?':'+String(absolute%60).padStart(2,'0'):''):'');
+ return shifted.toLocaleString('ru-RU',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'UTC'})+' ('+zone+')';
+}
+function siteSunlightCacheHint(cache,offset){
+ const after=siteSunlightCheckTime(cache&&cache.source_refresh_at,offset);
+ return (cache&&cache.reused?'Сейчас показан сохранённый результат. ':'')+
+  (after?'Повторное получение данных об окружении доступно после '+after+'. До этого времени повторный расчёт использует сохранённые данные.':'Повторный расчёт может использовать сохранённые данные об окружении.');
+}
 function siteSunlightSourceLink(name,url){
  let href='';try{const u=new URL(url);if(u.protocol==='https:')href=u.href}catch(e){}
  return href?'<a href="'+escapeHtml(href)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(name)+'</a>':escapeHtml(name);
 }
-function siteSunlightCadastreHtml(data){
+function siteSunlightCadastreHtml(data,offset){
  if(!data)return '<p id="siteSunlightCadastreStatus" class="site-sunlight-quality">Соседние участки по НСПД пока не проверены.</p>';
  const hasPlots=Array.isArray(data.plots),plots=hasPlots?data.plots:[];
  const candidates=plots.filter(p=>p.vri_signal==='mentions_izhs').length;
@@ -4095,9 +4107,11 @@ function siteSunlightCadastreHtml(data){
  const status=(!hasPlots?'Сервис не вернул перечень соседних участков.':ready?'В ответе НСПД есть '+plots.length+' '+records+' о соседних участках.':
   partial?'Соседние участки по НСПД проверены неполностью. В ответе есть '+plots.length+' '+records+'.':'Не удалось проверить соседние участки по НСПД.')+
   (candidates>0?' В описании разрешённого использования '+candidates+' '+(candidates%10===1&&candidates%100!==11?'участка':'участков')+' упомянуто индивидуальное жилищное строительство.':'');
+ const checked=siteSunlightCheckTime(data.fetched_at||data.checked_at,offset);
+ const checkedText=checked?((ready||partial)&&data.fetched_at?'Сведения о соседних участках получены '+checked+'.':'Последняя попытка проверки соседних участков была '+checked+'.'):'Время проверки соседних участков не сообщено.';
  const signal={mentions_izhs:'Упомянуты отдельные жилые дома для одной семьи',mentions_gardening:'Упомянуто садоводство',other_or_unclear:'Другой или неуточнённый вид использования'};
  const rows=plots.map(p=>'<tr><td>'+siteSunlightSourceLink(String(p.cadastral_number||'Номер не указан'),p.source_url)+'</td><td>'+escapeHtml(p.permitted_use||'Разрешённое использование не указано')+'</td><td>'+escapeHtml(signal[p.vri_signal]||'Разрешённое использование не определено')+'</td></tr>').join('');
- return '<p id="siteSunlightCadastreStatus" class="site-sunlight-quality">'+escapeHtml(status)+(data.complete!==true?' Полнота проверки не подтверждена.':'')+'</p>'+
+ return '<p id="siteSunlightCadastreStatus" class="site-sunlight-quality">'+escapeHtml(status)+(data.complete!==true?' Полнота проверки не подтверждена.':'')+' '+escapeHtml(checkedText)+'</p>'+
   '<details id="siteSunlightCadastre"><summary>Соседние участки: данные НСПД</summary><p>Индивидуальное жилищное строительство — это отдельные жилые дома для одной семьи. Упоминания таких домов или садоводства в разрешённом использовании недостаточно, чтобы определить нормативную границу застройки и допустимую высоту проекта.</p>'+siteSunlightList(data.warnings)+siteSunlightList(data.missing)+
   (rows?'<div class="site-sunlight-table-scroll"><table><thead><tr><th>Кадастровый номер и источник</th><th>Разрешённое использование</th><th>Что найдено</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'')+'</details>';
 }
@@ -4116,6 +4130,8 @@ function siteSunlightRender(){
  const onSite=q.on_site_count===undefined?'':inside===null?'Сервис не сообщил число строений внутри участка.':
   'На участке найдено '+inside+' '+(inside%10===1&&inside%100!==11?'строение':inside%10>=2&&inside%10<=4&&(inside%100<12||inside%100>14)?'строения':'строений')+
   (excluded===null?'. Сервис не сообщил, сколько строений исключено из этого сценария.':', из них в этом сценарии исключено '+excluded+'.');
+ const checked=siteSunlightCheckTime(q.fetched_at||q.checked_at,r.timezone_offset_minutes);
+ const checkedText=checked?(q.status==='unavailable'||!q.fetched_at?'Последняя попытка получить данные об окружении была '+checked+'.':'Данные об окружении получены '+checked+'.'):(q.status==='unavailable'?'Время попытки получить данные об окружении не сообщено.':'Время получения данных об окружении не сообщено.');
  const quality=q.status==='unavailable'?'<p>Не удалось получить данные о соседних зданиях.</p>':
   '<p>Данные об окружении получены из '+source+'.</p><p>'+first+' '+second+'</p>'+(onSite?'<p>'+onSite+'</p>':'');
  const proof=(r.assumptions||[]).concat(q.missing||[],a.missing||[]);
@@ -4124,6 +4140,7 @@ function siteSunlightRender(){
  const rows=(r.buildings||[]).map(b=>'<tr><td>'+escapeHtml(b.label||b.id||'Здание')+(b.proposed?' <small>Проект</small>':'')+'</td><td>'+escapeHtml(b.height_m==null?'Неизвестна':Number(b.height_m).toLocaleString('ru-RU',{maximumFractionDigits:1})+' м')+'</td><td>'+escapeHtml(b.height_source||'Источник не указан')+'</td></tr>').join('');
  const sourceTable=rows?'<div class="site-sunlight-table-scroll"><table><thead><tr><th>Здание</th><th>Высота</th><th>Основание</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'';
  document.getElementById('siteSunlightResult').innerHTML=
+  '<p id="siteSunlightCache" class="site-sunlight-quality">'+escapeHtml(checkedText+' '+siteSunlightCacheHint(siteSunlightState.cache,r.timezone_offset_minutes))+'</p>'+
   '<section class="site-sunlight-assessment" aria-labelledby="siteSunlightAssessmentTitle"><p class="site-sunlight-eyebrow">Предварительная оценка</p><h3 id="siteSunlightAssessmentTitle">'+escapeHtml(a.title||'Нужна дополнительная проверка')+'</h3><p>'+escapeHtml(a.summary||'Результат не определяет общую допустимость строительства.')+'</p>'+siteSunlightList(a.findings)+siteSunlightList(a.recommendations)+
   '<p class="site-sunlight-limit">Для вывода о возможности строительства нужно отдельно проверить правила землепользования и застройки, градостроительный план участка и другие ограничения. Эта схема не подтверждает нормативную инсоляцию помещений.</p><button type="button" class="btn" id="siteSunlightPlato" onclick="siteSunlightAskPlato()">Объяснить с Платоном</button></section>'+
   '<div class="site-sunlight-time"><label for="siteSunlightTime">Время <output id="siteSunlightTimeValue">'+escapeHtml(frame.time||'—')+'</output></label><input id="siteSunlightTime" type="range" min="0" max="'+Math.max(0,frames.length-1)+'" step="1" value="'+siteSunlightState.frame+'" oninput="siteSunlightSetFrame(this.value)"></div>'+
@@ -4131,8 +4148,8 @@ function siteSunlightRender(){
   '<ul class="site-sunlight-legend"><li><i class="sunlight-site"></i>Участок</li><li><i class="sunlight-existing"></i>Существующие здания</li><li><i class="sunlight-project"></i>Корпуса проекта</li><li><i class="sunlight-shadow"></i>Тень окружения</li><li><i class="sunlight-added"></i>Тень корпусов проекта</li><li><i class="sunlight-unknown"></i>Высота неизвестна</li></ul>'+
   '<p id="siteSunlightFrameSummary" class="site-sunlight-frame-summary"></p>'+
   '<div id="siteSunlightQuality" class="site-sunlight-quality">'+quality+(q.complete!==true?'<p>Полнота окружения не подтверждена.</p>':'')+'</div>'+siteSunlightList(q.warnings)+
-  siteSunlightCadastreHtml(r.cadastral_neighbors)+'<details><summary>Исходные данные и границы проверки</summary>'+siteSunlightList(unique)+'<p>'+src+'</p><div class="site-sunlight-table-scroll"><table><thead><tr><th>Здание</th><th>Высота</th><th>Основание</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
- const retry=document.getElementById('siteSunlightRetry');retry.textContent='Обновить анализ';retry.onclick=siteSunlightStart;
+  siteSunlightCadastreHtml(r.cadastral_neighbors,r.timezone_offset_minutes)+'<details><summary>Исходные данные и границы проверки</summary>'+siteSunlightList(unique)+'<p>'+src+'</p><div class="site-sunlight-table-scroll"><table><thead><tr><th>Здание</th><th>Высота</th><th>Основание</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ const retry=document.getElementById('siteSunlightRetry');retry.textContent='Повторить расчёт';retry.onclick=siteSunlightStart;
  siteSunlightDraw();
 }
 function siteSunlightSetFrame(value){siteSunlightState.frame=Math.max(0,Math.floor(Number(value)||0));siteSunlightDraw()}

@@ -246,3 +246,38 @@ def test_source_error_is_visible_and_can_be_retried_without_fabricated_zero(nati
     expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('не вернул перечень')
     expect(page.locator('#siteSunlightCadastreStatus')).not_to_contain_text('участков: 0')
     page.keyboard.press('Escape');page.close()
+
+
+def test_ready_cache_shows_actual_source_time_and_manual_repeat_reaches_server(native):
+    from playwright.sync_api import expect
+    engine,base=native
+    page=engine.new_page(viewport={'width':390,'height':900});calls=[]
+    def build(route):
+        calls.append(route.request.post_data_json);answer=result()
+        answer['quality']['fetched_at']='2026-11-29T10:00:00Z'
+        answer['cadastral_neighbors']['fetched_at']='2026-11-29T10:01:00Z'
+        route.fulfill(json={'status':'ready','key':KEY,'result':answer,'cache':{
+            'reused':len(calls)>1,'result_expires_at':'2099-11-29T16:00:00Z',
+            'source_refresh_at':'2099-11-29T16:00:00Z'}})
+    page.route('**/site-massing/sunlight/build',build)
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    page.locator('#siteSunlightOpen').click()
+    expect(page.locator('#siteSunlightRetry')).to_have_text('Повторить расчёт')
+    expect(page.locator('#siteSunlightCache')).to_contain_text('29.11.2026, 13:00 (UTC+3)')
+    expect(page.locator('#siteSunlightCache')).to_contain_text('2099')
+    expect(page.locator('#siteSunlightCache')).to_contain_text('сохранённые данные')
+    page.locator('#siteSunlightRetry').click()
+    expect(page.locator('#siteSunlightCache')).to_contain_text('Сейчас показан сохранённый результат')
+    assert len(calls)==2 and calls[0]==calls[1]
+    page.evaluate("()=>siteSunlightReceive({status:'pending',key:'"+KEY+"'},siteSunlightState.generation,120)")
+    expect(page.locator('#siteSunlightRetry')).to_have_text('Проверить готовность')
+    page.evaluate("()=>{openedProject.id='changed-after-timeout';siteSunlightRefreshContext()}")
+    expect(page.locator('#siteSunlightRetry')).to_have_text('Рассчитать текущий вариант')
+    page.locator('#siteSunlightRetry').click()
+    expect(page.locator('#siteSunlightAssessmentTitle')).to_be_visible()
+    assert len(calls)==3
+    page.evaluate("()=>{siteSunlightState.data.quality={status:'unavailable',fetched_at:null,checked_at:'2026-11-29T10:05:00Z'};siteSunlightState.data.cadastral_neighbors={status:'unavailable',plots:[],fetched_at:null,checked_at:'2026-11-29T10:06:00Z'};siteSunlightRender()}")
+    expect(page.locator('#siteSunlightCache')).to_contain_text('Последняя попытка получить данные об окружении была 29.11.2026, 13:05')
+    expect(page.locator('#siteSunlightCache')).not_to_contain_text('Данные об окружении получены')
+    expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('Последняя попытка проверки соседних участков была 29.11.2026, 13:06')
+    page.keyboard.press('Escape');page.close()
