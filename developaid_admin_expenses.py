@@ -193,9 +193,9 @@ def render(model, *, show_tiles=True):
     if model.get('reason'):
         out.append(f'<p>{esc(model["reason"])}</p>')
     source = model.get('source') or {}
-    when = source.get('taken_at') or 'дата версии не указана'
-    out.append(f'<p>Источник: {esc(source.get("filename") or "сохранённая финмодель")}, '
-               f'{esc(source.get("sheet") or "cf_1_new")}; {esc(when)}. Факт относится к этой версии книги.</p>')
+    when = (f'Дата версии: {esc(source["taken_at"])}.' if source.get('taken_at')
+            else 'Дата версии не указана.')
+    out.append(f'<p>Источник — финансовая модель. {when} Факт относится к этой версии книги.</p>')
     if source.get('unit'):
         label = ('Единицы подтверждены владельцем' if
                  (source.get('unit_evidence') or {}).get('basis') == 'owner_declaration'

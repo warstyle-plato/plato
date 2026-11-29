@@ -197,32 +197,42 @@ SCAN_JS = r"""(opts) => {
   if (miss && shown(miss)) out.missing_layer = clean(miss.innerText).slice(0, 400);
   const verdict = document.getElementById('iaVerdict');
   const verdictTiles = verdict ? [...verdict.querySelectorAll('.ia-verdict-cell')]
-    .filter(cell => shown(cell) && clean((cell.querySelector('span') || {}).textContent)
-      && clean((cell.querySelector('b') || {}).textContent)) : [];
+    .filter(cell => { const label = cell.querySelector('span'), value = cell.querySelector('b');
+      return shown(cell) && label && shown(label) && clean(label.textContent)
+        && value && shown(value) && clean(value.textContent); }) : [];
   out.blocks.verdict = verdict && shown(verdict) ? {
     title: clean((document.getElementById('iaVerdictTitle') || {}).textContent),
     stamp: clean((document.getElementById('iaVerdictStamp') || {}).textContent),
     tiles: verdictTiles.length,
     ceiling: clean(([...verdict.querySelectorAll('.ia-verdict-cell')]
       .find(c => clean((c.querySelector('span') || {}).textContent) === 'Максимум цены входа') || {}).textContent)} : null;
-  const legacyDecision = document.getElementById('rsObj-decision');
   // Object reports now use the same «Итог» information architecture as
-  // housing. Require the visible decision and its numeric report, not an old
-  // section ID. Removing either real content must still fail the check.
-  const summary = document.getElementById('rsObj-summary');
-  const summaryRows = summary && [...summary.querySelectorAll('tr')]
+  // housing. Either section ID must contain the actual financial result:
+  // unrelated numeric rows and an arbitrary four-tile card are not a decision.
+  const summary = document.getElementById('rsObj-summary') || document.getElementById('rsObj-decision');
+  const summaryRows = summary ? [...summary.querySelectorAll('tr')]
     .filter(row => { const cells = row.querySelectorAll('td');
-      return shown(row) && cells.length >= 2 && clean(cells[0].innerText)
-        && clean(cells[cells.length - 1].innerText); });
-  const summaryHasNumbers = summaryRows && summaryRows.some(row =>
-    /\d/.test(row.querySelector('td:last-child').innerText));
+      return shown(row) && cells.length >= 2 && shown(cells[0]) && clean(cells[0].innerText)
+        && shown(cells[cells.length - 1]) && clean(cells[cells.length - 1].innerText); })
+    .map(row => { const cells = row.querySelectorAll('td');
+      return {label: clean(cells[0].innerText), value: clean(cells[cells.length - 1].innerText)}; }) : [];
+  const financialSummary = ['Выручка', 'Чистая прибыль проекта', 'Цена входа (участок, сделка)']
+    .every(label => summaryRows.some(row => row.label === label && /\d/.test(row.value) && row.value.includes('₽')));
+  const tileLabels = verdictTiles.map(cell => clean(cell.querySelector('span').textContent));
+  const financialTiles = ['Цена входа', 'Максимум цены входа', 'Запас к цене']
+    .every(label => tileLabels.includes(label))
+    && tileLabels.some(label => /^Покрытие (?:кредита|платежей по кредиту)(?:\s|$)/.test(label));
   const lead = document.getElementById('iaVerdictLead');
-  const currentDecision = summary && shown(summary) && summaryRows.length >= 3 && summaryHasNumbers
-    && verdict && shown(verdict) && clean((document.getElementById('iaVerdictTitle') || {}).textContent)
-    && lead && shown(lead) && clean(lead.textContent) && verdictTiles.length >= 4;
-  out.blocks.decision = legacyDecision && shown(legacyDecision)
-    ? clean(legacyDecision.innerText).length
-    : currentDecision ? clean(summary.innerText).length + clean(verdict.innerText).length : null;
+  const title = document.getElementById('iaVerdictTitle');
+  const decisionTitle = clean((title || {}).textContent);
+  const financialTitle = title && shown(title)
+    && /^(?:Экономика (?:проходит(?: по прибыли)?|на границе|не проходит)|(?:LLCR|DSCR) не рассчитан)$/.test(decisionTitle);
+  const leadText = clean((lead || {}).textContent);
+  const financialLead = /Чистая прибыль/.test(leadText) && /IRR проекта/.test(leadText) && /\d/.test(leadText);
+  const currentDecision = summary && shown(summary) && financialSummary
+    && verdict && shown(verdict) && financialTitle && financialTiles
+    && lead && shown(lead) && financialLead;
+  out.blocks.decision = currentDecision ? clean(summary.innerText).length + clean(verdict.innerText).length : null;
   const card = document.querySelector('[data-strategy-compare-card]');
   out.blocks.strategy = card && shown(card) ? card.querySelectorAll('tbody tr').length : null;
   return out;

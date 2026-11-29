@@ -131,12 +131,15 @@ def test_unified_object_decision_requires_visible_verdict_and_report_values() ->
     import browser
 
     html = '<div id="iaVerdict"><h2 id="iaVerdictTitle">Экономика проходит</h2>' \
-        '<p id="iaVerdictLead">Чистая прибыль составляет 10 млн ₽.</p>' \
+        '<p id="iaVerdictLead">Чистая прибыль составляет 10 млн ₽. IRR проекта 18%.</p>' \
         '<div id="iaVerdictStamp">Подбор выполнен.</div>' \
-        + ''.join('<div class="ia-verdict-cell"><span>Показатель</span><b>1,2</b></div>'
-                  for _ in range(4)) + '</div>' \
+        + ''.join(f'<div class="ia-verdict-cell"><span>{label}</span><b>1,2</b></div>'
+                  for label in ('Покрытие кредита объектов', 'Цена входа',
+                                'Максимум цены входа', 'Запас к цене')) + '</div>' \
         '<section id="rsObj-summary"><h2>Итог</h2><table>' \
-        + ''.join(f'<tr><td>Показатель {i}</td><td>{i} млн ₽</td></tr>' for i in range(3)) \
+        + ''.join(f'<tr><td>{label}</td><td>{i} млн ₽</td></tr>'
+                  for i, label in enumerate(('Выручка', 'Чистая прибыль проекта',
+                                             'Цена входа (участок, сделка)'))) \
         + '</table></section>'
     with sync_playwright() as pw, pw.chromium.launch(
             executable_path=str(browser.chromium_or_skip())) as engine:
@@ -145,11 +148,31 @@ def test_unified_object_decision_requires_visible_verdict_and_report_values() ->
         scan = page.evaluate(pv.SCAN_JS, {})
         assert scan['blocks']['decision'] > 0
         assert not pv.judge_scan(scan, 'объект', required=('verdict', 'decision'))
+        # The legacy ID also needs financial content, rather than passing on
+        # its name alone. A genuine negative/zero result is still a result.
+        page.locator('#rsObj-summary').evaluate("e => e.id = 'rsObj-decision'")
+        assert not pv.judge_scan(page.evaluate(pv.SCAN_JS, {}), 'объект', required=('decision',))
         for mutation in ["document.getElementById('iaVerdict').remove()",
                          "document.querySelector('#rsObj-summary table').remove()",
                          "document.getElementById('iaVerdictLead').textContent=''",
                          "document.querySelectorAll('#iaVerdict b').forEach(e=>e.textContent='')",
-                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.textContent='')"]:
+                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.textContent='')",
+                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.style.display='none')",
+                         "document.querySelector('#iaVerdictTitle').style.visibility='hidden'",
+                         "document.querySelector('#iaVerdictTitle').textContent='Расчёт не выполнен'",
+                         "document.querySelectorAll('#iaVerdict b').forEach(e=>e.style.display='none')",
+                         "document.querySelectorAll('#iaVerdict span').forEach(e=>e.style.display='none')",
+                         """document.querySelector('#rsObj-summary').innerHTML =
+                             '<table><tr><td>Посетители магазина</td><td>200</td></tr>' +
+                             '<tr><td>Дождливые дни</td><td>10</td></tr>' +
+                             '<tr><td>Температура воздуха</td><td>12</td></tr></table>'""",
+                         """document.querySelector('#iaVerdictTitle').textContent = 'Погода в городе';
+                             document.querySelector('#iaVerdictLead').textContent = 'Температура воздуха 12 градусов.';
+                             document.querySelectorAll('#iaVerdict span').forEach(e => e.textContent = 'Температура воздуха')""",
+                         "document.querySelectorAll('#iaVerdict span').forEach(e => e.textContent = 'Показатель погоды')",
+                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.textContent='200 посетителей')",
+                         """document.querySelector('#rsObj-summary').id = 'rsObj-decision';
+                             document.querySelector('#rsObj-decision').innerHTML = '<h2>Погода</h2><p>12 градусов</p>'"""]:
             page.set_content(html)
             page.evaluate(mutation)
             failures = pv.judge_scan(page.evaluate(pv.SCAN_JS, {}), 'объект', required=('decision',))
