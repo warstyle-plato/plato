@@ -429,15 +429,15 @@ def test_the_package_is_bought_from_the_drawn_page(shop, monkeypatch):
             page.wait_for_selector("#payCount")
             assert page.locator("label[for=payCount]").inner_text().strip() == "Сколько участков"
             assert page.input_value("#payCount") == "1"
-            assert page.locator("#payPlotButton").inner_text() == "Оплатить текущий участок"
+            assert page.locator("#payButton").inner_text() == "Оплатить текущий участок"
             page.fill("#payCount", "3")
             page.dispatch_event("#payCount", "input")
             total = page.inner_text("#payTotal").replace(" ", " ")
-            assert page.locator("#payPlotButton").inner_text() == "Оплатить 3 участка"
+            assert page.locator("#payButton").inner_text() == "Оплатить 3 участка"
             page.fill("#payEmail", "buyer@example.ru")
             # Платёж подтверждается «в ЮKassa» до возврата на сайт: страница
             # возврата спрашивает статус и видит оплату.
-            page.click("#payPlotButton")
+            page.click("#payButton")
             page.wait_for_url("**/payments/return", timeout=15000)
             pay(shop)
             page.wait_for_function(
@@ -458,3 +458,62 @@ def test_the_package_is_bought_from_the_drawn_page(shop, monkeypatch):
     assert "В запасе участков: 2." in cabinet and A1 in cabinet
     assert core.access_status(CHAT)["reserve"] == 2
     assert not errors, errors
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_subscription_choice_changes_visible_terms_and_checkout_without_losing_plot_quantity(shop, monkeypatch, width):
+    """Choose the product before checkout; its terms and request must agree."""
+    from playwright.sync_api import sync_playwright, expect
+    import browser
+
+    monkeypatch.setenv('DEVELOPAID_PLOT_PRICE_RUB', '12345')
+    monkeypatch.setenv('DEVELOPAID_SUBSCRIPTION_PRICE_RUB', '234567')
+    monkeypatch.setenv('DEVELOPAID_SUBSCRIPTION_DAYS', '42')
+    data = me()
+    data['package_max_plots'] = 7
+    data['plot_offer']['vat_note'] = 'в том числе НДС участков 5 %'
+    data['subscription_offer']['vat_note'] = 'в том числе НДС подписки 7 %'
+    requests, errors = [], []
+    path = browser.chromium_or_skip()
+    with browser.serve(core.app, 18984) as base, sync_playwright() as pw:
+        with pw.chromium.launch(executable_path=str(path)) as engine:
+            page = engine.new_page(viewport={'width': width, 'height': 900})
+            page.add_init_script(f"localStorage.setItem('developaid_web_session', {json.dumps(session())})")
+            page.route('**/access/me', lambda route: route.fulfill(json=data))
+            def checkout(route):
+                requests.append(route.request.post_data_json)
+                route.fulfill(json={'preview': True, 'message': 'Локальная проверка оплаты.'})
+            page.route('**/payments/create', checkout)
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(base, wait_until='networkidle')
+            page.click('#tariffsButton')
+            expect(page.locator('#payKindPlot')).to_be_checked()
+            expect(page.locator('#payCount')).to_have_attribute('max', '7')
+            expect(page.locator('.cab-pay button')).to_have_count(1)
+            page.fill('#payEmail', 'buyer@example.ru')
+            page.fill('#payCount', '3')
+            expect(page.locator('#payTotal')).to_contain_text('37\u00a0035\u00a0₽ за 3 участка')
+            page.check('#payKindSubscription')
+            expect(page.locator('#payCountRow')).to_be_hidden()
+            expect(page.locator('#payCount')).to_be_disabled()
+            expect(page.locator('#payButton')).to_have_text('Оформить подписку на месяц')
+            expect(page.locator('#payTotal')).to_contain_text('234\u00a0567\u00a0₽ за подписку на месяц')
+            expect(page.locator('#payTotal')).to_contain_text('НДС подписки 7 %')
+            expect(page.locator('#payTotal')).not_to_contain_text('НДС участков')
+            expect(page.locator('#payTotal')).to_contain_text('доступ на 42 дня')
+            expect(page.locator('#payTotal')).to_contain_text('Продлевается повторной оплатой')
+            expect(page.locator('#payEmail')).to_have_value('buyer@example.ru')
+            page.click('#payButton')
+            expect(page.locator('#payStatus')).to_have_text('Локальная проверка оплаты.')
+            assert requests[-1]['kind'] == 'subscription' and requests[-1]['count'] == 1
+            page.check('#payKindPlot')
+            expect(page.locator('#payCount')).to_be_enabled()
+            expect(page.locator('#payCount')).to_have_value('3')
+            expect(page.locator('#payButton')).to_have_text('Оплатить 3 участка')
+            expect(page.locator('#payTotal')).to_contain_text('37\u00a0035\u00a0₽ за 3 участка')
+            expect(page.locator('#payTotal')).to_contain_text('НДС участков 5 %')
+            page.click('#payButton')
+            expect(page.locator('#payStatus')).to_have_text('Локальная проверка оплаты.')
+            assert requests[-1]['kind'] == 'plot' and requests[-1]['count'] == 3
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            assert not errors, errors
