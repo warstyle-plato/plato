@@ -122,21 +122,22 @@ def test_window_uses_current_geometry_and_real_plato_action(native, width):
     assert builds[0]['rings_merc'] == [RING]
     assert builds[0]['buildings'][0]['ring_merc'] == PROJECT_RING
     assert builds[0]['buildings'][0]['storeys'] == 8
+    assert builds[0]['layout_buildings_count']==1 and builds[0]['layout_unplaced_count']==0
     assert builds[0]['clear_site'] is False
     assert builds[0]['boundary_source']=='krt_manual'
     assert builds[0]['boundary_note']=='Границы приблизительные по схеме решения'
     expect(page.locator('#siteSunlightBoundary')).to_contain_text('Границы приблизительные')
-    assert set(builds[0]) == {'rings_merc', 'buildings', 'cadastral_numbers', 'date', 'timezone_offset_minutes', 'clear_site', 'boundary_source', 'boundary_note'}
+    assert set(builds[0]) == {'rings_merc', 'buildings', 'cadastral_numbers', 'date', 'timezone_offset_minutes', 'clear_site', 'boundary_source', 'boundary_note', 'layout_buildings_count', 'layout_unplaced_count'}
     assert before == freeze(page)
     expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('проверены неполностью')
-    expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('упоминает ИЖС: 1')
+    expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('1 участка упомянуто индивидуальное жилищное строительство')
     page.locator('#siteSunlightCadastre').evaluate('(e)=>e.open=true')
     expect(page.locator('#siteSunlightCadastre')).to_contain_text('Личное подсобное хозяйство')
-    expect(page.locator('#siteSunlightCadastre')).to_contain_text('Другой или неуточнённый ВРИ')
+    expect(page.locator('#siteSunlightCadastre')).to_contain_text('Другой или неуточнённый вид использования')
     page.locator('#siteSunlightCadastre').evaluate('(e)=>e.open=false')
     expect(page.locator('#siteSunlightClearSite')).not_to_be_checked()
-    expect(page.locator('#siteSunlightQuality')).to_contain_text('неизвестна: 1')
-    expect(page.locator('#siteSunlightQuality')).to_contain_text('исключено в этом сценарии: 0')
+    expect(page.locator('#siteSunlightQuality')).to_contain_text('для 1 здания сведений о высоте нет')
+    expect(page.locator('#siteSunlightQuality')).to_contain_text('в этом сценарии исключено 0')
     assert page.locator('#siteSunlightMap svg polygon').count() > 10
     assert page.locator('#siteSunlightResult img').count() == 0
     assert page.locator('#siteSunlightResult a[href^="javascript:"]').count() == 0
@@ -177,11 +178,14 @@ def test_window_uses_current_geometry_and_real_plato_action(native, width):
     assert before == freeze(page)
     assert 'Не объявляй строительство разрешённым или запрещённым' in chats[0]['message']
     assert 'site_existing_shadow_pct' in chats[0]['message']
+    expect(page.locator('#aiMessages .ai-msg.user').first).not_to_contain_text('site_existing_shadow_pct')
+    assert all('site_existing_shadow_pct' not in h.get('content','') for h in chats[0]['history'])
     assert 'Нормативная граница застройки ИЖС не установлена' in chats[0]['message']
     assert not errors, errors
     page.evaluate("()=>{document.getElementById('f_gc_fee_pct').value='9';askAgentQuick('Проверка обычного вопроса')}")
     page.wait_for_function('()=>!aiBusy')
     assert len(chats)==2 and chats[-1]['inputs']['gc_fee_pct']==9
+    assert chats[-1]['message']=='Проверка обычного вопроса'
     assert page.evaluate('inputs.gc_fee_pct')==9
     if proof:
         (Path(proof)/f'native-window-{width}.json').write_text(json.dumps({'width':width,'builds':builds,'errors':errors,'readonly_plato_unchanged':True,'default_agent_sync_preserved':True,'gateway_calls':0},ensure_ascii=False,indent=2))
@@ -196,10 +200,13 @@ def test_old_reply_does_not_enter_another_project_and_missing_contour_is_explici
     page.route('**/site-massing/sunlight/build', lambda route: (builds.append(route.request.post_data_json), route.fulfill(json={'status': 'pending', 'key': KEY})))
     page.route('**/site-massing/sunlight/'+KEY, lambda route: route.fulfill(json={'status': 'ready', 'key': KEY, 'result': result()}))
     page.goto(base, wait_until='domcontentloaded'); browser.wait_for_result(page);page.evaluate(SETUP)
-    page.evaluate("()=>{const row=inputs._land_lookup.results[0];inputs._land_lookup.results=Array.from({length:22},(_,i)=>({...row,cadastral_number:'50:00:0000000:'+String(i+1),contour_merc:[row.contour_merc[0].map(p=>[p[0]+i*10,p[1]])]}))}")
+    page.evaluate("()=>{siteMassingResult().scheme.layout.buildings.push({id:'unplaced',label:'Корпус без положения',storeys_shown:6});siteMassingResult().scheme.layout.unplaced_count=1;const row=inputs._land_lookup.results[0];inputs._land_lookup.results=Array.from({length:22},(_,i)=>({...row,cadastral_number:'50:00:0000000:'+String(i+1),contour_merc:[row.contour_merc[0].map(p=>[p[0]+i*10,p[1]])]}))}")
     page.locator('#siteSunlightOpen').click()
     expect(page.locator('#siteSunlightStatus')).to_contain_text('Загружаем')
     assert len(builds[0]['rings_merc'])==22 and len(builds[0]['cadastral_numbers'])==22
+    assert builds[0]['layout_buildings_count']==2 and builds[0]['layout_unplaced_count']==1
+    assert len(builds[0]['buildings'])==1
+    expect(page.locator('#siteSunlightBoundary')).to_contain_text('нет положения на карте')
     old_generation=page.evaluate('siteSunlightState.generation')
     page.evaluate("()=>{openedProject={id:'another',name:'Другой проект'};inputs._land_lookup={results:[]};siteSunlightRefreshContext()}")
     expect(page.locator('#siteSunlightStatus')).to_contain_text('изменились')
@@ -231,7 +238,7 @@ def test_source_error_is_visible_and_can_be_retried_without_fabricated_zero(nati
     expect(page.locator('#siteSunlightMap')).to_have_count(0)
     expect(page.locator('#siteSunlightRetry')).to_be_enabled()
     page.locator('#siteSunlightRetry').click()
-    expect(page.locator('#siteSunlightQuality')).to_contain_text('Высота указана: нет данных')
+    expect(page.locator('#siteSunlightQuality')).to_contain_text('Сервис не сообщил, для скольких зданий указана высота')
     expect(page.locator('#siteSunlightQuality')).to_contain_text('Полнота окружения не подтверждена')
     expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('Не удалось проверить')
     expect(page.locator('#siteSunlightCadastreStatus')).not_to_contain_text('ИЖС: 0')

@@ -476,6 +476,7 @@ async function confirmAiCard(shown,box){
 }
 async function sendAgentMessage(scenario,options){
  if(aiBusy)return;const message=String(aiInput.value||'').trim();if(!message)return;
+ const requestMessage=message+(options&&options.contextMessage?'\n\n'+String(options.contextMessage):'');
  aiBusy=true;aiSendBtn.disabled=true;aiInput.value='';appendAiMessage('user',message);aiHistory.push({role:'user',content:message});
  const thinking=document.createElement('div');thinking.className='ai-thinking';thinking.textContent='Анализирую текущую модель…';aiMessages.appendChild(thinking);aiMessages.scrollTop=aiMessages.scrollHeight;
  // trace_id генерирует страница: он нужен ей раньше ответа, чтобы опрашивать
@@ -492,7 +493,7 @@ async function sendAgentMessage(scenario,options){
   if(!(options&&options.readOnly))await syncInputsForAgent();
   let data={},response=null;
   try{
-   response=await fetch('/agent/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,scenario:scenario||'',trace_id:traceId,inputs,tep,rates,phasing,history:aiHistory.slice(-8),document:aiDocument||{},selected_view:reportView||'all',session:activeSession(),access_key:projectsAdminKey||''})});
+   response=await fetch('/agent/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:requestMessage,scenario:scenario||'',trace_id:traceId,inputs,tep,rates,phasing,history:aiHistory.slice(-8),document:aiDocument||{},selected_view:reportView||'all',session:activeSession(),access_key:projectsAdminKey||''})});
    try{data=await response.json()}catch(e){}
    if(response.ok&&data&&data.pending){
     // Сервер не держит соединение: работа принята и идёт, ответ ждёт под
