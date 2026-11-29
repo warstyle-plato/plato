@@ -890,6 +890,24 @@ class Service:
             with os.fdopen(fd,'wb') as f:f.write(raw)
             os.replace(temp,path)
         finally:temp.unlink(missing_ok=True)
+        if path.name.startswith('job-'):
+            self._write(path.with_name('meta-'+path.name[4:]),
+                        {**{k:data[k] for k in ('key','status','created_at') if k in data},'bytes':len(raw)})
+
+    def _metadata(self,path):
+        meta=path.with_name('meta-'+path.name[4:]);d=self._read(meta)
+        if d:return d
+        try:
+            stat=path.stat()
+            if stat.st_size<=4096:return self._read(path)
+            # A retained result without metadata is not decoded in admission.
+            # It cannot be an active pending record (those are always tiny).
+            return {'status':'ready','created_at':stat.st_mtime}
+        except OSError:return None
+
+    def _unlink_job(self,path):
+        path.unlink(missing_ok=True)
+        path.with_name('meta-'+path.name[4:]).unlink(missing_ok=True)
 
     @contextmanager
     def _lock(self):
@@ -908,16 +926,20 @@ class Service:
     def _clean(self):
         now=self.clock();active=0;retained=[]
         for p in self.directory.glob('job-*.json'):
-            d=self._read(p)
+            d=self._metadata(p)
             if d and d.get('status')=='pending':
                 if now-d.get('created_at',0)<PENDING_TTL:active+=1
                 else:
                     d={**d,'status':'error','detail':'Анализ не завершился за отведённое время. Откройте окно заново.'};self._write(p,d)
-            if not d or now-d.get('created_at',0)>JOB_TTL:p.unlink(missing_ok=True)
+            if not d or now-d.get('created_at',0)>JOB_TTL:self._unlink_job(p)
             else:retained.append((d.get('created_at',0),p))
-        for _,p in sorted(retained)[:max(0,len(retained)-MAX_RETAINED_JOBS)]:
-            d=self._read(p)
-            if d and d.get('status')!='pending':p.unlink(missing_ok=True)
+        remaining=len(retained)
+        for _,p in sorted(retained):
+            if remaining<MAX_RETAINED_JOBS:break
+            d=self._metadata(p)
+            if d and d.get('status')!='pending':self._unlink_job(p);remaining-=1
+        for p in self.directory.glob('meta-*.json'):
+            if not p.with_name('job-'+p.name[5:]).exists():p.unlink(missing_ok=True)
         for pattern,limit,ttl in [('source-*.json',MAX_RETAINED_SOURCES,SOURCE_TTL),('input-*.json',MAX_RETAINED_JOBS,JOB_TTL)]:
             ps=[]
             for p in self.directory.glob(pattern):

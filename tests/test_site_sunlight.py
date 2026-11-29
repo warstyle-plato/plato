@@ -429,3 +429,15 @@ def test_point_fallback_does_not_mistake_a_building_only_search_for_no_land(monk
     monkeypatch.setattr(core,'_site_sunlight_nspd_layer',lambda bounds,layer,**kw:calls.append((bounds,layer,kw)) or [{'kind':'land'}])
     assert core._site_sunlight_land_point(55.75,37.6)==[{'kind':'land'}]
     assert calls[0][1:]==(36048,{'timeout':4})
+
+
+def test_admission_does_not_decode_all_retained_large_results(tmp_path):
+    ex=DeferredExecutor();svc=s.Service(tmp_path,lambda r:neighbors(),executor=ex)
+    old=tmp_path/('job-'+'b'*40+'.json')
+    svc._write(old,{'key':'b'*40,'status':'ready','created_at':svc.clock(),'result':{'irrelevant_large_data':'x'*100000}})
+    read=svc._read
+    def guarded(path):
+        if path==old:pytest.fail('admission decoded a retained full result instead of its small metadata')
+        return read(path)
+    svc._read=guarded
+    assert svc.build(payload())['status']=='pending'
