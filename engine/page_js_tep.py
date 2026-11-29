@@ -4223,6 +4223,8 @@ function siteSunlightPlatoRequest(r){
 }
 function siteSunlightAskPlato(){
  siteSunlightRefreshContext();const r=siteSunlightState.data;if(!r)return;
+ if(typeof aiBusy!=='undefined'&&aiBusy){document.getElementById('siteSunlightStatus').textContent='Платон ещё отвечает на предыдущий вопрос. Дождитесь ответа и повторите.';return}
+ if(typeof askAgentQuick!=='function'||typeof toggleAgent!=='function'){siteSunlightError('Окно Платона пока недоступно. Оценка движка сохранена в этом окне.');return}
  const request=siteSunlightPlatoRequest(r);
  siteSunlightClose();toggleAgent(true);askAgentQuick(request.question,'',{readOnly:true,contextMessage:request.contextMessage});
 }

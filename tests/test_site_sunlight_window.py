@@ -440,3 +440,31 @@ def test_plato_context_is_bounded_and_passes_actual_launch_gate(native,monkeypat
     json.loads(maximum.split('\n')[-1])
     assert_actual_agent_launch_accepts(maximum,monkeypatch)
     page.close()
+
+
+def test_plato_busy_or_unavailable_keeps_window_and_draft_without_request(native):
+    from playwright.sync_api import expect
+    engine,base=native;page=engine.new_page(viewport={'width':390,'height':900});chats=[]
+    page.route('**/site-massing/sunlight/build',lambda route:route.fulfill(json={'status':'ready','key':KEY,'result':result()}))
+    def chat(route):
+        chats.append(route.request.post_data_json);route.fulfill(json={'answer':'Непредвиденный запрос','proposals':[]})
+    page.route('**/agent/chat',chat)
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    before=freeze(page);page.locator('#siteSunlightOpen').click()
+    page.evaluate("()=>{aiBusy=true;aiInput.value='Сохранённый черновик'}")
+    page.locator('#siteSunlightPlato').click()
+    expect(page.locator('#siteSunlightDialog')).to_be_visible()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('Платон ещё отвечает')
+    expect(page.locator('#aiInput')).to_have_value('Сохранённый черновик')
+    assert chats==[] and before==freeze(page)
+    page.evaluate("()=>{aiBusy=false;window.sunlightOriginalAsk=askAgentQuick;askAgentQuick=undefined}")
+    page.locator('#siteSunlightPlato').click()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('Окно Платона пока недоступно')
+    expect(page.locator('#siteSunlightAssessmentTitle')).to_be_visible()
+    expect(page.locator('#siteSunlightDialog')).to_be_visible()
+    page.evaluate("()=>{askAgentQuick=window.sunlightOriginalAsk;toggleAgent=undefined}")
+    page.locator('#siteSunlightPlato').click()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('Оценка движка сохранена')
+    expect(page.locator('#aiInput')).to_have_value('Сохранённый черновик')
+    assert chats==[] and before==freeze(page)
+    page.close()
