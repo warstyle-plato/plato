@@ -72,7 +72,7 @@ SETUP = r"""() => {
  landLookup=inputs._land_lookup;openedProject={id:'fixture-a',name:'Проверочный участок'};
  lastResult=lastResult||{};lastResult.tep=lastResult.tep||{};
  lastResult.tep.site_massing={scheme:{axonometry:{shapes:[{kind:'roof',points:[[0,0],[10,0],[10,10]],fill:'#ccc',stroke:'#222',width:1}],viewbox:[0,0,20,20]},
-  layout:{approximate_note:'Границы приблизительные по схеме решения',site_shape_origin:'krt_manual',buildings:[{id:'P1',label:'Корпус 1',ring_merc:PROJECT_RING,storeys_shown:8}],analysis_brief:['Проверочный вариант.']}}};
+  layout:{site_rings_merc:[RING],site_cadastral_numbers:['77:00:0000000:1'],approximate_note:'Границы приблизительные по схеме решения',site_shape_origin:'krt_manual',buildings:[{id:'P1',label:'Корпус 1',ring_merc:PROJECT_RING,storeys_shown:8}],analysis_brief:['Проверочный вариант.']}}};
  renderSiteMassingScheme(lastResult.tep.site_massing);
 }""".replace('PROJECT_RING', json.dumps(PROJECT_RING)).replace('RING', json.dumps(RING))
 
@@ -202,7 +202,7 @@ def test_old_reply_does_not_enter_another_project_and_missing_contour_is_explici
     page.route('**/site-massing/sunlight/build', lambda route: (builds.append(route.request.post_data_json), route.fulfill(json={'status': 'pending', 'key': KEY})))
     page.route('**/site-massing/sunlight/'+KEY, lambda route: route.fulfill(json={'status': 'ready', 'key': KEY, 'result': result()}))
     page.goto(base, wait_until='domcontentloaded'); browser.wait_for_result(page);page.evaluate(SETUP)
-    page.evaluate("()=>{siteMassingResult().scheme.layout.buildings.push({id:'unplaced',label:'Корпус без положения',storeys_shown:6});siteMassingResult().scheme.layout.unplaced_count=1;const row=inputs._land_lookup.results[0];inputs._land_lookup.results=Array.from({length:22},(_,i)=>({...row,cadastral_number:'50:00:0000000:'+String(i+1),contour_merc:[row.contour_merc[0].map(p=>[p[0]+i*10,p[1]])]}))}")
+    page.evaluate("()=>{siteMassingResult().scheme.layout.buildings.push({id:'unplaced',label:'Корпус без положения',storeys_shown:6});siteMassingResult().scheme.layout.unplaced_count=1;const row=inputs._land_lookup.results[0];inputs._land_lookup.results=Array.from({length:22},(_,i)=>({...row,cadastral_number:'50:00:0000000:'+String(i+1),contour_merc:[row.contour_merc[0].map(p=>[p[0]+i*10,p[1]])]}));siteMassingResult().scheme.layout.site_rings_merc=inputs._land_lookup.results.flatMap(r=>r.contour_merc);siteMassingResult().scheme.layout.site_cadastral_numbers=inputs._land_lookup.results.map(r=>r.cadastral_number)}")
     page.locator('#siteSunlightOpen').click()
     expect(page.locator('#siteSunlightStatus')).to_contain_text('Загружаем')
     assert len(builds[0]['rings_merc'])==22 and len(builds[0]['cadastral_numbers'])==22
@@ -210,7 +210,7 @@ def test_old_reply_does_not_enter_another_project_and_missing_contour_is_explici
     assert len(builds[0]['buildings'])==1
     expect(page.locator('#siteSunlightBoundary')).to_contain_text('нет положения на карте')
     old_generation=page.evaluate('siteSunlightState.generation')
-    page.evaluate("()=>{openedProject={id:'another',name:'Другой проект'};inputs._land_lookup={results:[]};siteSunlightRefreshContext()}")
+    page.evaluate("()=>{openedProject={id:'another',name:'Другой проект'};inputs._land_lookup={results:[]};siteMassingResult().scheme.layout.site_rings_merc=[];siteMassingResult().scheme.layout.site_cadastral_numbers=[];siteSunlightRefreshContext()}")
     expect(page.locator('#siteSunlightStatus')).to_contain_text('изменились')
     page.evaluate("()=>siteSunlightReceive({status:'ready',key:'"+KEY+"',result:"+json.dumps(result(), ensure_ascii=False)+"},"+str(old_generation)+",0)")
     expect(page.locator('#siteSunlightMap')).to_have_count(0)
@@ -343,4 +343,100 @@ def test_readonly_plato_never_offers_model_patch_even_after_resume(native, deliv
     expect(page.get_by_role('button',name='Применить в модель',exact=True)).to_have_count(1)
     assert page.evaluate('aiProposals.length')==2
     assert len(chats)==2
+    page.close()
+
+
+def test_window_uses_effective_layout_contour_and_never_raw_lookup_fallback(native):
+    from playwright.sync_api import expect
+    engine,base=native
+    page=engine.new_page(viewport={'width':390,'height':900});builds=[]
+    def build(route):
+        builds.append(route.request.post_data_json);route.fulfill(json={'status':'ready','key':KEY,'result':result()})
+    page.route('**/site-massing/sunlight/build',build)
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    # Raw provider rows include a building and a nested parcel excluded by massing.
+    page.evaluate("()=>{const row=inputs._land_lookup.results[0];inputs._land_lookup.results.push({...row,cadastral_number:'77:00:0000000:2',object_type:'building',contour_merc:[row.contour_merc[0].map(p=>[p[0]+500,p[1]])]},{...row,cadastral_number:'77:00:0000000:3',contour_merc:[row.contour_merc[0].map(p=>[p[0]+1,p[1]+1])]});landLookup=inputs._land_lookup}")
+    before=freeze(page)
+    page.locator('#siteSunlightOpen').click();expect(page.locator('#siteSunlightAssessmentTitle')).to_be_visible()
+    assert builds[-1]['rings_merc']==[RING]
+    assert builds[-1]['cadastral_numbers']==['77:00:0000000:1']
+    assert before==freeze(page)
+    page.keyboard.press('Escape')
+    # A KRT boundary belongs to its effective shape, not unrelated saved IDs.
+    page.evaluate("()=>{const layout=siteMassingResult().scheme.layout;layout.site_rings_merc=layout.site_rings_merc.map(r=>r.map(p=>[p[0]+1000,p[1]]));layout.site_cadastral_numbers=[];layout.site_shape_origin='krt_manual'}")
+    page.locator('#siteSunlightOpen').click();expect(page.locator('#siteSunlightAssessmentTitle')).to_be_visible()
+    assert builds[-1]['rings_merc']!=[RING] and builds[-1]['cadastral_numbers']==[]
+    page.keyboard.press('Escape')
+    # Unanchored and missing metadata do not silently reuse any raw cadastral land.
+    page.evaluate("()=>{const l=siteMassingResult().scheme.layout;l.site_rings_merc=[];l.map_note='Форма территории не привязана к кадастровому контуру.'}")
+    page.locator('#siteSunlightOpen').click()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('Форма территории не привязана')
+    assert len(builds)==2
+    page.keyboard.press('Escape')
+    page.evaluate("()=>{delete siteMassingResult().scheme.layout.site_rings_merc}")
+    page.locator('#siteSunlightOpen').click()
+    expect(page.locator('#siteSunlightStatus')).to_contain_text('нужен контур текущей посадки')
+    assert len(builds)==2
+    page.close()
+
+
+def assert_actual_agent_launch_accepts(message, monkeypatch):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    actor=core._agent_access.Actor('synthetic-window','browser',False,'synthetic')
+    with monkeypatch.context() as patch:
+        patch.setattr(core,'_agent_bind_actor',lambda *a:actor)
+        patch.setattr(core,'_agent_actor_current',lambda *a:actor)
+        patch.setattr(core,'_agent_rate_limit',lambda *a:None)
+        patch.setattr(core._agent_access,'claim',lambda *a:None)
+        patch.setattr(core,'_plato_stage_cleanup',lambda:None)
+        patch.setattr(core,'_plato_answer_key',lambda *a:'synthetic-window')
+        patch.setattr(core,'_plato_answer_get',lambda *a:{'answer':'Сохранённый ответ проверки'})
+        patch.setattr(core,'_plato_answer_put',lambda *a:None)
+        patch.setattr(core,'_plato_trace_write',lambda *a:None)
+        request=Request({'type':'http','headers':[]})
+        _,done,outcome=core._plato_chat_launch(core.AgentChatRequest(message=message,inputs={},tep={}),request)
+        assert done.is_set() and outcome['result']['answer']=='Сохранённый ответ проверки'
+        with pytest.raises(HTTPException) as denied:
+            core._plato_chat_launch(core.AgentChatRequest(message='x'*4001,inputs={},tep={}),request)
+        assert denied.value.status_code==400 and '4000' in denied.value.detail
+
+
+def test_plato_context_is_bounded_and_passes_actual_launch_gate(native,monkeypatch):
+    from playwright.sync_api import expect
+    engine,base=native;page=engine.new_page(viewport={'width':390,'height':900});chats=[]
+    answer=result()
+    for owner in [answer['quality'],answer['assessment'],answer['cadastral_neighbors']]:
+        for key in ['warnings','missing','findings','recommendations']:owner[key]=['Длинная оговорка '+('x'*1000)]*50+['Короткая оговорка.']*50
+    answer['assumptions']=['Полная оговорка '+('x'*1000)]*100
+    answer['quality'].update(status='partial',objects_count=None,height_known=None,height_missing=None,source='x'*1000)
+    answer['assessment'].update(title='x'*1000,general_buildability='not_assessed')
+    answer['cadastral_neighbors']['plots']=(answer['cadastral_neighbors']['plots']*17)[:50]
+    answer['site'].update(boundary_note='x'*600)
+    page.route('**/site-massing/sunlight/build',lambda route:route.fulfill(json={'status':'ready','key':KEY,'result':answer}))
+    def chat(route):
+        chats.append(route.request.post_data_json);route.fulfill(json={'answer':'Ответ принят.','proposals':[]})
+    page.route('**/agent/chat',chat)
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    page.locator('#siteSunlightOpen').click();page.locator('#siteSunlightPlato').click()
+    expect(page.locator('#aiMessages')).to_contain_text('Ответ принят.')
+    assert len(chats)==1 and chats[0]['scenario']==''
+    message=chats[0]['message'];assert len(message)<=3900
+    facts=json.loads(message.split('\n')[-1])
+    assert facts['quality']['objects_count'] is None
+    assert facts['quality']['status']=='partial' and facts['quality']['complete'] is False
+    assert facts['general_buildability']=='not_assessed'
+    assert facts['cadastral_neighbors']['plots_count']==50 and facts['cadastral_neighbors']['listed_plots_count']==0
+    assert facts['cadastral_neighbors']['gardening_vri_candidates_count']==16
+    assert facts['frames_count']==3 and facts['frames_included']==1 and facts['frames_omitted']==2
+    assert facts['selected_frame']['site_existing_shadow_pct']==0 and facts['selected_frame']['site_with_project_shadow_pct']==12
+    assert facts['evidence']['source_missing']['total']==100 and facts['evidence']['source_missing']['omitted']==100-len(facts['evidence']['source_missing']['included'])
+    assert facts['boundary']['note'] is None and facts['boundary']['note_exists'] is True
+    assert 'окна' in message and 'градостроительный план участка' in message and 'не ноль' in message
+    assert_actual_agent_launch_accepts(message,monkeypatch)
+    # Maximal included short fields can be larger than an overlong omitted field.
+    maximum=page.evaluate("()=>{const r=siteSunlightState.data;r.quality.source='x'.repeat(120);r.assessment.title='x'.repeat(180);r.site.boundary_note='x'.repeat(180);const p=siteSunlightPlatoRequest(r);return p.question+'\\n\\n'+p.contextMessage}")
+    assert len(maximum)<=3900
+    json.loads(maximum.split('\n')[-1])
+    assert_actual_agent_launch_accepts(maximum,monkeypatch)
     page.close()
