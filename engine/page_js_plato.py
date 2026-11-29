@@ -476,6 +476,7 @@ async function confirmAiCard(shown,box){
 }
 async function sendAgentMessage(scenario,options){
  if(aiBusy)return;const message=String(aiInput.value||'').trim();if(!message)return;
+ const readOnly=!!(options&&options.readOnly===true);
  const requestMessage=message+(options&&options.contextMessage?'\n\n'+String(options.contextMessage):'');
  aiBusy=true;aiSendBtn.disabled=true;aiInput.value='';appendAiMessage('user',message);aiHistory.push({role:'user',content:message});
  const thinking=document.createElement('div');thinking.className='ai-thinking';thinking.textContent='Анализирую текущую модель…';aiMessages.appendChild(thinking);aiMessages.scrollTop=aiMessages.scrollHeight;
@@ -490,7 +491,7 @@ async function sendAgentMessage(scenario,options){
  let resumeTrace='';
  try{
   // Объяснение уже рассчитанной геометрии читает снимок, не синхронизируя форму.
-  if(!(options&&options.readOnly))await syncInputsForAgent();
+  if(!readOnly)await syncInputsForAgent();
   let data={},response=null;
   try{
    response=await fetch('/agent/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:requestMessage,scenario:scenario||'',trace_id:traceId,inputs,tep,rates,phasing,history:aiHistory.slice(-8),document:aiDocument||{},selected_view:reportView||'all',session:activeSession(),access_key:projectsAdminKey||''})});
@@ -530,16 +531,17 @@ async function sendAgentMessage(scenario,options){
   if(!response.ok)throw new Error(serverDetail(data)||AI_UNAVAILABLE);
   const answer=String(data.answer||'Ответ не получен.');
   appendAiMessage('assistant',answer+(data.cached?'\n\n*Ответ из кэша: тот же вопрос по тем же вводным за последние 10 минут.*':''));
-  if(Array.isArray(data.proposals)&&data.proposals.length)appendAiProposals(data.proposals);aiHistory.push({role:'assistant',content:answer});aiHistory=aiHistory.slice(-10);
+  if(!readOnly&&Array.isArray(data.proposals)&&data.proposals.length)appendAiProposals(data.proposals);aiHistory.push({role:'assistant',content:answer});aiHistory=aiHistory.slice(-10);
  }catch(e){thinking.remove();appendAiMessage('assistant',String(e.message||e),'error');
   // Работа принята — значит забрать её можно: кнопка стоит там, где человек
   // прочитал отказ, а не на соседнем экране.
-  if(resumeTrace)appendAiResumeButton(resumeTrace)}
+  if(resumeTrace)appendAiResumeButton(resumeTrace,{readOnly})}
  finally{clearInterval(stagePoll);aiBusy=false;aiSendBtn.disabled=false;aiInput.focus()}
 }
 const AI_UNAVAILABLE='Платон Сергеевич временно не получил ответ от AI-сервиса. Расчётная модель продолжает работать. Повторите вопрос через несколько секунд.';
 
-function appendAiResumeButton(traceId){
+function appendAiResumeButton(traceId,options){
+ const readOnly=!!(options&&options.readOnly===true);
  // «Забрать ответ» — не повтор вопроса: работа уже идёт под этим номером, и
  // второе нажатие «Отправить» заказало бы вторую работу вместо начатой.
  const wrap=document.createElement('div');
@@ -556,7 +558,7 @@ function appendAiResumeButton(traceId){
    wrap.remove();
    const answer=String(late.answer);
    appendAiMessage('assistant',answer);
-   if(Array.isArray(late.proposals)&&late.proposals.length)appendAiProposals(late.proposals);
+   if(!readOnly&&Array.isArray(late.proposals)&&late.proposals.length)appendAiProposals(late.proposals);
    aiHistory.push({role:'assistant',content:answer});aiHistory=aiHistory.slice(-10);
    return;
   }

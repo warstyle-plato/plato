@@ -302,3 +302,45 @@ def test_neighbor_metric_counts_buildings_and_empty_sources_have_no_table(native
     page.evaluate("()=>{siteSunlightState.data.buildings=[];siteSunlightState.data.cadastral_neighbors={status:'unavailable',plots:[]};siteSunlightRender()}")
     expect(page.locator('#siteSunlightResult table')).to_have_count(0)
     page.keyboard.press('Escape');page.close()
+
+
+@pytest.mark.parametrize('delivery', ['direct', 'pending', 'late', 'resume'])
+def test_readonly_plato_never_offers_model_patch_even_after_resume(native, delivery):
+    from playwright.sync_api import expect
+    engine,base=native
+    page=engine.new_page(viewport={'width':390,'height':900})
+    proposal={'patch':{'gc_fee_pct':99},'changes':[{'label':'Неожиданная правка','old':5,'new':99}]}
+    reply={'answer':'Объяснение получено без изменения проекта.','proposals':[proposal]}
+    chats=[]
+    page.route('**/site-massing/sunlight/build',lambda route:route.fulfill(json={'status':'ready','key':KEY,'result':result()}))
+    def chat(route):
+        chats.append(route.request.post_data_json)
+        if len(chats)>1 or delivery=='direct':route.fulfill(json=reply)
+        elif delivery=='late':route.fulfill(status=502,json={'detail':'Ожидается готовый ответ'})
+        else:route.fulfill(json={'pending':True})
+    page.route('**/agent/chat',chat)
+    page.route('**/agent/result/**',lambda route:route.fulfill(json=reply))
+    page.route('**/agent/trace/**',lambda route:route.fulfill(json={'stage':'done'}))
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    if delivery=='resume':
+        # Force only the wait deadline, then use the actual result-fetching client on resume.
+        page.evaluate("()=>{const original=awaitAgentResult;let waits=0;awaitAgentResult=async(trace,thinking,accepted)=>++waits===1?{timedOut:true,traceId:trace,detail:'Проверка продолжения'}:original(trace,thinking,accepted)}")
+    before=freeze(page)
+    page.locator('#siteSunlightOpen').click();page.locator('#siteSunlightPlato').click()
+    if delivery=='resume':
+        expect(page.get_by_role('button',name='Забрать ответ',exact=True)).to_be_visible()
+        page.get_by_role('button',name='Забрать ответ',exact=True).click()
+    expect(page.locator('#aiMessages')).to_contain_text('Объяснение получено без изменения проекта')
+    expect(page.get_by_role('button',name='Применить в модель',exact=True)).to_have_count(0)
+    assert page.evaluate('aiProposals.length')==0
+    assert before==freeze(page)
+    # Existing normal chat and resume callers retain their apply buttons.
+    page.wait_for_function('()=>!aiBusy')
+    page.evaluate("()=>askAgentQuick('Обычный вопрос без readOnly')")
+    expect(page.get_by_role('button',name='Применить в модель',exact=True)).to_have_count(1)
+    page.evaluate("()=>{aiMessages.innerHTML='';appendAiResumeButton('legacy-trace')}")
+    page.get_by_role('button',name='Забрать ответ',exact=True).click()
+    expect(page.get_by_role('button',name='Применить в модель',exact=True)).to_have_count(1)
+    assert page.evaluate('aiProposals.length')==2
+    assert len(chats)==2
+    page.close()
