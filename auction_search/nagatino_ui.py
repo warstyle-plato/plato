@@ -119,6 +119,7 @@ table.territory tr.obj td:first-child{border-left:14px solid var(--soft)}
 __DEVELOPAID_MANAGEMENT_HEADER__
 <div class="shell">
   <div class="content">
+    <div class="badge">служебная страница</div>
     <div id="gate" class="notice warn" style="display:none"></div>
     <div id="share" class="source"></div>
     <div id="siblings" class="source"></div>
