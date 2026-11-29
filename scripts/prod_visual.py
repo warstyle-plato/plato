@@ -225,8 +225,13 @@ SCAN_JS = r"""(opts) => {
   const lead = document.getElementById('iaVerdictLead');
   const title = document.getElementById('iaVerdictTitle');
   const decisionTitle = clean((title || {}).textContent);
+  const qualifiedTitle = [
+    'Предварительная экономика: есть неоценённые обязательства',
+    'Предварительная экономика: перепроверьте условия документа'
+  ].includes(decisionTitle);
   const financialTitle = title && shown(title)
-    && /^(?:Экономика (?:проходит(?: по прибыли)?|на границе|не проходит)|(?:LLCR|DSCR) не рассчитан)$/.test(decisionTitle);
+    && (/^(?:Экономика (?:проходит(?: по прибыли)?|на границе|не проходит)|(?:LLCR|DSCR) не рассчитан)$/.test(decisionTitle)
+        || qualifiedTitle);
   const leadText = clean((lead || {}).textContent);
   const financialLead = /Чистая прибыль/.test(leadText) && /IRR проекта/.test(leadText) && /\d/.test(leadText);
   const currentDecision = summary && shown(summary) && financialSummary

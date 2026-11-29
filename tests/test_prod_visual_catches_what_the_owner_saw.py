@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import prod_visual as pv  # noqa: E402
+from test_document_qualification import document  # noqa: E402,F401
 
 BROKEN = """<!doctype html><html><head><meta name=viewport content="width=device-width">
 <style>body{margin:0;font:14px sans-serif} .clip{width:40px;overflow:hidden;white-space:nowrap}</style></head>
@@ -205,6 +206,71 @@ def test_offcanvas_drawer_is_hidden_but_scrollable_content_is_checked() -> None:
         }""")
         scan = page.evaluate(pv.SCAN_JS, {})
         assert any('DSCR' in f.kind for f in pv.judge_scan(scan, 'стенд'))
+
+
+@pytest.mark.parametrize('width', [1440, 390])
+@pytest.mark.parametrize('needs_review,expected_title', [
+    (False, 'Предварительная экономика: есть неоценённые обязательства'),
+    (True, 'Предварительная экономика: перепроверьте условия документа'),
+])
+def test_calculated_document_qualified_object_has_a_visible_decision(
+        document, monkeypatch, width, needs_review, expected_title):
+    """Real signed/unverified inputs reach calculate and the actual PAGE renderer."""
+    import copy
+    import socket
+
+    import main
+    import intake_qualification as qual
+    import browser
+    from main_registry import app
+    from playwright.sync_api import sync_playwright
+    from test_an_office_shows_sale_and_rent_side_by_side import _spec
+
+    core = main.core
+    record = document()
+    inputs, tep = _spec(project_name='Visual document fixture',
+                        purchase_price_mln=record['inputs']['purchase_price_mln'])
+    inputs[qual.KEY] = copy.deepcopy(record['inputs'][qual.KEY])
+    if needs_review:
+        # A changed binding is genuinely rejected by document verification.
+        # The financial result is still computed with a review qualification.
+        inputs[qual.KEY]['binding'] = '0' * 64
+    result = core.calculate(core.CalcRequest(inputs=inputs, tep=tep, rates=[]))
+    assert result['report']['layout']['object_frame'] is True
+    assert result['summary']['intake_qualification']['verified'] is not needs_review
+    assert result['report']['entry_price_verdict']['title'] == expected_title
+
+    monkeypatch.setattr(core, 'require_calc_access', lambda *a, **kw: {'allowed': True})
+    monkeypatch.setattr(core, '_telegram_token', lambda: '')
+    with socket.socket() as reserved:
+        reserved.bind(('127.0.0.1', 0))
+        port = reserved.getsockname()[1]
+    with browser.serve(app, port) as base, sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as chrome:
+        page = chrome.new_page(viewport={'width': width, 'height': 1000}, locale='ru-RU')
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.route('**/ia/goal-seek', lambda route: route.fulfill(
+            status=200, json={'available': False, 'reason': 'Display-only fixture'}))
+        page.goto(base, wait_until='domcontentloaded')
+        browser.wait_for_result(page)
+        # Use the genuine calculated DTO, not a forged financial summary.
+        page.evaluate('''data => {
+            Object.assign(inputs, data.inputs); lastResult = data.result;
+            renderInputs(); renderResult();
+        }''', {'inputs': inputs, 'result': result})
+        page.locator('.ia-nav').get_by_role('button', name='Результат', exact=True).click()
+        assert page.locator('#iaVerdictTitle').inner_text() == expected_title
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert scan['blocks']['decision'] > 0
+        assert not [f for f in pv.judge_scan(scan, 'объект с документом', required=('decision',))
+                    if f.severity == pv.BREAK]
+        # Recognizing these two statuses must not admit an arbitrary prefix.
+        page.locator('#iaVerdictTitle').evaluate(
+            "e => e.textContent = 'Предварительная экономика: прогноз погоды'")
+        assert any(f.severity == pv.BREAK and f.where == 'Решение' for f in
+                   pv.judge_scan(page.evaluate(pv.SCAN_JS, {}), 'подмена', required=('decision',)))
+        assert errors == []
 
 
 def test_the_same_number_matches_up_to_rounding() -> None:
