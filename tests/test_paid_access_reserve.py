@@ -517,3 +517,42 @@ def test_subscription_choice_changes_visible_terms_and_checkout_without_losing_p
             assert requests[-1]['kind'] == 'plot' and requests[-1]['count'] == 3
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert not errors, errors
+
+
+def test_slow_project_list_does_not_replace_an_already_chosen_subscription(shop):
+    """Project loading must not reset the visible purchase form after editing."""
+    from playwright.sync_api import sync_playwright, expect
+    import browser
+
+    data = me()
+    held, access_calls, errors = [], [], []
+    path = browser.chromium_or_skip()
+    with browser.serve(core.app, 18985) as base, sync_playwright() as pw:
+        with pw.chromium.launch(executable_path=str(path)) as engine:
+            page = engine.new_page(viewport={'width': 390, 'height': 900})
+            page.add_init_script(f"localStorage.setItem('developaid_web_session', {json.dumps(session())})")
+            def access(route):
+                access_calls.append(route.request.url)
+                route.fulfill(json=data)
+            page.route('**/access/me', access)
+            page.route('**/projects/list', lambda route: held.append(route))
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(base, wait_until='networkidle')
+            page.evaluate('projectsStorageReady=true')
+            with page.expect_request('**/projects/list'):
+                page.click('#tariffsButton')
+            expect(page.locator('#payKindPlot')).to_be_checked()
+            page.fill('#payEmail', 'buyer@example.ru')
+            page.fill('#payCount', '3')
+            page.check('#payKindSubscription')
+            assert len(held) == 1
+            held[0].fulfill(json={'projects': [{'id': 'loaded-project', 'name': 'Проект загружен'}]})
+            expect(page.locator('#projectsBody')).to_contain_text('Проект загружен')
+            expect(page.locator('#payKindSubscription')).to_be_checked()
+            expect(page.locator('#payEmail')).to_have_value('buyer@example.ru')
+            expect(page.locator('#payCount')).to_have_value('3')
+            expect(page.locator('#payCountRow')).to_be_hidden()
+            expect(page.locator('#payButton')).to_have_text('Оформить подписку на месяц')
+            expect(page.locator('#payTotal')).to_contain_text('за подписку на месяц')
+            assert len(access_calls) == 1
+            assert not errors, errors

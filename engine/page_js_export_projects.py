@@ -1462,7 +1462,6 @@ async function renderTariffsBox(){
 async function openTariffs(){
  cabinetTab('tariffs');
  await openProjects();
- await renderTariffsBox();
  const box=document.getElementById('tariffsBox');
  if(box&&box.scrollIntoView)box.scrollIntoView({block:'start'});
 }
