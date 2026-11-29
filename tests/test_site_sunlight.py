@@ -481,3 +481,46 @@ def test_failed_source_attempt_is_checked_time_not_a_fabricated_observation_date
     assert source['cadastral_neighbors']['checked_at']
     out=s.calculate(req,source)
     assert out['quality']['fetched_at'] is None and out['quality']['checked_at']
+
+
+def test_one_plausible_wms_record_cannot_prove_extent_or_skip_fallbacks():
+    req=s.normalize_request(payload());x,y=merc();k=req['site']['meters_per_merc']
+    outer=[[[x+50/k,y],[x+70/k,y],[x+70/k,y+20/k],[x+50/k,y+20/k]]]
+    one={'cadastral_number':'77:01:0004021:9','contour_merc':outer,'floors':'6',
+         'kind':'land','permitted_use':'Производственная деятельность'}
+    assert s.normalize_nspd([one],req['site'])['complete'] is False
+    assert s.normalize_neighbor_parcels([one],req)['complete'] is False
+    assert s.normalize_neighbor_parcels([one],req)['status']=='partial'
+    calls=[];locations={(round(p['latitude'],9),round(p['longitude'],9)):p['index'] for p in s.exterior_samples(req)}
+    def osm(bb):calls.append('osm');return osm_payload()
+    def point(lat,lon):
+        i=locations[(round(lat,9),round(lon,9))];calls.append(('point',i));px,py=s.lonlat_to_mercator(lon,lat);a=3/k
+        return [{'kind':'land','cadastral_number':f'77:01:0004021:{100+i}',
+                 'contour_merc':[[[px-a,py-a],[px+a,py-a],[px+a,py+a],[px-a,py+a]]],
+                 'permitted_use':'Для садоводства' if i==6 else 'Производственная деятельность'}]
+    out=s.collect_neighbors(req,lambda bb:[one],osm,lambda bb:[one],point)
+    assert 'osm' in calls
+    assert len([c for c in calls if isinstance(c,tuple)])==8
+    cad=out['cadastral_neighbors']
+    assert cad['status']=='partial' and cad['complete'] is False
+    assert any(p['vri_signal']=='mentions_gardening' for p in cad['plots'])
+    # The initial WMS observation was plausible and below its response cap,
+    # but a control point supplied a different relevant parcel.
+    assert len(cad['plots'])>1
+
+
+def test_source_lock_waiter_rejects_expired_unavailable_component(tmp_path,monkeypatch):
+    ex=DeferredExecutor();now=[1000.]
+    initial=neighbors([],complete=False);initial['cadastral_neighbors']={'status':'unavailable','complete':False,'plots':[],'missing':[]}
+    svc=s.Service(tmp_path,lambda req:initial,executor=ex,clock=lambda:now[0])
+    one=svc.build(payload());ex.run();assert svc.poll(one['key'])['result']['quality']['status']=='unavailable'
+    source_path=next(tmp_path.glob('source-*.json'));lock=source_path.with_suffix('.lock');lock.touch()
+    now[0]+=301;two=svc.build(payload(date='2026-04-23'));slept=[]
+    def finish_other_worker(seconds):
+        slept.append(seconds);fresh=neighbors();fresh['cadastral_neighbors']={'status':'ready','complete':True,'plots':[],'missing':[]}
+        fresh['_cached_at']=now[0];svc._write(source_path,fresh);lock.unlink(missing_ok=True)
+    monkeypatch.setattr(s.time,'sleep',finish_other_worker)
+    ex.run();ready=svc.poll(two['key'])
+    assert slept  # The stale unavailable record must not short-circuit waiting.
+    assert ready['result']['quality']['status']=='ready'
+    assert ready['result']['quality']['objects_count']==1

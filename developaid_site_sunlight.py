@@ -636,7 +636,8 @@ def normalize_nspd(records,site):
                                   _nspd_link(r,ident,rings),"НСПД / ЕГРН"))
     if truncated:problems.append("Выборка НСПД достигла предела ответа; часть окружения могла не попасть в результат.")
     if not out:problems.append("НСПД не вернула пригодные контуры зданий; отсутствие зданий не подтверждено.")
-    return {"buildings":out,"source":"НСПД / ЕГРН","complete":bool(out) and not truncated and not problems,
+    problems.append("Ответ карты НСПД не подтверждает, что проверены все здания вдоль границ участка.")
+    return {"buildings":out,"source":"НСПД / ЕГРН","complete":False,
             "warnings":list(dict.fromkeys(problems)),"sources":[{"name":"НСПД / ЕГРН","url":"https://nspd.gov.ru/"}]}
 
 
@@ -735,8 +736,6 @@ def collect_neighbors(request,nspd_fetch,osm_fetch,land_fetch=None,land_point_fe
     query_bounds=(west,south,east,north);fail=[];nspd=None
     try:
         nspd=normalize_nspd(nspd_fetch(query_bounds),s)
-        if nspd["complete"] and all(b.get("height_m") is not None for b in nspd["buildings"]):
-            nspd["fetched_at"]=datetime.now(timezone.utc).isoformat();return _with_cadastral_neighbors(nspd,request,query_bounds,land_fetch,land_point_fetch)
         fail.extend(nspd["warnings"])
         if nspd["buildings"]:fail.append("Данных НСПД недостаточно для полной модели высот; проверен резервный источник.")
     except Exception as exc:
@@ -798,8 +797,10 @@ def normalize_neighbor_parcels(records,request):
     if not plots:warnings.append("Пригодные внешние участки в ответе не найдены; отсутствие ИЖС или садовых домов этим не подтверждено.")
     missing=["Граница индивидуальной или садовой жилой застройки и исключения из региональных требований не подтверждены."]
     if warnings:missing.append("Полнота кадастровой выборки соседних участков не подтверждена.")
-    complete=bool(plots) and not truncated and not warnings
-    return {'status':'ready' if complete else 'partial','complete':complete,'plots':plots,
+    warnings.append("Ответ карты НСПД не подтверждает полный охват соседних участков по всей границе проекта.")
+    if "Полнота кадастровой выборки соседних участков не подтверждена." not in missing:
+        missing.append("Полнота кадастровой выборки соседних участков не подтверждена.")
+    return {'status':'partial','complete':False,'plots':plots,
             'candidates_count':sum(p['vri_signal']!='other_or_unclear' for p in plots),'own_parcels_excluded':excluded,
             'warnings':list(dict.fromkeys(warnings)),'missing':missing,'source':'НСПД / ЕГРН: соседние земельные участки',
             'fetched_at':datetime.now(timezone.utc).isoformat()}
@@ -867,6 +868,14 @@ def _with_cadastral_neighbors(result,request,query_bounds,land_fetch,land_point_
     data['warnings']=list(dict.fromkeys(errors+data['warnings']))
     result['cadastral_neighbors']=data
     return result
+
+
+def source_cache_ttl(source):
+    return SOURCE_TTL if source and source.get('buildings') and (source.get('cadastral_neighbors') or {}).get('status')!='unavailable' else 300
+
+
+def source_cache_fresh(source,now):
+    return bool(source) and now-source.get('_cached_at',0)<source_cache_ttl(source)
 
 
 class Service:
@@ -992,8 +1001,7 @@ class Service:
             if not current or current.get('status')!='pending' or self.clock()-created>PENDING_TTL:return
             s=req['site'];source_key=hashlib.sha256(json.dumps({'rings':s['rings'],'origin':s['origin_merc'],'cadastral':s['cadastral_numbers'],'v':SCHEMA},sort_keys=True,separators=(',',':')).encode()).hexdigest()
             source_path=self.directory/f'source-{source_key}.json';source=self._read(source_path)
-            valid_for=SOURCE_TTL if source and source.get('buildings') and (source.get('cadastral_neighbors') or {}).get('status')!='unavailable' else 300
-            if not source or self.clock()-source.get('_cached_at',0)>valid_for:
+            if not source_cache_fresh(source,self.clock()):
                 lock=source_path.with_suffix('.lock');took=False
                 try:
                     fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd);took=True
@@ -1003,7 +1011,7 @@ class Service:
                     # a minute; no second upstream sweep runs concurrently.
                     for _ in range(120):
                         candidate=self._read(source_path)
-                        if candidate and self.clock()-candidate.get('_cached_at',0)<SOURCE_TTL:
+                        if source_cache_fresh(candidate,self.clock()):
                             source=candidate;break
                         time.sleep(.5)
                     else:
@@ -1018,8 +1026,7 @@ class Service:
             result=calculate(req,source);result['key']=key
             current=self._read(path)
             if not current or current.get('status')!='pending':return
-            source_ttl=SOURCE_TTL if source.get('buildings') and (source.get('cadastral_neighbors') or {}).get('status')!='unavailable' else 300
-            source_until=source.get('_cached_at',created)+source_ttl
+            source_until=source.get('_cached_at',created)+source_cache_ttl(source)
             self._write(path,{'key':key,'status':'ready','created_at':created,'result':result,'schema':SCHEMA,
                               'cache_until':min(created+JOB_TTL,source_until),'source_refresh_at':source_until})
         except Exception as exc:
