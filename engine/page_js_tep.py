@@ -4079,6 +4079,24 @@ async function siteSunlightPoll(g,tries){
  }catch(e){if(siteSunlightCurrent(g)&&e.name!=='AbortError')siteSunlightError(e.message)}
 }
 function siteSunlightList(rows){return Array.isArray(rows)&&rows.length?'<ul>'+rows.map(t=>'<li>'+escapeHtml(t)+'</li>').join('')+'</ul>':''}
+function siteSunlightSourceLink(name,url){
+ let href='';try{const u=new URL(url);if(u.protocol==='https:')href=u.href}catch(e){}
+ return href?'<a href="'+escapeHtml(href)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(name)+'</a>':escapeHtml(name);
+}
+function siteSunlightCadastreHtml(data){
+ if(!data)return '<p id="siteSunlightCadastreStatus" class="site-sunlight-quality">Соседние участки по НСПД пока не проверены.</p>';
+ const plots=Array.isArray(data.plots)?data.plots:[];
+ const candidates=plots.filter(p=>p.vri_signal==='mentions_izhs').length;
+ const ready=data.status==='ready',partial=data.status==='partial';
+ const status=(ready?'По НСПД найдено соседних участков: '+plots.length+'.':
+  partial?'Соседние участки по НСПД проверены неполностью. Получено записей: '+plots.length+'.':'Не удалось проверить соседние участки по НСПД.')+
+  (candidates>0?' Участков, ВРИ которых упоминает ИЖС: '+candidates+'.':'');
+ const signal={mentions_izhs:'ВРИ упоминает ИЖС',mentions_gardening:'ВРИ упоминает садоводство',other_or_unclear:'Другой или неуточнённый ВРИ'};
+ const rows=plots.map(p=>'<tr><td>'+siteSunlightSourceLink(String(p.cadastral_number||'Номер не указан'),p.source_url)+'</td><td>'+escapeHtml(p.permitted_use||'ВРИ не указан')+'</td><td>'+escapeHtml(signal[p.vri_signal]||'ВРИ не определён')+'</td></tr>').join('');
+ return '<p id="siteSunlightCadastreStatus" class="site-sunlight-quality">'+escapeHtml(status)+(data.complete!==true?' Полнота проверки не подтверждена.':'')+'</p>'+
+  '<details id="siteSunlightCadastre"><summary>Соседние участки: данные НСПД</summary><p>Упоминание ИЖС или садоводства в ВРИ помогает найти участки для проверки. Оно не устанавливает нормативную границу застройки и не задаёт допустимую высоту проекта.</p>'+siteSunlightList(data.warnings)+siteSunlightList(data.missing)+
+  (rows?'<div class="site-sunlight-table-scroll"><table><thead><tr><th>Кадастровый номер и источник</th><th>ВРИ</th><th>Что найдено</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'')+'</details>';
+}
 function siteSunlightPercent(v){return v===null||v===undefined||!Number.isFinite(Number(v))?'Нет данных':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:1})+' %'}
 function siteSunlightRender(){
  const r=siteSunlightState.data;if(!r)return;const q=r.quality||{},a=r.assessment||{},frames=r.frames||[];
@@ -4100,7 +4118,7 @@ function siteSunlightRender(){
   '<ul class="site-sunlight-legend"><li><i class="sunlight-site"></i>Участок</li><li><i class="sunlight-existing"></i>Существующие здания</li><li><i class="sunlight-project"></i>Корпуса проекта</li><li><i class="sunlight-shadow"></i>Тень окружения</li><li><i class="sunlight-added"></i>Добавленная тень проекта</li><li><i class="sunlight-unknown"></i>Высота неизвестна</li></ul>'+
   '<p id="siteSunlightFrameSummary" class="site-sunlight-frame-summary"></p>'+
   '<p id="siteSunlightQuality" class="site-sunlight-quality">'+quality+(q.complete!==true?' Полнота окружения не подтверждена.':'')+'</p>'+siteSunlightList(q.warnings)+
-  '<details><summary>Исходные данные и границы проверки</summary>'+siteSunlightList(unique)+'<p>'+src+'</p><div class="site-sunlight-table-scroll"><table><thead><tr><th>Здание</th><th>Высота</th><th>Основание</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+  siteSunlightCadastreHtml(r.cadastral_neighbors)+'<details><summary>Исходные данные и границы проверки</summary>'+siteSunlightList(unique)+'<p>'+src+'</p><div class="site-sunlight-table-scroll"><table><thead><tr><th>Здание</th><th>Высота</th><th>Основание</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
  const retry=document.getElementById('siteSunlightRetry');retry.textContent='Обновить анализ';retry.onclick=siteSunlightStart;
  siteSunlightDraw();
 }
@@ -4146,7 +4164,9 @@ function siteSunlightAskPlato(){
  siteSunlightRefreshContext();const r=siteSunlightState.data;if(!r)return;
  if(typeof aiBusy!=='undefined'&&aiBusy){document.getElementById('siteSunlightStatus').textContent='Платон ещё отвечает на предыдущий вопрос. Дождитесь ответа и повторите.';return}
  if(typeof askAgentQuick!=='function'||typeof toggleAgent!=='function'){siteSunlightError('Окно Платона пока недоступно. Оценка движка сохранена в этом окне.');return}
- const facts={boundary_note:siteSunlightContext().boundary_note,date:r.date,timezone_offset_minutes:r.timezone_offset_minutes,quality:r.quality,assessment:r.assessment,assumptions:r.assumptions,
+ const cad=r.cadastral_neighbors||{},plots=Array.isArray(cad.plots)?cad.plots:[];
+ const cadFacts={status:cad.status||'not_checked',complete:cad.complete===true,plots_count:plots.length,izhs_vri_candidates_count:plots.filter(p=>p.vri_signal==='mentions_izhs').length,warnings:cad.warnings||[],missing:cad.missing||[],listed_plots_count:Math.min(20,plots.length),plots:plots.slice(0,20).map(p=>({cadastral_number:p.cadastral_number,permitted_use:p.permitted_use,vri_signal:p.vri_signal}))};
+ const facts={cadastral_neighbors:cadFacts,boundary_note:siteSunlightContext().boundary_note,date:r.date,timezone_offset_minutes:r.timezone_offset_minutes,quality:r.quality,assessment:r.assessment,assumptions:r.assumptions,
   frames:(r.frames||[]).map(f=>({time:f.time,site_existing_shadow_pct:f.site_existing_shadow_pct,site_with_project_shadow_pct:f.site_with_project_shadow_pct,neighbor_added_shadow_pct:f.neighbor_added_shadow_pct}))};
  const prompt='Объясни предварительную оценку солнца и теней для текущей посадки. Ниже — факты расчётного движка. Не пересчитывай и не изменяй их. Объясни ограничения, какие данные нужны и какие варианты посадки или высоты стоит проверить. Не объявляй строительство разрешённым или запрещённым: отсутствуют нормативный расчёт по окнам и общая проверка ПЗЗ/ГПЗУ. Не меняй вводные проекта и не предлагай готовые применимые патчи.\n'+JSON.stringify(facts);
  siteSunlightClose();toggleAgent(true);askAgentQuick(prompt,'',{readOnly:true});

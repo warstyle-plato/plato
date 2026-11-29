@@ -49,6 +49,11 @@ def result():
                     'height_known': 0, 'height_estimated': 1, 'height_missing': 1,
                     'on_site_count': 3, 'on_site_excluded': 0,
                     'warnings': ['Пространственный запрос НСПД не завершён.'], 'missing': ['Нет высоты одного дома.']},
+        'cadastral_neighbors': {'status':'partial','complete':False,'plots':[
+            {'cadastral_number':'50:00:0000000:101','permitted_use':'Для индивидуального жилищного строительства','vri_signal':'mentions_izhs','source_url':'https://nspd.gov.ru/'},
+            {'cadastral_number':'50:00:0000000:102','permitted_use':'Личное подсобное хозяйство','vri_signal':'other_or_unclear','source_url':'https://nspd.gov.ru/'},
+            {'cadastral_number':'50:00:0000000:103','permitted_use':'Садоводство','vri_signal':'mentions_gardening','source_url':'https://nspd.gov.ru/'}],
+            'warnings':['Нормативная граница застройки ИЖС не установлена.'],'missing':['Нужна проверка границ и исключений.']},
         'assessment': {'status': 'needs_data', 'title': 'Нужна дополнительная проверка',
                        'summary': 'Нужно уточнить высоты и расположение окон.',
                        'findings': ['В утренние часы есть затенение участка.'],
@@ -95,7 +100,11 @@ def test_window_uses_current_geometry_and_real_plato_action(native, width):
     page = engine.new_page(viewport={'width': width, 'height': 900})
     errors, builds, chats = [], [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
-    page.route('**/site-massing/sunlight/build', lambda route: (builds.append(route.request.post_data_json), route.fulfill(json={'status': 'ready', 'key': KEY, 'result': result()})))
+    def build(route):
+        data=route.request.post_data_json;builds.append(data);answer=result()
+        answer['date']=data['date'];answer['timezone_offset_minutes']=data['timezone_offset_minutes']
+        route.fulfill(json={'status':'ready','key':KEY,'result':answer})
+    page.route('**/site-massing/sunlight/build',build)
     def chat(route):
         chats.append(route.request.post_data_json)
         route.fulfill(json={'answer': 'Нужно уточнить высоты и окна. Предварительная оценка сохранена.', 'proposals': []})
@@ -119,6 +128,12 @@ def test_window_uses_current_geometry_and_real_plato_action(native, width):
     expect(page.locator('#siteSunlightBoundary')).to_contain_text('Границы приблизительные')
     assert set(builds[0]) == {'rings_merc', 'buildings', 'cadastral_numbers', 'date', 'timezone_offset_minutes', 'clear_site', 'boundary_source', 'boundary_note'}
     assert before == freeze(page)
+    expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('проверены неполностью')
+    expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('упоминает ИЖС: 1')
+    page.locator('#siteSunlightCadastre').evaluate('(e)=>e.open=true')
+    expect(page.locator('#siteSunlightCadastre')).to_contain_text('Личное подсобное хозяйство')
+    expect(page.locator('#siteSunlightCadastre')).to_contain_text('Другой или неуточнённый ВРИ')
+    page.locator('#siteSunlightCadastre').evaluate('(e)=>e.open=false')
     expect(page.locator('#siteSunlightClearSite')).not_to_be_checked()
     expect(page.locator('#siteSunlightQuality')).to_contain_text('неизвестна: 1')
     expect(page.locator('#siteSunlightQuality')).to_contain_text('исключено в этом сценарии: 0')
@@ -162,6 +177,7 @@ def test_window_uses_current_geometry_and_real_plato_action(native, width):
     assert before == freeze(page)
     assert 'Не объявляй строительство разрешённым или запрещённым' in chats[0]['message']
     assert 'site_existing_shadow_pct' in chats[0]['message']
+    assert 'Нормативная граница застройки ИЖС не установлена' in chats[0]['message']
     assert not errors, errors
     page.evaluate("()=>{document.getElementById('f_gc_fee_pct').value='9';askAgentQuick('Проверка обычного вопроса')}")
     page.wait_for_function('()=>!aiBusy')
@@ -180,8 +196,10 @@ def test_old_reply_does_not_enter_another_project_and_missing_contour_is_explici
     page.route('**/site-massing/sunlight/build', lambda route: (builds.append(route.request.post_data_json), route.fulfill(json={'status': 'pending', 'key': KEY})))
     page.route('**/site-massing/sunlight/'+KEY, lambda route: route.fulfill(json={'status': 'ready', 'key': KEY, 'result': result()}))
     page.goto(base, wait_until='domcontentloaded'); browser.wait_for_result(page);page.evaluate(SETUP)
+    page.evaluate("()=>{const row=inputs._land_lookup.results[0];inputs._land_lookup.results=Array.from({length:22},(_,i)=>({...row,cadastral_number:'50:00:0000000:'+String(i+1),contour_merc:[row.contour_merc[0].map(p=>[p[0]+i*10,p[1]])]}))}")
     page.locator('#siteSunlightOpen').click()
     expect(page.locator('#siteSunlightStatus')).to_contain_text('Загружаем')
+    assert len(builds[0]['rings_merc'])==22 and len(builds[0]['cadastral_numbers'])==22
     old_generation=page.evaluate('siteSunlightState.generation')
     page.evaluate("()=>{openedProject={id:'another',name:'Другой проект'};inputs._land_lookup={results:[]};siteSunlightRefreshContext()}")
     expect(page.locator('#siteSunlightStatus')).to_contain_text('изменились')
@@ -204,6 +222,7 @@ def test_source_error_is_visible_and_can_be_retried_without_fabricated_zero(nati
             route.fulfill(status=503,json={'detail':'Источник окружения не ответил: срок ожидания истёк.'})
         else:
             answer=result();answer['quality']={'source':'Источник с неполными атрибутами'}
+            answer['cadastral_neighbors']={'status':'unavailable','complete':False,'plots':[],'warnings':['НСПД не ответила.']}
             route.fulfill(json={'status':'ready','key':KEY,'result':answer})
     page.route('**/site-massing/sunlight/build',build)
     page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
@@ -214,4 +233,6 @@ def test_source_error_is_visible_and_can_be_retried_without_fabricated_zero(nati
     page.locator('#siteSunlightRetry').click()
     expect(page.locator('#siteSunlightQuality')).to_contain_text('Высота указана: нет данных')
     expect(page.locator('#siteSunlightQuality')).to_contain_text('Полнота окружения не подтверждена')
+    expect(page.locator('#siteSunlightCadastreStatus')).to_contain_text('Не удалось проверить')
+    expect(page.locator('#siteSunlightCadastreStatus')).not_to_contain_text('ИЖС: 0')
     page.keyboard.press('Escape');page.close()
