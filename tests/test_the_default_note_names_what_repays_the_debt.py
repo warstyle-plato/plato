@@ -96,7 +96,7 @@ def test_the_pdf_loss_is_not_called_conditional(loss_after_default) -> None:
     assert "долг закрыт" not in row, row
     assert "без пеней и досрочного требования" in row, row
     assert "в жизни убыток больше" in row, row
-    assert "нераспроданным к вводу (после РВЭ)" in row, row
+    assert "нераспроданным к вводу здания в эксплуатацию" in row, row
     # Одна очередь — и слов про «эту очередь» нет.
     assert "очеред" not in row, row
     # Вердикт говорит о том же теми же словами.

@@ -288,8 +288,8 @@ def compute(inputs: dict[str, Any], tep: dict[str, Any],
     result["auto_mpt_mln"] = result["mpt_mln"]
     result["mpt_source"] = {"kind": "auto", "text": "автоматически по участку проекта"}
     if missing:
-        result["mpt_reason"] = ("Льгота за МПТ (1874-ПП) по участку проекта не посчитана — "
-                                "не хватает: " + "; ".join(missing) + ".")
+        result["mpt_reason"] = ("Льгота за создание рабочих мест по постановлению 1874-ПП не рассчитана для участка проекта. "
+                                "Не хватает данных: " + ", ".join(missing) + ".")
     override = _override(inputs, today)
     if override is not None:
         result["override"] = override

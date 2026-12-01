@@ -432,7 +432,7 @@ function objectChartsHtml(block){
  return (block.charts||[]).map(chart=>{
   const rows=chart.rows||block.years||[],fields=chart.fields||[];
   if(chart.horizontal)return `<div class="expense-bars">${expenseBarsHtml(rows)}</div>`;
-  return `<figure class="sales-period-chart"><figcaption>${escapeHtml(chart.title||'')}</figcaption><div class="chart" style="height:auto" data-report-chart="${escapeHtml(JSON.stringify({rows,fields,unit:chart.unit||'',multiplier:chart.multiplier??1}))}"></div>${fields.length>1?`<div class="hint">${fields.map((f,k)=>`<span style="color:${k?'#888':'#202020'}">● ${escapeHtml(f[1])}</span>`).join(' · ')}</div>`:''}</figure>`;
+  return `<figure class="sales-period-chart"><figcaption>${escapeHtml(chart.title||'')}</figcaption><div class="chart" style="height:auto" data-report-chart="${escapeHtml(JSON.stringify({rows,fields,unit:chart.unit||'',multiplier:chart.multiplier??1}))}"></div>${fields.length>1?`<div class="hint">${fields.map((f,k)=>`<span style="color:${k?'#888':'#202020'}">● ${escapeHtml(f[1])}</span>`).join('   ')}</div>`:''}</figure>`;
  }).join('');
 }
 function objectBlockHtml(block,section){

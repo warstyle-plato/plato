@@ -187,7 +187,7 @@ def test_the_page_draws_the_sub_rows_with_the_engine_numbers() -> None:
         # пишет руками: рисунок обязан сходиться с тем, что движок отдаёт.
         "items": [
             core.standalone_expense_item_rates(
-                {"key": "offices", "label": "Офисы / МФОЦ", "value": 2.0e9,
+                {"key": "offices", "label": "Офисы", "value": 2.0e9,
                  "basis": "area", "building_value": 2.0e9, "garage_value": 0.0,
                  "gns_sqm": 10_000.0, "saleable_sqm": 6_000.0}),
             core.standalone_expense_item_rates(
@@ -213,7 +213,7 @@ def test_the_page_draws_the_sub_rows_with_the_engine_numbers() -> None:
     done = subprocess.run([node, "-e", program], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr[:800]
     html = done.stdout
-    assert "в т.ч. Офисы / МФОЦ — здание · 10\u00a0000 м² ГНС здания" in html, (
+    assert "в т.ч. Офисы — здание. Площадь: 10\u00a0000 м² наземной площади здания" in html, (
         "подстрока объекта со своей базой не нарисована")
     assert "200" in html, "ставка на свою ГНС не доехала до экрана"
     assert "1 млн ₽/место" in html, "паркинг нарисован не в местах"
@@ -232,7 +232,7 @@ def test_the_print_carries_the_same_sub_rows() -> None:
     })
     assert pdf and len(pdf) > 20_000, "PDF не собрался"
     text = pdf_text(pdf)
-    assert "в т.ч. Офисы / МФОЦ" in text, "подстрока объекта не доехала до печати"
+    assert "в т.ч. Офисы" in text, "подстрока объекта не доехала до печати"
     assert "в т.ч. Наземный паркинг · 550 мест" in text, (
         "паркинг в печати мерится не местами")
     assert "ВСЕГО" in text, "подпись о базах не напечатана"

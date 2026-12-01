@@ -206,12 +206,12 @@
       // что это и зачем, и не прячется на телефоне.
       var label = ai.querySelector('.ai-label');
       if (!label) missing.push('подпись кнопки Платона — .ai-open-btn .ai-label');
-      else label.textContent = 'Платон · AI-помощник';
+      else label.textContent = 'Платон — AI-помощник';
       var bubble = document.createElement('div');
       bubble.className = 'ia-fab-hint';
       bubble.id = 'iaFabHint';
       bubble.innerHTML = 'Это AI-помощник по модели: разложит показатели, найдёт потолок цены, '
-        + 'проверит аномалии. Числа считает движок, а не языковая модель.'
+        + 'проверит аномалии. Числа берутся из финансового расчёта проекта.'
         + '<button type="button" aria-label="Понятно">×</button>';
       document.body.appendChild(bubble);
       var hide = function () { bubble.remove(); };
@@ -1197,7 +1197,7 @@
     var verdict = summary.equity_irr;
     var equity = verdict && verdict.meaningful === false ? (verdict.label || 'N/A')
       : na || (summary.irr_equity == null ? 'N/A' : fmtPct(summary.irr_equity));
-    return 'IRR проекта ' + project + ' · IRR капитала ' + equity;
+    return 'IRR проекта ' + project + '. IRR капитала ' + equity;
   }
 
   function renderVerdict() {
@@ -1219,7 +1219,7 @@
     var llcr = !byLlcr ? metric.value
       : phases && phases.consolidated && phases.consolidated.summary
         ? phases.consolidated.summary.llcr : result.summary.llcr;
-    var name = byLlcr ? 'LLCR' : 'DSCR';
+    var name = byLlcr ? 'покрытие кредита за весь срок' : 'покрытие платежей по кредиту объектов';
     var target = Number(metric.target || TARGET_LLCR), floor = Number(metric.floor || 1.05);
     /* Судит свод: банк смотрит лимит в целом, ради этого и есть перенос долга
        между очередями (владелец, 04.09.2026). Слабейшая очередь называется
@@ -1246,25 +1246,25 @@
     }
 
     document.getElementById('iaVerdictLead').textContent =
-      (weakest ? 'Свод LLCR ' + fmtMult(llcr) + ', слабейшая очередь ' + weakest.name + ' — ' + fmtMult(weakest.llcr)
+      (weakest ? 'Покрытие кредита всего проекта ' + fmtMult(llcr) + ', слабейшая очередь ' + weakest.name + ' — ' + fmtMult(weakest.llcr)
         + (weakest.llcr < TARGET_LLCR ? ' (ниже порога: по ней понадобится перенос долга или согласие банка)' : '') + '. ' : '')
       + 'Чистая прибыль ' + fmtMoney(result.summary.net_profit)
-      + ' · маржинальность ' + fmtPct(result.summary.margin)
-      + ' · ' + irrLead(result.summary)
-      + (metric.key ? ' · порог банка ' + name + ' ' + target.toFixed(2).replace('.', ',') + 'x.'
-        : '. Покрытие долга не меряется' + (metric.reason ? ': ' + metric.reason : '.'));
+      + '. Маржинальность ' + fmtPct(result.summary.margin)
+      + '. ' + irrLead(result.summary)
+      + (metric.key ? '. Требование банка к показателю «' + name + '» — ' + target.toFixed(2).replace('.', ',') + 'x.'
+        : '. Коэффициент покрытия долга не применяется' + (metric.reason ? ': ' + metric.reason : '.'));
 
     var found = goalSeek && goalSeek.available && goalSeek.solution ? goalSeek.solution : null;
     var price = found ? goalSeek.current.variable : Number(pageInputs().purchase_price_mln || 0);
     var solution = found ? found.variable : null;
     var cells = [
       weakest
-        ? { label: 'LLCR (свод / слабейшая очередь)', value: fmtMult(llcr) + ' / ' + fmtMult(weakest.llcr),
-            note: 'Ориентир банка — 1,20x; судит свод, слабейшая — ' + weakest.name + '.' }
+        ? { label: 'Покрытие кредита: весь проект и слабейшая очередь', value: fmtMult(llcr) + ' / ' + fmtMult(weakest.llcr),
+            note: 'Требование банка — 1,20x для всего проекта. Слабейшая очередь — ' + weakest.name + '.' }
         : metric.key
-          ? { label: byLlcr ? 'LLCR (расчётный)' : metric.label, value: fmtMult(llcr),
+          ? { label: byLlcr ? 'Покрытие кредита за весь срок' : metric.label, value: fmtMult(llcr),
               note: 'Ориентир банка — ' + target.toFixed(2).replace('.', ',') + 'x'
-                + (byLlcr ? '.' : '; доход объекта на проценты и тело кредита.') }
+                + (byLlcr ? '.' : '. Сравниваются доход объекта и платежи по процентам и основному долгу.') }
           // Причину называет движок (`debt_metric.reason`): у гостиницы, у
           // аренды без кредита и у прямой продажи она своя.
           : { label: metric.label, value: 'не считается', note: metric.reason || 'Показателя покрытия у проекта нет.', wait: true },
@@ -1274,12 +1274,12 @@
       !metric.key
         ? { label: 'Максимум цены входа', value: 'не подбирается', note: 'Потолок цены ищется по порогу покрытия долга, а показателя покрытия у проекта нет. Смотрите прибыль и IRR.', wait: true }
         : found
-        ? { label: 'Максимум цены входа', value: mlnLabel(solution), note: 'При ' + name + ' не ниже ' + target.toFixed(2).replace('.', ',') + 'x' + (goalSeek.scope_label ? ' · ' + goalSeek.scope_label : '') + '.' }
+        ? { label: 'Максимум цены входа', value: mlnLabel(solution), note: 'Коэффициент «' + name + '» должен быть не ниже ' + target.toFixed(2).replace('.', ',') + 'x' + (goalSeek.scope_label ? '. Проверяется ' + goalSeek.scope_label : '') + '.' }
         : { label: 'Максимум цены входа', value: ceilingText(), note: ceilingNote(), wait: true },
       !metric.key
         ? { label: 'Запас к цене', value: '—', note: 'Нет потолка — нет и запаса.', wait: true }
         : found
-        ? { label: 'Запас к цене', value: mlnLabel(found.change_abs), note: found.change_abs >= 0 ? 'Цена ниже потолка.' : 'Цена выше потолка — покупка не проходит по ' + name + '.' }
+        ? { label: 'Запас к цене', value: mlnLabel(found.change_abs), note: found.change_abs >= 0 ? 'Цена ниже потолка.' : 'Цена выше потолка и не выполняет требование к показателю «' + name + '».' }
         : { label: 'Запас к цене', value: '—', note: refused() ? 'Порог не достигается ни при какой цене входа' + (goalSeek.scope_label ? ' у ' + scopeGenitive(goalSeek.scope_label) : '') + ' — дело не в цене.' : 'Считается после подбора максимума.', wait: true }
     ];
 
@@ -1314,11 +1314,11 @@
     } else if (!metric.key) {
       stamp.textContent = '';
     } else if (goalSeek && goalSeek.available === false) {
-      stamp.textContent = 'Подбор выполнен движком DevelopAid ' + (goalSeek.engine_version || '')
+      stamp.textContent = 'Подобрать цену не удалось в DevelopAid ' + (goalSeek.engine_version || '')
         + ': ' + (goalSeek.reason || 'причина не указана');
     } else if (goalSeek && goalSeek.engine_version) {
-      stamp.textContent = 'Подбор выполнен полным пересчётом модели DevelopAid ' + goalSeek.engine_version
-        + ' · ' + goalSeek.computed_at + ' UTC. Текущая модель не изменена.'
+      stamp.textContent = 'Подбор цены выполнен полным пересчётом модели DevelopAid ' + goalSeek.engine_version
+        + '. Дата расчёта: ' + goalSeek.computed_at + ' UTC. Текущая модель не изменена.'
         + (goalSeek.threshold_beyond_bound ? ' Порог упёрся в границу поиска — предел может лежать дальше.' : '');
     } else {
       stamp.textContent = '';
@@ -1347,9 +1347,9 @@
       var got = closest.metric == null ? '' : ' — там выходит ' + fmtMult(closest.metric)
         + (closest.scope_label && closest.scope_label !== goalSeek.scope_label ? ' (' + closest.scope_label + ')' : '');
       if (goalSeek.target_metric === null) return goalSeek.reason || '';
-      return seekName() + ' ' + seekTarget() + ' у ' + who + ' не достигается ' + at + got + '.';
+      return 'Коэффициент «' + seekName() + '» у ' + who + ' не достигает ' + seekTarget() + ' ' + at + got + '.';
     }
-    return 'Подбор параметра движком при ' + seekName() + ' ' + seekTarget() + '.';
+    return 'Подбирается цена, при которой коэффициент «' + seekName() + '» не ниже ' + seekTarget() + '.';
   }
   // Порог — из движка (`debt_metric.target`), а не числом в тексте.
   function seekTarget() {
@@ -1357,7 +1357,7 @@
   }
   function seekName() {
     var m = goalSeek && goalSeek.target_metric ? goalSeek.target_metric : debtMetric(pageResult()).key;
-    return m === 'dscr' ? 'DSCR' : 'LLCR';
+    return m === 'dscr' ? 'покрытие платежей по кредиту объектов' : 'покрытие кредита за весь срок';
   }
   function debtMetric(result) {
     var layout = result && result.report && result.report.layout;
@@ -1576,8 +1576,8 @@
   function relabelBridge() {
     var done = 0;
     document.querySelectorAll('#reportKpi .kpi span').forEach(function (node) {
-      if (node.textContent.trim() === 'Пиковый БРИДЖ') {
-        node.textContent = 'Потребность в БРИДЖе (пик)'; done += 1;
+      if (['Пиковый БРИДЖ', 'Пиковая потребность в краткосрочном кредите'].includes(node.textContent.trim())) {
+        node.textContent = 'Пиковая потребность в краткосрочном кредите'; done += 1;
       }
     });
     // Подписи таблицы приходят из row() ячейками td, а не заголовками: на th
@@ -1585,7 +1585,7 @@
     // «Расчётный лимит» — ровно та потеря, ради которой заведена плашка.
     document.querySelectorAll('#bridgeTable td').forEach(function (node) {
       var text = node.textContent.trim();
-      if (text === 'Пиковый остаток') { node.textContent = 'Пиковая потребность в БРИДЖе'; done += 1; }
+      if (text === 'Пиковый остаток') { node.textContent = 'Пиковая потребность в краткосрочном кредите'; done += 1; }
       if (text === 'Расчётный лимит') { node.textContent = 'Расчётный лимит банка'; done += 1; }
     });
     // У проекта без ПФ (нежилой вне ДДУ) страница сама убирает плитку

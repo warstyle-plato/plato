@@ -97,6 +97,21 @@ SCAN_JS = r"""(opts) => {
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
       const cs = getComputedStyle(e);
       if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      // An off-canvas fixed drawer has layout rectangles even when its
+      // transform puts the entire panel outside the screen. Ordinary content
+      // below the fold remains in scope: the user can scroll to it.
+      if (cs.position === 'fixed') {
+        const rect = e.getBoundingClientRect();
+        const own = el.getBoundingClientRect();
+        if ((rect.right <= 0 || rect.left >= vw)
+            && (own.right <= 0 || own.left >= vw)) return false;
+      }
+      // Closed details paint their summary only. Chromium can retain layout
+      // rectangles for the unpainted descendants (notably with print styles).
+      if (e.tagName === 'DETAILS' && !e.open && e !== el) {
+        const summary = [...e.children].find(c => c.tagName === 'SUMMARY');
+        if (!summary || !summary.contains(el)) return false;
+      }
     }
     return el.getClientRects().length > 0;
   };
@@ -181,14 +196,48 @@ SCAN_JS = r"""(opts) => {
   const miss = document.querySelector('.ia-missing');
   if (miss && shown(miss)) out.missing_layer = clean(miss.innerText).slice(0, 400);
   const verdict = document.getElementById('iaVerdict');
+  const verdictTiles = verdict ? [...verdict.querySelectorAll('.ia-verdict-cell')]
+    .filter(cell => { const label = cell.querySelector('span'), value = cell.querySelector('b');
+      return shown(cell) && label && shown(label) && clean(label.textContent)
+        && value && shown(value) && clean(value.textContent); }) : [];
   out.blocks.verdict = verdict && shown(verdict) ? {
     title: clean((document.getElementById('iaVerdictTitle') || {}).textContent),
     stamp: clean((document.getElementById('iaVerdictStamp') || {}).textContent),
-    tiles: [...verdict.querySelectorAll('.ia-verdict-cell')].length,
+    tiles: verdictTiles.length,
     ceiling: clean(([...verdict.querySelectorAll('.ia-verdict-cell')]
       .find(c => clean((c.querySelector('span') || {}).textContent) === 'Максимум цены входа') || {}).textContent)} : null;
-  const decision = document.getElementById('rsObj-decision');
-  out.blocks.decision = decision && shown(decision) ? clean(decision.innerText).length : null;
+  // Object reports now use the same «Итог» information architecture as
+  // housing. Either section ID must contain the actual financial result:
+  // unrelated numeric rows and an arbitrary four-tile card are not a decision.
+  const summary = document.getElementById('rsObj-summary') || document.getElementById('rsObj-decision');
+  const summaryRows = summary ? [...summary.querySelectorAll('tr')]
+    .filter(row => { const cells = row.querySelectorAll('td');
+      return shown(row) && cells.length >= 2 && shown(cells[0]) && clean(cells[0].innerText)
+        && shown(cells[cells.length - 1]) && clean(cells[cells.length - 1].innerText); })
+    .map(row => { const cells = row.querySelectorAll('td');
+      return {label: clean(cells[0].innerText), value: clean(cells[cells.length - 1].innerText)}; }) : [];
+  const financialSummary = ['Выручка', 'Чистая прибыль проекта', 'Цена входа (участок, сделка)']
+    .every(label => summaryRows.some(row => row.label === label && /\d/.test(row.value) && row.value.includes('₽')));
+  const tileLabels = verdictTiles.map(cell => clean(cell.querySelector('span').textContent));
+  const financialTiles = ['Цена входа', 'Максимум цены входа', 'Запас к цене']
+    .every(label => tileLabels.includes(label))
+    && tileLabels.some(label => /^Покрытие (?:кредита|платежей по кредиту)(?:\s|$)/.test(label));
+  const lead = document.getElementById('iaVerdictLead');
+  const title = document.getElementById('iaVerdictTitle');
+  const decisionTitle = clean((title || {}).textContent);
+  const qualifiedTitle = [
+    'Предварительная экономика: есть неоценённые обязательства',
+    'Предварительная экономика: перепроверьте условия документа'
+  ].includes(decisionTitle);
+  const financialTitle = title && shown(title)
+    && (/^(?:Экономика (?:проходит(?: по прибыли)?|на границе|не проходит)|(?:LLCR|DSCR) не рассчитан)$/.test(decisionTitle)
+        || qualifiedTitle);
+  const leadText = clean((lead || {}).textContent);
+  const financialLead = /Чистая прибыль/.test(leadText) && /IRR проекта/.test(leadText) && /\d/.test(leadText);
+  const currentDecision = summary && shown(summary) && financialSummary
+    && verdict && shown(verdict) && financialTitle && financialTiles
+    && lead && shown(lead) && financialLead;
+  out.blocks.decision = currentDecision ? clean(summary.innerText).length + clean(verdict.innerText).length : null;
   const card = document.querySelector('[data-strategy-compare-card]');
   out.blocks.strategy = card && shown(card) ? card.querySelectorAll('tbody tr').length : null;
   return out;

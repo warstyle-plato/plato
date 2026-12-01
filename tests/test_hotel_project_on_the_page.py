@@ -196,7 +196,7 @@ def test_the_card_prints_what_the_engine_returned(walk) -> None:
     assert state["usaliYears"] == [str(y) for y in years]
     assert len(state["usaliRevenue"]) == len(years)
     assert "Кредит гостиницы — пик" in state["tiles"]
-    assert "LLCR (расчётный)" not in state["tiles"]
+    assert "Покрытие кредита за весь срок" not in state["tiles"]
 
 
 def test_a_manual_edit_drops_the_origin(walk) -> None:

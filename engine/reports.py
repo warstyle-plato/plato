@@ -92,7 +92,7 @@ def report_layout(inputs: dict[str, Any], finance: dict[str, Any],
                  "hint": "objects_yield", "value": noi / noi_cost if noi_cost else 0.0, "unit": "pct"},
             ]
         if dscr:
-            tiles.append({"label": "DSCR — минимум по годам", "hint": "objects_dscr",
+            tiles.append({"label": "Покрытие платежей по кредиту — минимум по годам", "hint": "objects_dscr",
                           "value": min(dscr), "unit": "mult"})
         if exit_value:
             tiles.append({"label": "Стоимость объектов на выходе", "hint": "objects_exit",
@@ -114,7 +114,7 @@ def report_layout(inputs: dict[str, Any], finance: dict[str, Any],
              "hint": "hotel_yield", "value": kpi.get("yield_on_cost"), "unit": "pct"},
         ]
         if kpi.get("dscr_min") is not None:
-            tiles.append({"label": "DSCR — минимум по годам", "hint": "hotel_dscr",
+            tiles.append({"label": "Покрытие платежей по кредиту — минимум по годам", "hint": "hotel_dscr",
                           "value": kpi.get("dscr_min"),
                           "unit": "mult"})
         tiles.append({"label": ("Выход: продажа гостиницы" if sale
@@ -249,7 +249,7 @@ def _sum_object_costs(results: list[dict[str, Any]]) -> dict[str, dict[str, floa
 OBJECT_COMMON_COSTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Смена ВРИ / земельные права", ("land_rights", "vri_security")),
     ("Проценты по рассрочке ВРИ", ("vri_interest",)),
-    ("ИРД, проектирование и авторский надзор",
+    ("Подготовка документов, проектирование и авторский надзор",
      ("ird", "design_p", "design_rd", "author_supervision")),
     ("Снос и расселение", ("demolition", "resettlement")),
     ("Подготовка территории", ("preparation",)),
@@ -520,7 +520,7 @@ def object_report(result: dict[str, Any]) -> dict[str, Any]:
         gns = float(row.get("gns") or 0.0)
         gns_total += gns
         area_total += area
-        rows = [_row("Наземная площадь в ГНС", gns, "sqm"),
+        rows = [_row("Наземная площадь здания", gns, "sqm"),
                 _row("Общая площадь", row.get("total_area"), "sqm"),
                 _row("Арендопригодная площадь" if income else "Продаваемая площадь", area, "sqm")]
         if float(row.get("under_gns") or 0):
@@ -540,7 +540,7 @@ def object_report(result: dict[str, Any]) -> dict[str, Any]:
         gns_total += float(row.get("gns") or 0.0)
         area_total += item["area"]
         object_blocks.append({"title": item["title"], "rows": [
-            _row("Наземная площадь в ГНС", row.get("gns"), "sqm"),
+            _row("Наземная площадь здания", row.get("gns"), "sqm"),
             _row("Общая площадь", row.get("total_area"), "sqm"),
             _row("Продаваемая площадь", item["area"], "sqm")]})
     if not objects and not ddu:
@@ -548,7 +548,7 @@ def object_report(result: dict[str, Any]) -> dict[str, Any]:
             "Нежилых объектов в проекте нет",
             "в ТЭП не задана площадь ни одного объекта — считать нечего", "text")]})
     sections["object"] = {
-        "brief": [_row("Наземная площадь в ГНС", gns_total, "sqm"),
+        "brief": [_row("Наземная площадь здания", gns_total, "sqm"),
                   _row("Арендопригодная / продаваемая площадь", area_total, "sqm")],
         "blocks": [*object_blocks, {"title": "Тип проекта", "rows": project_kind_rows(summary)},
                    *_site_massing_block(result), {"ref": "site", "title": "Участок"}],
@@ -655,7 +655,7 @@ def object_report(result: dict[str, Any]) -> dict[str, Any]:
         rows = [_row(label, own.get(name), "rub") for name, label in OBJECT_COST_PARTS
                 if float(own.get(name) or 0.0)]
         rows += [_row("Итого смета объекта", total, "rub"),
-                 _row("на м² наземной ГНС объекта", total / gns / 1000 if gns else None, "th"),
+                 _row("на м² наземной площади объекта", total / gns / 1000 if gns else None, "th"),
                  _row("на м² арендопригодной / продаваемой", total / area / 1000 if area else None,
                       "th")]
         cost_blocks.append({"title": "Смета объекта — " + str(item.get("title")), "rows": rows})
@@ -712,7 +712,7 @@ def object_report(result: dict[str, Any]) -> dict[str, Any]:
         "blocks": [*_expense_structure_block(report, summary),
                    *cost_blocks,
                    *_object_unit_block(report),
-                   {"title": "Общие затраты проекта — участок, ИРД, проект, сети",
+                   {"title": "Общие затраты проекта — участок, документы, проектирование и сети",
                     "rows": common_rows},
                    {"title": "Эксплуатация и налог на имущество", "rows": operating},
                    {"title": "Итог стройки", "rows": [
@@ -879,9 +879,9 @@ def project_kind_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
     if kind not in PROJECT_KINDS_WITHOUT_HOUSING:
         return []
     rows = [_row("Тип проекта", dict(PROJECT_KINDS)[kind] + (
-        " — жилья, соцнагрузки, платы за смену ВРИ и объектов (ТЦ, офисы, паркинг, ФОК) "
+        " — жилья, социальных обязательств, платы за смену разрешённого использования земли и объектов (ТЦ, офисы, паркинг, ФОК) "
         "в расчёте нет" if kind == PROJECT_KIND_HOTEL else
-        " — жилья, соцнагрузки и платы за смену ВРИ в расчёте нет"), "text")]
+        " — жилья, социальных обязательств и платы за смену разрешённого использования земли в расчёте нет"), "text")]
     for line in summary.get("project_kind_parking") or []:
         rows.append(_row("Паркинг", str(line), "text"))
     return rows
@@ -1496,7 +1496,7 @@ def debt_metric(finance: dict[str, Any], project_finance: bool,
         # по годам (`developaid_hotel_strategy`), тот же минимум, что в плитке.
         kpi = hotel.get("kpi") or {}
         if hotel.get("computed") and kpi.get("dscr_min") is not None:
-            return {"key": "dscr", "label": "DSCR кредита гостиницы — минимум по годам",
+            return {"key": "dscr", "label": "Покрытие платежей по кредиту гостиницы — минимум по годам",
                     "value": float(kpi["dscr_min"]), "target": DEBT_METRIC_TARGET,
                     "floor": DEBT_METRIC_FLOOR["dscr"]}
         if not hotel.get("computed"):
@@ -1509,12 +1509,12 @@ def debt_metric(finance: dict[str, Any], project_finance: bool,
         return {"key": None, "label": "Покрытие кредита гостиницы", "value": None,
                 "target": DEBT_METRIC_TARGET, "floor": None, "reason": reason}
     if project_finance or not objects:
-        return {"key": "llcr", "label": "LLCR", "value": finance.get("llcr"),
+        return {"key": "llcr", "label": "Покрытие кредита за весь срок", "value": finance.get("llcr"),
                 "target": DEBT_METRIC_TARGET, "floor": DEBT_METRIC_FLOOR["llcr"]}
     values = [float(k["dscr_min"]) for k in ((o.get("kpi") or {}) for o in objects)
               if k.get("dscr_min") is not None]
     if values:
-        return {"key": "dscr", "label": "DSCR кредита объектов — минимум по годам",
+        return {"key": "dscr", "label": "Покрытие платежей по кредиту объектов — минимум по годам",
                 "value": min(values), "target": DEBT_METRIC_TARGET,
                 "floor": DEBT_METRIC_FLOOR["dscr"]}
     if objects and not any(float((o.get("totals") or {}).get("loan_peak") or 0.0) > 0
@@ -1524,9 +1524,9 @@ def debt_metric(finance: dict[str, Any], project_finance: bool,
                 "reason": "У объектов нет кредита — покрывать нечего, DSCR не считается."}
     return {"key": None, "label": "Покрытие кредита объектов", "value": None,
             "target": DEBT_METRIC_TARGET, "floor": None,
-            "reason": "Кредит объектов гасится выручкой прямых продаж — платежа из NOI "
-                      "нет, DSCR не считается. Проверка — что кредит погашен: "
-                      "см. «Финансирование объекта»."}
+            "reason": "Кредит объектов погашается выручкой прямых продаж. Сравнение платежей "
+                      "с арендным доходом для этой стратегии не применяется. Погашение кредита "
+                      "показано в разделе «Финансирование объекта»."}
 
 
 def nonres_report(nonres: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1650,7 +1650,7 @@ def hotel_report(hotel: dict[str, Any] | None) -> dict[str, Any] | None:
          "value": float(totals.get("loan_interest") or 0) + float(totals.get("loan_fee") or 0),
          "unit": "rub"},
         {"label": "Кредит погашен", "value": kpi.get("loan_repaid_month"), "unit": "date"},
-        {"label": "DSCR — минимум по годам", "value": kpi.get("dscr_min"), "unit": "mult"},
+        {"label": "Покрытие платежей по кредиту — минимум по годам", "value": kpi.get("dscr_min"), "unit": "mult"},
         {"label": "Налог на прибыль за срок", "value": totals.get("profit_tax"), "unit": "rub"},
         {"label": "NPV проекта", "value": kpi.get("npv_project"), "unit": "rub"},
         {"label": "IRR проекта", "value": kpi.get("irr_project"), "unit": "pct"},
@@ -1721,15 +1721,15 @@ def nonres_financing_report(nonres: dict[str, Any] | None) -> list[dict[str, Any
             ]
         if f.get("limit_land") and f.get("limit_build"):
             rows += [
-                {"label": "Лимит НКЛ на участок и проект (до РнС)", "value": f.get("limit_land"),
+                {"label": "Лимит кредитной линии на участок и проект до разрешения на строительство", "value": f.get("limit_land"),
                  "unit": "rub"},
-                {"label": "Лимит строительной НКЛ (с РнС)", "value": f.get("limit_build"), "unit": "rub"},
+                {"label": "Лимит кредитной линии на строительство после получения разрешения", "value": f.get("limit_build"), "unit": "rub"},
             ]
         if f.get("reservation_fee"):
-            rows.append({"label": "Плата за резервирование лимита НКЛ", "value": f.get("reservation_fee"),
+            rows.append({"label": "Плата за резервирование лимита кредитной линии", "value": f.get("reservation_fee"),
                          "unit": "rub"})
         if f.get("commitment_fee"):
-            rows.append({"label": "Плата за невыбранный лимит НКЛ", "value": f.get("commitment_fee"),
+            rows.append({"label": "Плата за неиспользованный лимит кредитной линии", "value": f.get("commitment_fee"),
                          "unit": "rub"})
         rows += [
             {"label": "Комиссия за выдачу", "value": f.get("fee"), "unit": "rub"},
@@ -1770,7 +1770,7 @@ def nonres_financing_report(nonres: dict[str, Any] | None) -> list[dict[str, Any
         ]
         if f.get("dscr_min") is not None:
             rows += [
-                {"label": "DSCR — минимум по годам (NOI / проценты и тело)",
+                {"label": "Покрытие процентов и основного долга чистым доходом от аренды — минимум по годам",
                  "value": f.get("dscr_min"), "unit": "mult"},
                 {"label": "Покрытие процентов NOI (ICR) — минимум", "value": f.get("icr_min"), "unit": "mult"},
             ]
@@ -2130,19 +2130,19 @@ def standalone_expense_item_rates(item: dict[str, Any]) -> dict[str, Any]:
     out["per_own_saleable_th"] = building / saleable / 1000 if saleable else 0.0
     out["garage_per_gns_th"] = garage / garage_gns / 1000 if garage_gns else 0.0
     out["garage_per_unit_mln"] = garage / garage_units / 1_000_000 if garage_units else 0.0
-    building_basis = (f"{_space_label(gns)} м² ГНС здания" if gns
+    building_basis = (f"{_space_label(gns)} м² наземной площади здания" if gns
                       else "площадь объекта не задана")
     if over_units:
         # Места первых этажей лежат в ГНС здания и стоят его ставки: отдельной
         # строки у них нет, но что часть метров — паркинг, сказано.
         building_basis += f", из них {_space_label(over_units)} мест на первых этажах"
-    lines = [{"label": f"{out.get('label')} — здание · {building_basis}",
+    lines = [{"label": f"{out.get('label')} — здание. Площадь: {building_basis}",
               "value": building, "gns_th": out["per_own_gns_th"],
               "saleable_th": out["per_own_saleable_th"], "per_unit_mln": None,
               "basis": "свой м²"}]
     if garage > 0:
         lines.append({
-            "label": (f"{out.get('label')} — свой подземный гараж · "
+            "label": (f"{out.get('label')} — собственный подземный гараж. Площадь: "
                       f"{_space_label(garage_gns)} м²"
                       + (f", {_space_label(garage_units)} мест" if garage_units else "")),
             "value": garage, "gns_th": out["garage_per_gns_th"], "saleable_th": None,
@@ -2166,10 +2166,10 @@ def standalone_expense_note(row_value: float, total_area: float, saleable: float
         return f"{per:,.1f}".replace(",", " ").replace(".", ",")
     return (
         "Строка «Отдельные объекты» — те же деньги, делённые на площадь ВСЕГО "
-        f"проекта ({area(total_area)} {TOTAL_AREA.genitive} → {rate(row_value, total_area)}; "
-        f"{area(saleable)} продаваемой → {rate(row_value, saleable)}): так она "
-        "складывается в итог таблицы. Подстроки «в т.ч.» делят "
-        "деньги объекта на ЕГО базу — здание на свою ГНС и свою продаваемую, "
+        f"проекта: {area(total_area)} {TOTAL_AREA.genitive} → {rate(row_value, total_area)}. "
+        f"На {area(saleable)} продаваемой площади → {rate(row_value, saleable)}. "
+        "Так строка складывается в итог таблицы. Подстроки «в т.ч.» делят "
+        "деньги объекта на ЕГО базу — здание на свою наземную и продаваемую площадь, "
         "свой подземный гараж на свои метры и места, наземный паркинг на "
-        "машино-место; в итог они не складываются."
+        "машино-место. В итог они не складываются."
     )

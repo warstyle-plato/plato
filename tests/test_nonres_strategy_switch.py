@@ -441,7 +441,7 @@ def test_the_nonresidential_pdf_has_no_bank_blocks(tmp_path) -> None:
     assert result["report"]["layout"]["project_finance"] is False
     text = _pdf_text(result, x, t, tmp_path, "nonres")
     assert "Проект без продаж по ДДУ" in text
-    assert "DSCR — минимум по годам" in text
+    assert "Покрытие платежей по кредиту объектов — минимум по годам" in text
     assert "Расчётный БРИДЖ" not in text and "Эскроу против обязательств" not in text
     mixed = _run(offices_strategy="income")
     xm, tm = _spec(offices_strategy="income")
@@ -468,7 +468,7 @@ def test_the_nonresidential_teaser_speaks_of_the_object_loan(tmp_path) -> None:
     text, bundle = text_of(x, t, "teaser_nonres")
     # Тизер проекта без жилья — разделы его вёрстки: долг — DSCR кредита
     # объектов в «Решении» и «Финансировании» (`report_layout.debt_metric`).
-    assert "DSCR кредита объектов — минимум по годам" in text
+    assert "Покрытие платежей по кредиту объектов — минимум по годам" in text
     assert "LLCR" not in text and "Пик эскроу" not in text and "Пик БРИДЖа" not in text
     presentation = core.project_presentation(bundle, x, t, {})
     assert not {"llcr", "peak_bridge_mln", "peak_pf_mln"} & {k["key"] for k in presentation["kpi"]}
@@ -502,7 +502,7 @@ def test_the_bot_card_of_a_nonresidential_project_names_the_object_loan(monkeypa
     assert "LLCR" not in text and "БРИДЖ" not in text and "квартиры" not in text
     # Карточка проекта без жилья — разделы его вёрстки; долг — DSCR кредита
     # объектов (`report_layout.debt_metric`), тем же числом, что плитка.
-    assert "DSCR кредита объектов — минимум по годам" in text
+    assert "Покрытие платежей по кредиту объектов — минимум по годам" in text
     dscr = next(tile for tile in layout["nonres_tiles"] if tile["unit"] == "mult")
     assert core._telegram_tile(dscr) in text
     assert "LLCR" in card({})  # старый результат без решения — как прежде

@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import prod_visual as pv  # noqa: E402
+from test_document_qualification import document  # noqa: E402,F401
 
 BROKEN = """<!doctype html><html><head><meta name=viewport content="width=device-width">
 <style>body{margin:0;font:14px sans-serif} .clip{width:40px;overflow:hidden;white-space:nowrap}</style></head>
@@ -102,6 +103,174 @@ def test_a_missing_required_block_is_a_break(scans) -> None:
     found = pv.judge_scan(scans["clean", "wide"], "стенд", required=("verdict", "strategy"))
     assert [(f.severity, f.kind, f.where) for f in found] == [
         (pv.BREAK, "обязательный блок не показан", "Сравнение стратегий")]
+
+
+def test_closed_details_are_not_visible_empty_sections() -> None:
+    """Print styles can leave rectangles for contents of a closed details."""
+    from playwright.sync_api import sync_playwright
+    import browser
+
+    with sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as engine:
+        page = engine.new_page()
+        page.set_content('<details><summary>Подробнее</summary>'
+                         '<section><h3>Пустой раздел</h3></section>'
+                         '<p>Вводные · DSCR</p></details>')
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert scan['empty'] == []
+        assert not any('DSCR' in text['text'] for text in scan['texts'])
+        page.locator('summary').click()
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert [item['title'] for item in scan['empty']] == ['Пустой раздел']
+        assert 'section' in scan['empty'][0]['where']
+        assert any('DSCR' in text['text'] for text in scan['texts'])
+
+
+def test_unified_object_decision_requires_visible_verdict_and_report_values() -> None:
+    """A renamed report section is valid; deleting its result is not."""
+    from playwright.sync_api import sync_playwright
+    import browser
+
+    html = '<div id="iaVerdict"><h2 id="iaVerdictTitle">Экономика проходит</h2>' \
+        '<p id="iaVerdictLead">Чистая прибыль составляет 10 млн ₽. IRR проекта 18%.</p>' \
+        '<div id="iaVerdictStamp">Подбор выполнен.</div>' \
+        + ''.join(f'<div class="ia-verdict-cell"><span>{label}</span><b>1,2</b></div>'
+                  for label in ('Покрытие кредита объектов', 'Цена входа',
+                                'Максимум цены входа', 'Запас к цене')) + '</div>' \
+        '<section id="rsObj-summary"><h2>Итог</h2><table>' \
+        + ''.join(f'<tr><td>{label}</td><td>{i} млн ₽</td></tr>'
+                  for i, label in enumerate(('Выручка', 'Чистая прибыль проекта',
+                                             'Цена входа (участок, сделка)'))) \
+        + '</table></section>'
+    with sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as engine:
+        page = engine.new_page()
+        page.set_content(html)
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert scan['blocks']['decision'] > 0
+        assert not pv.judge_scan(scan, 'объект', required=('verdict', 'decision'))
+        # The legacy ID also needs financial content, rather than passing on
+        # its name alone. A genuine negative/zero result is still a result.
+        page.locator('#rsObj-summary').evaluate("e => e.id = 'rsObj-decision'")
+        assert not pv.judge_scan(page.evaluate(pv.SCAN_JS, {}), 'объект', required=('decision',))
+        for mutation in ["document.getElementById('iaVerdict').remove()",
+                         "document.querySelector('#rsObj-summary table').remove()",
+                         "document.getElementById('iaVerdictLead').textContent=''",
+                         "document.querySelectorAll('#iaVerdict b').forEach(e=>e.textContent='')",
+                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.textContent='')",
+                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.style.display='none')",
+                         "document.querySelector('#iaVerdictTitle').style.visibility='hidden'",
+                         "document.querySelector('#iaVerdictTitle').textContent='Расчёт не выполнен'",
+                         "document.querySelectorAll('#iaVerdict b').forEach(e=>e.style.display='none')",
+                         "document.querySelectorAll('#iaVerdict span').forEach(e=>e.style.display='none')",
+                         """document.querySelector('#rsObj-summary').innerHTML =
+                             '<table><tr><td>Посетители магазина</td><td>200</td></tr>' +
+                             '<tr><td>Дождливые дни</td><td>10</td></tr>' +
+                             '<tr><td>Температура воздуха</td><td>12</td></tr></table>'""",
+                         """document.querySelector('#iaVerdictTitle').textContent = 'Погода в городе';
+                             document.querySelector('#iaVerdictLead').textContent = 'Температура воздуха 12 градусов.';
+                             document.querySelectorAll('#iaVerdict span').forEach(e => e.textContent = 'Температура воздуха')""",
+                         "document.querySelectorAll('#iaVerdict span').forEach(e => e.textContent = 'Показатель погоды')",
+                         "document.querySelectorAll('#rsObj-summary td:last-child').forEach(e=>e.textContent='200 посетителей')",
+                         """document.querySelector('#rsObj-summary').id = 'rsObj-decision';
+                             document.querySelector('#rsObj-decision').innerHTML = '<h2>Погода</h2><p>12 градусов</p>'"""]:
+            page.set_content(html)
+            page.evaluate(mutation)
+            failures = pv.judge_scan(page.evaluate(pv.SCAN_JS, {}), 'объект', required=('decision',))
+            assert any(f.severity == pv.BREAK and f.where == 'Решение' for f in failures)
+
+
+def test_offcanvas_drawer_is_hidden_but_scrollable_content_is_checked() -> None:
+    from playwright.sync_api import sync_playwright
+    import browser
+
+    with sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as engine:
+        page = engine.new_page(viewport=pv.PHONE)
+        page.set_content('<aside id="drawer" style="position:fixed;right:0;top:0;'
+                         'width:300px;transform:translateX(110%)"><p>DSCR открытой панели</p></aside>'
+                         '<p style="margin-top:2000px">ГНС ниже первого экрана</p>')
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert not any('DSCR открытой панели' in t['text'] for t in scan['texts'])
+        assert any('ГНС ниже первого экрана' in t['text'] for t in scan['texts'])
+        assert any('ГНС' in f.kind for f in pv.judge_scan(scan, 'стенд'))
+        page.locator('#drawer').evaluate("e => e.style.transform = 'none'")
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert any('DSCR открытой панели' in t['text'] for t in scan['texts'])
+        assert any('DSCR' in f.kind for f in pv.judge_scan(scan, 'стенд'))
+        # A fixed child can escape an untransformed parent's box and remain
+        # visible. Its real bounds, rather than the parent alone, decide.
+        page.locator('#drawer').evaluate("""e => {
+            e.style.right = '-500px';
+            e.querySelector('p').style.cssText = 'position:fixed;left:0;top:0';
+        }""")
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert any('DSCR' in f.kind for f in pv.judge_scan(scan, 'стенд'))
+
+
+@pytest.mark.parametrize('width', [1440, 390])
+@pytest.mark.parametrize('needs_review,expected_title', [
+    (False, 'Предварительная экономика: есть неоценённые обязательства'),
+    (True, 'Предварительная экономика: перепроверьте условия документа'),
+])
+def test_calculated_document_qualified_object_has_a_visible_decision(
+        document, monkeypatch, width, needs_review, expected_title):
+    """Real signed/unverified inputs reach calculate and the actual PAGE renderer."""
+    import copy
+    import socket
+
+    import main
+    import intake_qualification as qual
+    import browser
+    from main_registry import app
+    from playwright.sync_api import sync_playwright
+    from test_an_office_shows_sale_and_rent_side_by_side import _spec
+
+    core = main.core
+    record = document()
+    inputs, tep = _spec(project_name='Visual document fixture',
+                        purchase_price_mln=record['inputs']['purchase_price_mln'])
+    inputs[qual.KEY] = copy.deepcopy(record['inputs'][qual.KEY])
+    if needs_review:
+        # A changed binding is genuinely rejected by document verification.
+        # The financial result is still computed with a review qualification.
+        inputs[qual.KEY]['binding'] = '0' * 64
+    result = core.calculate(core.CalcRequest(inputs=inputs, tep=tep, rates=[]))
+    assert result['report']['layout']['object_frame'] is True
+    assert result['summary']['intake_qualification']['verified'] is not needs_review
+    assert result['report']['entry_price_verdict']['title'] == expected_title
+
+    monkeypatch.setattr(core, 'require_calc_access', lambda *a, **kw: {'allowed': True})
+    monkeypatch.setattr(core, '_telegram_token', lambda: '')
+    with socket.socket() as reserved:
+        reserved.bind(('127.0.0.1', 0))
+        port = reserved.getsockname()[1]
+    with browser.serve(app, port) as base, sync_playwright() as pw, pw.chromium.launch(
+            executable_path=str(browser.chromium_or_skip())) as chrome:
+        page = chrome.new_page(viewport={'width': width, 'height': 1000}, locale='ru-RU')
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.route('**/ia/goal-seek', lambda route: route.fulfill(
+            status=200, json={'available': False, 'reason': 'Display-only fixture'}))
+        page.goto(base, wait_until='domcontentloaded')
+        browser.wait_for_result(page)
+        # Use the genuine calculated DTO, not a forged financial summary.
+        page.evaluate('''data => {
+            Object.assign(inputs, data.inputs); lastResult = data.result;
+            renderInputs(); renderResult();
+        }''', {'inputs': inputs, 'result': result})
+        page.locator('.ia-nav').get_by_role('button', name='Результат', exact=True).click()
+        assert page.locator('#iaVerdictTitle').inner_text() == expected_title
+        scan = page.evaluate(pv.SCAN_JS, {})
+        assert scan['blocks']['decision'] > 0
+        assert not [f for f in pv.judge_scan(scan, 'объект с документом', required=('decision',))
+                    if f.severity == pv.BREAK]
+        # Recognizing these two statuses must not admit an arbitrary prefix.
+        page.locator('#iaVerdictTitle').evaluate(
+            "e => e.textContent = 'Предварительная экономика: прогноз погоды'")
+        assert any(f.severity == pv.BREAK and f.where == 'Решение' for f in
+                   pv.judge_scan(page.evaluate(pv.SCAN_JS, {}), 'подмена', required=('decision',)))
+        assert errors == []
 
 
 def test_the_same_number_matches_up_to_rounding() -> None:

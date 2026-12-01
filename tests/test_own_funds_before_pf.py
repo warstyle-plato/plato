@@ -148,7 +148,7 @@ def test_the_field_is_on_the_form():
 
 
 def test_the_page_and_the_print_show_the_amount():
-    assert "Собственные средства до ПФ" in core.PAGE
+    assert "Собственные средства до банковского финансирования" in core.PAGE
     import inspect
     assert "Собственные средства до ПФ" in inspect.getsource(core._build_developaid_pdf)
 

@@ -663,7 +663,7 @@ def _calculate_economics(req: CalcRequest) -> dict:
          + op["capex_amounts"].get("vri_security", 0.0)),
         ("Проценты по рассрочке ВРИ", op["capex_amounts"].get("vri_interest", 0.0)),
         ("Аренда земельного участка", op["capex_amounts"].get("land_rent", 0.0)),
-        ("ИРД и проектирование",
+        ("Подготовка документов и проектирование",
          op["capex_amounts"].get("ird", 0.0)
          + op["capex_amounts"].get("design_p", 0.0)
          + op["capex_amounts"].get("design_rd", 0.0)
@@ -727,7 +727,7 @@ def _calculate_economics(req: CalcRequest) -> dict:
     # позже, в перечисление не попадает. Имя берётся у `product_labels` —
     # второго ответа на «как зовётся продукт» не бывает.
     _labels = product_labels()
-    _object_names = {"offices": "Офисы / МФОЦ", "standalone_retail": "ТЦ / коммерция ОСЗ"}
+    _object_names = {}
     for _obj in STANDALONE_OBJECTS:
         key = _obj.key
         label = _object_names.get(key) or _labels.get(key) or key

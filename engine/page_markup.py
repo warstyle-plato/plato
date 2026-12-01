@@ -593,7 +593,7 @@ PAGE += r"""</head>
       </div>
 
       <div class="card" data-needs="project_finance">
-        <div class="section-title">Эскроу против обязательств по ПФ</div>
+        <div class="section-title">Эскроу и обязательства по проектному кредиту</div>
         <div id="financeChart" class="chart"></div>
         __DEVELOPAID_ESCROW_LEGEND__
         <div id="escrowCoverNote" class="note"></div>
@@ -657,7 +657,7 @@ PAGE += r"""</head>
         <div class="report-title">
           <div><div class="section-title">Управленческий отчёт</div><h2>Экономика и ключевые показатели проекта</h2></div>
           <div class="report-actions">
-            <small>Агрегированный отчёт · значения пересчитываются из текущих вводных</small>
+            <small>Отчёт пересчитывается по текущим параметрам проекта.</small>
             <button class="btn dark no-print" onclick="exportReportPdf()">Экспорт PDF</button>
             <button class="btn no-print" onclick="exportTeaserPdf()" title="Одна страница A4: шесть KPI, ТЭП, продажи, риски и происхождение расчёта — из той же модели, что дашборд книги">Скачать тизер</button>
             <button id="exportModelButton" class="btn no-print" onclick="exportModelArchive()">Скачать модель (Excel)</button>
@@ -833,7 +833,7 @@ PAGE += r"""</head>
         </div>
       </div>
       <div class="card" data-needs="project_finance">
-        <div class="section-title">Эскроу против обязательств по ПФ</div>
+        <div class="section-title">Эскроу и обязательства по проектному кредиту</div>
         <div id="reportEscrowChart" class="chart"></div>
         __DEVELOPAID_ESCROW_LEGEND__
         <div id="reportEscrowNote" class="note"></div>
@@ -841,13 +841,13 @@ PAGE += r"""</head>
       </div>
 
       <div class="card" data-needs="project_finance">
-        <div class="section-title" id="bridgePurposeTitle">Структура расчётного БРИДЖа</div>
+        <div class="section-title" id="bridgePurposeTitle">На что рассчитан лимит краткосрочного кредита</div>
         <table class="metric-table metric-compact bridge-purpose-table" id="bridgePurposeTable"></table>
         <div class="bridge-purpose-note" id="bridgePurposeNote">В лимит входит только то, что платится ДО РнС: при рассрочке покупки часть, приходящаяся на период после РнС, финансируется уже ПФ. Смена ВРИ / земельные права, проценты и комиссии в расчётный лимит БРИДЖа не входят.</div>
         <!-- Расчётный лимит расшифрован по целям методики, а фактический пик не
              был расшифрован ничем — и разница между ними, то самое «остальное
              вашими», разбиралась перепиской. -->
-        <div class="section-title" style="margin-top:20px">Структура фактического БРИДЖа<span id="bridgeActualMonth"></span></div>
+        <div class="section-title" style="margin-top:20px">Из чего складывается пиковая потребность в краткосрочном кредите<span id="bridgeActualMonth"></span></div>
         <table class="metric-table metric-compact bridge-purpose-table" id="bridgeActualTable"></table>
         <div class="bridge-purpose-note" id="bridgeActualNote"></div>
       </div>

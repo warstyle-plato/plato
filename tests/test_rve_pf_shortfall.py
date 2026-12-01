@@ -96,8 +96,10 @@ def test_result_surfaces_warn_about_the_rve_gap(monkeypatch):
     assert 'id="pfRveWarning"' in core.PAGE
     assert "function pfRveWarningHtml(" in core.PAGE
     assert "rve_pf_shortfall_mln:Number(f.rve_pf_shortfall||0)/1e6" in core.PAGE
-    assert "Остаток ПФ после раскрытия эскроу в РВЭ" in core.PAGE
-    assert "Остаток ПФ после раскрытия в РВЭ" in core.PAGE
+    remaining = "Остаток проектного кредита после раскрытия эскроу при вводе"
+    assert core.PAGE.count(remaining) == 2  # Credit detail and project summary.
+    assert "money(f.rve_pf_shortfall)" in core.PAGE
+    assert "money(r.report.financing.rve_pf_shortfall)" in core.PAGE
 
 
 def test_no_rve_warning_when_escrow_covers_the_pf(monkeypatch):

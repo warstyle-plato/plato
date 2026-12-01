@@ -203,7 +203,7 @@ def test_the_page_row_names_its_own_measure():
     html = _render()
     assert _cells(html, "ДОО")[5].startswith("250 мест"), _cells(html, "ДОО")
     assert _cells(html, "Квартиры")[5] == "1 362 квартир", _cells(html, "Квартиры")
-    assert _cells(html, "Подземный паркинг")[5].startswith("1 199 м/м")
+    assert _cells(html, "Подземный паркинг")[5].startswith("1 199 машино-мест")
     # Метровому продукту штук не полагается вовсе.
     assert _cells(html, "МФОЦ")[5] == "—", _cells(html, "МФОЦ")
 

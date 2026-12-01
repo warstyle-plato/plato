@@ -4336,7 +4336,7 @@ def _escrow_total_tile(report: dict[str, Any]) -> dict[str, str]:
         notes.append("Не удалось сопоставить месяц учтённых поступлений с датой сводки.")
     elif month > end.strftime("%Y-%m") or uploaded_day is not None and uploaded_day > end:
         current = False
-        notes.append("Последние загруженные данные позже даты сводки; исторический срез не подтверждён.")
+        notes.append("Последние загруженные данные позже даты сводки. Состояние на выбранную дату не подтверждено.")
 
     paid = track.get("paid_now") if current and known(track.get("paid_now")) else None
     owed = track.get("owed") if current and known(track.get("owed")) else None
@@ -4348,8 +4348,8 @@ def _escrow_total_tile(report: dict[str, Any]) -> dict[str, str]:
         notes.append(f"Последний месяц учтённых поступлений — {_months_label(month)}.")
     notes.append(f"Источник загружен {_day(uploaded_day)}." if uploaded_day
                  else "Дата загрузки источника не указана.")
-    notes.append("Оплата по загруженной контрактации всех периодов, с учётом отражённых возвратов; "
-                 "это не остаток банка после раскрытий.")
+    notes.append("Оплата по загруженным договорам всех периодов с учётом отражённых возвратов. "
+                 "Это не остаток банка после раскрытий.")
     return {"label": "Оплачено на эскроу всего",
             "value": _rub(paid) if paid is not None else "нет данных",
             "note": " ".join(notes), "tone": "" if paid is not None and owed is not None else "missing",
@@ -4663,13 +4663,13 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
         row = due["rows"][0]
         put = row["own"].get("pace")
         if put is None:
-            add("Эскроу на платежи по НКЛ", None, credit_verdict(due))
+            add("Хватит ли эскроу на погашение кредита", None, credit_verdict(due))
         else:
-            add("Эскроу на платежи по НКЛ",
+            add("Хватит ли эскроу на погашение кредита",
                 f"не хватает {_rub(put)}" if put > 0.5 else "хватает", _first_due_words(due),
                 "bad" if put > 0.5 else "good")
     else:
-        add("Эскроу на платежи по НКЛ", None,
+        add("Хватит ли эскроу на погашение кредита", None,
             "Параметры кредита не подтверждены." if raw_reconciliation else due.get("reason") or "не посчитано")
     out[-1]['group'] = 'credit_due'
 
@@ -5242,7 +5242,7 @@ def render_html(report: dict[str, Any]) -> str:
              or item.get('gpr_role') == 'forecast']
     if not any(item.get('gpr_role') == 'forecast' for item in cover):
         cover.append(dict(label='Оценка окончания учтённых работ', value='нет данных',
-                          note='Каноническая оценка для этого среза отсутствует; плановая дата её не заменяет.',
+                          note='На выбранную дату нет подтверждённого прогноза окончания работ. Плановая дата не заменяет прогноз.',
                           tone='missing', group='gpr_readiness', gpr_role='forecast'))
     out.append(_tiles_html(cover, tiles_footnote(report)))
     out.append(_block_heading("main") + "<ul class='findings'>")

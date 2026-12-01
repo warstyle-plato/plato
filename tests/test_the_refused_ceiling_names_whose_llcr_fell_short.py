@@ -125,7 +125,7 @@ def test_the_weakest_queue_is_named_when_asked_for(two_queues: dict) -> None:
 def test_the_layer_shows_the_weakest_queue_beside_the_consolidated_llcr() -> None:
     """Слой читает очереди со страницы и подписывает отказ охватом движка."""
     assert "phaseBundle" in OVERLAY, "очереди берутся из phaseBundle страницы"
-    assert "LLCR (свод / слабейшая очередь)" in OVERLAY
+    assert "Покрытие кредита: весь проект и слабейшая очередь" in OVERLAY
     assert "goalSeek.closest_tested" in OVERLAY
     assert "goalSeek.scope_label" in OVERLAY
     # Прежняя подпись без охвата исчезла: она и создавала противоречие.

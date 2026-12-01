@@ -40,7 +40,7 @@ def header_markup(current: str) -> str:
     }[current]
     return ('<header class="monitor-page-header">'
             '<a class="brand" href="/" title="DevelopAid"><img src="/guide/assets/logo.webp" alt="ПЛАТО" height="26"></a>'
-            f'<h1>{escape(title)}</h1><div class="sub">{escape(note)} · версия __VERSION__</div></header>')
+            f'<h1>{escape(title)}</h1><div class="sub">{escape(note.rstrip(". "))}. Версия __VERSION__.</div></header>')
 
 
 def view_markup(current: str) -> str:

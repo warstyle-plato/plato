@@ -126,5 +126,5 @@ def test_the_construction_cost_names_the_core_volume():
     assert ('("construction_cost_per_gns_th", '
             'f"Строительство, тыс. ₽/м² {CORE_TOTAL_AREA.genitive}", "num"),') in source
     line = next(l for l in source.splitlines()
-                if "construction_cost_per_saleable_th)+'/м² прод." in l)
+                if "construction_cost_per_saleable_th)+'/м² продаваемой площади." in l)
     assert "'/м² '+TERMS.core_total_area.genitive" in line and "/м² ГНС" not in line, line.strip()[:160]
