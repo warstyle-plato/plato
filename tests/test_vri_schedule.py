@@ -521,7 +521,7 @@ def test_default_obligation_date_is_a_month_before_the_permit():
     when, basis, estimated = main.vri_obligation_date({}, PERMIT)
     assert when == date(2028, 6, 1)
     assert estimated is True
-    assert "за месяц до РнС" in basis
+    assert "за месяц до разрешения на строительство" in basis
     assert main.DEFAULT_INPUTS["vri_obligation_date_mode"] == "before_rns_1m"
 
 

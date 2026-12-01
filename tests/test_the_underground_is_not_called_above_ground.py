@@ -200,7 +200,7 @@ def test_in_a_real_browser_the_table_names_both_bases() -> None:
         return float(text.replace("\xa0", "").replace("&nbsp;", "")
                      .replace(" ", "").replace(",", "."))
 
-    assert "ГНС наземная, м²" in table and "Подземная, м²" in table, (
+    assert "Наземная площадь, м²" in table and "Подземная, м²" in table, (
         "колонка не разделена — две величины под одним именем")
     foot = table[table.index("<tfoot>"):]
     totals = re.findall(r"<th>([\d\s&nbsp;\xa0,\.]+?)</th>", foot)

@@ -120,7 +120,7 @@ def test_the_page_shows_the_structure():
     page = core.PAGE
     assert 'id="bridgeActualTable"' in page
     assert "actual_bridge_structure" in page
-    assert "Структура фактического БРИДЖа" in page
+    assert "Из чего складывается пиковая потребность в краткосрочном кредите" in page
     assert "Оплачено к пику" in page
 
 
@@ -144,4 +144,4 @@ def test_the_report_still_builds_with_the_new_section():
 
 def test_a_project_without_a_bridge_says_so_instead_of_an_empty_table():
     page = core.PAGE
-    assert "БРИДЖ не привлекался" in page
+    assert "Краткосрочный кредит не привлекался" in page

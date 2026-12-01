@@ -186,7 +186,7 @@ def test_each_date_in_the_owner_words_and_the_same_lines_everywhere(monkeypatch)
     tiles = {item["label"]: item for item in report.tiles(built)}
     # Плитка — первый платёж, к вводу, а не сумма за весь срок (владелец, 28.10.2026:
     # «бредовое число и пояснение» на «не хватает 6,88 млрд — первый раз 30.09.2027»).
-    tile = tiles["Эскроу на платежи по НКЛ"]
+    tile = tiles["Хватит ли эскроу на погашение кредита"]
     first = due["rows"][0]
     assert tile["value"] == f"не хватает {report._rub(first['own']['pace'])}"
     assert tile["note"].startswith("По действующим НКЛ, без увеличения лимита. ")
@@ -207,7 +207,7 @@ def test_the_tile_names_the_increase_and_compares_the_same_first_date(monkeypatc
     built["credit_due"] = due
     first = due["rows"][0]
     tile = next(item for item in report.tiles(built)
-                if item["label"] == "Эскроу на платежи по НКЛ")
+                if item["label"] == "Хватит ли эскроу на погашение кредита")
     assert tile["value"] == f"не хватает {report._rub(first['own']['pace'])}"
     assert tile["note"].startswith(
         f"С учётом расчётного увеличения лимита банка на {report._rub(due['extra'])}. ")
@@ -285,7 +285,7 @@ def test_without_interest_the_debt_and_escrow_are_still_told(monkeypatch):
     assert report.credit_interest_line(due) == \
         f"Проценты сверх основного долга не посчитаны: {reason}."
     tiles = {item["label"]: item for item in report.tiles(built)}
-    tile = tiles["Эскроу на платежи по НКЛ"]
+    tile = tiles["Хватит ли эскроу на погашение кредита"]
     assert tile["value"] != "нет данных" and "проценты не посчитаны" in tile["note"]
     # Причины в пропусках нет — сводка всё равно называет дату пустых процентов.
     built["credit"]["base"]["gaps"] = []

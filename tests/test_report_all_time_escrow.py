@@ -101,7 +101,7 @@ def test_later_upload_does_not_claim_a_historical_daily_snapshot():
     value = _dto()
     value["end"] = "2026-11-20"
     tile = report._escrow_total_tile(value)
-    assert tile["value"] == "нет данных" and "исторический срез не подтверждён" in tile["note"]
+    assert tile["value"] == "нет данных" and "Состояние на выбранную дату не подтверждено" in tile["note"]
 
 
 def test_old_receipt_month_does_not_invent_missing_later_receipts():

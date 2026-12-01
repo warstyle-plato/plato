@@ -106,7 +106,7 @@ def test_without_a_district_the_reason_is_named_in_the_result(core) -> None:
     assert "район участка" in benefits["mpt_reason"]
     assert "Район участка" in benefits["mpt_reason"], "причина называет поле, где это взять"
     warnings = result["vri"].get("warnings") or []
-    assert any("Льгота за МПТ" in w and "район участка" in w for w in warnings), warnings
+    assert any("Льгота за создание рабочих мест" in w and "район участка" in w for w in warnings), warnings
 
 
 def test_an_unknown_ttk_position_is_named_too(core) -> None:
@@ -286,7 +286,7 @@ def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_cle
     assert seen["reloaded"] == [True, "calculator"], report
     assert "Льгота — автоматически по участку проекта" in seen["cleared"], report
     assert seen["cleared_relief"] == seen["auto_relief"], report
-    assert seen["missing_visible"] and "не хватает: район участка" in seen["missing"], report
+    assert seen["missing_visible"] and "Не хватает данных: район участка" in seen["missing"], report
 
 
 def test_the_book_takes_the_same_relief_and_names_where_the_mpt_came_from(core) -> None:

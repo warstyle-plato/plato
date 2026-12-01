@@ -177,7 +177,7 @@ def test_the_footer_says_there_is_no_relief_and_the_fee_is_charged(core) -> None
     inputs.update(social_area_source="manual", land_rights_cost_mln=2864.3)
     html = _footer(_calc(core, inputs, copy.deepcopy(core.TEP_DEFAULT))["vri"])
     # У ДОО по умолчанию льгота за МПТ возможна, но района нет — названо, чего не хватает.
-    assert "не хватает: район участка" in html and "плата за ВРИ начисляется" in html, html
+    assert "Не хватает данных: район участка" in html and "плата за ВРИ начисляется" in html, html
     assert "2 864" in html or "2 864" in html, html
 
 

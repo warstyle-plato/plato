@@ -211,7 +211,7 @@ def test_the_workbook_carries_the_same_pace(payload):
 def test_the_page_shows_the_pace_too():
     page = core.PAGE
     assert 'id="apartmentPaceTable"' in page
-    assert "Темп продаж до РВЭ" in page
+    assert "Темп продаж до ввода в эксплуатацию" in page
     assert "apartment_sales" in page
 
 

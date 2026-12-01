@@ -282,8 +282,8 @@ def test_one_escrow_cover_figure_in_the_whole_report():
     _project()
     _sales()
     built = report.build(PROJECT, "week", "2026-10-18", sales_project="ЖК")
-    tile = next(item for item in report.tiles(built) if item["label"].startswith("Эскроу"))
-    assert tile["label"] == "Эскроу на платежи по НКЛ"
+    tile = next(item for item in report.tiles(built) if item.get("group") == "credit_due")
+    assert tile["label"] == "Хватит ли эскроу на погашение кредита"
     assert tile["value"] == "нет данных" and tile["note"] == built["credit_due"]["reason"]
     found = {item["topic"]: item["text"] for item in built["findings"]}
     assert "×" not in found["Финансирование"] and "покрыва" not in found["Финансирование"]
