@@ -111,6 +111,8 @@ def calculate(budget, payments, register, crosswalk, bdds, cut):
         audit = AuditEvents(number, scalar);events = audit
     except Exception:audit = None
     for item in payments.get('rows',[]):
+        if actuals.payment_is_zero(item):
+            continue
         day=item.get('date')
         if day is not None and day>cut:future+=1;continue
         eligible.append(item)

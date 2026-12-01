@@ -43,7 +43,8 @@ def test_partial_payments_keep_full_unknown_and_show_the_readable_calculation(tm
                   "Расчётная потребность в допфинансировании"):
         assert tiles[label]["note"].count("Расчёт по учтённым оплатам.") == 1
         assert tiles[label]["note"].count(
-            f"Строк с непрочитанными реквизитами: {incomplete_count}.") == 1
+            'В сохранённом РСС отсутствует сумма 1 платежа.' if incomplete_count == 1 else
+            f'В сохранённом РСС отсутствуют суммы {incomplete_count} платежей.') == 1
     summary = dashboard.funding_cash_summary(funding, {"balance_after_observed_payments": 999}, report._rub)
     assert summary["amount"] == observed["calculated_additional"]
     finding = next(row for row in report.findings(built) if row["topic"] == "Финансирование")
@@ -73,7 +74,7 @@ def test_legacy_canonical_row_keeps_the_summary_payment_warning(tmp_path, monkey
                 if tile.get("group") == "additional_funding")
     assert "Пояснение сохранённого отчёта." in need["note"]
     assert need["note"].count("Расчёт по учтённым оплатам.") == 1
-    assert need["note"].count("Строк с непрочитанными реквизитами: 1.") == 1
+    assert need["note"].count('В сохранённом РСС отсутствует сумма 1 платежа.') == 1
 
 
 @pytest.mark.parametrize("partial", [True, False])
@@ -179,7 +180,7 @@ def test_rendered_partial_funding_tile_has_one_warning_in_screen_and_pdf(tmp_pat
     need = next(tile for tile in report.tiles(built) if tile.get("group") == "additional_funding")
     value = report._rub(funding["reconciliation"]["calculation"]["calculated_additional"])
     qualifier = "Расчёт по учтённым оплатам."
-    count = "Строк с непрочитанными реквизитами: 7."
+    count = 'В сохранённом РСС отсутствуют суммы 7 платежей.'
     styles = re.search(r'<style>(.*?)</style>', REPORT_PAGE, re.S)[0]
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=str(chromium_or_skip()), headless=True)
