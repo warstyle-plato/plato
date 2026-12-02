@@ -1111,10 +1111,16 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             else:
                 result = store.poll(req.ticket, owner, profile)
         else:
+            # These native writers return receipts, never a financial DTO.
+            # Their own source-decision/header write must not invalidate its
+            # acknowledgement. All readonly and full-card calculations keep
+            # the ownership inputs captured before business execution.
+            source_receipt = operation in {'identity-confirm', 'identity-revoke',
+                'identity-correct-sources', 'header-date', 'upload', 'disk-source-apply'}
             source_context = _job_ledgers.snapshot_job_context(req.project.strip(),
                 execution_book_mutation=operation == 'identity-execution-book-confirm',
-                execution_cut=_monitor_cumulative_day(req.cut) if operation not in {'upload', 'disk-source-apply'} else None,
-                force_execution_roster=family == 'contracts' or operation.startswith('identity-execution-book'))
+                execution_cut=None if source_receipt else _monitor_cumulative_day(req.cut),
+                force_execution_roster=family in {'contracts', 'contract-identity'})
             import developaid_contract_execution_books as execution_books
             admitted_book_seal = (execution_books.read_seal(source_context)
                                   if 'execution_book_read' in source_context else None)
@@ -1561,6 +1567,7 @@ def monitor_contract_gpr_xlsx(req: MonitorContractGprExport) -> Response:
         # worker cannot return an Excel of an obsolete card.
         comparison_export.require_current_sources(meta)
         gpr_export.require_current_workforce(cached, req.project.strip())
+        _monitor_contract_gpr_current(cached)
         return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         headers={**private, 'Content-Disposition':
                             gpr_export.disposition(meta)})
@@ -1610,6 +1617,7 @@ def monitor_contract_comparison_xlsx(req: MonitorContractComparisonExport) -> Re
             cached, project, cut, req.contract_id, req.revision, req.selected_tokens)
         comparison_export.require_current_sources(meta)
         raw = comparison_export.workbook(meta, comparison, rows, query=req.query, filter=req.filter)
+        _monitor_contract_gpr_current(cached)
         return Response(raw, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={**private, "Content-Disposition":
                                  f'attachment; filename="contract-plan-fact-{cut}.xlsx"'})

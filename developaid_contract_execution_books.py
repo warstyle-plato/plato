@@ -16,7 +16,7 @@ import developaid_contract_identity_store as store
 
 LOG = 'contract_execution_book_choices.jsonl'
 SCHEMA = 'contract-execution-book-v1'
-READ_SCHEMA = 'contract-execution-book-read-v1'
+READ_SCHEMA = 'contract-execution-book-read-v2'
 MAX_BOOKS = 128
 MAX_BYTES = 1024 * 1024
 MAX_EVENTS = 256
@@ -28,7 +28,7 @@ STALE = 'Выбранная накопительная или состав ис�
 def read_seal(context):
     if (not isinstance(context, dict) or set(context) != {'namespace', 'generation', 'execution_book_read'}
             or not isinstance(context['execution_book_read'], dict)
-            or set(context['execution_book_read']) != {'journal_pin', 'roster'}):
+            or set(context['execution_book_read']) != {'journal_pin', 'roster', 'ownership_inputs'}):
         raise BookProblem('Расчёт не содержит допуска по источникам выполнения.', 409)
     return {'schema': READ_SCHEMA, 'context': copy.deepcopy(context)}
 

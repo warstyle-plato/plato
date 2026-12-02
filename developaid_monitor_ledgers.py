@@ -1820,6 +1820,25 @@ def execution_roster_pin(project: str, cut: str) -> dict:
     return {'cut': cut, 'sha256': _activity_digest({'sources': pins})}
 
 
+def execution_ownership_pin(project: str) -> dict:
+    """Bounded ownership inputs read by the native execution-book selector.
+
+    The persistent book choice deliberately survives a same-family source
+    reconfirmation. A derived financial DTO must still be recalculated after
+    any source-decision change. Header-date confirmations can change the raw
+    owner outside that journal, so their exact bytes are a separate input.
+    Namespace/aliases, source activity and original archives are pinned by
+    the surrounding context; no native book or document parsing happens here.
+    """
+    import developaid_contract_identity_store as identity_store
+    state = identity_store.load(project)
+    header = identity_store.read_bytes(
+        identity_store.project_root(project)/'cumulative_header_dates.json', 4*1024*1024)
+    return {'decision_revision': state['revision'], 'decision_head': state['head'],
+            'header_dates': None if header is None else
+                {'bytes': len(header), 'sha256': hashlib.sha256(header).hexdigest()}}
+
+
 def snapshot_job_context(project: str, *, execution_book_mutation: bool = False,
                          execution_cut: str | None = None, force_execution_roster: bool = False) -> dict:
     """Only a resolved namespace and selection generation enter private job metadata."""
@@ -1846,7 +1865,8 @@ def snapshot_job_context(project: str, *, execution_book_mutation: bool = False,
             if execution_book_mutation:
                 result['execution_book_roster'] = roster
             else:
-                result['execution_book_read'] = {'journal_pin': book_pin, 'roster': roster}
+                result['execution_book_read'] = {'journal_pin': book_pin, 'roster': roster,
+                                                'ownership_inputs': execution_ownership_pin(project)}
         return result
 
 
@@ -1857,7 +1877,8 @@ def validate_snapshot_job_context(value) -> None:
         keys = {'namespace', 'generation', 'execution_book_mutation'} if mutation is not None else {'namespace', 'generation'}
         book_read = value.get('execution_book_read') if isinstance(value, dict) else None
         if book_read is not None:
-            if mutation is not None or not isinstance(book_read, dict) or set(book_read) != {'journal_pin', 'roster'}:
+            if mutation is not None or not isinstance(book_read, dict) or set(book_read) != {
+                    'journal_pin', 'roster', 'ownership_inputs'}:
                 raise ValueError('source changed')
             keys.add('execution_book_read')
         roster = value.get('execution_book_roster') if isinstance(value, dict) else None
