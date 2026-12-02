@@ -4,6 +4,8 @@ import copy
 import gzip
 import hashlib
 import json
+from pathlib import Path
+import runpy
 from urllib.parse import urlparse
 
 import pytest
@@ -26,6 +28,16 @@ BODIES = {
     'gpr-change': {'source_sha256': 'c'*64, 'expected_guard': 'd'*64, 'action': 'activate',
                    'counterparty_signed': True, 'note': 'Synthetic explicit action'},
 }
+
+
+def test_page_policy_is_injected_from_the_closed_server_authority(monkeypatch):
+    import developaid_contract_document_delivery as delivery
+    expected = {**delivery.client_policy(), 'purpose': 'synthetic-policy-injection-probe'}
+    monkeypatch.setattr(delivery, 'client_policy', lambda: dict(expected))
+    page = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'developaid_monitor_page.py'))
+    encoded = json.dumps(expected, separators=(',', ':'), ensure_ascii=True)
+    assert f'const CONTRACT_CARD_DELIVERY=Object.freeze({encoded});' in page['MONITOR_PAGE']
+    assert '__CONTRACT_CARD_DELIVERY_POLICY__' not in page['MONITOR_PAGE']
 
 
 def card():

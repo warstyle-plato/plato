@@ -1,6 +1,8 @@
 """Embedded managerial Project Monitor page."""
 from __future__ import annotations
 
+import json as _json
+
 import developaid_monitor_manager as _manager
 _manager.install()
 import developaid_monitor_dashboard as _dashboard
@@ -12,6 +14,7 @@ import developaid_monitor_readiness_editor as _readiness_editor
 import developaid_monitor_navigation as _navigation
 import developaid_contract_register_display as _register_display
 import developaid_contract_wire as _contract_wire
+import developaid_contract_document_delivery as _card_delivery
 
 MONITOR_PAGE = r"""<!doctype html>
 <html lang="ru">
@@ -1024,7 +1027,7 @@ function cumulativeContext(){return{epoch:cumulativeEpoch,project:$('project').v
 function sameCumulativeContext(c){return c.epoch===cumulativeEpoch&&c.project===$('project').value.trim()&&c.cut===$('cut').value&&c.key===adminKey()&&c.session===session()&&hasAuth()}
 function contractRegisterWireFormat(){return typeof globalThis.crypto?.subtle?.digest==='function'?'contract-dictionary-v1':''}
 function cumulativeNonce(){const a=new Uint8Array(16);crypto.getRandomValues(a);return Array.from(a,x=>x.toString(16).padStart(2,'0')).join('')}
-const CONTRACT_CARD_DELIVERY=Object.freeze({mode:'card-v1',purpose:'contract-documents-json-v1',maxBytes:32*1024*1024,partBytes:256*1024,prefix:'/monitor/contracts/card-v1/'});
+const CONTRACT_CARD_DELIVERY=Object.freeze(__CONTRACT_CARD_DELIVERY_POLICY__);
 function contractCardCapabilities(){return typeof globalThis.crypto?.subtle?.digest==='function'&&typeof globalThis.crypto?.getRandomValues==='function'&&typeof TextDecoder==='function'&&typeof atob==='function'&&typeof btoa==='function'}
 function contractCardRoute(name,mode){if(!['documents','document-upload','document-links','document-confirm','document-remove','gpr-change','result-part','gpr.xlsx','comparison.xlsx'].includes(name))throw Error('Неизвестный способ получения карточки.');if(mode===CONTRACT_CARD_DELIVERY.mode)return CONTRACT_CARD_DELIVERY.prefix+name;if(mode==='legacy'&&['gpr.xlsx','comparison.xlsx'].includes(name))return '/monitor/contracts/'+name;throw Error('Способ получения карточки изменился. Откройте карточку заново.')}
 function contractCardResult(value,id){return !!(value&&Object.getPrototypeOf(value)===Object.prototype&&typeof value.ok==='boolean'&&(value.ok?typeof value.contract_id==='string'&&value.contract_id===String(id)&&Array.isArray(value.documents)&&['plan','fact','control','comparison'].every(k=>value[k]&&Object.getPrototypeOf(value[k])===Object.prototype)&&!Object.hasOwn(value,'register'):typeof value.detail==='string'&&value.detail.trim()))}
@@ -2231,4 +2234,5 @@ monitorNavigation.restoreContext();initMonitorSections();syncAuthUi();monitorNav
 </body></html>
 """.replace('__PHYSICAL_REVIEW_SCRIPT__', _physical_review.SCRIPT).replace('__READINESS_EDITOR_SCRIPT__', _readiness_editor.SCRIPT)
 MONITOR_PAGE = MONITOR_PAGE.replace('// Cumulative uploads and the contract register', _contract_wire.SCRIPT+'\n// Cumulative uploads and the contract register')
+MONITOR_PAGE = MONITOR_PAGE.replace('__CONTRACT_CARD_DELIVERY_POLICY__', _json.dumps(_card_delivery.client_policy(), separators=(',', ':'), ensure_ascii=True))
 MONITOR_PAGE = _navigation.apply(MONITOR_PAGE, '/monitor').replace('__CONTRACT_REGISTER_DISPLAY_SCHEMA__', _register_display.SCHEMA)
