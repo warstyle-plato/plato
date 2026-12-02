@@ -104,9 +104,12 @@ def file_entrypoint(monkeypatch,tmp_path):
         'fields':[{'key':'cadastral_numbers','value':[NUMBER],'unit':'список','quote':'КН '+NUMBER}],
         'questions':[],'notes':[]})})
     begin=core._telegram_document_begin
-    def short_begin(*args):
-        operation=begin(*args)
-        operation['deadline']=time.monotonic()+0.15
+    def short_begin(chat_id,filename):
+        operation=begin(chat_id,filename)
+        # Only the old source has the deliberately expiring transport budget.
+        # Its independent replacement retains the ordinary document budget.
+        if filename=='source.pdf':
+            operation['deadline']=time.monotonic()+0.15
         return operation
     monkeypatch.setattr(core,'_telegram_document_begin',short_begin)
     def run():
@@ -171,17 +174,23 @@ def test_file_region_success_publishes_only_its_own_source_card(
     assert any(markup is not None for _,markup in sent)
 
 
+@pytest.mark.parametrize('new_source_delay',[0,0.2])
 def test_new_file_entrypoint_finishes_while_the_old_territory_reply_is_pending(
-        file_entrypoint,territory_http,monkeypatch):
+        file_entrypoint,territory_http,monkeypatch,new_source_delay):
     sent,run=file_entrypoint
     monkeypatch.setattr(core,'_core_api_url',lambda *_:territory_http.url+'/body')
     first_extract=document_intake.extract_text
     first_model=core.plato_answer
     monkeypatch.setattr(core,'_telegram_file_bytes',lambda file_id,*_:
         b'next-source' if file_id=='next-file' else b'synthetic')
-    monkeypatch.setattr(document_intake,'extract_text',lambda data,name:
-        {'filename':name,'pages':1,'text':'[стр. 1]\nНовый независимый источник'}
-        if name=='next-source.pdf' else first_extract(data,name))
+    def extract(data,name):
+        if name=='next-source.pdf':
+            # Exercise a replacement that legitimately outlives the old 150ms
+            # budget; it must still publish only its own independent card.
+            time.sleep(new_source_delay)
+            return {'filename':name,'pages':1,'text':'[стр. 1]\nНовый независимый источник'}
+        return first_extract(data,name)
+    monkeypatch.setattr(document_intake,'extract_text',extract)
     monkeypatch.setattr(core,'plato_answer',lambda req,request:
         {'answer':json.dumps({'fields':[],'questions':[],'notes':[]})}
         if 'Новый независимый источник' in req.message else first_model(req,request))

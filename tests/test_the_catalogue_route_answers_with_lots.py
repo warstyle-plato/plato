@@ -69,7 +69,7 @@ class _Broken:
 
 
 @pytest.fixture()
-def client(monkeypatch):
+def client(monkeypatch, offline_krt_catalogue):
     import main_registry
 
     return TestClient(main_registry.app, raise_server_exceptions=False)
