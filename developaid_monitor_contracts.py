@@ -916,7 +916,7 @@ def _carry(item: dict, newer: dict[tuple, set]) -> str:
 
 
 @stage_profile.stage('archive_composition')
-def _composition(project: str, cut: str, cache: dict | None = None) -> dict:
+def _composition(project: str, cut: str, cache: dict | None = None, *, _verified_archives=None) -> dict:
     """Keep detailed KS history and choose closing-summary editions separately.
 
     Missing books/periods in an incremental upload are not cancellations.
@@ -924,7 +924,7 @@ def _composition(project: str, cut: str, cache: dict | None = None) -> dict:
     duplicates and revisions before any monetary aggregation.
     """
     warnings, archives = [], []
-    for candidate in _archives(project, cut, cache):
+    for candidate in (_verified_archives if _verified_archives is not None else _archives(project, cut, cache)):
         if not _date(candidate.get("taken_at")) or _date(candidate.get("taken_at")) > cut:
             warnings.append("Дата накопительного архива не подтверждена или позже среза; архив не включён в этот срез.")
             continue
@@ -1108,8 +1108,10 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                 if old_amount is not None and amount is not None and abs(old_amount-amount) > .005:
                     row_warnings.append('Полная цена из действующего договора или ДС отличается от суммы '
                                         'в сводной или РСС. В расчёте использована цена договора; источник сохранён для сверки.')
+        import developaid_contract_execution_books as execution_books
+        execution_ledgers, execution_choice = execution_books.select_sources(project, identifier, cut, ledger_items)
         physical_sources = []
-        for ledger in ledger_items:
+        for ledger in execution_ledgers:
             if ledger.get('kind') != 'ledger':
                 continue
             import developaid_monitor_ledgers as ledgers
@@ -1349,6 +1351,10 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                "performance_basis": ('Денежное закрытие по КС-2 из сводной; не физическая готовность и не объёмы КС-6а'
                    if summary_only else "Денежное выполнение только по загруженным накопительным и завершённым датированным периодам; не оплата и не физическая готовность"),
                "performance_source_count": len(references), "reported_performance_sources": references}
+        if execution_choice is not None:
+            row['execution_book_choice'] = execution_choice
+            if execution_choice['state'] == 'stale':
+                row['warnings'] = _warnings([*row['warnings'], execution_choice['reason']])
         if summary_items:
             latest_summary = max(summary_items, key=lambda item: str(item.get('source_date') or ''))
             row['summary_source_date'] = latest_summary.get('source_date')
@@ -1482,11 +1488,12 @@ def build(project: str, cut: str = "", *, include_history: bool = True,
     day = _cut(cut)
     if not str(project or '').strip():
         raise ContractProblem('Выберите проект.')
+    import developaid_contract_execution_books as execution_books
     try:
-        with ownership.read_scope(project, day) as context:
+        with ownership.read_scope(project, day) as context, execution_books.read_scope(project):
             result = _build_raw(project, day, include_history=include_history, _archive_cache=_archive_cache)
             return result if ownership.is_raw_history() else ownership.apply(result, context)
-    except ownership.OwnershipProblem as exc:
+    except (ownership.OwnershipProblem, execution_books.BookProblem) as exc:
         raise ContractProblem(str(exc)) from None
 
 

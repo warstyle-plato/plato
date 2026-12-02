@@ -66,6 +66,10 @@ def acts(row: dict | None) -> dict | None:
     """
     if row is None:
         return None
+    if (row.get('execution_book_choice') or {}).get('state') == 'stale':
+        return {**unavailable(row['execution_book_choice']['reason']),
+                'document_source_ids': row.get('document_source_ids') or [],
+                'execution_choice_blocked': True}
     if row.get('source_kind') == 'contract_document':
         return {**unavailable(row.get('performance_basis') or 'КС этого договора не предоставлены.'),
                 'document_source_ids': row.get('document_source_ids') or []}
@@ -528,6 +532,10 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
               'physical_source_rows': (found or {}).get('physical_source_rows') or []}
     result['reconciliation'] = reconcile(performed, None if (found or {}).get('problem') else found, cut)
     result['confirmation'] = confirmation(performed, found, cut, result['reconciliation'])
+    if (found or {}).get('execution_choice_blocked'):
+        result.update(total=None, note=found['problem'], ks_reporting_context=None,
+                      source_note=found['problem'], source_incomplete=True)
+        return result
     act_rows = from_acts(performed)
     statement_usable = found is not None and not found.get('problem') and bool(found.get('works'))
     if not statement_usable and act_rows:

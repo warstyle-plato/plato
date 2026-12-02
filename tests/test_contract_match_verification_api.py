@@ -139,7 +139,7 @@ def test_ticket_modes_are_bound_but_false_and_omitted_keep_old_fingerprints(api,
 def test_explicit_source_bound_payload_accepts_false_verify_without_rebuilding(api,monkeypatch,mode):
     client,root=api;store=jobs.Store(root/'monitor'/'.cumulative_jobs')
     family='monitor-cumulative-v1:contracts';owner=jobs.owner_binding(KEY,'',family)
-    context=ledgers.snapshot_job_context(PROJECT)
+    context=ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
     import developaid_contract_control as control
     import developaid_contract_register_display as display
     payload={'operation':'view','click':'a'*32,'project':PROJECT,'cut':CUT,'source_context':context,
@@ -150,11 +150,13 @@ def test_explicit_source_bound_payload_accepts_false_verify_without_rebuilding(a
     if mode=='off':payload['matching_cache']=cache.DISABLED_PURPOSE;flags['profile_matching_cache_off']=True
     # This is a current calculation with an older diagnostics request shape;
     # seed the producer's current output policy instead of a legacy money DTO.
+    import developaid_contract_execution_books as execution_books
     stored={'ok':True,'register':{'rows':[],'display_schema':display.SCHEMA},
-            'contract_calculation_revision':control.CALCULATION_REVISION}
+            'contract_calculation_revision':control.CALCULATION_REVISION,
+            'contract_execution_book_seal':execution_books.read_seal(context)}
     store.start(owner,family,payload,lambda:stored,'a'*32,
                 result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES,context=context,
-                result_revision=control.CALCULATION_REVISION)
+                result_revision=control.BOOK_READ_ADMISSION_REVISION)
     response=poll(client,'a'*32);assert response.status_code==200
     expected=response.json();before=store._meta('a'*32)
     monkeypatch.setattr(core,'_monitor_cumulative_execute',lambda *a:pytest.fail('Legacy ticket rebuilt'))
@@ -175,18 +177,20 @@ def test_no_hits_is_not_a_successful_verification_proof(api,monkeypatch):
 def test_v1_verify_ticket_is_immutable_and_cannot_be_readmitted_as_v2(api,monkeypatch,failed):
     client,root=api;store=jobs.Store(root/'monitor'/'.cumulative_jobs')
     family='monitor-cumulative-v1:contracts';owner=jobs.owner_binding(KEY,'',family)
-    context=ledgers.snapshot_job_context(PROJECT)
+    context=ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
     import developaid_contract_control as control
+    import developaid_contract_execution_books as execution_books
     payload={'operation':'view','click':'a'*32,'project':PROJECT,'cut':CUT,'source_context':context,
              'contract_calculation_revision':control.CALCULATION_REVISION,
              'diagnostics':stages.PURPOSE,'matching_cache':'contract-pure-matching-hit-verify-v1'}
     def legacy():
         if failed:raise ValueError('synthetic legacy failure')
         # VERIFY-v1 is the diagnostic format, not an older financial method.
-        return {'ok':True,'register':{'rows':[]},'contract_calculation_revision':control.CALCULATION_REVISION,'diagnostics':{
+        return {'ok':True,'register':{'rows':[]},'contract_calculation_revision':control.CALCULATION_REVISION,
+            'contract_execution_book_seal':execution_books.read_seal(context),'diagnostics':{
             'matching_cache_verification':{'purpose':'contract-pure-matching-hit-verify-v1'}}}
     store.start(owner,family,payload,legacy,'a'*32,result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES,context=context,
-                result_revision=control.CALCULATION_REVISION)
+                result_revision=control.BOOK_READ_ADMISSION_REVISION)
     expected=poll(client,'a'*32);assert expected.status_code==(500 if failed else 200)
     before=store._meta('a'*32)
     monkeypatch.setattr(core,'_monitor_cumulative_execute',lambda *a:pytest.fail('Legacy VERIFY rebuilt'))

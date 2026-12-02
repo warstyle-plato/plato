@@ -194,6 +194,8 @@ def completion(row, cut):
     """Use accepted ratios first; label an unspecified-tax quotient explicitly."""
     empty = {'state': 'unknown', 'ratio': None, 'scope': None,
              'why': 'Нет сопоставимых суммы выполнения и базы процента.', 'caveat': ''}
+    if (row.get('execution_book_choice') or {}).get('state') == 'stale':
+        return {**empty, 'why': row['execution_book_choice']['reason']}
     if row.get('logical_ownership') and not row.get('source_correction'):
         return {**empty, 'why': 'Принадлежность источников договору требует уточнения.'}
     stale = bool((row.get('source_correction') or {}).get('warning'))

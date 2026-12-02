@@ -328,6 +328,13 @@ def resolve(project, event, cut, *, register=None, cache=None, active=True):
     new_execution = [m for m in new_versions if m['raw_id'] == roles['execution_raw_id']]
     execution_fresh = bool(originals_intact and execution is not None and
         (not new_execution or extra_archives_safe and all(lawful_execution(m) for m in new_execution)))
+    book_choice = (execution or {}).get('execution_book_choice')
+    if book_choice is not None:
+        # A separate human decision selects execution only. It cannot certify
+        # identity membership, the full price, a signature or a GPR source.
+        execution_fresh = bool(originals_intact and book_choice.get('state') == 'selected'
+            and book_choice.get('raw_id') == roles['execution_raw_id']
+            and book_choice.get('family_ids') == ids)
     evidence = payload['price_document_evidence']
     document_evidence_intact = True
     if evidence is not None:
@@ -387,6 +394,13 @@ def project_row(register, resolution):
     row = {key: value for key, value in execution.items() if key not in HEAVY_FIELDS}
     if not resolution['role_freshness']['execution']:
         row.update(resolution['selected_values']['execution'])
+        if (execution.get('execution_book_choice') or {}).get('state') == 'stale':
+            # The prior role decision is history, not a fallback execution
+            # value after a newer explicit book choice has become stale.
+            row.update(completed=None, completed_basis='unspecified', completed_works=None,
+                completed_materials=None, works_materials_split=False,
+                reported_performance_sources=[], statement_progress={'state': 'unknown', 'ratio': None,
+                    'why': execution['execution_book_choice']['reason']})
     row.update(resolution['canonical_identity'])
     if not row.get('subject'):
         names = [item.get('name') for item in execution.get('physical_items') or []
