@@ -363,6 +363,12 @@ def resolve(project, event, cut, *, register=None, cache=None, active=True):
     result['role_freshness'] = {'execution': execution_fresh, 'price': price_fresh}
     result['current_price_token'] = price_token(price) if price else None
     result['current_execution_token'] = execution_token(execution) if execution is not None else None
+    if not price_fresh and safe_sources and roles['documents_raw_id'] in rows:
+        import developaid_contract_term_admission as admission
+        bindings = cache.get(('bindings', tuple(ids)))
+        if bindings is not None:
+            result['term_admission'] = admission.build(project, event, cut, rows[roles['documents_raw_id']],
+                bindings, safe_sources=safe_sources, cache=cache)
     confirmed = safe_sources and execution_fresh and price_fresh and roles['documents_raw_id'] in rows
     return dict(result, status='confirmed' if confirmed else 'source_conflict',
                 logical_id=canonical['raw_id'], reason='' if confirmed else result['reason'])
@@ -414,6 +420,8 @@ def project_row(register, resolution):
                                   'source_policy': SOURCE_POLICY},
                logical_ownership={'resolution_kind': 'source_correction', 'resolution_status': resolution['status'],
                                   'decision_id': resolution['decision_id'], 'financial_acceptance_required': False})
+    if resolution.get('term_admission') is not None:
+        row['source_correction']['term_admission'] = copy.deepcopy(resolution['term_admission'])
     for key in ('amount', 'amount_basis', 'amount_source', 'amount_source_label', 'amount_documents'):
         row[key] = (price.get(key) if price is not None else None) if resolution['role_freshness']['price'] else resolution['selected_values']['price'].get(key)
     row['amount_basis'] = row.get('amount_basis') or 'unspecified'

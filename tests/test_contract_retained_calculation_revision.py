@@ -55,6 +55,25 @@ def test_every_old_method_piece_refused_without_loading_or_rewriting_the_dto(api
     assert post(client,'contracts/result-part',ticket='a'*32,offset=offset,session='other').status_code==404
 
 
+@pytest.mark.parametrize('offset',[None,0,jobs.RESULT_PART_BYTES])
+def test_v9_price_stale_row_without_term_proof_cannot_replay_after_the_new_method(api,monkeypatch,offset):  # noqa:F811
+    client,root=api
+    old='contract-gpr-source-material-components-v9'
+    result={'ok':True,'register':{'rows':[{'deadline':'2027-03-20',
+        'source_correction':{'warning':'Price source changed'},
+        'register_display':{'finish':{'state':'unknown','date':None}}}]},
+        'contract_calculation_revision':old,'padding':'x'*(2*jobs.RESULT_PART_BYTES)}
+    store=retained(root,result,revision=old+'-book-seal-v2')
+    before={suffix:store._path('a'*32,suffix).read_bytes() for suffix in ('json','result')}
+    if offset is None:
+        response=poll(client,'a'*32)
+    else:
+        monkeypatch.setattr(jobs.Store,'poll',lambda *a,**k:pytest.fail('v9 piece must be rejected before DTO decode'))
+        response=post(client,'contracts/result-part',ticket='a'*32,offset=offset)
+    assert response.status_code==409 and response.headers['x-monitor-job-error']=='calculation_changed'
+    assert {suffix:store._path('a'*32,suffix).read_bytes() for suffix in before}==before
+
+
 def test_fresh_producer_stamps_calculation_once_and_middle_piece_needs_no_full_decode(api,monkeypatch):  # noqa:F811
     client,root=api;calls=[]
     source={'ok':True,'register':{'rows':[]},'padding':'x'*(4*jobs.RESULT_PART_BYTES)}

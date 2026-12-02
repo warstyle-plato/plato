@@ -815,7 +815,11 @@ def _choices(folder: Path) -> dict:
 
 def document_terms(project: str, contract_id: str, cut: str, source_ids: list[str] | None = None) -> dict:
     """Source-bound conditions, read from the same saved PDFs as the card."""
-    return terms.resolve(_all_records(_folders(project, contract_id, {'document_source_ids': source_ids or []})), cut)
+    records = _all_records(_folders(project, contract_id, {'document_source_ids': source_ids or []}))
+    result = terms.resolve(records, cut)
+    import developaid_contract_term_admission as admission
+    admission.capture(project, contract_id, cut, source_ids, records, result)
+    return result
 
 
 def document_prices(project: str, contract_id: str, cut: str, source_ids: list[str] | None = None) -> dict:

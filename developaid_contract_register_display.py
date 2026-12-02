@@ -337,6 +337,13 @@ def finish(row):
     if row.get('logical_ownership') and not row.get('source_correction'):
         return {**empty, 'caveat': 'Принадлежность источника срока требует уточнения.'}
     if (row.get('source_correction') or {}).get('warning'):
+        from developaid_contract_term_admission import admitted_date
+        legal = admitted_date(row)
+        if legal:
+            return {'state': 'known', 'date': legal, 'source_label': 'По договору', 'kind': 'contract',
+                    'caveat': 'Срок проверен по выбранным документам. '
+                        + ('В условии срока есть оговорки. ' if (row.get('deadline_source') or {}).get('conditional') else '')
+                        + 'Подтверждение текущей цены требует обновления.'}
         return {**empty, 'caveat': 'Выбранные источники изменились. Подтвердите актуальный выбор источников.'}
     control = row.get('schedule_control') or {}
     legal = _day(row.get('deadline')) or (_day(control.get('deadline')) if control.get('from_register') is True else None)
