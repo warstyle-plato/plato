@@ -88,7 +88,7 @@ def territory_http(monkeypatch):
 
 
 @pytest.fixture
-def file_entrypoint(monkeypatch,tmp_path):
+def file_entrypoint(monkeypatch,tmp_path,request):
     sent=[]
     monkeypatch.setattr(core,'_PLATO_STAGE_DIR',tmp_path/'stage')
     monkeypatch.setattr(core,'_TELEGRAM_DIALOGS',{})
@@ -106,7 +106,7 @@ def file_entrypoint(monkeypatch,tmp_path):
     begin=core._telegram_document_begin
     def short_begin(*args):
         operation=begin(*args)
-        operation['deadline']=time.monotonic()+0.15
+        operation['deadline']=time.monotonic()+getattr(request,'param',0.15)
         return operation
     monkeypatch.setattr(core,'_telegram_document_begin',short_begin)
     def run():
@@ -158,8 +158,11 @@ def test_file_region_transport_stops_old_publication_when_source_changes(
     assert territory_http.closed.wait(0.5)
 
 
+@pytest.mark.parametrize('file_entrypoint',[1.0],indirect=True,ids=['publication-budget'])
 def test_file_region_success_publishes_only_its_own_source_card(
         file_entrypoint,territory_http,monkeypatch):
+    # This case checks ownership/publication after a successful HTTP response,
+    # not a 150ms deadline. The slow/cancelled cases retain the short default.
     sent,run=file_entrypoint
     monkeypatch.setattr(core,'_core_api_url',lambda *_:territory_http.url+'/ready')
     run()
