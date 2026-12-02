@@ -510,6 +510,34 @@ def _fact_source_label(comparison):
     return label+(' · '+max(dates).strftime('%d.%m.%Y') if dates else '')
 
 
+def _signature_comment(evidence, budget):
+    """An Excel presentation budget never changes the complete source evidence."""
+    full=str(evidence or {})
+    if len(full)<=budget or not isinstance(evidence,dict) or not isinstance(evidence.get('observations'),list):
+        return full
+    observations=evidence['observations']
+    pages=sorted({x['page'] for x in observations if isinstance(x,dict) and type(x.get('page')) is int and x['page']>0})
+    ranges=[]
+    for page in pages:
+        if ranges and page==ranges[-1][1]+1:
+            ranges[-1][1]=page
+        else:
+            ranges.append([page,page])
+    shown=', '.join(str(a) if a==b else str(a)+'–'+str(b) for a,b in ranges[:32]) or 'не определены'
+    if len(ranges)>32:
+        shown+='; ещё диапазонов: '+str(len(ranges)-32)+'; полный список сохранён в программе'
+    summary=('Краткое представление отметок: '+str(evidence.get('state') or 'не определено')+
+        '; метод: '+str(evidence.get('method') or 'не определён')+
+        '; наблюдений: '+str(len(observations))+'; страниц с отметками: '+str(len(pages))+'.\nСтраницы: '+shown+
+        '.\nSHA256 полного неизменённого разбора отметок: '+gpr.digest(evidence)+
+        '.\nПолные отметки сохранены в программе и исходном PDF. '+
+        ('Криптографическая проверка не проводилась.' if evidence.get('cryptographically_validated') is False else
+         'Экспорт не выполняет криптографическую проверку; исходный признак проверки: '+str(evidence.get('cryptographically_validated'))+'.'))
+    if len(summary)>budget:
+        raise rds_export.ExportProblem('Краткое описание отметок подписи превышает предел комментария Excel.')
+    return summary
+
+
 def workbook(meta, cached):
     state = cached['gpr']
     draft = meta.get('mode') == 'preview' and meta.get('draft') is True
@@ -575,9 +603,10 @@ def workbook(meta, cached):
         sheet.row_dimensions[row].height = (max(42, 6+14*sum(max(1, math.ceil(len(line)/110))
             for line in statement_text(statement))) if statement and row == 4 else
             max(30,14*(1+math.ceil(len(text)/110))))
-    sheet['A1'].comment = Comment(rds_export._text('Источник SHA256: '+source['sha256']+
-        '\nРедакция: '+str(source['edition'])+'\nОснование начала: '+str(schedule.get('anchor') or {})+
-        '\nПодписание: '+str(state.get('signature_evidence') or {})), 'DevelopAid')
+    source_comment=('Источник SHA256: '+source['sha256']+'\nРедакция: '+str(source['edition'])+
+                    '\nОснование начала: '+str(schedule.get('anchor') or {})+'\nПодписание: ')
+    sheet['A1'].comment = Comment(rds_export._text(source_comment+
+        _signature_comment(state.get('signature_evidence'),32767-len(source_comment))), 'DevelopAid')
     if statement:
         sheet['A4'].comment = Comment(rds_export._text(str(statement)+
             '\nЭто сумма исходного снимка КС-6а, не оплата и не историческая оценка РДС.'), 'DevelopAid')

@@ -152,6 +152,24 @@ def test_future_relative_reader_refuses_instead_of_downgrading():
         files._requires_refresh(record)
 
 
+def test_large_signature_comment_is_bounded_and_keeps_a_digest_of_the_full_evidence():
+    evidence={'state':'observed','method':'visible_edo_mark','cryptographically_validated':False,
+              'observations':[{'page':i,'quote':'Учебная отметка '*40,'sent_mark':True,'approved_mark':True}
+                              for i in range(1,72)]}
+    before=json.dumps(evidence,ensure_ascii=False,sort_keys=True)
+    comment=export._signature_comment(evidence,30000)
+    assert len(str(evidence))>32767 and len(comment)<=30000
+    assert 'наблюдений: 71' in comment and 'Страницы: 1–71' in comment
+    assert gpr.digest(evidence) in comment and 'Криптографическая проверка не проводилась' in comment
+    assert json.dumps(evidence,ensure_ascii=False,sort_keys=True)==before
+    small={'state':'unknown','cryptographically_validated':False,'observations':[]}
+    assert export._signature_comment(small,30000)==str(small)
+    # The global text limit remains a refusal for unrelated oversized values.
+    import developaid_contract_comparison_export as rds_export
+    with pytest.raises(rds_export.ExportProblem):
+        rds_export._text('x'*32768)
+
+
 def test_epoch1_cache_refresh_does_not_depend_on_the_old_display_text(monkeypatch,tmp_path):
     monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
     row={'id':'b'*64,'contract':'12-ТСТ','contract_date':'2026-02-01'}
@@ -227,5 +245,15 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
         assert any('Указанная дата: 2026-02-06' in str(row[0].value) for row in known_starts_book['ГПР'].iter_rows())
         assert all(row[2].value is None and row[3].value is None for row in known_starts_book['ГПР'].iter_rows()
                    if row[0].value in ('1','2','2.1'))
+        evidence={'state':'observed','method':'visible_edo_mark','cryptographically_validated':False,
+                  'observations':[{'page':i,'quote':'Учебная отметка '*40}for i in range(1,72)]}
+        anchored['gpr']['signature_evidence']=evidence
+        anchored['gpr_export']=export.bind_snapshot(PROJECT,CUT,ROW['id'],anchored,ROW)
+        before=copy.deepcopy(anchored)
+        large_book=load_workbook(io.BytesIO(export.workbook(anchored['gpr_export'],anchored)))
+        assert large_book.sheetnames==['ГПР','Выполнение','Численность подрядчика']
+        comment=large_book['ГПР']['A1'].comment.text
+        assert stored['sha256'] in comment and gpr.digest(evidence) in comment and 'наблюдений: 71' in comment
+        assert len(comment)<=32767 and anchored==before
         assert errors==[]
 
