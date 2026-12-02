@@ -221,14 +221,15 @@ def test_native_preview_rechecks_sources_after_book_generation(card, monkeypatch
 
 
 @pytest.mark.parametrize('legacy_revision', ['contract-gpr-source-material-components-v5',
-                                          'contract-gpr-source-material-components-v6', 'contract-gpr-source-material-components-v7'])
-def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_v8_nonce_builds_once(card, monkeypatch, legacy_revision):
+                                          'contract-gpr-source-material-components-v6', 'contract-gpr-source-material-components-v7',
+                                          'contract-gpr-source-material-components-v8', 'contract-gpr-source-material-components-v9'])
+def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_current_nonce_builds_once(card, monkeypatch, legacy_revision):
     import main
     import developaid_contract_control as control
     import developaid_management_report_jobs as jobs
     import developaid_monitor as monitor
     current_revision = control.CALCULATION_REVISION
-    assert current_revision == 'contract-gpr-source-material-components-v8'
+    assert legacy_revision != current_revision
     pending_card(card)
     monkeypatch.setenv('DEVELOPAID_ADMIN_KEY', KEY)
     monkeypatch.setattr(contracts, 'build', lambda *args, **kwargs: {'rows': [copy.deepcopy(ROW)], 'cut': CUT})
