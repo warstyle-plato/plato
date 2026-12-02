@@ -212,6 +212,7 @@ class MonitorContractCorrectionPreview(MonitorContractCorrectionInventory):
     execution_token: _IdentityHash
     price_token: _IdentityHash | None
     documents_raw_id: _IdentityHash
+    supersedes_decision_id: _IdentityHash | None = None
 
 
 class MonitorContractCorrectionConfirm(MonitorContractCorrectionPreview):

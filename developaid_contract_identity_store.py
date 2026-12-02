@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import secrets
 import stat
 from pathlib import Path
 
@@ -23,6 +24,7 @@ MAX_EVENT_BYTES = 128 * 1024
 HASH = re.compile(r'[0-9a-f]{64}\Z')
 _NAMESPACE = contextvars.ContextVar('contract_identity_namespace', default=None)
 _HELD_NATIVE_LOCKS = contextvars.ContextVar('contract_identity_native_locks', default=frozenset())
+_HELD_IDENTITY_LOCK = contextvars.ContextVar('contract_identity_write_lock', default=None)
 
 
 class IdentityProblem(ValueError):
@@ -314,7 +316,18 @@ def locked(project):
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise IdentityProblem('Блокировка уточнений недоступна.', 503)
             fcntl.flock(handle, fcntl.LOCK_EX)
-            yield
+            root_info = root.stat(follow_symlinks=False)
+            path_info = (root/'.contract_identity.lock').stat(follow_symlinks=False)
+            if (not stat.S_ISDIR(root_info.st_mode)
+                    or (path_info.st_dev, path_info.st_ino) != (info.st_dev, info.st_ino)):
+                raise IdentityProblem('Блокировка уточнений изменилась. Обновите проверку.', 409)
+            token = _HELD_IDENTITY_LOCK.set({'root': root,
+                'root_identity': (root_info.st_dev, root_info.st_ino),
+                'fd': handle.fileno(), 'identity': (info.st_dev, info.st_ino)})
+            try:
+                yield
+            finally:
+                _HELD_IDENTITY_LOCK.reset(token)
 
 
 def _now():
@@ -358,3 +371,135 @@ def append_locked(project, *, expected_revision, actor, action, payload):
     checked = load(project)
     return {'revision': checked['revision'], 'event_id': event['event_id'],
             'recorded_at': recorded, 'action': action, 'financial_acceptance': False}
+
+
+def _assert_replacement_lock(project):
+    """The stable lock is separate from the journal inode being replaced."""
+    pin = _HELD_IDENTITY_LOCK.get()
+    if _NAMESPACE.get() is None or pin is None or pin['root'] != project_root(project):
+        raise IdentityProblem('Блокировка повторного подтверждения не закреплена.', 409)
+    assert_namespace(project)
+    try:
+        root_info = pin['root'].stat(follow_symlinks=False)
+        lock_info = (pin['root']/'.contract_identity.lock').stat(follow_symlinks=False)
+        opened = os.fstat(pin['fd'])
+    except OSError:
+        raise IdentityProblem('Блокировка повторного подтверждения изменилась.', 409) from None
+    if (not stat.S_ISDIR(root_info.st_mode)
+            or (root_info.st_dev, root_info.st_ino) != pin['root_identity']
+            or not stat.S_ISREG(lock_info.st_mode) or lock_info.st_nlink != 1
+            or (lock_info.st_dev, lock_info.st_ino) != pin['identity']
+            or (opened.st_dev, opened.st_ino) != pin['identity']):
+        raise IdentityProblem('Блокировка повторного подтверждения изменилась.', 409)
+    return pin
+
+
+def supersede_sources_locked(project, *, expected_revision, expected_head, actor,
+                             decision_id, payload):
+    """Atomically add ordinary revoke+correct events for exactly one active group.
+
+    Caller holds the native source/binding locks and revalidates the preview.
+    This method never upgrades historical reader evidence or changes sources.
+    """
+    pin = _assert_replacement_lock(project)
+    if (not isinstance(actor, str) or not HASH.fullmatch(actor)
+            or not isinstance(decision_id, str) or not HASH.fullmatch(decision_id)):
+        raise IdentityProblem('Автор или прежнее решение не подтверждены.', 403)
+    import developaid_contract_correction as correction
+    correction.validate_payload(payload)
+    root = pin['root']
+    temp_name = '.'+LOG+'.'+secrets.token_hex(16)+'.tmp'
+    temp_created = False
+    committed = False
+    try:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise IdentityProblem('Каталог проекта недоступен для сохранения.', 503) from None
+    try:
+        directory_info = os.fstat(directory)
+        if (directory_info.st_dev, directory_info.st_ino) != pin['root_identity']:
+            raise IdentityProblem('Каталог проекта изменился перед сохранением.', 409)
+        current = read_bytes(root/LOG)
+        state = decode_log(project, current)
+        if (type(expected_revision) is not int or expected_revision != state['revision']
+                or expected_head != state['head']):
+            raise IdentityProblem('Уточнения уже изменились. Обновите проверку перед сохранением.', 409)
+        previous = next((event for event in state['active'] if event['event_id'] == decision_id
+                         and event['action'] == 'correct_sources'), None)
+        if (previous is None or {m['raw_id'] for m in previous['payload']['members']}
+                != {m['raw_id'] for m in payload['members']}):
+            raise IdentityProblem('Повторное подтверждение относится к другой или уже изменённой группе.', 409)
+        if state['revision'] > MAX_EVENTS-2:
+            raise IdentityProblem('Достигнут предел журнала уточнений.', 413)
+        recorded = _now()
+        if _timestamp(recorded) < _timestamp(state['events'][-1]['recorded_at']):
+            raise IdentityProblem('Время новой записи не подтверждено. Повторите проверку часов сервера.', 503)
+        events, tail, head = [], b'', state['head']
+        for offset, (action, values) in enumerate((
+                ('revoke', {'decision_id': decision_id, 'note': payload['note']}),
+                ('correct_sources', payload)), 1):
+            event = {'sequence': state['revision']+offset, 'previous': head,
+                     'recorded_at': recorded, 'project_scope': project_scope(project),
+                     'actor': actor, 'action': action, 'payload': values}
+            event['event_id'] = digest(event)
+            raw = canonical(event)+b'\n'
+            if len(raw) > MAX_EVENT_BYTES:
+                raise IdentityProblem('Уточнение превышает допустимый размер.', 413)
+            events.append(event)
+            tail += raw
+            head = event['event_id']
+        combined = current+tail
+        if len(combined) > MAX_BYTES:
+            raise IdentityProblem('Достигнут предел журнала уточнений.', 413)
+        decode_log(project, combined)  # Existing decoder validates both events.
+        original_info = os.stat(LOG, dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(original_info.st_mode) or original_info.st_nlink != 1:
+            raise IdentityProblem('Журнал уточнений недоступен для сохранения.', 409)
+        descriptor = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=directory)
+        temp_created = True
+        with os.fdopen(descriptor, 'wb', buffering=0) as target:
+            os.fchmod(target.fileno(), 0o600)
+            temporary_info = os.fstat(target.fileno())
+            if (not stat.S_ISREG(temporary_info.st_mode) or temporary_info.st_nlink != 1
+                    or stat.S_IMODE(temporary_info.st_mode) != 0o600):
+                raise IdentityProblem('Временная запись уточнений недоступна.', 503)
+            if target.write(combined) != len(combined):
+                raise IdentityProblem('Повторное подтверждение записано не полностью.', 503)
+            os.fsync(target.fileno())
+            _assert_replacement_lock(project)
+            now_info = os.stat(LOG, dir_fd=directory, follow_symlinks=False)
+            temp_info = os.stat(temp_name, dir_fd=directory, follow_symlinks=False)
+            signature = lambda info: (info.st_dev, info.st_ino, info.st_size,
+                                      info.st_mtime_ns, info.st_ctime_ns, info.st_nlink, info.st_mode)
+            if (signature(now_info) != signature(original_info)
+                    or read_bytes(root/LOG) != current
+                    or (temp_info.st_dev, temp_info.st_ino) != (temporary_info.st_dev, temporary_info.st_ino)
+                    or not stat.S_ISREG(temp_info.st_mode) or temp_info.st_nlink != 1
+                    or stat.S_IMODE(temp_info.st_mode) != 0o600):
+                raise IdentityProblem('Журнал уточнений изменился перед сохранением.', 409)
+            os.replace(temp_name, LOG, src_dir_fd=directory, dst_dir_fd=directory)
+            committed = True
+            os.fsync(directory)
+        _assert_replacement_lock(project)
+        if read_bytes(root/LOG) != combined:
+            raise IdentityProblem('Результат сохранения изменился. Обновите проверку журнала.', 503)
+        return {'revision': state['revision']+2, 'event_id': events[-1]['event_id'],
+                'recorded_at': recorded, 'action': 'correct_sources',
+                'superseded_decision_id': decision_id, 'revoke_event_id': events[0]['event_id'],
+                'financial_acceptance': False}
+    except OSError:
+        detail = ('Подтверждение могло сохраниться целиком. Обновите проверку перед повтором.'
+                  if committed else 'Подтверждение не сохранено. Повторите проверку источников.')
+        raise IdentityProblem(detail, 503) from None
+    except IdentityProblem:
+        if committed:
+            raise IdentityProblem('Подтверждение могло сохраниться целиком. Обновите проверку перед повтором.', 503) from None
+        raise
+    finally:
+        if temp_created and not committed:
+            try:
+                os.unlink(temp_name, dir_fd=directory)
+            except OSError:
+                pass
+        os.close(directory)
