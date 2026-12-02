@@ -880,6 +880,12 @@ def source_cache_fresh(source,now):
 
 class Service:
     """Small disk-backed, bounded, bearer-key jobs shared by both app workers."""
+    schema = SCHEMA
+    busy_detail = "Сейчас выполняется несколько анализов солнца и теней. Повторите запрос позже."
+
+    def normalize(self, payload):
+        return normalize_request(payload)
+
     def __init__(self,directory: Path,collector: Callable,*,executor=None,clock=time.time):
         self.directory=Path(directory);self.collector=collector;self.clock=clock
         self.executor=executor or concurrent.futures.ThreadPoolExecutor(max_workers=1,thread_name_prefix="site-sunlight")
@@ -971,7 +977,7 @@ class Service:
         return active
 
     def build(self,payload):
-        req=normalize_request(payload);raw=json.dumps(req,sort_keys=True,separators=(',',':')).encode()
+        req=self.normalize(payload);raw=json.dumps(req,sort_keys=True,separators=(',',':')).encode()
         digest=hashlib.sha256(raw).hexdigest();now=self.clock()
         with self._lock():
             active=self._clean();index=self.directory/f'input-{digest}.json';old=self._read(index)
@@ -981,10 +987,10 @@ class Service:
                        else (found or {}).get('cache_until',0))
                 if found and found.get('status') in {'pending','ready'} and now<until:
                     return self._public(found,reused=True)
-            if active>=MAX_ACTIVE:raise SunlightProblem("Сейчас выполняется несколько анализов солнца и теней. Повторите запрос позже.",429)
+            if active>=MAX_ACTIVE:raise SunlightProblem(self.busy_detail,429)
             if not self._slots.acquire(blocking=False):
                 raise SunlightProblem('Исполнитель анализа занят. Повторите запрос позже.',429)
-            key=secrets.token_hex(20);job={'key':key,'status':'pending','created_at':now,'schema':SCHEMA}
+            key=secrets.token_hex(20);job={'key':key,'status':'pending','created_at':now,'schema':self.schema}
             try:
                 self._write(self.directory/f'job-{key}.json',job);self._write(index,{'key':key,'created_at':now})
                 self.executor.submit(self._run,key,req,now)

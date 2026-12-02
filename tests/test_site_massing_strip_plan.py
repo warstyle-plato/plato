@@ -156,7 +156,7 @@ def _echo(brief):
             "summary": "Очереди идут вдоль полосы, дворы закрыты домами."}
 
 
-def _l_site():
+def _l_site(gns_per_ha=28000):
     """Г-образный участок 9,2 га, жильё 28 000 м²/га, 17 этажей: у него
     несколько вариантов, где встают все дома."""
     lat = 55.70
@@ -165,7 +165,7 @@ def _l_site():
     x0 = 37.60 * 20037508.34 / 180
     ring = [(0, 0), (420, 0), (420, 140), (140, 140), (140, 380), (0, 380)]
     site = abs(core._ring_area([list(p) for p in ring]))
-    gns = site / 10000 * 28000
+    gns = site / 10000 * gns_per_ha
     m = {"site_sqm": site, "footprint_sqm": gns / 17, "setback_m": 3.0, "footprint_origin": "estimate",
          "objects": [], "underground_levels": 1,
          "underground_level_rows": [{"level": -1, "area_sqm": gns / 17}],
@@ -194,7 +194,10 @@ def test_plato_chooses_one_of_the_engine_variants_and_it_is_drawn(plato):
     # Внутренняя кухня (готовится, не принят) посетителю не видна (владелец 25.10.2026).
     assert not any("Платон" in n or "движок" in n for n in first["layout"]["notes"])
     brief = json.loads(calls[0]["input"][0]["content"])
-    assert {v["id"] for v in brief["variants"]} >= {"perimeter", "meridional", "mixed", "rows"}
+    offered = {v["id"] for v in brief["variants"]}
+    diagnostic = first["layout"]["plan"]["variants"]
+    assert offered == {name for name, metrics in diagnostic.items() if metrics["checks_pass"]}
+    assert "rows" in diagnostic and "rows" not in offered  # known gap failure is not sent to Platon
     assert brief["engine_choice"] == engine_pick
     assert brief["site"]["parts"], brief["site"]
     plan = second["layout"]["plan"]
@@ -215,10 +218,11 @@ def _missing(brief):
     return {"variant": "towers", "summary": "Башни."}
 
 
-def _fewer_houses(brief):
-    worst = max(brief["variants"], key=lambda v: v["houses_not_placed"])
-    assert worst["houses_not_placed"] > 0
-    return {"variant": worst["id"], "summary": "Ряды."}
+def _filtered_out(brief):
+    # Failing alternatives no longer reach the provider. A forged return of
+    # an absent candidate must still be rejected, with the ordinary retry.
+    assert all(v["houses_not_placed"] == 0 for v in brief["variants"])
+    return {"variant": "filtered-out", "summary": "Ряды."}
 
 
 def _not_a_name(brief):
@@ -227,13 +231,13 @@ def _not_a_name(brief):
 
 @pytest.mark.parametrize("fake, words", [
     (_missing, "которого нет"),
-    (_fewer_houses, "встаёт меньше домов"),
+    (_filtered_out, "которого нет"),
     (_not_a_name, "которого нет"),
 ])
 def test_a_forged_choice_is_rejected_with_its_reason(plato, fake, words):
     state, calls = plato
     state["answer"] = fake
-    x, m, phases = _nagatino()
+    x, m, phases = _l_site()
     _, second = _ask(x, m, phases)
     plan = second["layout"]["plan"]
     assert plan["status"] == "rejected", plan
@@ -250,11 +254,11 @@ def test_a_forged_choice_is_rejected_with_its_reason(plato, fake, words):
 def test_a_plan_for_other_inputs_is_not_shown_as_fresh(plato):
     state, _ = plato
     state["answer"] = _echo
-    x, m, phases = _nagatino()
+    x, m, phases = _l_site()
     _, ready = _ask(x, m, phases)
     assert ready["layout"]["plan"]["status"] == "ready"
     # Поменяли площадь и этажность первой очереди — план прежних входов устарел.
-    x2, m2, phases2 = _nagatino(storeys_phase_1=70000.0)
+    x2, m2, phases2 = _l_site(gns_per_ha=27000)
     state["answer"] = lambda brief: (_ for _ in ()).throw(RuntimeError("модель молчит"))
     later = core.site_massing_scheme(x2, m2, phases2)
     plan = later["layout"]["plan"]
@@ -270,13 +274,23 @@ def test_a_plan_for_other_inputs_is_not_shown_as_fresh(plato):
 
 def test_without_plato_the_visitor_reads_no_kitchen():
     """Платон выключен — схема молчит о нём и о «движке» (владелец 25.10.2026)."""
-    x, m, phases = _nagatino()
+    x, m, phases = _l_site()
     scheme = core.site_massing_scheme(x, m, phases)
     plan = scheme["layout"]["plan"]
     assert plan["status"] == "off" and plan["origin"] == "engine"
     assert plan["note"] == ""
     seen = " ".join(scheme["layout"]["notes"]) + scheme["axonometry"]["footer"]
     assert "Платон" not in seen and "движок" not in seen
+
+
+def test_when_all_variants_fail_the_gap_check_no_provider_is_called(plato):
+    _, calls = plato
+    x, m, phases = _nagatino()
+    scheme = core.site_massing_scheme(x, m, phases)
+    plan = scheme['layout']['plan']
+    assert plan['status'] == 'rejected' and 'разрывов' in plan['reason']
+    assert not any(v['checks_pass'] for v in plan['variants'].values())
+    assert calls == []
 
 
 def test_the_pdf_draws_the_same_strip_scheme():

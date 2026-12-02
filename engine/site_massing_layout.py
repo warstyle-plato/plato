@@ -1057,11 +1057,18 @@ def _place_housing(x: dict[str, Any], corpora: list[dict[str, Any]],
     # вариант «рядами вдоль участка».
     variants = massing_variants_cached(corpora, site, blocks, axis, north, parts,
                                        [copy.deepcopy(c) for c in corpora])
+    all_variants = variants
+    passing = {k: v for k, v in variants.items() if v["metrics"].get("checks_pass")}
+    # Never ask the model to pick a known failing alternative over a passing
+    # one. When all fail, keep an explicit engine-only exploratory fallback.
+    if passing:
+        variants = passing
     analysis = massing_site_analysis(parts, north)
     chosen = massing_variant_pick(variants)
     chooser = "engine"
-    plan = site_massing_plan_lookup(x, corpora, site, setback, blocks, shape_origin,
-                                    variants=variants, analysis=analysis)
+    plan = (site_massing_plan_lookup(x, corpora, site, setback, blocks, shape_origin,
+                                     variants=variants, analysis=analysis) if passing else
+            {"status": "rejected", "reason": "Все варианты требуют проверки размещения и разрывов между зданиями."})
     if plan.get("status") == "ready":
         reason = massing_variant_check(variants, plan.get("variant"))
         if reason is None:
@@ -1083,7 +1090,7 @@ def _place_housing(x: dict[str, Any], corpora: list[dict[str, Any]],
         c["placement_origin"] = "plato" if chooser == "plato" else "engine"
     out = site_massing_plan_note(plan, grid)
     out.update(variant=chosen, chooser=chooser,
-               variants={k: v["metrics"] for k, v in variants.items()},
+               variants={k: v["metrics"] for k, v in all_variants.items()},
                _variants=variants, _blocks=parts, _analysis=analysis)
     return out
 
