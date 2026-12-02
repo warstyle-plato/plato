@@ -278,6 +278,7 @@ def test_the_demo_link_leads_into_the_cabinet_in_a_browser():
             assert page.locator("#projectsDialog").is_visible()
             assert not page.locator("#accessAdminBox").is_visible()
             page.fill("#payEmail", "check@yookassa.ru")
+            page.check("#payKindSubscription")
             page.click("button:has-text('Оформить подписку')")
             page.wait_for_function(
                 "document.getElementById('payStatus').textContent.includes('деньги не списываются')")

@@ -150,7 +150,7 @@ def test_the_pdf_prints_the_same_composition() -> None:
     text = "\n".join(page.extract_text() or "" for page in pypdf.PdfReader(str(path)).pages)
     tep_part = text.split("ТЭП", 1)[1][:3000]
     assert "Офисы 2" in tep_part
-    for label in ("Коммерция ОСЗ", "Офисы 3", "Офисы 4"):
+    for label in ("Отдельное торговое здание", "Офисы 3", "Офисы 4"):
         assert label not in tep_part, label
     sales_part = text.split("Продажи и продукты", 1)[1][:3000]
     for label in ("ОСЗ", "Офисы 3", "Офисы 4", "Наземный паркинг"):

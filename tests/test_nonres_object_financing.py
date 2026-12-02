@@ -132,7 +132,7 @@ def test_the_pdf_prints_the_object_financing(tmp_path) -> None:
     chart = flat.index("Кредит объектов — остаток долга")
     first = flat.index("Финансирование объекта: ")
     assert chart < first and first - chart < 600
-    assert "Финансирование объекта: Коммерция ОСЗ" in flat
+    assert "Финансирование объекта: Отдельное торговое здание" in flat
     payment = _rows(_financing(result, "offices"))["Аннуитетный платёж — средний, в месяц"]
     assert core._pdf_nonres_value(payment) in flat
 
@@ -290,7 +290,7 @@ def test_a_pure_nonresidential_project_reserves_the_object_line_not_a_bridge() -
             item["totals"]["loan_fee"], rel=1e-12)
         rows = _rows({"rows": next(r["rows"] for r in result["report"]["nonres_financing"]
                                    if r["key"] == item["key"])})
-        assert rows["Плата за резервирование лимита НКЛ"]["value"] == pytest.approx(f["reservation_fee"])
+        assert rows["Плата за резервирование лимита кредитной линии"]["value"] == pytest.approx(f["reservation_fee"])
     # Ставку человек вписывает свою или ставит 0 — тогда платы нет.
     zero = core.calculate(core.CalcRequest(inputs={**x, "limit_fee_pct": 0, "reservation_fee_pct": 0},
                                            tep=t, rates=[]))

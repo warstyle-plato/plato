@@ -36,7 +36,7 @@ def test_the_engine_reports_what_the_escrow_actually_repaid() -> None:
 
 def test_the_screen_shows_the_ending_debt() -> None:
     """Строка, ради которой плашка и написана."""
-    assert "Непогашенный долг ПФ на конец проекта" in core.PAGE
+    assert "Непогашенный проектный кредит на конец проекта" in core.PAGE
     assert "r.report.financing.ending_pf" in core.PAGE
 
 
@@ -53,9 +53,9 @@ def test_all_four_numbers_are_on_the_screen() -> None:
     величины в одной фразе вернули бы ей ту самую невнятность. Требование от
     этого не исчезло — проверять его надо там, где числа теперь стоят.
     """
-    for label in ("Раскрытый эскроу в РВЭ", "Из него на погашение ПФ",
-                  "Остаток ПФ после раскрытия в РВЭ",
-                  "Непогашенный долг ПФ на конец проекта"):
+    for label in ("Раскрыто эскроу при вводе в эксплуатацию", "Из него направлено на погашение проектного кредита",
+                  "Остаток проектного кредита после раскрытия эскроу при вводе",
+                  "Непогашенный проектный кредит на конец проекта"):
         assert label in core.PAGE, label
     assert "rve_pf_repayment" in core.PAGE
 

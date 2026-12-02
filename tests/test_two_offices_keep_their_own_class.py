@@ -245,7 +245,7 @@ def test_construction_gets_tabs_when_objects_are_several() -> None:
     assert got["shown"] == "standalone_retail"
     # Вкладка подписана именем объекта, а не сквозным «Объект 1»: в блоке
     # офисов «Объект 1» — первый офис, а здесь первым стоит ТЦ.
-    assert got["labels"] == ["Коммерция ОСЗ", "Офисы", "Офисы 2"], got
+    assert got["labels"] == ["Отдельное торговое здание", "Офисы", "Офисы 2"], got
     assert got["fields"] == ["retail_cost_th_per_sqm"]
 
 

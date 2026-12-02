@@ -991,7 +991,7 @@ OBJECT_TYPES: tuple[StandaloneObject, ...] = (
                                "price_th_per_sqm": nonresidential_price_th(
                                    PROJECT_CLASS_PRESETS["comfort"][
                                        "apartment_price_th"])},
-                     tep_label="Коммерция ОСЗ", group_label="ТЦ / коммерция ОСЗ",
+                     tep_label="Отдельное торговое здание", group_label="ТЦ / коммерция ОСЗ",
                      strategies=True),
     StandaloneObject("offices", "offices", "офисы", 3, True, True, "sqm",
                      "offices_cost_th_per_sqm", "offices_price_th_per_sqm",

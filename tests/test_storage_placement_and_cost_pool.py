@@ -181,7 +181,9 @@ def test_the_pdf_prints_the_engine_cost() -> None:
     text = " ".join(" ".join(p.extract_text() for p in pypdf.PdfReader(io.BytesIO(pdf)).pages).split())
     parking = _products(bundle["consolidated"])["underground_parking"]
     assert " ".join(core._pdf_money(parking["cost"]).split()) in text
-    assert "прямые затраты" in text
+    assert "стоимость строительства своей части здания" in text
+    assert "Эти затраты распределяются по площади продукта в своей части здания." in text
+    assert "Общие затраты проекта распределяются по выручке продукта." in text
 
 
 def test_the_workbook_splits_the_pool_the_same_way() -> None:

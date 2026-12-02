@@ -87,7 +87,7 @@ def test_zero_type_price_uses_disclosed_existing_model_fallback():
     r=core.calculate(core.CalcRequest(inputs=x,tep=t,rates=[]))
     p=next(p for p in r['report']['office_results']['products'] if p['key'].endswith('parking:under'))
     assert p['base_price']==x['parking_price_th']*1000
-    assert 'правило модели' in p['origin']
+    assert 'если цена этого типа не задана или равна нулю' in p['origin']
 
 
 def test_cost_chart_and_table_are_identical_and_total_is_not_charted_twice():

@@ -72,7 +72,8 @@ def test_payment_buttons_appear_only_when_the_server_enables_payment():
     data = me()
     data["payments_available"] = True
     text = tariffs(data)
-    assert "payForAccess('plot')" in text and "payForAccess('subscription')" in text
+    assert 'id="payKindPlot"' in text and 'id="payKindSubscription"' in text
+    assert text.count('id="payButton"') == 1 and 'payForAccess(payPurchaseKind())' in text
     assert 'href="/offer"' in text and 'href="/refund"' in text
 
 
@@ -263,7 +264,7 @@ def test_the_cabinet_speaks_one_type_scale_on_the_drawn_page(monkeypatch):
         page.wait_for_function(
             "document.querySelector('#grantChat option[value=\"" + str(CHAT) + "\"]')"
             "&&document.querySelector('#demoInviteList .demo-link')"
-            "&&document.getElementById('payPlotButton')")
+            "&&document.getElementById('payButton')")
         measure = """sizes => {
           const families = {};
           for (const el of document.querySelectorAll('#projectsDialog *')) {

@@ -507,6 +507,15 @@ table.nonres-finance-years td:first-child,table.nonres-finance-years th:first-ch
 .cab-pay{margin-top:10px;flex-wrap:wrap}
 .cab-pay>#payEmail{flex:0 1 240px;min-width:180px}
 .cab-pay>label{white-space:nowrap;color:#555}
+.cab-pay-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 0;padding:0;border:0;min-width:0}
+.cab-pay-options legend{padding:0;margin-bottom:6px;font-weight:700}
+.cab-pay-option{display:flex;align-items:flex-start;gap:8px;padding:10px;border:1px solid var(--line);cursor:pointer;min-width:0}
+.cab-pay-option:has(input:checked){border-color:var(--ink);background:var(--soft)}
+.cab-pay-option:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+.cab .cab-pay-option input{width:auto;flex:none;margin:3px 0 0;padding:0}
+.cab-pay-option small{display:block;margin-top:3px;color:#666}
+.cab-pay-count{display:flex;gap:8px;align-items:center}.cab-pay-count[hidden]{display:none}
+@media(max-width:600px){.cab-pay-options{grid-template-columns:minmax(0,1fr)}.cab-pay>#payButton{max-width:100%;white-space:normal}}
 .cab-row>.cab-push{margin:0 0 0 auto}.cab-card>:last-child,.cab-row:last-child{margin-bottom:0}
 .cab-demo{border-left:3px solid #6f93b8;background:#f4f8fc;padding:8px 12px}
 .cab-nowrap{white-space:nowrap}.cab .demo-link{word-break:break-all}

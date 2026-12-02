@@ -144,9 +144,9 @@ function renderResult(){
   // фактический: он отвечает на вопрос «сколько денег нужно». Расчётный лимит и
   // пиковая непокрытая задолженность — величины для разговора с банком, они в
   // таблице «Финансирование» ниже, среди ставок и лимитов.
-  ['Собственные средства до ПФ',money(r.report.financing.own_funds),'own_funds'],
-  ['Пиковый БРИДЖ',money(r.report.financing.actual_bridge),'bridge_peak'],
-  ['LLCR (расчётный)',mult(r.summary.llcr),'llcr']
+  ['Собственные средства до банковского финансирования',money(r.report.financing.own_funds),'own_funds'],
+  ['Пиковая потребность в краткосрочном кредите',money(r.report.financing.actual_bridge),'bridge_peak'],
+  ['Покрытие кредита за весь срок',mult(r.summary.llcr),'llcr']
  ];
  // Нежилой проект без ДДУ: БРИДЖа, ПФ и LLCR у него нет — шапку
  // заканчивают деньги объектов (`report.layout`, решение движка).
@@ -180,16 +180,16 @@ function renderResult(){
 
  llcrValue.textContent=mult(r.summary.llcr);
  financeKpi.innerHTML=[
-  ['Пиковый БРИДЖ',money(f.peak_bridge)],
-  ['Пиковая (непокрытая эскроу) задолженность ПФ',money(f.peak_uncovered_pf)],
-  ['Остаток ПФ после раскрытия эскроу в РВЭ',money(f.rve_pf_shortfall)],
-  ['Ставка БРИДЖ на текущей ключевой',pct(f.current_bridge_rate)],
-  ['Средневзвешенная ставка БРИДЖ за период',pct(f.avg_bridge_rate)],
-  ['Средняя ставка ПФ без эффекта эскроу',pct(f.avg_pf_base_rate)],
-  ['Средняя фактическая ставка ПФ с учётом эскроу',pct(f.avg_pf_effective_rate)],
+  ['Пиковый краткосрочный кредит',money(f.peak_bridge)],
+  ['Пиковый долг по проектному кредиту, не покрытый эскроу',money(f.peak_uncovered_pf)],
+  ['Остаток проектного кредита после раскрытия эскроу при вводе',money(f.rve_pf_shortfall)],
+  ['Ставка краткосрочного кредита при текущей ключевой ставке',pct(f.current_bridge_rate)],
+  ['Средневзвешенная ставка краткосрочного кредита за период',pct(f.avg_bridge_rate)],
+  ['Средняя ставка проектного кредита без скидки за эскроу',pct(f.avg_pf_base_rate)],
+  ['Средняя фактическая ставка проектного кредита с учётом эскроу',pct(f.avg_pf_effective_rate)],
   ['Проценты и комиссии',money(f.financing_cost)],
-  ['Лимит ПФ',money(f.pf_limit)],
-  ['Остаток ПФ',money(f.ending_pf)]
+  ['Лимит проектного кредита',money(f.pf_limit)],
+  ['Остаток проектного кредита',money(f.ending_pf)]
  ].map(x=>`<div class="kpi"><span>${x[0]}</span><b>${x[1]}</b></div>`).join('');
 
  bridgeTable.innerHTML=
@@ -198,26 +198,26 @@ function renderResult(){
   row('Пиковый остаток',money(f.peak_bridge))+
   row('Текущая ключевая ставка',pct(f.current_key_rate))+
   row('Спред БРИДЖ',pct(f.bridge_spread))+
-  row('Ставка БРИДЖ на текущей ключевой',pct(f.current_bridge_rate))+
+  row('Ставка краткосрочного кредита при текущей ключевой ставке',pct(f.current_bridge_rate))+
   row('Ставка БРИДЖ на старте проекта',pct(f.bridge_rate_at_project_start))+
-  row('Средняя ключевая за период БРИДЖ',pct(f.avg_bridge_key_rate))+
-  row('Средневзвешенная ставка БРИДЖ за период',pct(f.avg_bridge_rate))+
+  row('Средняя ключевая ставка за период краткосрочного кредита',pct(f.avg_bridge_key_rate))+
+  row('Средневзвешенная ставка краткосрочного кредита за период',pct(f.avg_bridge_rate))+
   row('Начисленные проценты',money(f.bridge_interest))+
   row('Капитализация процентов',money(f.bridge_capitalization))+
   row('Перенесено в ПФ',money(f.transferred_bridge_interest));
 
  pfTable.innerHTML=
-  row('Лимит ПФ',money(f.pf_limit))+
+  row('Лимит проектного кредита',money(f.pf_limit))+
   row('Совокупная выборка',money(f.pf_draw_total))+
   row('Пиковый остаток',money(f.peak_pf))+
   row('Погашено основного долга',money(f.pf_repayment_total))+
   row('Остаток после раскрытия эскроу в РВЭ',money(f.rve_pf_shortfall))+
   row('Остаток',money(f.ending_pf))+
   row('Средняя ключевая ставка в период ПФ',pct(f.avg_pf_key_rate))+
-  row('Средняя ставка ПФ без эффекта эскроу',pct(f.avg_pf_base_rate))+
-  row('Ставка ПФ при покрытии эскроу 1×',pct(f.pf_special_rate))+
+  row('Средняя ставка проектного кредита без скидки за эскроу',pct(f.avg_pf_base_rate))+
+  row('Ставка проектного кредита при полном покрытии эскроу',pct(f.pf_special_rate))+
   pfStepRows(f)+
-  row('Средняя фактическая ставка ПФ с учётом эскроу',pct(f.avg_pf_effective_rate));
+  row('Средняя фактическая ставка проектного кредита с учётом эскроу',pct(f.avg_pf_effective_rate));
 
  interestTable.innerHTML=
   row('Проценты БРИДЖ',money(f.bridge_interest))+
@@ -247,7 +247,7 @@ function renderResult(){
   row('Проценты и комиссии',money(f.reported_interest_and_fees))+
  row('Корректировка переноса процентов БРИДЖ',`(${money(f.transferred_bridge_interest)})`)+
   `<tr><th>Знаменатель LLCR</th><th>${money(f.llcr_denominator)}</th></tr>`+
-  `<tr><th>LLCR</th><th>${mult(f.llcr)}</th></tr>`;
+  `<tr><th>Покрытие кредита за весь срок</th><th>${mult(f.llcr)}</th></tr>`;
 
  const taxMargins=f.tax_margin_by_product||{};
  // В рамке объекта нет жилого ядра: «Маржа основных продуктов» и строки
@@ -354,8 +354,8 @@ function renderResult(){
   // Каждый удельный — на свою базу (решение 4 ревизии книги): расходы — на
   // общую площадь и для сравнения с ценой на продаваемую; EBITDA и
   // прибыль — на продаваемую. Подписи баз — из словаря терминов.
-  row('Полная себестоимость',th(r.summary.full_cost_per_saleable_th)+'/м² прод. · '+th(r.summary.full_cost_per_total_area_th)+'/м² '+TERMS.total_area.genitive)+
-  row('Строительная себестоимость',th(r.summary.construction_cost_per_saleable_th)+'/м² прод. · '+th(r.summary.construction_cost_per_gns_th)+'/м² '+TERMS.core_total_area.genitive)+
+  row('Полная себестоимость',th(r.summary.full_cost_per_saleable_th)+'/м² продаваемой площади. '+th(r.summary.full_cost_per_total_area_th)+'/м² '+TERMS.total_area.genitive)+
+  row('Строительная себестоимость',th(r.summary.construction_cost_per_saleable_th)+'/м² продаваемой площади. '+th(r.summary.construction_cost_per_gns_th)+'/м² '+TERMS.core_total_area.genitive)+
   row('EBITDA на метр',th(r.summary.ebitda_per_saleable_th)+'/м² прод.')+
   row('Чистая прибыль на метр',th(r.summary.net_profit_per_saleable_th)+'/м² прод.'));
 
@@ -377,31 +377,31 @@ function renderResult(){
   :'';
  reportFinanceTable.innerHTML=
   purchaseLine+
-  row(r.summary.phase_count>1?'Расчётный БРИДЖ — сумма лимитов очередей':'Расчётный БРИДЖ',money(r.report.financing.calculated_bridge))+
-  row(r.summary.phase_count>1?'Пик одновременно открытых линий БРИДЖа очередей':'Фактический / пиковый БРИДЖ',money(r.report.financing.actual_bridge))+
+  row(r.summary.phase_count>1?'Расчётный лимит краткосрочного кредита — сумма лимитов очередей':'Расчётный лимит краткосрочного кредита',money(r.report.financing.calculated_bridge))+
+  row(r.summary.phase_count>1?'Пик одновременно открытых краткосрочных кредитов очередей':'Пиковая потребность в краткосрочном кредите',money(r.report.financing.actual_bridge))+
   // Не из банка: собственные деньги, заём учредителя, перехваченный чужой долг.
-  (Number(r.report.financing.own_funds||0)>0.5?row('Собственные средства до ПФ',money(r.report.financing.own_funds)+' <span style="color:#777;font-weight:400">без процентов</span>'):'')+
-  row(phased?'Лимит ПФ — сумма по очередям':'Лимит ПФ',money(r.report.financing.pf_limit))+
+  (Number(r.report.financing.own_funds||0)>0.5?row('Собственные средства до банковского финансирования',money(r.report.financing.own_funds)+' <span style="color:#777;font-weight:400">без процентов</span>'):'')+
+  row(phased?'Лимит проектного кредита — сумма по очередям':'Лимит проектного кредита',money(r.report.financing.pf_limit))+
   // Общий лимит по генеральным условиям — ожидание на все очереди, а не
   // потолок: НКЛ каждой считается заново при её открытии (владелец, 20.09.2026).
-  (phased&&Number(r.report.financing.pf_limit_general||0)>500000?row('Общий лимит ПФ по генеральным условиям',money(r.report.financing.pf_limit_general)+' <span style="color:#777;font-weight:400">ожидание, потолком очередей не служит</span>'):'')+
-  row('Пиковый ПФ',money(r.report.financing.pf_peak))+
+  (phased&&Number(r.report.financing.pf_limit_general||0)>500000?row('Общий лимит проектного кредита по генеральным условиям',money(r.report.financing.pf_limit_general)+' <span style="color:#777;font-weight:400">ожидание, потолком очередей не служит</span>'):'')+
+  row('Пиковый долг по проектному кредиту',money(r.report.financing.pf_peak))+
   // Ушла из плиток шапки: для общей оценки проекта величина неочевидная, а
   // здесь, среди лимитов и ставок, читается тем, чем является.
-  row('Пиковая (непокрытая эскроу) задолженность ПФ',money(r.report.financing.pf_uncovered_peak))+
+  row('Пиковый долг по проектному кредиту, не покрытый эскроу',money(r.report.financing.pf_uncovered_peak))+
   // Раскрытие эскроу — событие очереди, и у каждой оно своё. Подписи «в РВЭ»
   // на многоочередном проекте называли моментом сумму разнесённых во времени
   // событий: «раскрытый эскроу в РВЭ — какое из них?» (владелец, 31.08.2026).
   // Величины те же, но названы итогами, а по очередям они стоят в таблице
   // сравнения — с датой РВЭ у каждой.
-  row(phased?'Долг ПФ перед раскрытием — всего':'Долг ПФ перед раскрытием в РВЭ',
+  row(phased?'Долг по проектным кредитам перед раскрытиями — всего':'Долг по проектному кредиту перед раскрытием эскроу при вводе',
       money(r.report.financing.rve_pf_before_repayment))+
-  row(phased?'Раскрыто эскроу за проект':'Раскрытый эскроу в РВЭ',
+  row(phased?'Раскрыто эскроу за проект':'Раскрыто эскроу при вводе в эксплуатацию',
       money(r.report.financing.rve_escrow_release))+
   // Раскрытое и погашенное — разные величины: эскроу гасит СВОЙ ПФ, излишек
   // уходит в кассу. Без этой строки три числа рядом не вычитаются.
-  row('Из него на погашение ПФ',money(r.report.financing.rve_pf_repayment))+
-  row(phased?'Не покрыто эскроу при раскрытии — всего':'Остаток ПФ после раскрытия в РВЭ',
+  row('Из него направлено на погашение проектного кредита',money(r.report.financing.rve_pf_repayment))+
+  row(phased?'Не покрыто эскроу при раскрытии — всего':'Остаток проектного кредита после раскрытия эскроу при вводе',
       money(r.report.financing.rve_pf_shortfall))+
   // Плашка выше говорит «остаток гасится последующими продажами», а число,
   // отвечающее «погасился ли», стояло только в PDF и в книге. На экране его
@@ -413,21 +413,21 @@ function renderResult(){
   // очередях «предыдущая» не отвечает ни на что. Кто у кого принял и когда —
   // в таблице сравнения; здесь остаётся итог переоформленного за проект.
   (Number(r.report.financing.debt_carried_out||0)>0.5e6
-   ?row(phased?'Переоформлено между очередями, всего':'Долг передан в ПФ следующей очереди',
+   ?row(phased?'Переоформлено между очередями, всего':'Долг передан в проектный кредит следующей очереди',
         money(r.report.financing.debt_carried_out)):'')+
   (!phased&&Number(r.report.financing.carried_debt_in||0)>0.5e6
    ?row('в т.ч. принято от предыдущей очереди',money(r.report.financing.carried_debt_in)):'')+
   row((Number(r.report.financing.debt_carried_out||0)>0.5e6
        ?'Осталось непогашенным на очереди'
-       :'Непогашенный долг ПФ на конец проекта')
-      +(Number(r.report.financing.ending_pf||0)>0?' · дефолт':''),
+       :'Непогашенный проектный кредит на конец проекта')
+      +(Number(r.report.financing.ending_pf||0)>0?'. Дефолт':''),
       money(r.report.financing.ending_pf))+
   (r.report.financing.peak_total_debt!=null?row('Максимальный совокупный долг',money(r.report.financing.peak_total_debt)):'')+
   // Ставки — в соседней карточке «Ставки и долговая нагрузка»: десять строк
   // стояли в обеих карточках рядом, одними словами и одними числами (ревизия
   // интерфейса, S7). Здесь — лимиты, пики и итог долга; там — только ставки.
   row('Проценты и комиссии',money(r.report.financing.interest_and_fees))+
-  `<tr><th>LLCR</th><th>${mult(r.summary.llcr)}</th></tr>`;
+  `<tr><th>Покрытие кредита за весь срок</th><th>${mult(r.summary.llcr)}</th></tr>`;
 
  const sb=r.summary.social_payment_breakdown||{};
  const socialMode=r.summary.social_payment_mode||'—';
@@ -439,13 +439,13 @@ function renderResult(){
   const need=r.summary.social_required||{};
   if(!need.available)return `<tr><td colspan="2" style="color:#777;font-size:11px">Расчётная потребность города не определена: ${escapeHtml(need.basis||'источника нет')}.</td></tr>`;
   const gap=need.gap||{};
-  const parts=[['ДОО','kindergarten_places','мест'],['СОШ','school_places','мест'],
+  const parts=[['Детские сады','kindergarten_places','мест'],['Школы','school_places','мест'],
                ['Поликлиника','clinic_capacity','пос./смену']]
    .filter(([,key])=>Number(need[key]||0)>0)
    .map(([label,key,unit])=>`${label} ${num(need[key]||0)} ${unit}`
      +(Number(gap[key]||0)>0?` (из них не строим ${num(gap[key])})`:''));
   if(!parts.length)return '';
-  return `<tr><td colspan="2" style="color:#777;font-size:11px">Расчётная потребность города — ${parts.join(', ')}. Основание: ${escapeHtml(need.basis||'')}. Метры соцобъектов, которые строит город, в ГНС проекта не входят.</td></tr>`;
+  return `<tr><td colspan="2" style="color:#777;font-size:11px">Расчётная потребность города — ${parts.join(', ')}. Основание: ${escapeHtml(need.basis||'')}. Площадь социальных объектов, которые строит город, не входит в наземную площадь проекта.</td></tr>`;
  })();
  const construction=sb.construction||{};
  const compensation=sb.compensation||{};
@@ -495,7 +495,7 @@ function renderResult(){
     socialPerMetre(r)+socialNeedRow;
  }
 
- // Расчётный лимит БРИДЖа — цифра ОДНОГО договора: покупка, денежная
+ // Расчётный лимит краткосрочного кредита — цифра ОДНОГО договора: покупка, денежная
  // соцкомпенсация и проектирование, под которые банк открывает линию до РнС.
  // У проекта с очередями таких договоров столько же, сколько очередей, и
  // открыты они в разные годы — сложенные в одну сумму, они дают лимит,
@@ -521,12 +521,12 @@ function renderResult(){
  const bridgeTotal=bridgeCalc.total, bridgeUses=bridgeCalc.uses;
  const bridgeShare=value=>bridgeTotal>0?(value/bridgeTotal*100).toLocaleString('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1})+'%':'—';
  function bridgeActualNoteText(queues){
-  const base='Оплачено к месяцу пика. До открытия ПФ у очереди нет ни выручки, ни ПФ, поэтому остаток её БРИДЖа равен оплаченному. Разница с расчётным лимитом — расходы, под которые лимит не даётся.';
+  const base='Оплачено к месяцу пика. До открытия проектного кредита у очереди нет ни выручки, ни поступлений этого кредита. Поэтому потребность в краткосрочном кредите равна уже оплаченным расходам. Разница с расчётным лимитом — расходы, под которые лимит не даётся.';
   if(!queues||!queues.on_bridge||!queues.on_bridge.length)return base;
   const parts=[];
-  if(queues.refinanced&&queues.refinanced.length)parts.push(queues.refinanced.join(', ')+' к этому месяцу уже на ПФ — их расходы сюда не входят');
+  if(queues.refinanced&&queues.refinanced.length)parts.push(queues.refinanced.join(', ')+' к этому месяцу уже перешли на проектный кредит. Их расходы сюда не входят');
   if(queues.not_started&&queues.not_started.length)parts.push(queues.not_started.join(', ')+' ещё не начаты');
-  return 'Пик свода — месяц, когда на БРИДЖе '+queues.on_bridge.join(', ')+(parts.length?'; '+parts.join('; '):'')+'. '+base;
+  return 'Пик свода приходится на месяц, когда краткосрочный кредит нужен очередям '+queues.on_bridge.join(', ')+(parts.length?'. '+parts.join('. '):'')+'. '+base;
  }
  const bridgePurposeEl=document.getElementById('bridgePurposeTable');
  const bridgeLimitPhases=(phaseBundle&&phaseBundle.phases&&phaseBundle.phases.length>1&&r===phaseBundle.consolidated)?phaseBundle.phases:null;
@@ -537,21 +537,21 @@ function renderResult(){
    const calc=bridgeUsesOf(p.result||{});
    const share=value=>calc.total>0?(value/calc.total*100).toLocaleString('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1})+'%':'—';
    const name=escapeHtml(p.name||'Очередь');
-   if(!calc.uses.length)return `<tbody><tr><th colspan="3">${name} · лимит БРИДЖа не рассчитывается</th></tr></tbody>`;
+   if(!calc.uses.length)return `<tbody><tr><th colspan="3">${name} · лимит краткосрочного кредита не рассчитывается</th></tr></tbody>`;
    return `<tbody><tr><th colspan="3">${name}</th></tr>`
     +calc.uses.map(x=>`<tr><td>${x[0]}</td><td>${money(x[1])}</td><td>${share(x[1])}</td></tr>`).join('')
-    +`<tr><th>Лимит БРИДЖа ${name}</th><th>${money(calc.total)}</th><th>${calc.total>0?'100,0%':'—'}</th></tr></tbody>`;
+    +`<tr><th>Лимит краткосрочного кредита ${name}</th><th>${money(calc.total)}</th><th>${calc.total>0?'100,0%':'—'}</th></tr></tbody>`;
   }).join('');
   bridgePurposeEl.innerHTML=`<thead><tr><th>Цель</th><th>Сумма</th><th>Доля</th></tr></thead>`+blocks;
-  if(bridgePurposeTitle)bridgePurposeTitle.textContent='Расчётный лимит БРИДЖа — по очередям';
-  if(bridgePurposeNote)bridgePurposeNote.textContent='Лимит считает банк по каждому договору отдельно: у каждой очереди своя линия до открытия её ПФ. Сложенные вместе, лимиты дали бы договор, которого никто не выдавал, поэтому свода здесь нет. Смена ВРИ / земельные права, проценты и комиссии в расчётный лимит не входят.';
+  if(bridgePurposeTitle)bridgePurposeTitle.textContent='Расчётный лимит краткосрочного кредита по очередям';
+  if(bridgePurposeNote)bridgePurposeNote.textContent='Лимит считает банк по каждому договору отдельно: у каждой очереди своя линия до открытия её проектного кредита. Сложенные вместе, лимиты дали бы договор, которого никто не выдавал, поэтому свода здесь нет. Смена разрешённого использования земли и земельные права, проценты и комиссии в расчётный лимит не входят.';
  }else{
   bridgePurposeEl.innerHTML=
     `<thead><tr><th>Цель</th><th>Сумма</th><th>Доля</th></tr></thead>`+
     `<tbody>${bridgeUses.map(x=>`<tr><td>${x[0]}</td><td>${money(x[1])}</td><td>${bridgeShare(x[1])}</td></tr>`).join('')}</tbody>`+
-    `<tfoot><tr><th>Итого БРИДЖ</th><th>${money(bridgeTotal)}</th><th>${bridgeTotal>0?'100,0%':'—'}</th></tr></tfoot>`;
-  if(bridgePurposeTitle)bridgePurposeTitle.textContent='Структура расчётного БРИДЖа';
-  if(bridgePurposeNote)bridgePurposeNote.textContent='Смена ВРИ / земельные права, проценты и комиссии в расчётный лимит БРИДЖа не входят.';
+    `<tfoot><tr><th>Итого краткосрочный кредит</th><th>${money(bridgeTotal)}</th><th>${bridgeTotal>0?'100,0%':'—'}</th></tr></tfoot>`;
+  if(bridgePurposeTitle)bridgePurposeTitle.textContent='На что рассчитан лимит краткосрочного кредита';
+  if(bridgePurposeNote)bridgePurposeNote.textContent='Смена разрешённого использования земли и земельные права, проценты и комиссии в расчётный лимит краткосрочного кредита не входят.';
  }
 
  // Фактический пик — по статьям, оплаченным к месяцу пика. Лимит методики и
@@ -568,36 +568,36 @@ function renderResult(){
  const bridgeActualTotal=Number(r.report.financing.actual_bridge||0);
  const bridgeActualEl=document.getElementById('bridgeActualTable');
  const bridgeShareCell=x=>`<td>${(Number(x.share||0)*100).toLocaleString('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1})}%</td>`;
- const bridgeRowsHtml=rows=>rows.map(x=>`<tr><td>${escapeHtml(x.label)}</td><td>${money(x.value)}</td>${bridgeShareCell(x)}</tr>`).join('');
+ const bridgeRowsHtml=rows=>rows.map(x=>`<tr><td>${escapeHtml(x.label==='ИРД и согласования'?'Подготовка документов и согласования':x.label)}</td><td>${money(x.value)}</td>${bridgeShareCell(x)}</tr>`).join('');
  const bridgePhases=(phaseBundle&&phaseBundle.phases&&phaseBundle.phases.length>1&&r===phaseBundle.consolidated)?phaseBundle.phases:null;
  if(bridgeActualEl&&bridgePhases){
   const blocks=bridgePhases.map(p=>{
    const pf=((p.result||{}).report||{}).financing||{};
    const rows=pf.actual_bridge_structure||[], peak=Number(pf.actual_bridge||0), when=String(pf.actual_bridge_month||'');
-   if(!rows.length)return `<tbody><tr><th colspan="3">${escapeHtml(p.name||'Очередь')} · БРИДЖ не привлекался</th></tr></tbody>`;
-   return `<tbody><tr><th colspan="3">${escapeHtml(p.name||'Очередь')} · пик ${money(peak)}${when?' · '+dateRu(when):''}</th></tr>${bridgeRowsHtml(rows)}<tr><th>Пик БРИДЖа ${escapeHtml(p.name||'')}</th><th>${money(peak)}</th><th>100,0%</th></tr></tbody>`;
+   if(!rows.length)return `<tbody><tr><th colspan="3">${escapeHtml(p.name||'Очередь')} · Краткосрочный кредит не привлекался</th></tr></tbody>`;
+   return `<tbody><tr><th colspan="3">${escapeHtml(p.name||'Очередь')} · пик ${money(peak)}${when?' · '+dateRu(when):''}</th></tr>${bridgeRowsHtml(rows)}<tr><th>Пик краткосрочного кредита ${escapeHtml(p.name||'')}</th><th>${money(peak)}</th><th>100,0%</th></tr></tbody>`;
   }).join('');
   bridgeActualEl.innerHTML=`<thead><tr><th>Статья</th><th>Оплачено к пику очереди</th><th>Доля</th></tr></thead>`+blocks;
   const monthEl=document.getElementById('bridgeActualMonth');
   if(monthEl)monthEl.textContent=' · по очередям';
   const noteEl=document.getElementById('bridgeActualNote');
   const queues=r.report.financing.actual_bridge_queues||null;
-  if(noteEl)noteEl.textContent='У каждой очереди свой БРИДЖ до открытия её ПФ; оплачено к месяцу пика этой очереди. '
+  if(noteEl)noteEl.textContent='У каждой очереди свой краткосрочный кредит до открытия проектного кредита. Показаны расходы, оплаченные к месяцу пика этой очереди. '
    +(bridgeActualTotal>0?`Свод: наибольшая сумма одновременно открытых линий — ${money(bridgeActualTotal)}${r.report.financing.actual_bridge_month?' в '+dateRu(String(r.report.financing.actual_bridge_month)):''}${queues&&queues.on_bridge&&queues.on_bridge.length?' ('+queues.on_bridge.join(', ')+')':''}.`:'');
  }else if(bridgeActualEl){
   bridgeActualEl.innerHTML=bridgeActual.length?
    (`<thead><tr><th>Статья</th><th>Оплачено к пику</th><th>Доля</th></tr></thead>`
     +`<tbody>${bridgeRowsHtml(bridgeActual)}</tbody>`
-    +`<tfoot><tr><th>Пик БРИДЖа</th><th>${money(bridgeActualTotal)}</th><th>${bridgeActualTotal>0?'100,0%':'—'}</th></tr></tfoot>`)
+    +`<tfoot><tr><th>Пик краткосрочного кредита</th><th>${money(bridgeActualTotal)}</th><th>${bridgeActualTotal>0?'100,0%':'—'}</th></tr></tfoot>`)
    :'';
   const monthEl=document.getElementById('bridgeActualMonth');
   const when=String(r.report.financing.actual_bridge_month||'');
   const queues=r.report.financing.actual_bridge_queues||null;
-  if(monthEl)monthEl.textContent=(when?' · '+dateRu(when):'')+(queues&&queues.on_bridge&&queues.on_bridge.length?' · на БРИДЖе: '+queues.on_bridge.join(', '):'');
+  if(monthEl)monthEl.textContent=(when?' на '+dateRu(when):'')+(queues&&queues.on_bridge&&queues.on_bridge.length?' · на БРИДЖе: '+queues.on_bridge.join(', '):'');
   const noteEl=document.getElementById('bridgeActualNote');
   if(noteEl)noteEl.textContent=bridgeActual.length
    ?bridgeActualNoteText(queues)
-   :'БРИДЖ не привлекался.';
+   :'Краткосрочный кредит не привлекался.';
  }
 
  // Каждая строка — на свою базу, решённую движком (`base`), и подписана ею;
@@ -654,16 +654,16 @@ function renderResult(){
   row('Сценарий ключевой ставки',rateScenarioLabel(inputs.rate_scenario))+
   row('Текущая ключевая ставка',pct(r.report.financing.current_key_rate))+
   row('Спред БРИДЖ',pct(r.report.financing.bridge_spread))+
-  row('Ставка БРИДЖ на текущей ключевой',pct(r.report.financing.current_bridge_rate))+
-  row('Средняя ключевая за период БРИДЖ',pct(r.report.financing.avg_bridge_key_rate))+
-  row('Средневзвешенная ставка БРИДЖ за период',pct(r.report.financing.avg_bridge_rate))+
-  row('Средняя ключевая в период ПФ',pct(r.report.financing.avg_pf_key_rate))+
-  row('Средняя ставка ПФ без эффекта эскроу',pct(r.report.financing.avg_pf_base_rate))+
-  row('Ставка ПФ при покрытии эскроу 1×',pct(r.report.financing.pf_special_rate))+
+  row('Ставка краткосрочного кредита при текущей ключевой ставке',pct(r.report.financing.current_bridge_rate))+
+  row('Средняя ключевая ставка за период краткосрочного кредита',pct(r.report.financing.avg_bridge_key_rate))+
+  row('Средневзвешенная ставка краткосрочного кредита за период',pct(r.report.financing.avg_bridge_rate))+
+  row('Средняя ключевая ставка за период проектного кредита',pct(r.report.financing.avg_pf_key_rate))+
+  row('Средняя ставка проектного кредита без скидки за эскроу',pct(r.report.financing.avg_pf_base_rate))+
+  row('Ставка проектного кредита при полном покрытии эскроу',pct(r.report.financing.pf_special_rate))+
   pfStepRows(r.report.financing)+
   // Пики, лимит, проценты и LLCR — в карточке «Финансирование» рядом; здесь
   // стояли их повторы (ревизия интерфейса, S7).
-  row('Средняя фактическая ставка ПФ с учётом эскроу',pct(r.report.financing.avg_pf_effective_rate));
+  row('Средняя фактическая ставка проектного кредита с учётом эскроу',pct(r.report.financing.avg_pf_effective_rate));
 
  // Признак приходит из движка и читается как есть: выводить «продаётся ли»
  // из нулевой выручки значило бы путать «не продал в этом расчёте» с «не
@@ -731,7 +731,7 @@ function renderResult(){
    // Цена одной квартиры — десятки миллионов: в миллиардах она выходила
    // «0,03 млрд ₽» (ревизия интерфейса, S5). PDF пишет её в млн ₽ — так же.
    row('Средняя цена квартиры',mln(Number(ap.avg_unit_price_mln||0)*1e6))+
-   row('Темп продаж до РВЭ',num2(ap.pace_pre_rve_units)+' кв./мес.')+
+   row('Темп продаж до ввода в эксплуатацию',num2(ap.pace_pre_rve_units)+' кв./мес.')+
    row('Средний темп за период продаж',num2(ap.pace_units)+' кв./мес.')+
    row('Пиковый месяц',num2(ap.peak_units)+' кв.')
    :'';
@@ -774,7 +774,7 @@ function renderResult(){
       {label:'Итого',value:(r.revenue||{}).total,role:'total',group:'all'}];
   revenueTable.innerHTML=rs.map(x=>{
    const c=x.group==='all'?'th':'td',cls=x.role==='total'?(x.group==='all'?'':' class="rs-total"'):' class="rs-part"';
-   return `<tr${cls} data-key="${escapeHtml(x.key||'')}" data-group="${x.group}" data-role="${x.role}"><${c}>${escapeHtml(x.label)}</${c}><${c}>${money(x.value)}</${c}><${c}>${x.share==null?'—':pct(x.share)}</${c}><${c}>${unitNum(x.per_saleable_th,2)}</${c}></tr>`;
+   return `<tr${cls} data-key="${escapeHtml(x.key||'')}" data-group="${x.group}" data-role="${x.role}"><${c}>${escapeHtml(x.label==='ИРД и согласования'?'Подготовка документов и согласования':x.label)}</${c}><${c}>${money(x.value)}</${c}><${c}>${x.share==null?'—':pct(x.share)}</${c}><${c}>${unitNum(x.per_saleable_th,2)}</${c}></tr>`;
   }).join('');
  }
  renderNonresStrategy(r);
@@ -876,7 +876,7 @@ function renderResult(){
    +`<td>${num(sold)}${small(sold?'':'места обеспечивают посетителей, не продаются')}</td></tr>`;
  };
  reportTep.innerHTML=
-  `<thead><tr><th>Продукт</th><th>ГНС наземная, м²</th><th>Подземная, м²</th><th>Продаваемая площадь, м²</th><th>Передаётся, м²</th><th>Построено</th><th>Продаётся</th></tr></thead>`+
+  `<thead><tr><th>Продукт</th><th>Наземная площадь, м²</th><th>Подземная, м²</th><th>Продаваемая площадь, м²</th><th>Передаётся, м²</th><th>Построено</th><th>Продаётся</th></tr></thead>`+
   `<tbody>`+
   // Строку вне состава проекта движок помечает сам (`row_outside_project`):
   // то, что тип проекта не считает (нулевой «Подземный паркинг» дома рядом с
@@ -886,8 +886,8 @@ function renderResult(){
    +`<td>${isUnder(x)?dash:num(x.gns)}</td>`
    +`<td>${isUnder(x)?num(x.gns):(objUnder(x)>0&&!objParkUnits(x)?num(objUnder(x)):dash)}</td>`
    +`<td>${num(x.saleable)}</td><td>${num(x.transfer)}</td>`
-   +`<td>${countWithMeasure(x.key,x.units)}${unitNote(x)}</td>`
-   +`<td>${countWithMeasure(x.key,soldUnits(x))}</td></tr>`
+   +`<td>${countWithMeasure(x.key,x.units).replace(/м\/м/g,'машино-мест')}${unitNote(x)}</td>`
+   +`<td>${countWithMeasure(x.key,soldUnits(x)).replace(/м\/м/g,'машино-мест')}</td></tr>`
    +objParkRow(x)).join('')+
   `</tbody><tfoot><tr><th>Итого</th><th>${num(aboveGns)}</th><th>${num(underTotal)}</th>`
   +`<th>${num(r.tep.total.saleable)}</th><th>${num(transferTotal)}</th>`
@@ -919,7 +919,7 @@ function socialPerMetre(r){
  const value=Number(r.summary.social_payment||0);
  if(!(value>0)||!(gns>0))return '';
  const per=(area)=>area>0?num2(value/area/1000)+' тыс ₽/м²':'—';
- return row('Нагрузка на метр',per(gns)+' ГНС · '+per(saleable)+' прод.');
+ return row('Нагрузка на метр',per(gns)+' наземной площади. '+per(saleable)+' продаваемой площади.');
 }
 
 function renderReportSensitivity(){
@@ -1054,7 +1054,7 @@ function renderGantt(targetId,calendar){
      const shape=e.kind==='milestone'
        ? `<div class="gantt-diamond${phaseClass}" style="${phaseStyle}left:${l}%"></div>`
        : `<div class="gantt-bar${phaseColor?'':cls}${phaseClass}" style="${phaseStyle}left:${l}%;width:${w}%"></div>`;
-     html+=`<div class="gantt-row${phaseColor?' phase-row':''}" style="${phaseStyle}"><div class="gantt-label">${e.label}<span class="gantt-date">${dateRu(e.start)}${e.end!==e.start?' — '+dateRu(e.end):''}</span></div><div class="gantt-track">${gridMarkup}${shape}</div></div>`;
+     html+=`<div class="gantt-row${phaseColor?' phase-row':''}" style="${phaseStyle}"><div class="gantt-label">${escapeHtml(e.label==='ИРД и согласования'?'Подготовка документов и согласования':e.label)}<span class="gantt-date">${dateRu(e.start)}${e.end!==e.start?' — '+dateRu(e.end):''}</span></div><div class="gantt-track">${gridMarkup}${shape}</div></div>`;
    });
  });
  html+='</div>';target.innerHTML=html;

@@ -215,7 +215,7 @@ def _assert_total_escrow_and_existing_tiles(built, items, *, quarter_escrow=Fals
         expected.append('На эскроу по продажам квартала')
     expected += ['Утверждённый бюджет', 'Лимит банка', 'Выбрано у банка',
                  'Оплачено с начала проекта', 'Осталось по смете после всех оплат',
-                 'Расчётная потребность в допфинансировании', 'Эскроу на платежи по НКЛ',
+                 'Расчётная потребность в допфинансировании', 'Хватит ли эскроу на погашение кредита',
                  'Бюджет стройки за месяц', 'Бюджет коммерции за месяц']
     previous = [item for item in items if item is not total[0]]
     assert [item['label'] for item in previous] == expected

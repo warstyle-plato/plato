@@ -280,7 +280,7 @@ def vri_obligation_date(x: dict[str, Any], permit: date) -> tuple[date, str, boo
     if mode == "manual":
         return permit, "Выбран ручной режим, но дата не задана — принята дата РнС", True
     if mode == "before_rns_1m":
-        return add_months(permit, -1), "Оценочная дата — за месяц до РнС", True
+        return add_months(permit, -1), "Оценочная дата — за месяц до разрешения на строительство", True
     if mode == "before_rns_3m":
         return add_months(permit, -3), "Оценочная дата — за три месяца до РнС", True
     if mode == "after_purchase":
@@ -289,7 +289,7 @@ def vri_obligation_date(x: dict[str, Any], permit: date) -> tuple[date, str, boo
         return add_months(start, months), f"Оценочная дата — через {months} мес. после покупки", True
     if mode == "at_rns":
         return permit, "Оценочная дата — в дату РнС", True
-    return add_months(permit, -1), "Оценочная дата — за месяц до РнС", True
+    return add_months(permit, -1), "Оценочная дата — за месяц до разрешения на строительство", True
 
 
 def vri_cadastral_change_date(x: dict[str, Any], permit: date) -> date | None:

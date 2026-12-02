@@ -140,7 +140,7 @@ def standalone_objects_report_order() -> tuple[StandaloneObject, ...]:
 
 # Имена объектов в таблице продуктов, которые отличаются от имени строки ТЭП.
 # Остальные берут имя строки: одно имя на продукт.
-_PRODUCT_SPEC_LABELS = {"offices": "Офисы / МФОЦ"}
+_PRODUCT_SPEC_LABELS = {}
 _CALENDAR_OBJECT_LABELS = {"sports": "ФОК / спорт"}
 
 
