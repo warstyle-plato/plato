@@ -145,12 +145,18 @@ def timeline(schedule, cut, overlays=None, *, include_day='', headroom_days=0, e
                           gpr.day(include_day)+dt.timedelta(days=headroom_days)))
     relative = schedule.get('calendar_basis') == 'relative'
     anchored = (schedule.get('anchor') or {}).get('handover_date') if relative else None
+    explicit = relative and schedule.get('start_conditions') is not None
+    if explicit and schedule.get('calendar_state') != 'anchored':
+        anchored = None
     if relative:
         maximum = max((column['finish_day'] for column in schedule.get('columns') or []), default=0)
         first = gpr.day(anchored)
         origin = first
         if origin:
             dates = [origin, origin+dt.timedelta(days=max(maximum-1, 0))]
+            if explicit:
+                dates.extend(gpr.day(line.get(key)) for line in schedule.get('lines') or []
+                             for key in ('start','finish') if gpr.day(line.get(key)))
             dates.extend(view_days)
             first, last = min(dates), max(dates)
             maximum = (last-first).days+1
@@ -348,7 +354,7 @@ def presentation(schedule, overlays, cut, positions=(), *, statement=None, sourc
                 begin, end = (gpr.day(part['start'])-first).days, (gpr.day(part['finish'])-first).days+1
             else:
                 begin, end = part.get('start_offset', (part.get('start_day') or 1)-1), part.get('end_offset', part.get('finish_day') or 0)
-            if schedule.get('calendar_basis') == 'relative' and 'start_offset' in part:
+            if schedule.get('calendar_basis') == 'relative' and 'start_offset' in part and not line.get('relative_anchor_kind'):
                 begin, end = part['start_offset'], part['end_offset']
                 anchor = gpr.day((schedule.get('anchor') or {}).get('handover_date'))
                 if first and anchor:
@@ -373,6 +379,8 @@ def presentation(schedule, overlays, cut, positions=(), *, statement=None, sourc
         rows.append({'code': line['code'], 'name': line['name'], 'start': line.get('start'),
                      'finish': line.get('finish'), 'relative_segments': line.get('relative_segments'),
                      'duration_printed': line.get('duration_printed'), 'relative_unit': line.get('relative_unit'),
+                     'relative_anchor_kind':line.get('relative_anchor_kind'),
+                     'relative_anchor_source':line.get('relative_anchor_source'),
                      'page': line.get('page'), 'bars': bars, 'physical': overlay,
                      'progress': progress, 'deadline_status': deadline_status(line,progress,cut),
                      'reporting': model,
@@ -734,6 +742,11 @@ def workbook(meta, cached):
              if line.get('duration_printed') is not None else '')+
             ('\n'+progress_text(progress) if progress else '\nПригодного отдельного физического показателя нет.')), 'DevelopAid')
         sheet.cell(row,2).comment.text += '\n'+json.dumps(identity(line,'source_plan'),ensure_ascii=False)
+        if line.get('relative_anchor_source'):
+            condition=line['relative_anchor_source']
+            sheet.cell(row,2).comment.text += '\nОснование начала: '+condition['quote']+'; ГПР, стр. '+str(condition['source']['page'])
+            if not line.get('start'):
+                sheet.cell(row,2).comment.text += '\nСоответствующая дата начала не подтверждена; календарные даты не рассчитаны.'
         status_note(row,views[line['code']].get('deadline_status'))
         write_reporting(row,line)
         row += 1

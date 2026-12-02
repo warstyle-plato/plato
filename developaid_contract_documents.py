@@ -41,6 +41,7 @@ READER_VERSION = 18
 # Schedule geometry has its own cache epoch; it cannot change the approved
 # contract/price/terms reader or its historical provenance witness.
 GPR_READER_VERSION = 1
+RELATIVE_GPR_READER_VERSION = 1
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -642,6 +643,87 @@ RELATIVE_ASSUMPTION = ('В исходном ГПР указаны относит
                        'только от вручную указанной даты передачи площадки. Границы недель — оценка по '
                        'полосам, а юридический срок и условия начала работ проверяются отдельно.')
 
+RELATIVE_INTERVAL_ASSUMPTION = ('В исходном ГПР указаны интервалы календарных дней от начала работ. '
+    'Границы прочитаны из шапки и закрашенных ячеек; календарные даты появляются только после указания '
+    'подтверждающего документа для соответствующего начала. Условия договора и переносы сроков проверяются отдельно.')
+
+
+def relative_interval_cache(schedule):
+    """Only this new interval format or a wholly unread legacy weekly chart."""
+    return isinstance(schedule,dict) and (schedule.get('assumption') == RELATIVE_INTERVAL_ASSUMPTION or
+        schedule.get('assumption') == WEEKS_ASSUMPTION and bool(schedule.get('lines')) and
+        all(not line.get('start') and not line.get('finish') and not line.get('bar')
+            for line in schedule['lines']))
+
+
+def _relative_day_intervals(page, words):
+    """Explicit ordinal day ranges, never a guessed month or a missing date."""
+    across, down = _rules(page)
+    grouped = {}
+    for word in words:
+        grouped.setdefault(word[5:7], []).append(word)
+    captions = [row for row in grouped.values() if re.fullmatch(
+        r'календарные\s+дни\s+с\s+даты\s+начала\s+работ',
+        _space(' '.join(w[4] for w in sorted(row, key=lambda w: w[0]))), re.I)]
+    if not captions:
+        return None
+    if len(captions) != 1:
+        return False
+    caption = captions[0]
+    caption_bottom = max(w[3] for w in caption)
+    candidates = [w for w in words if caption_bottom <= w[1] <= caption_bottom+35
+                  and re.fullmatch(r'\d{1,4}\s*[-–—]\s*\d{1,4}', w[4])]
+    if len(candidates) < 2:
+        return False
+    bands = {}
+    for word in candidates:
+        bands.setdefault(round((word[1]+word[3])/2/8), []).append(word)
+    if len(bands) != 1:
+        return False
+    row = sorted(next(iter(bands.values())), key=lambda w: w[0])
+    top, bottom = min(w[1] for w in row), max(w[3] for w in row)
+    centers = [(w[0]+w[2])/2 for w in row]
+    borders = [(x0,x1) for y,x0,x1 in across if caption_bottom-1 <= y <= top+1
+               and x0 < centers[0] and x1 > centers[-1]]
+    if not borders:
+        return False
+    left, right = min(borders, key=lambda pair: pair[1]-pair[0])
+    if min(w[0] for w in caption) < left-1 or max(w[2] for w in caption) > right+1:
+        return False
+    mid = (top+bottom)/2
+    bounds = _merge([x for x,y0,y1 in down if y0 <= mid <= y1 and left-1 <= x <= right+1]+[left,right])
+    if len(bounds) != len(row)+1:
+        return False  # An empty/malformed physical calendar column stays unknown.
+    spans, labels = [], []
+    for index,(x0,x1) in enumerate(zip(bounds,bounds[1:])):
+        cell = sorted([w for w in words if top-1 <= (w[1]+w[3])/2 <= bottom+1
+                       and x0 <= (w[0]+w[2])/2 < x1], key=lambda w: w[0])
+        literal = _space(' '.join(w[4] for w in cell))
+        match = re.fullmatch(r'(\d{1,4})\s*[-–—]\s*(\d{1,4})', literal)
+        if not match:
+            return False
+        begin,end = map(int, match.groups())
+        if begin != (spans[-1][1]+1 if spans else 1) or end < begin or end > 3660:
+            return False
+        spans.append((begin,end,literal))
+        labels.append((index+1,(x0+x1)/2,top,bottom))
+    return labels,spans,bounds
+
+
+def _relative_start_conditions(page, page_number):
+    conditions = []
+    for text in page.get_text().splitlines():
+        quote = _space(text)
+        if re.fullmatch(r'Срок начала строительно[-–]монтажных Работ:\s*дата подписания Сторонами '
+                        r'Акта приема[-–]передачи строительной площадки', quote, re.I):
+            conditions.append({'kind':'signed_site_handover','field':'handover_date',
+                               'quote':quote,'source':{'page':page_number}})
+        if re.fullmatch(r'Начало приобретения оборудования и материалов\s*[-–—]\s*'
+                        r'дата оплаты аванса по Договору', quote, re.I):
+            conditions.append({'kind':'paid_advance','field':'advance_date',
+                               'quote':quote,'source':{'page':page_number}})
+    return conditions
+
 
 def _relative_page(page, page_number, schedule):
     """Ordinal week/day bars, including PDFs whose outer borders are not drawn.
@@ -651,6 +733,9 @@ def _relative_page(page, page_number, schedule):
     «рабочих и ИТР» number is never silently split into two populations.
     """
     words, grid = _words(page), _Grid(page)
+    intervals = _relative_day_intervals(page, words)
+    if intervals is False:
+        return False
     unit_re = re.compile(r'^(?:недел[яиь]|день|дня|дней)$', re.I)
     groups = {}
     for word in words:
@@ -661,32 +746,47 @@ def _relative_page(page, page_number, schedule):
                                    round((word[1]+word[3])/2 / 8)), []).append(
                     (int(peers[0][4]), (word[0]+word[2])/2, min(word[1], peers[0][1]),
                      max(word[3], peers[0][3])))
-    labels = max(groups.values(), key=len, default=[])
-    labels.sort(key=lambda value: value[1])
-    if len(labels) < 2 or [n for n, *_ in labels] != list(range(1, len(labels)+1)):
-        return False
-    unit = next(key[0] for key, value in groups.items() if value is labels)
+    if intervals:
+        labels, spans, bounds = intervals
+        unit = 'day'
+    else:
+        labels = max(groups.values(), key=len, default=[])
+        labels.sort(key=lambda value: value[1])
+        if len(labels) < 2 or [n for n, *_ in labels] != list(range(1, len(labels)+1)):
+            return False
+        unit = next(key[0] for key, value in groups.items() if value is labels)
+        spans = [(i*(7 if unit == 'week' else 1)+1,(i+1)*(7 if unit == 'week' else 1),
+                  f'{i+1} '+('неделя' if unit == 'week' else 'день')) for i in range(len(labels))]
     step = 7 if unit == 'week' else 1
     top, header_bottom = min(v[2] for v in labels), max(v[3] for v in labels)
     across, down = _rules(page)
     # Rules between adjacent centres are authoritative. Page-wide EDO rules
     # outside the table cannot become an extra calendar column.
     centers = [v[1] for v in labels]
-    bounds = []
-    for left, right in zip(centers, centers[1:]):
-        found = [x for x, y0, y1 in down if left < x < right and y0 <= header_bottom and y1 >= top]
-        bounds.append(min(found, key=lambda x: abs(x-(left+right)/2)) if found else (left+right)/2)
-    first = max((x for x, y0, y1 in down if x < centers[0] and y0 <= header_bottom and y1 >= top),
-                default=centers[0]-(bounds[0]-centers[0]))
-    ends = [x1 for y, x0, x1 in across if header_bottom <= y <= header_bottom+80
-            and x0 < first and x1 > centers[-1]]
-    last = min(ends) if ends else centers[-1]+(centers[-1]-bounds[-1])
-    bounds = [first, *bounds, last]
-    codes = sorted((w for w in words if _CODE.fullmatch(w[4]) and w[4].endswith('.')
+    if intervals:
+        first,last = bounds[0],bounds[-1]
+    else:
+        bounds = []
+        for left, right in zip(centers, centers[1:]):
+            found = [x for x, y0, y1 in down if left < x < right and y0 <= header_bottom and y1 >= top]
+            bounds.append(min(found, key=lambda x: abs(x-(left+right)/2)) if found else (left+right)/2)
+        first = max((x for x, y0, y1 in down if x < centers[0] and y0 <= header_bottom and y1 >= top),
+                    default=centers[0]-(bounds[0]-centers[0]))
+        ends = [x1 for y, x0, x1 in across if header_bottom <= y <= header_bottom+80
+                and x0 < first and x1 > centers[-1]]
+        last = min(ends) if ends else centers[-1]+(centers[-1]-bounds[-1])
+        bounds = [first, *bounds, last]
+    codes = sorted((w for w in words if _CODE.fullmatch(w[4]) and (intervals or w[4].endswith('.'))
                     and w[2] < first and w[1] >= header_bottom), key=lambda w: w[1])
     if not codes:
         return False
     code_x = min(w[0] for w in codes)
+    if intervals:
+        code_right = min((x for x,y0,y1 in down if code_x < x < first and y0 <= top <= y1),default=first)
+        table_bottom = max((y for y,x0,x1 in across if x0 <= code_x <= x1 and x1 >= last-1),default=header_bottom)
+        codes = [w for w in codes if w[2] < code_right and w[3] <= table_bottom+1]
+        if not codes:
+            return False
     # A name column ends before duration. Only its actual header rules are
     # considered, so stray vertical strokes through text do not truncate names.
     duration_words = [w for w in words if re.search(r'длительн', w[4], re.I)
@@ -694,9 +794,13 @@ def _relative_page(page, page_number, schedule):
     duration_left = min((w[0] for w in duration_words), default=first)
     name_right = max((x for x, y0, y1 in down if x < duration_left and x > code_x
                       and y0 <= header_bottom and y1 >= top), default=duration_left)
+    if intervals:
+        name_right = first
     fills = _fills(page)
-    columns = [{'period': i+1, 'label': f'{i+1} '+('неделя' if step == 7 else 'день'),
-                'start_day': i*step+1, 'finish_day': (i+1)*step} for i in range(len(labels))]
+    columns = [{'period': i+1, 'label': literal, 'start_day': begin, 'finish_day': end}
+               for i,(begin,end,literal) in enumerate(spans)]
+    start_conditions = _relative_start_conditions(page,page_number) if intervals else []
+    conditions = {c['kind']:c for c in start_conditions}
     lines = []
     for index, code in enumerate(codes):
         cy = (code[1]+code[3])/2
@@ -709,6 +813,8 @@ def _relative_page(page, page_number, schedule):
                                if code[2]+2 < (w[0]+w[2])/2 < name_right))
         if not name:
             continue
+        if intervals and re.search(r'количество|численность',name,re.I) and re.search(r'рабоч|итр',name,re.I):
+            continue
         marked = sorted((max(first, rect.x0), min(last, rect.x1)) for colour, rect in fills
                         if min(colour) < .97 and rect.y0-.6 <= cy <= rect.y1+.6
                         and rect.x0 >= first-1 and rect.x1 <= last+2)
@@ -717,8 +823,9 @@ def _relative_page(page, page_number, schedule):
             x = near if abs(near-x) <= 1 else x
             for i, (left, right) in enumerate(zip(bounds, bounds[1:])):
                 if x <= right:
-                    return round((i+(x-left)/(right-left))*step, 6)
-            return len(labels)*step
+                    begin,end,_ = spans[i]
+                    return round(begin-1+(x-left)/(right-left)*(end-begin+1), 6)
+            return spans[-1][1]
         segments = []
         for left, right in marked:
             begin, end = offset(left), offset(right)
@@ -740,11 +847,28 @@ def _relative_page(page, page_number, schedule):
                       'duration_printed': _amount(duration[0]) if len(duration) == 1 else None,
                       'level': number.count('.')+1, 'parent': number.rsplit('.', 1)[0] if '.' in number else None,
                       'page': page_number, 'source': {'page': page_number, 'row': index+1}})
+        if intervals:
+            procurement = bool(re.search(r'^приобретени[ея]\s+оборудования\s+и\s+материалов',name,re.I))
+            condition = conditions.get('paid_advance' if procurement else 'signed_site_handover')
+            lines[-1]['relative_anchor_kind'] = condition['kind'] if condition else 'unknown'
+            lines[-1]['relative_anchor_source'] = condition if condition else None
     if not lines:
         return False
     schedule.update(calendar_basis='relative', relative_unit=unit, columns=columns, assumption=RELATIVE_ASSUMPTION)
+    if intervals:
+        by_code = {line['code']:line for line in lines}
+        for line in lines:
+            prefix = line['code']
+            line['parent'] = None
+            while '.' in prefix:
+                prefix = prefix.rsplit('.',1)[0]
+                if prefix in by_code and not by_code[prefix]['relative_segments']:
+                    line['parent'] = prefix
+                    break
+        schedule.update(assumption=RELATIVE_INTERVAL_ASSUMPTION,start_conditions=start_conditions,
+                        relative_interval_reader_version=RELATIVE_GPR_READER_VERSION)
     schedule['lines'].extend(lines)
-    schedule['warnings'].append(RELATIVE_ASSUMPTION)
+    schedule['warnings'].append(schedule['assumption'])
     # Resource values are read in their own printed row, not inferred from bars.
     resource_labels = [w for w in words if re.search(r'количество|численность', w[4], re.I)
                        and w[1] >= codes[-1][1]]
@@ -1640,6 +1764,8 @@ def _read(document, data: bytes = b'') -> dict:
     if out['schedule']:
         out['schedule'].pop('section', None)
         _check_schedule(out['schedule'])
+        if relative_interval_cache(out['schedule']):
+            out['schedule']['relative_interval_reader_version'] = RELATIVE_GPR_READER_VERSION
         if out['schedule'].get('assumption') in (CHART_DATES_ASSUMPTION, CHART_INTERVALS_ASSUMPTION):
             out['schedule']['reader_version'] = GPR_READER_VERSION
         source_sha = hashlib.sha256(data).hexdigest()

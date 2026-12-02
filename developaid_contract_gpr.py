@@ -147,7 +147,7 @@ def _legal_group(source):
 
 def _source_schedule(record):
     value = copy.deepcopy(record.get('schedule') or {})
-    for key in ('source_identity', 'anchor', 'calendar_state', 'unfit', 'reader_version'):
+    for key in ('source_identity', 'anchor', 'calendar_state', 'unfit', 'reader_version', 'relative_interval_reader_version'):
         value.pop(key, None)
     if value.get('calendar_basis') == 'relative':
         for line in value.get('lines') or []:
@@ -303,22 +303,31 @@ def project_records(records, history):
             continue
         anchor = schedule['anchor']
         begin = day((anchor or {}).get('handover_date'))
-        schedule['calendar_state'] = 'anchored' if begin else 'relative'
+        explicit = schedule.get('start_conditions') is not None
+        starts = {'signed_site_handover':begin,'paid_advance':day((anchor or {}).get('advance_date'))}
+        needed = {line.get('relative_anchor_kind') for line in schedule.get('lines') or []
+                  if line.get('relative_segments')} if explicit else {'signed_site_handover'}
+        known = [starts.get(kind) for kind in needed]
+        schedule['calendar_state'] = 'anchored' if known and all(known) else 'partial' if any(known) else 'relative'
         for column in schedule.get('columns') or []:
             column['start'] = (begin+dt.timedelta(days=column['start_day']-1)).isoformat() if begin else None
             column['finish'] = (begin+dt.timedelta(days=column['finish_day']-1)).isoformat() if begin else None
         for line in schedule.get('lines') or []:
+            line_begin = starts.get(line.get('relative_anchor_kind')) if explicit else begin
             projected = []
             for segment in line.get('relative_segments') or []:
                 projected.append({**segment,
-                    'start': (begin+dt.timedelta(days=segment['start_day']-1)).isoformat() if begin else None,
-                    'finish': (begin+dt.timedelta(days=segment['finish_day']-1)).isoformat() if begin else None})
+                    'start': (line_begin+dt.timedelta(days=segment['start_day']-1)).isoformat() if line_begin else None,
+                    'finish': (line_begin+dt.timedelta(days=segment['finish_day']-1)).isoformat() if line_begin else None})
             line['segments'] = projected
-            line['start'] = min((part['start'] for part in projected), default=None) if begin else None
-            line['finish'] = max((part['finish'] for part in projected), default=None) if begin else None
+            line['start'] = min((part['start'] for part in projected), default=None) if line_begin else None
+            line['finish'] = max((part['finish'] for part in projected), default=None) if line_begin else None
             line['bar'] = {'start': line['start'], 'finish': line['finish']} if line['start'] else None
             line['date_precision'] = 'relative_bar_estimate'
-            line['dates_from'] = {'start': 'manual_handover_relative_bar', 'finish': 'manual_handover_relative_bar'}
+            basis = 'manual_advance_relative_bar' if explicit and line.get('relative_anchor_kind') == 'paid_advance' else 'manual_handover_relative_bar'
+            if explicit and not line_begin:
+                basis = 'relative_bar_until_documented_start'
+            line['dates_from'] = {'start':basis,'finish':basis}
         for resource in schedule.get('resources') or []:
             columns = {column['period']: column for column in schedule.get('columns') or []}
             for value in resource.get('values') or []:

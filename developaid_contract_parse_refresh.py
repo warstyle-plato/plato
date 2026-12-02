@@ -104,7 +104,8 @@ def _plan(project, cut, context, groups, read, source_context):
     if len(stale) > identity.MAX_FILES:
         raise files.ContractFilesProblem('Число документов превышает предел отдельного обновления.')
     guard = store.digest({'project_scope': store.project_scope(project), 'cut': cut,
-        'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION, 'decision_head': context.head,
+        'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
+        'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
         'source_context': source_context, 'groups': inventories})
     return guard, stale, inventories
 

@@ -317,6 +317,12 @@ def _requires_refresh(record: dict) -> bool:
     if reader != documents.READER_VERSION:
         return True
     schedule = record.get('schedule')
+    if documents.relative_interval_cache(schedule):
+        version = schedule.get('relative_interval_reader_version')
+        if type(version) is int and version > documents.RELATIVE_GPR_READER_VERSION:
+            raise ContractFilesProblem('Версия разбора относительного ГПР новее установленной. '
+                                       'Документ не изменён; требуется проверка версии приложения.')
+        return not (type(version) is int and version == documents.RELATIVE_GPR_READER_VERSION)
     if not isinstance(schedule, dict) or schedule.get('assumption') not in (
             documents.CHART_DATES_ASSUMPTION, documents.CHART_INTERVALS_ASSUMPTION):
         return False
