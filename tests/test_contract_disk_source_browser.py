@@ -8,7 +8,7 @@ def test_native_page_manual_preview_apply_and_literal_source_text(width):
     with browser_page(width) as (page,responses,errors):
         calls=[]
         marker='<img src=x onerror="window.diskInjected=true">'
-        entry=dict(id='b'*64,sha256='c'*64,filename=marker,locations=[dict(path='/Юрист/Подрядчик/A-12/Договор/'+marker)],status='new')
+        entry=dict(id='b'*64,sha256='c'*64,family='pdf',filename=marker,locations=[dict(path='/Юрист/Подрядчик/A-12/Договор/'+marker)],status='new')
         def handle(route):
             body=route.request.post_data_json
             assert body['key']==KEY
@@ -35,6 +35,7 @@ def test_native_page_manual_preview_apply_and_literal_source_text(width):
         expect(page.locator('#contractDiskScope')).to_contain_text(marker)
         assert len(calls)==1
         assert calls[0][1]['source']=='https://disk.360.yandex.ru/d/fixture-source'
+        page.locator('#contractDiskSelectVisible').click()
         page.locator('#contractDiskStage').click()
         expect(page.locator('#contractDiskMsg')).to_contain_text('исходники готовы')
         page.locator('#contractDiskDate').fill('2026-11-25')
@@ -85,6 +86,7 @@ def test_economist_bulk_date_error_and_native_review_are_visible(width):
         page.locator('#contractDiskScan').click()
         expect(page.locator('.contract-disk-choice')).to_have_count(2)
         expect(page.locator('#contractDiskScope')).to_contain_text('Экономист')
+        page.locator('#contractDiskSelectVisible').click()
         page.locator('#contractDiskStage').click()
         expect(page.locator('#contractDiskList')).to_contain_text(native_reason)
         expect(page.locator('#contractDiskApply')).to_be_enabled()
@@ -96,5 +98,5 @@ def test_economist_bulk_date_error_and_native_review_are_visible(width):
         page.locator('#contractDiskApply').click()
         expect(page.locator('#contractDiskMsg')).to_contain_text('Принят один проверенный файл')
         expect(page.locator('#contractDiskList')).to_contain_text(native_reason)
-        assert len(calls)==4 and not errors
+        assert len(calls)==3 and not errors
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')

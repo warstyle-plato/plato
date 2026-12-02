@@ -85,6 +85,11 @@ COPY data/normatives/registry.json reference_data/normatives_registry.json
 ARG APP_COMMIT=""
 ENV APP_COMMIT=$APP_COMMIT
 
+# Only native production-image builders opt in. Other builds stay inactive;
+# runtime also checks that this process is the local Monitor core.
+ARG DEVELOPAID_DISK_WEEKLY_WORKER=0
+ENV DEVELOPAID_DISK_WEEKLY_WORKER=$DEVELOPAID_DISK_WEEKLY_WORKER
+
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8000/health || exit 1
