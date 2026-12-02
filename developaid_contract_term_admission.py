@@ -78,7 +78,13 @@ def capture(project, identifier, cut, source_ids, records, result):
     witness = {'result': copy.deepcopy(result), 'ambiguous': ambiguous,
                'records': [{**_evidence(record), 'contract': copy.deepcopy(record.get('contract'))}
                            for record in records]}
-    context.source_cache[_key(context, identifier, cut, source_ids)] = witness
+    key = _key(context, identifier, cut, source_ids)
+    if key in context.source_cache:
+        if context.source_cache[key] != witness:
+            from developaid_contract_ownership import OwnershipProblem
+            raise OwnershipProblem('Условия договора изменились во время чтения. Обновите договоры.')
+        return  # Repeated reads keep the original immutable input object.
+    context.source_cache[key] = witness
 
 
 def build(project, event, cut, documents, bindings, *, safe_sources, cache):
