@@ -642,6 +642,13 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
         result['completed_material_amount'] = material_amount
         result['amount_split'] = (work is not None and material_amount is not None and amount is not None
                                   and math.isclose(work+material_amount, amount, rel_tol=0, abs_tol=0.005))
+        witness = item.get('reported_lifetime_component_amounts')
+        if (isinstance(witness,dict) and witness.get('schema') == 'ks6-lifetime-source-components-v1'
+                and witness.get('basis') == 'labelled_lifetime_work_material_columns'):
+            result['reported_lifetime_component_amounts'] = {
+                **{key:witness[key] for key in ('schema','basis','work','material','total','work_cell','material_cell','total_cell') if key in witness},
+                'period_scope':SCOPE,'cut':cut,'work_asof':work,'material_asof':material_amount,
+                'source':dict(result['source'])}
     result["material_quantity"] = material
     result["quantity_basis"] = basis
     result["dated_completed_quantity"] = sum(_number(p.get("quantity")) or 0 for p in included) if included else None

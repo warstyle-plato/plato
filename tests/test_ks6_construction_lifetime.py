@@ -412,6 +412,9 @@ def test_lifetime_native_zero_survives_card_rds_and_full_excel_without_annual_wi
     value,=native['rds_comparison']['rows'];shown=rds.reporting_row(value)
     assert shown['fact_quantity']==0 and shown['fact_quantity_ratio']==0
     assert shown['fact']==0 and shown['deviation']==-shown['planned']
+    assert shown['work_fact']==shown['material_fact']==0
+    assert shown['work_deviation']==-shown['work_planned']
+    assert shown['material_deviation']==-shown['material_planned']
     assert native['fact']['physical_source_rows'][0]['period_scope']==lifetime.SCOPE
     assert native['fact']['statement_components']['sources'][0]['native_lifetime_scope']is True
     assert 'reported_component_amounts'not in native['fact']['physical_source_rows'][0]
@@ -422,6 +425,101 @@ def test_lifetime_native_zero_survives_card_rds_and_full_excel_without_annual_wi
     assert sheet.cell(header+1,8).value==sheet.cell(header+1,12).value==0
     assert sheet.cell(header+1,8).data_type=='n'
     assert native==original
+
+
+def test_literal_lifetime_component_zero_does_not_need_historical_rds_repricing(context):
+    import developaid_contract_rds as rds
+    import developaid_contract_comparison_export as export
+    changes={k:0 for k in ['O8','P8','Q8','R8','S8','T8','U8','V8','W8','X8','Y8','Z8','AA8','AB8','AC8','AC9']}
+    native=native_card_from_row(register(context,split=True,changes=changes))
+    # There is no complete historical component valuation for this RDS
+    # position. Native source zeros remain independently readable.
+    native['fact']['rds_positions']=[]
+    native['rds_comparison']=rds.build(native)
+    value,=native['rds_comparison']['rows'];shown=rds.reporting_row(value)
+    assert shown['work_fact']==shown['material_fact']==0
+    assert shown['work_deviation']==-shown['work_planned']
+    assert shown['material_deviation']==-shown['material_planned']
+    assert value['money_components']['work']['source_zero']['basis']=='lifetime_source_component_zero'
+    assert value['money_components']['work']['source_zero']['cell']=='AB8'
+    assert value['money_components']['material']['source_zero']['cell']=='AA8'
+    assert not native['fact']['rds_positions']
+    meta=export.bind_snapshot('Пример','2026-02-01','c'*64,native,{'contract':'А-1'})
+    sheet=openpyxl.load_workbook(io.BytesIO(export.workbook(
+        meta,native['rds_comparison'],native['rds_comparison']['rows'])),data_only=True).active
+    header=next(i for i,row in enumerate(sheet.values,1)if row[0]=='№')
+    assert sheet.cell(header+1,12).value==0 and sheet.cell(header+1,12).data_type=='n'
+    assert sheet.cell(header+1,13).value==-shown['work_planned']
+    assert 'AB8' in sheet.cell(header+1,12).comment.text
+
+
+@pytest.mark.parametrize('bad',[
+    {'schema':'ks6-annual-source-components-v1'},
+    {'basis':'labelled_annual_work_material_columns'},
+    {'period_scope':'year'}, {'cut':'2026-01-01'},
+    {'work':None}, {'work':True}, {'work':5}, {'work_asof':None}, {'total':None}, {'total':5},
+    {'work_cell':'AB9'}, {'work_cell':'AA8'}, {'total_cell':'AB8'},
+])
+def test_lifetime_component_zero_requires_its_own_literal_cell_and_asof_proof(context,bad):
+    import developaid_contract_rds as rds
+    changes={k:0 for k in ['O8','P8','Q8','R8','S8','T8','U8','V8','W8','X8','Y8','Z8','AA8','AB8','AC8','AC9']}
+    native=native_card_from_row(register(context,split=True,changes=changes))
+    native['fact']['rds_positions']=[]
+    item=native['fact']['physical_source_rows'][0]
+    item['reported_lifetime_component_amounts'].update(bad)
+    value,=rds.build(native)['rows']
+    shown=rds.reporting_row(value)
+    assert shown['work_fact']is shown['work_deviation']is None
+
+
+@pytest.mark.parametrize('component,cell',[('work','AB8'),('material','AA8')])
+def test_blank_literal_component_is_unknown_while_other_native_zero_remains_zero(context,component,cell):
+    import developaid_contract_rds as rds
+    changes={k:0 for k in ['O8','P8','Q8','R8','S8','T8','U8','V8','W8','X8','Y8','Z8','AA8','AB8','AC8','AC9']}
+    changes[cell]=None
+    native=native_card_from_row(register(context,split=True,changes=changes))
+    native['fact']['rds_positions']=[]
+    value,=rds.build(native)['rows'];shown=rds.reporting_row(value)
+    other='material'if component=='work'else'work'
+    assert shown[component+'_fact']is shown[component+'_deviation']is None
+    assert shown[other+'_fact']==0
+    assert shown[other+'_deviation']==-shown[other+'_planned']
+
+
+def test_lifetime_work_zero_does_not_infer_a_zero_material_or_combined_value(context):
+    import developaid_contract_rds as rds
+    changes={k:0 for k in ['O8','P8','Q8','R8','S8','T8','U8','V8','W8','X8','Y8','Z8','AA8','AB8','AC8','AC9']}
+    changes.update(Q8=5,S8=5,V8=7,X8=7,AA8=12,AC8=12,AC9=12)
+    native=native_card_from_row(register(context,split=True,changes=changes))
+    native['fact']['rds_positions']=[]
+    value,=rds.build(native)['rows'];shown=rds.reporting_row(value)
+    assert shown['work_fact']==0 and shown['work_deviation']==-shown['work_planned']
+    assert shown['material_fact']is shown['combined_fact']is None
+
+
+@pytest.mark.parametrize('bad',['foreign_source','unread_period','nonzero_period','incomplete_financial_source'])
+def test_lifetime_component_zero_rejects_foreign_or_unresolved_evidence(context,bad):
+    import developaid_contract_rds as rds
+    changes={k:0 for k in ['O8','P8','Q8','R8','S8','T8','U8','V8','W8','X8','Y8','Z8','AA8','AB8','AC8','AC9']}
+    native=native_card_from_row(register(context,split=True,changes=changes))
+    native['fact']['rds_positions']=[]
+    item=native['fact']['physical_source_rows'][0]
+    if bad=='foreign_source':item['reported_lifetime_component_amounts']['source']['file_sha256']='a'*64
+    elif bad=='unread_period':item['periods'][0]['invalid_fields']=['work_amount']
+    elif bad=='nonzero_period':item['periods'][0]['work_amount']=5
+    else:native['fact']['statement_components']['sources'][0]['financial_complete']=False
+    value,=rds.build(native)['rows'];shown=rds.reporting_row(value)
+    assert shown['work_fact']is shown['work_deviation']is None
+
+
+def test_contradictory_literal_component_subtotals_are_not_known_zero(context):
+    import developaid_contract_rds as rds
+    changes={k:0 for k in ['O8','P8','Q8','R8','S8','T8','U8','V8','W8','X8','Y8','Z8','AA8','AB8','AC8','AC9']}
+    changes.update(S8=5,AC8=5,AC9=5)
+    native=native_card_from_row(register(context,split=True,changes=changes))
+    native['fact']['rds_positions']=[]
+    value,=rds.build(native)['rows'];shown=rds.reporting_row(value)
+    assert shown['work_fact']is shown['material_fact']is None
 
 
 @pytest.mark.parametrize('bad',[{'period_scope':'year'},{'native_lifetime_scope':False},

@@ -213,14 +213,65 @@ def _ks6_reporting(row, fact, identity, sources, *, group, unread, observed):
     return values
 
 
+def _lifetime_component_zero(item, fact, component):
+    """A native literal lifetime component and its dated as-of value agree on zero."""
+    value = item.get('reported_lifetime_component_amounts')
+    source = item.get('source') or {}
+    cut = fact.get('cut')
+    if (not isinstance(value,dict) or value.get('schema') != 'ks6-lifetime-source-components-v1'
+            or value.get('basis') != 'labelled_lifetime_work_material_columns'
+            or item.get('period_year') is not None or item.get('period_scope') != 'construction_lifetime'
+            or value.get('period_scope') != item['period_scope'] or value.get('cut') != cut
+            or item.get('quantity_cut') != cut or value.get('source') != source
+            or not _numeric(value.get(component)) or value[component] != 0
+            or not _numeric(value.get(component+'_asof')) or value[component+'_asof'] != 0
+            or not _numeric(value.get('total')) or not _numeric(item.get('completed_amount'))
+            or not math.isclose(value['total'],item['completed_amount'],rel_tol=0,abs_tol=0.005)):
+        return None
+    if (all(_numeric(value.get(key)) for key in ('work','material','total'))
+            and not math.isclose(value['work']+value['material'],value['total'],rel_tol=0,abs_tol=0.005)):
+        return None
+    references = [v for v in (fact.get('statement_components') or {}).get('sources') or []
+        if all((v.get('source') or {}).get(key) == source.get(key)
+               for key in ('filename','sheet','snapshot_id','file_sha256','source_date'))]
+    if (len(references) != 1 or references[0].get('period_year') is not None
+            or references[0].get('period_scope') != item['period_scope']
+            or references[0].get('native_lifetime_scope') is not True
+            or references[0].get('monetary_cut_proven') is not True
+            or references[0].get('quantity_cut') != cut or references[0].get('financial_complete') is not True):
+        return None
+    coordinates = [value.get(key+'_cell') for key in ('work','material','total')]
+    if (type(source.get('row')) is not int or len(set(str(v) for v in coordinates)) != 3
+            or any(not isinstance(v,str) or not re.fullmatch(r'[A-Z]+'+str(source['row']),v) for v in coordinates)
+            or coordinates != [source.get('work_amount_cell'),source.get('material_amount_cell'),source.get('completed_amount_cell')]):
+        return None
+    field = component+'_amount'
+    for period in [*(item.get('periods') or []),*(item.get('undated_periods') or [])]:
+        if field in (period.get('invalid_fields') or []):
+            return None
+        amount = period.get(field)
+        if amount is not None and (not _numeric(amount) or amount != 0):
+            return None
+    coordinate = value[component+'_cell']
+    reason = ('Нулевой денежный итог '+('работ' if component == 'work' else 'материалов')+
+        ' прочитан в отдельной подписанной графе КС-6а с начала строительства: '+source['filename']+
+        ', лист '+source['sheet']+', '+coordinate+', источник от '+source['source_date']+
+        '. Ноль также подтверждён датированными периодами на срез '+cut+
+        '. Это учёт по исходной ведомости, не оплата и не новая оценка исторического факта по ценам текущей РДС.')
+    return {'value':0.0,'basis':'lifetime_source_component_zero','note':reason,
+            'source':source.copy(),'cell':coordinate}
+
+
 def _source_component_zero(row, fact, identity, sources, component):
-    """An independently labelled annual zero, never a split of a combined zero."""
+    """An independently labelled component zero, never a split of a combined zero."""
     report = row.get('ks_reporting') or {}
     items = sources.get(identity) or []
     if (report.get('schema') != KS_REPORTING_SCHEMA or report.get('state') != 'reported_work_zero'
             or len(items) != 1 or report.get('sources') != [items[0].get('source')]):
         return None
     item = items[0]
+    if item.get('period_scope') == 'construction_lifetime':
+        return _lifetime_component_zero(item,fact,component)
     value = item.get('reported_component_amounts') or {}
     if not isinstance(value, dict):
         return None

@@ -238,6 +238,15 @@ def parse(filename, sheet, rows):
             'period_year':None,
             'section_path':parents,'context_headings':list(contexts),'parent_row':parents[-1]['source']['row']if parents else None,
             'is_group':False,'periods':periods,'warnings':item_warnings,'source':source})
+        if p['split']:
+            # Literal component cells have a separate lifetime witness. A
+            # combined zero and an annual witness cannot certify these cells.
+            items[-1]['reported_lifetime_component_amounts'] = {
+                'schema':'ks6-lifetime-source-components-v1',
+                'basis':'labelled_lifetime_work_material_columns',
+                'work':work,'material':material,'total':completed,
+                'work_cell':cell(cum['work']),'material_cell':cell(cum['material']),
+                'total_cell':cell(cum['total'])}
         if len(items)>l.MAX_ITEMS or len(items)*len(p['periods'])>l.MAX_PERIOD_VALUES:
             raise l.LedgerProblem('В накопительной слишком много строк или периодов для одного импорта.')
     if not items:raise l.LedgerProblem('В накопительной не найдено строк с объёмами работ.')
