@@ -101,9 +101,9 @@ async def site_sunlight_build_route(request: Request):
     # Bound the raw body before decoding, including chunked requests.
     raw=bytearray()
     async for piece in request.stream():
-        raw.extend(piece)
-        if len(raw)>site_sunlight.MAX_REQUEST_BYTES:
+        if len(piece)>site_sunlight.MAX_REQUEST_BYTES-len(raw):
             raise HTTPException(413,'Параметры анализа превышают 256 КБ.')
+        raw.extend(piece)
     try:
         payload=json.loads(raw)
         result=await _sunlight_threadpool(_site_sunlight_admit,payload)

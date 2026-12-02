@@ -160,8 +160,8 @@ def _site_height_service():
 async def site_height_build_route(request: Request):
     raw = bytearray()
     async for piece in request.stream():
+        if len(piece) > site_height.MAX_REQUEST_BYTES - len(raw):raise HTTPException(413, 'Параметры сравнения превышают 256 КБ.')
         raw.extend(piece)
-        if len(raw) > site_height.MAX_REQUEST_BYTES:raise HTTPException(413, 'Параметры сравнения превышают 256 КБ.')
     try:
         payload = json.loads(raw)
         return JSONResponse(await _sunlight_threadpool(_site_height_service().build, payload), headers={'Cache-Control': 'private, no-store'})
