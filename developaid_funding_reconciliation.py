@@ -137,9 +137,11 @@ def calculation_values(reconciliation: dict) -> dict:
 def payment_gap_note(rows: list[dict]) -> str:
     """Explain retained issue DTOs without re-reading or repairing the source.
 
-    ``missing_saved_value`` includes a formula without a cached result. It
-    proves absence of a saved amount, never that the Excel cell itself is blank.
-    Old projections without cell metadata cannot prove even that distinction.
+    Literal native blanks are known zeros and never reach this issue list.
+    ``missing_formula_result`` and unavailable formula provenance remain
+    undefined amounts. Retained legacy missing-value states describe only the
+    saved observation, never proof that an Excel cell was literally blank.
+    Old projections without cell metadata cannot prove that distinction.
     """
     if not rows:
         return ""

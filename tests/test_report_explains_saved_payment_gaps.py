@@ -10,7 +10,7 @@ import developaid_management_report as report
 from test_payment_issue_provenance import DAY, native_book, payment
 
 
-def test_real_shape_seven_saved_amounts_and_three_unknown_dates_are_explicit():
+def test_legacy_missing_amount_metadata_and_unknown_dates_are_explicit():
     rows = [dict(source_row=n, fields=['amount'],
                  amount_cell={'state': 'missing_saved_value', 'raw_value': None})
             for n in range(10, 17)]
@@ -35,7 +35,8 @@ def test_uncached_formula_is_missing_saved_amount_not_a_claim_of_blank_cell(tmp_
     sums = report._sums(parsed['rows'], {'start': DAY, 'end': DAY}, lambda _: True)
     assert sums['total'] is None and sums['known_part']['total'] == 0
     note = reconciliation.payment_gap_note(sums['incomplete_rows'])
-    assert note == 'В сохранённом РСС отсутствует сумма 1 платежа.'
+    assert note == 'Сумма 1 платежа не определена.'
+    assert sums['incomplete_rows'][0]['amount_cell']['state'] == 'missing_formula_result'
     assert 'пуст' not in note and 'не заполнен' not in note
     import openpyxl
     book = openpyxl.load_workbook(path, read_only=True, data_only=False)

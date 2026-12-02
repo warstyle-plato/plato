@@ -22,7 +22,7 @@ def report_for(funding):
 @pytest.mark.parametrize("incomplete_count", [1, 7])
 def test_partial_payments_keep_full_unknown_and_show_the_readable_calculation(tmp_path, monkeypatch, incomplete_count):
     _, funding = source_case(tmp_path, monkeypatch,
-                            [(CUT, 100, "2.6")] + [(CUT, None, "2.6")] * incomplete_count)
+                            [(CUT, 100, "2.6")] + [(CUT, "=SUM(3,4)", "2.6")] * incomplete_count)
     r = funding["reconciliation"]
     assert r["paid_at_cut"] is r["available_bank_limit"] is r["calculated_additional"] is None
     observed = r["calculation"]
@@ -43,8 +43,8 @@ def test_partial_payments_keep_full_unknown_and_show_the_readable_calculation(tm
                   "Расчётная потребность в допфинансировании"):
         assert tiles[label]["note"].count("Расчёт по учтённым оплатам.") == 1
         assert tiles[label]["note"].count(
-            'В сохранённом РСС отсутствует сумма 1 платежа.' if incomplete_count == 1 else
-            f'В сохранённом РСС отсутствуют суммы {incomplete_count} платежей.') == 1
+            'Сумма 1 платежа не определена.' if incomplete_count == 1 else
+            f'Суммы {incomplete_count} платежей не определены.') == 1
     summary = dashboard.funding_cash_summary(funding, {"balance_after_observed_payments": 999}, report._rub)
     assert summary["amount"] == observed["calculated_additional"]
     finding = next(row for row in report.findings(built) if row["topic"] == "Финансирование")
@@ -57,7 +57,7 @@ def test_partial_payments_keep_full_unknown_and_show_the_readable_calculation(tm
 
 
 def test_unknown_only_is_not_a_known_zero(tmp_path, monkeypatch):
-    _, funding = source_case(tmp_path, monkeypatch, [(CUT, None, "2.6")])
+    _, funding = source_case(tmp_path, monkeypatch, [(CUT, "=SUM(3,4)", "2.6")])
     c = funding["reconciliation"]["calculation"]
     assert c["observed_count"] == 0
     assert c["paid_at_cut"] is c["available_bank_limit"] is c["calculated_additional"] is None
@@ -66,7 +66,7 @@ def test_unknown_only_is_not_a_known_zero(tmp_path, monkeypatch):
 
 
 def test_legacy_canonical_row_keeps_the_summary_payment_warning(tmp_path, monkeypatch):
-    _, funding = source_case(tmp_path, monkeypatch, [(CUT, 100, "2.6"), (CUT, None, "2.6")])
+    _, funding = source_case(tmp_path, monkeypatch, [(CUT, 100, "2.6"), (CUT, "=SUM(3,4)", "2.6")])
     row = next(row for row in funding["reconciliation"]["display_rows"]
                if row["key"] == "calculated_additional")
     row["note"] = "Пояснение сохранённого отчёта."
@@ -74,12 +74,12 @@ def test_legacy_canonical_row_keeps_the_summary_payment_warning(tmp_path, monkey
                 if tile.get("group") == "additional_funding")
     assert "Пояснение сохранённого отчёта." in need["note"]
     assert need["note"].count("Расчёт по учтённым оплатам.") == 1
-    assert need["note"].count('В сохранённом РСС отсутствует сумма 1 платежа.') == 1
+    assert need["note"].count('Сумма 1 платежа не определена.') == 1
 
 
 @pytest.mark.parametrize("partial", [True, False])
 def test_saved_canonical_row_with_only_calculation_note_keeps_it_once(tmp_path, monkeypatch, partial):
-    payments = [(CUT, 100, "2.6")] + ([(CUT, None, "2.6")] if partial else [])
+    payments = [(CUT, 100, "2.6")] + ([(CUT, "=SUM(3,4)", "2.6")] if partial else [])
     _, funding = source_case(tmp_path, monkeypatch, payments)
     state = funding["reconciliation"]
     row = next(row for row in state["display_rows"] if row["key"] == "calculated_additional")
@@ -94,9 +94,16 @@ def test_saved_canonical_row_with_only_calculation_note_keeps_it_once(tmp_path, 
     assert funding == before
 
 
-@pytest.mark.parametrize("payments,count", [([], 0), ([(CUT, 0, "2.6")], 1)])
+@pytest.mark.parametrize("payments,count", [
+    ([], 0), ([(CUT, 0, "2.6")], 0),
+    ([(CUT, None, "2.6")], 0), ([(None, None, None)], 0),
+])
 def test_complete_empty_or_explicit_zero_stays_a_known_zero(tmp_path, monkeypatch, payments, count):
-    _, funding = source_case(tmp_path, monkeypatch, payments)
+    rss, funding = source_case(tmp_path, monkeypatch, payments)
+    raw = dashboard.actuals.read_payments(rss, include_incomplete=True, include_cell_metadata=True)
+    assert len(raw["rows"]) == len(payments)
+    assert all(row["amount"] == 0 for row in raw["rows"])
+    assert raw["first"] is raw["last"] is None
     c = funding["reconciliation"]["calculation"]
     assert not c["partial"] and c["observed_count"] == count
     assert c["paid_at_cut"] == 0 and c["available_bank_limit"] == sum(SMETA.values())
@@ -131,7 +138,7 @@ def test_old_dto_cannot_invent_an_empty_observed_subset():
 def test_future_rows_are_filtered_and_refunds_keep_their_sign(tmp_path, monkeypatch):
     _, funding = source_case(tmp_path, monkeypatch, [
         (CUT, 100, "2.6"), (CUT, -25, "2.6"),
-        (CUT + datetime.timedelta(days=1), None, "2.6")])
+        (CUT + datetime.timedelta(days=1), "=SUM(3,4)", "2.6")])
     c = funding["reconciliation"]["calculation"]
     assert c["paid_at_cut"] == 75 and c["observed_count"] == 2
     assert not c["partial"] and not c["missing_payment_rows"]
@@ -139,7 +146,7 @@ def test_future_rows_are_filtered_and_refunds_keep_their_sign(tmp_path, monkeypa
 
 
 def test_missing_model_does_not_hide_bank_payment_observations(tmp_path, monkeypatch):
-    rss, _ = source_case(tmp_path, monkeypatch, [(CUT, 100, "2.6"), (CUT, None, "2.6")])
+    rss, _ = source_case(tmp_path, monkeypatch, [(CUT, 100, "2.6"), (CUT, "=SUM(3,4)", "2.6")])
     monkeypatch.setattr(dashboard, "_finance_for_cut", lambda *_: {"known": False, "reason": "ФМ не загружена."})
     funding = dashboard._funding_risk("demo", rss, CUT, {})
     c = funding["bank_observations"]["calculation"]
@@ -175,12 +182,12 @@ def test_rendered_partial_funding_tile_has_one_warning_in_screen_and_pdf(tmp_pat
     from developaid_report_page import REPORT_PAGE
 
     _, funding = source_case(tmp_path, monkeypatch,
-                            [(CUT, 100, "2.6")] + [(CUT, None, "2.6")] * 7)
+                            [(CUT, 100, "2.6")] + [(CUT, "=SUM(3,4)", "2.6")] * 7)
     built = report_for(funding)
     need = next(tile for tile in report.tiles(built) if tile.get("group") == "additional_funding")
     value = report._rub(funding["reconciliation"]["calculation"]["calculated_additional"])
     qualifier = "Расчёт по учтённым оплатам."
-    count = 'В сохранённом РСС отсутствуют суммы 7 платежей.'
+    count = 'Суммы 7 платежей не определены.'
     styles = re.search(r'<style>(.*?)</style>', REPORT_PAGE, re.S)[0]
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=str(chromium_or_skip()), headless=True)
