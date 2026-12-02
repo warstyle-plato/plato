@@ -42,6 +42,7 @@ READER_VERSION = 18
 # contract/price/terms reader or its historical provenance witness.
 GPR_READER_VERSION = 1
 RELATIVE_GPR_READER_VERSION = 2
+ESTIMATE_READER_VERSION = 1
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -351,6 +352,13 @@ def _estimate_rows(cells, page_number, state, warnings):
         price = [_amount(c) for c in row[4:7]]
         money = [_amount(c) for c in row[7:10]]
         label = _space(' '.join(row[:7]))
+        # A total caption may be right aligned in a cost column. It belongs
+        # to this ruled footer only when metadata/price columns are empty
+        # and the dedicated total-amount cell is numeric.
+        right_label = _space(' '.join(row[7:9]))
+        if (not any(c.strip() for c in row[:7]) and money[2] is not None
+                and right_label.lower().startswith(_TOTALS)):
+            label = right_label
         # A note under the table may be numbered «1. 2. 3. Примечание: …»; a continuation page repeats the header,
         # in words or as the row of column numbers.
         if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()) or _labels(row) or \
@@ -1763,6 +1771,7 @@ def _read(document, data: bytes = b'') -> dict:
     for item in out['estimates']:
         item.pop('section'), item.pop('group'), item.pop('headings'), item.pop('untitled')
         _check_estimate(item)
+        item['reader_version'] = ESTIMATE_READER_VERSION
         if not item['positions']:
             item['warnings'].append('В расчёте не найдено ни одной позиции с единицей, количеством и стоимостью.')
     if out['schedule']:

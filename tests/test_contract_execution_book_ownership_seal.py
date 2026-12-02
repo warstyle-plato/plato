@@ -173,6 +173,7 @@ def test_native_excel_rechecks_ownership_after_workbook_generation(card, monkeyp
     import json
     import developaid_contract_comparison_export as comparison_export
     import developaid_contract_files as files
+    import developaid_contract_documents as documents
     import developaid_contract_gpr_export as gpr_export
     from tests.contract_rds_fixtures import native_card
     from test_contract_relative_gpr_calendar import PROJECT as P, CUT as C, ROW, KEY
@@ -181,6 +182,10 @@ def test_native_excel_rechecks_ownership_after_workbook_generation(card, monkeyp
     record_path = card[0]/(card[1]+'.json')
     record = files._stored(record_path)
     record['estimates'] = native_card()['documents'][0]['estimates']
+    # This ownership-race probe injects a current synthetic RDS DTO into the
+    # accepted GPR fixture. Its PDF contains the GPR, not that synthetic RDS.
+    for estimate in record['estimates']:
+        estimate['reader_version'] = documents.ESTIMATE_READER_VERSION
     files._json(record_path, record)
     client = TestClient(main.core.app)
     body = {'key': KEY, 'session': AUTH['session'], 'project': P, 'cut': C, 'contract_id': ROW['id']}
