@@ -1614,15 +1614,17 @@ function renderContractGpr(state){
 async function saveContractGpr(clear){const state=contractGprState;if(!state?.source)return;const note=$('contractGprReference').value.trim();if(note.length<5)return msg('contractGprMsg','Укажите документ или проверенный источник даты.','bad');return contractDocumentsCall(contractDocumentsState.id,'/monitor/contracts/gpr-change',{source_sha256:state.source.sha256,expected_guard:state.guard,action:'anchor',handover_date:clear?'':$('contractGprHandover').value,advance_date:clear?'':$('contractGprAdvance')?.value||'',note},()=>clear?'Даты начала сняты. Исходные недели и дни сохранены.':state.schedule?.relative_origin_required?'Основания начала сохранены. Календарная база шкалы ещё требует уточнения.':'Дата сохранена. План и прогноз пересчитаны.')}
 function contractGprChoiceCurrent(operation){return !!(operation&&operation===contractGprChoiceFeedback&&operation.host.isConnected&&operation.host===$('contractGpr')&&operation.id===contractDocumentsState.id&&sameCumulativeContext(operation.context))}
 function syncContractGprChoiceFeedback(){
- const operation=contractGprChoiceFeedback;if(!contractGprChoiceCurrent(operation))return;if(!operation.pending&&operation.kind==='good'&&contractGprState?.source?.sha256!==operation.sha){contractGprChoiceFeedback=null;msg('contractGprChoiceMsg','');return}msg('contractGprChoiceMsg',operation.text,operation.kind);operation.host.setAttribute('aria-busy',String(operation.pending));
+ const operation=contractGprChoiceFeedback;if(!contractGprChoiceCurrent(operation)){syncContractDocumentRecovery();return}if(!operation.pending&&operation.kind==='good'&&contractGprState?.source?.sha256!==operation.sha){contractGprChoiceFeedback=null;msg('contractGprChoiceMsg','');return}msg('contractGprChoiceMsg',operation.text,operation.kind);operation.host.setAttribute('aria-busy',String(operation.pending));
  for(const box of operation.host.querySelectorAll('[data-gpr-pending]')){const item=contractGprState?.pending?.[Number(box.dataset.gprPending)],source=item?.source?.sha256,values=operation.values.get(source),message=box.querySelector('[data-gpr-choice-msg]'),button=box.querySelector('[data-gpr-activate]');if(values&&operation.kind!=='good'){const signed=box.querySelector('[data-gpr-signed]'),reference=box.querySelector('[data-gpr-sign-reference]');if(signed)signed.checked=values.signed;if(reference)reference.value=values.note}if(message){message.textContent=source===operation.sha?operation.text:'';message.className='msg '+(source===operation.sha?operation.kind:'')}if(button)button.textContent=operation.pending&&source===operation.sha?'Сохраняю выбор…':'Использовать эту редакцию для расчёта';}
  const download=$('contractGprDownload');if(download)download.disabled=operation.pending||!contractGprExportAvailable(contractGprState,contractGprExport);
  if(operation.pending){for(const element of [...operation.host.querySelectorAll('input,button'),$('contractGprChooseSource')].filter(Boolean)){if(!operation.disabled.has(element))operation.disabled.set(element,element.disabled);element.disabled=true}}else{for(const [element,disabled] of operation.disabled)if(element.isConnected)element.disabled=disabled;operation.disabled.clear()}
+ syncContractDocumentRecovery();
 }
 function contractGprChoiceMessageTarget(operation){const box=[...operation.host.querySelectorAll('[data-gpr-pending]')].find(element=>contractGprState?.pending?.[Number(element.dataset.gprPending)]?.source?.sha256===operation.sha);return box?.querySelector('[data-gpr-choice-msg]')||$('contractGprChoiceMsg')}
 function reportContractGprChoice(operation,text,kind='warn'){if(!contractGprChoiceCurrent(operation))return;const first=!operation.text;operation.text=text;operation.kind=kind;syncContractGprChoiceFeedback();const target=contractGprChoiceMessageTarget(operation);if(first||target!==operation.messageTarget||kind==='bad'||kind==='good')target?.scrollIntoView({block:'nearest'});operation.messageTarget=target}
 async function activateContractGpr(index,button){
  if(contractGprChoiceFeedback?.pending||!button?.isConnected||button.disabled||button.closest('#contractGpr')!==$('contractGpr'))return;const state=contractGprState,item=state?.pending?.[index],box=button.closest('[data-gpr-pending]');if(!item?.source?.sha256||!box)return;
+ if(contractDocumentTransfer&&contractDocumentOperationCurrent(contractDocumentTransfer)){if(!contractDocumentTransfer.busy)contractDocumentsRecovery(contractDocumentTransfer,Error('Сначала получите результат предыдущего действия или откройте карточку заново.'));return}
  const values=new Map([...$('contractGpr').querySelectorAll('[data-gpr-pending]')].map(element=>[state.pending?.[Number(element.dataset.gprPending)]?.source?.sha256,{signed:element.querySelector('[data-gpr-signed]')?.checked===true,note:element.querySelector('[data-gpr-sign-reference]')?.value||''}])),note=box.querySelector('[data-gpr-sign-reference]').value.trim(),signed=box.querySelector('[data-gpr-signed]').checked,operation={id:contractDocumentsState.id,host:$('contractGpr'),context:cumulativeContext(),sha:item.source.sha256,filename:item.filename||item.title||'источник ГПР',values,disabled:new Map(),pending:false,text:'',kind:''};contractGprChoiceFeedback=operation;
  if(!signed||note.length<5)return reportContractGprChoice(operation,'Проверьте подпись контрагента и укажите документ, сторону и страницу.','bad');operation.pending=true;reportContractGprChoice(operation,'Сохраняю выбор файла «'+operation.filename+'»…');
  const notify=(text,kind)=>reportContractGprChoice(operation,text,kind);
@@ -1917,6 +1919,26 @@ async function uploadContractDocument(id,inputId='contractDocumentFile'){if(!has
 async function loadContractDocuments(id,upload){return contractDocumentsCall(id,upload?'/monitor/contracts/document-upload':'/monitor/contracts/documents',upload||{},d=>!upload?'':(d.document?.restored?'Этот файл был убран из карточки и теперь возвращён.':d.document?.already?'Этот файл уже был загружен. Показан сохранённый разбор.':'Документ прочитан и сохранён.')+(d.source_correction?.role_freshness?.price===false?' Источник цены требует проверки. В карточке откройте «Проверить подтверждение».':''))}
 function contractDocumentView(id){const active=contractById(id);return JSON.stringify([contractRawMode,String(id),active?.source_correction?.decision_id||'',active?.source_correction?.read_guard||'',active?.source_correction?.roles?.documents_raw_id||''])}
 function contractDocumentOperationCurrent(operation){return !!(operation&&operation.host.isConnected&&operation.authEpoch===authEpoch&&sameCumulativeContext(operation.context)&&operation.view===contractDocumentView(operation.id))}
+function contractDocumentRecoveryTarget(operation){
+ if(operation!==contractDocumentTransfer||operation.busy||!contractDocumentOperationCurrent(operation)||!$('contractDialog')?.open||contractDocumentsState.id!==operation.id)return null;
+ if(operation.path!=='/monitor/contracts/gpr-change')return $('contractDocumentsMsg');
+ const state=contractGprState,body=operation.body;if(!state||state.guard!==body.expected_guard)return null;
+ if(body.action==='anchor')return state.source?.sha256===body.source_sha256?$('contractGprMsg'):null;
+ if(body.action!=='activate'||!state.pending?.some(item=>item.source?.sha256===body.source_sha256))return null;
+ const feedback=contractGprChoiceFeedback;if(!contractGprChoiceCurrent(feedback)||feedback.id!==operation.id||feedback.sha!==body.source_sha256)return null;
+ const box=[...feedback.host.querySelectorAll('[data-gpr-pending]')].find(element=>state.pending[Number(element.dataset.gprPending)]?.source?.sha256===body.source_sha256);
+ return box?.querySelector('[data-gpr-choice-msg]')||null;
+}
+function syncContractDocumentRecovery(){
+ $('contractDialog')?.querySelectorAll('[data-contract-recovery-group]').forEach(element=>element.remove());
+ const operation=contractDocumentTransfer,target=operation&&contractDocumentRecoveryTarget(operation);if(!target?.isConnected)return;
+ const group=document.createElement('div');group.dataset.contractRecoveryGroup='';group.className='files';
+ const instruction=document.createElement('p');instruction.className='contract-note';instruction.textContent='Получите результат предыдущего действия или откройте карточку заново.';group.append(instruction);
+ const current=()=>operation===contractDocumentTransfer&&group.isConnected&&target.isConnected&&target.contains(group)&&contractDocumentRecoveryTarget(operation)===target;
+ if(!operation.unsupported){const resume=document.createElement('button');resume.type='button';resume.className='btn alt';resume.dataset.cardRecovery='result';resume.textContent='Получить результат';resume.onclick=()=>{if(!current())return;return contractDocumentsCall(operation.id,operation.path,operation.body,operation.done,operation.notify,operation)};group.append(resume)}
+ const fresh=document.createElement('button');fresh.type='button';fresh.className='btn alt';fresh.dataset.cardRecovery='read';fresh.textContent='Открыть карточку заново';fresh.onclick=()=>{if(!current())return;contractDocumentTransfer=null;group.remove();return loadContractDocuments(operation.id)};group.append(fresh);
+ target.append(group);if(operation.path==='/monitor/contracts/gpr-change'){$('contractGpr').open=true;const selection=target.closest('.contract-gpr-source-selection');if(selection)selection.open=true}target.scrollIntoView({block:'nearest'});
+}
 function contractDocumentsRecovery(operation,error){
  if(operation.bytes&&operation.offset===operation.bytes.length)Object.assign(operation,{offset:0,bytes:null,encoding:null,jsonBytes:null,jsonSha256:null});
  const unsupported=operation.unsupported||error.cardStage==='admission'&&error.status===404;
@@ -1925,9 +1947,7 @@ function contractDocumentsRecovery(operation,error){
  if(unsupported)contractDocumentsState.deliveryMode='';
  const detail=unsupported?'Сервер пока не поддерживает получение этой карточки. Обновите страницу после завершения обновления программы.':cumulativeError(error);
  msg('contractDocumentsMsg',native+detail,'bad');if(operation.notify)operation.notify(native+detail,'bad');
- const host=$('contractDocumentsMsg');
- if(!unsupported){const resume=document.createElement('button');resume.type='button';resume.className='btn alt';resume.dataset.cardRecovery='result';resume.textContent='Получить результат';resume.onclick=()=>contractDocumentsCall(operation.id,operation.path,operation.body,operation.done,operation.notify,operation);host.append(document.createElement('br'),resume)}
- const fresh=document.createElement('button');fresh.type='button';fresh.className='btn alt';fresh.dataset.cardRecovery='read';fresh.textContent='Открыть карточку заново';fresh.onclick=()=>{if(contractDocumentTransfer!==operation||!contractDocumentOperationCurrent(operation))return;contractDocumentTransfer=null;return loadContractDocuments(operation.id)};host.append(document.createElement('br'),fresh);
+ syncContractDocumentRecovery();
 }
 async function contractDocumentsCall(id,path,body,done,notify=null,resume=null){
  if(!hasAuth())return requireLogin();
@@ -1943,7 +1963,7 @@ async function contractDocumentsCall(id,path,body,done,notify=null,resume=null){
  const c=resume?.context||cumulativeContext(),n=++contractDocumentsRequest,host=$('contractDocuments'),buttons=[$('contractDocumentUpload'),$('contractKs2Upload')];
  const active=contractById(id),guard=!contractRawMode&&active?.source_correction?{view:'operational',logical_contract_id:id,correction_id:active.source_correction.decision_id,correction_guard:active.source_correction.read_guard,contract_id:name==='documents'?id:active.source_correction.roles.documents_raw_id}:{};
  const operation=resume||{id,path,body,done,notify,mutation,host,context:c,authEpoch,view:contractDocumentView(id),deliveryMode:CONTRACT_CARD_DELIVERY.mode,ticket:cumulativeNonce(),payload:{project:c.project,cut:c.cut,contract_id:id,...guard,...body}};
- operation.busy=true;contractDocumentTransfer=operation;contractGprExport=null;delete contractDocumentsState.comparisonExport;if($('contractGprDownload'))$('contractGprDownload').disabled=true;
+ operation.busy=true;contractDocumentTransfer=operation;syncContractDocumentRecovery();contractGprExport=null;delete contractDocumentsState.comparisonExport;if($('contractGprDownload'))$('contractGprDownload').disabled=true;
  const current=()=>operation===contractDocumentTransfer&&n===contractDocumentsRequest&&contractDocumentOperationCurrent(operation),lock=v=>{buttons.forEach(b=>b.disabled=v);host.querySelectorAll('button').forEach(b=>b.disabled=v);$('contractGpr')?.querySelectorAll('input,button').forEach(b=>b.disabled=v)};
  lock(true);msg('contractDocumentsMsg',resume?'Получаю результат предыдущего действия…':mutation?'Сохраняю…':'Загружаю документы договора…','warn');
  try{

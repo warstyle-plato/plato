@@ -25,8 +25,8 @@ BODIES = {
     'document-links': {'sha256': 'c'*64, 'estimate': 0, 'choices': [{'index': 0}], 'clear': False},
     'document-confirm': {'sha256': 'c'*64, 'kind': 'contract', 'values': {'number': 'Synthetic'}},
     'document-remove': {'sha256': 'c'*64, 'restore': False},
-    'gpr-change': {'source_sha256': 'c'*64, 'expected_guard': 'd'*64, 'action': 'activate',
-                   'counterparty_signed': True, 'note': 'Synthetic explicit action'},
+    'gpr-change': {'source_sha256': 'b'*64, 'expected_guard': 'd'*64, 'action': 'anchor',
+                   'handover_date': '2026-03-01', 'note': 'Synthetic explicit action'},
 }
 
 
@@ -43,6 +43,7 @@ def test_page_policy_is_injected_from_the_closed_server_authority(monkeypatch):
 def card():
     value = _full_card(native_card(), CONTRACT)
     value['ok'] = True
+    value['gpr']['guard'] = 'd'*64  # explicit positive anchor fixture, matching BODIES
     value['gpr_export']['deliveryMode'] = 'legacy'  # untrusted DTO cannot choose a route/profile
     value['comparison_export']['deliveryMode'] = 'legacy'
     value['transport_evidence'] = {'zero': 0, 'unknown': None, 'order': [3, 0, None, 1],
