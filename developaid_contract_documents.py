@@ -1804,6 +1804,9 @@ def _read(document, data: bytes = b'') -> dict:
     out['signature_evidence'] = {'method': 'visible_edo_text', 'cryptographically_validated': False,
                                  'state': 'observed' if observed else 'unknown', 'observations': observed}
     out['price'] = price.read(condition_texts)
+    import developaid_contract_estimate_composition as composition
+    if composition.needs_read(out):
+        out['estimate_composition'] = composition.read(condition_texts)
     out['warnings'].extend(out['terms']['warnings'])
     out['warnings'].extend(out['price']['warnings'])
     if not out['estimates'] and not out['schedule'] and not mentioned \

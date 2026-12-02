@@ -80,9 +80,11 @@ def position_audit(position, identity, current, fact, observed, binding, cut):
                if (row.get('estimate'),row.get('index')) == identity and row.get('reason')]
     if details:
         reason += ' '+ '; '.join(dict.fromkeys(details))
+    estimates = current.get('estimates') or []
+    source = (estimates[identity[0]].get('source_document') or {}) if identity[0] < len(estimates) else {}
     return {'state':state, 'reason':reason, 'sources':sources, 'rds_position':list(identity),
         'rds_number':position.get('number'), 'rds_unit':position.get('unit'), 'rds_quantity':position.get('quantity'),
-        'estimate_sha256':current.get('estimate_sha256'), 'cut':cut,
+        'estimate_sha256':source.get('sha256') or current.get('estimate_sha256'), 'cut':cut,
         'accepted_work_quantity':quantity, 'accounted_work_quantity':(observed or {}).get('work_quantity'), 'accepted_material_quantity':(observed or {}).get('material_quantity'),
         'accepted_sources':(observed or {}).get('sources') or [],
         'accepted_events':accepted_events if known else [],

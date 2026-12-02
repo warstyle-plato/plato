@@ -512,21 +512,24 @@ def build(listed: dict) -> dict:
     if not current or not current.get('estimate_sha256'):
         return unavailable
     documents = {item['sha256']: item for item in listed.get('documents', [])}
-    document = documents.get(current['estimate_sha256'])
+    import developaid_contract_estimate_composition as composition
+    document = composition.document(current, documents)
     if not document or not document.get('estimates'):
-        return unavailable
+        return {**unavailable, 'detail':(current.get('estimate_composition') or {}).get('reason') or unavailable['detail']}
     cut = listed['plan']['cut']
     day = dt.date.fromisoformat(cut)
     start = dt.date.fromisoformat(current['start']) if current.get('start') else None
     fact = listed.get('fact') or {}
     if 'rds_positions' not in fact or 'position_links' not in current:
         return {**unavailable, 'detail': 'Откройте карточку заново, чтобы подготовить таблицу по позициям РДС.'}
+    source_shas = {index:composition.source(estimate,document['sha256'])
+                   for index,estimate in enumerate(document['estimates'])}
     observations = {(item['estimate'], item['index']): item for item in fact['rds_positions']
-                    if item.get('estimate_sha256') == document['sha256']}
+                    if item.get('estimate_sha256') == source_shas.get(item['estimate'])}
     observation_counts = Counter((item['estimate'], item['index']) for item in fact['rds_positions']
-                                 if item.get('estimate_sha256') == document['sha256'])
+                                 if item.get('estimate_sha256') == source_shas.get(item['estimate']))
     unread = {(item['estimate'], item['index']): item for item in fact.get('rds_unread') or []
-              if item.get('estimate_sha256') == document['sha256']}
+              if item.get('estimate_sha256') == source_shas.get(item['estimate'])}
     bindings = {(item['estimate'], item['index']): item for item in current['position_links']}
     reviewed = _loaded_ks2_scope(fact, document['estimates'])
     ks6_sources = _ks6_reporting_sources(fact, document['estimates'])
@@ -558,8 +561,10 @@ def build(listed: dict) -> dict:
             comments = {}
             row = {field: None for field in FIELDS}
             row.update(number=position.get('number'), name=position.get('name'), unit=position.get('unit'),
-                       estimate=estimate_index, index=index, source_sha256=document['sha256'], comments=comments,
+                       estimate=estimate_index, index=index, source_sha256=source_shas[estimate_index], comments=comments,
                        contract_quantity=position.get('quantity'))
+            if estimate.get('source_document'):
+                row['source_estimate_index'] = estimate['source_document']['estimate_index']
             targets = binding.get('lines') or [] if binding and binding.get('status') in ('confirmed', 'proposed') else []
             money_share = None
             if targets and all(target['code'] in scheduled and scheduled[target['code']].get('start') and
@@ -643,7 +648,7 @@ def build(listed: dict) -> dict:
                 control = controls.get(code) or {}
                 operations = [part for part in (control.get('operations') or {}).get('lines', [])
                               if part.get('position_key') == (binding or {}).get('key') and
-                              (part.get('source') or {}).get('sha256') == document['sha256']]
+                              (part.get('source') or {}).get('sha256') == row['source_sha256']]
                 if len(operations) == 1:
                     canonical, individual = operations[0], True
                 elif usage[code] == 1:
@@ -727,6 +732,7 @@ def build(listed: dict) -> dict:
             rows.append(row)
     return {'layout': LAYOUT, 'available': True, 'cut': cut, 'rows': rows, 'headings': headings,
             'estimate_title': document.get('title') or '', 'estimate_sha256': document['sha256'],
+            **({'estimate_composition':current['estimate_composition']} if current.get('estimate_composition') else {}),
             'source': fact.get('source'), 'source_note': fact.get('source_note') or '',
             'ks_reporting': {'schema': KS_REPORTING_SCHEMA, 'notice': KS_REPORTING_NOTICE},
             'money_components': {'schema': MONEY_COMPONENTS_SCHEMA,

@@ -114,7 +114,9 @@ def edition(estimates: list[dict], schedule: dict | None, start: dt.date | None)
     for estimate_index, estimate in enumerate(estimates):
         positions = (estimate.get("links") or {}).get("positions") or []
         if estimate.get('scope') != 'accepted':
-            position_links.extend({'estimate': estimate_index, **position} for position in positions)
+            position_links.extend({'estimate': estimate_index, **position,
+                **({'source_document':estimate['source_document']} if estimate.get('source_document') else {})}
+                for position in positions)
         source_parts, raw_parts = {}, {}
         for raw in estimate.get('positions') or []:
             source_parts.setdefault(links.position_key(raw), []).append(raw.get('amount') or {})
@@ -148,7 +150,9 @@ def edition(estimates: list[dict], schedule: dict | None, start: dt.date | None)
                             'section': raw[0].get('section'), 'unit': raw[0].get('unit'),
                             'quantity': raw[0].get('quantity'), 'share': line['share'],
                             'work_amount': work, 'material_amount': material,
-                            'source': {'annex': estimate.get('annex'), 'page': raw[0].get('page')}})
+                            'source': {'annex': estimate.get('annex'), 'page': raw[0].get('page'),
+                                **({key:estimate['source_document'][key] for key in ('sha256','title','estimate_index')}
+                                   if estimate.get('source_document') else {})}})
                     money[line["code"]] = money.get(line["code"], 0.0) + position["amount"] * line["share"]
                     auto[line["code"]] = auto.get(line["code"], 0) + (position["status"] == "proposed")
                     parts = components.setdefault(line['code'], {'work': [], 'material': []})
@@ -215,22 +219,26 @@ def build(editions: list[dict], cut: str) -> dict:
                  "start_source": item.get("start_source"),
                  "schedule_sha256": item.get("schedule_sha256") or "",
                  "in_force": item is in_force, **plan}
+        if item.get('estimate_composition'):
+            entry['estimate_composition'] = item['estimate_composition']
         # The plan on the cut belongs to the edition in force: an older one would answer with a superseded plan.
         for line in entry["lines"]:
             line["planned"] = line["amount"] * done(line, day, start) if entry["in_force"] else None
             for part in line.get('material_parts') or []:
-                part['source'].update(title=item.get('estimate_title') or item['title'],
-                    sha256=item.get('estimate_sha256'),edition_date=item.get('date'))
+                part['source'].update(title=part['source'].get('title') or item.get('estimate_title') or item['title'],
+                    sha256=part['source'].get('sha256') or item.get('estimate_sha256'),edition_date=item.get('date'))
             if line.get('operations'):
                 line['operations']['group']['source'] = {
                     'source_kind': 'contract_estimate', 'title': item.get('estimate_title') or item['title'],
                     'sha256': item.get('estimate_sha256'), 'edition_date': item.get('date'),
                     'page': line['operations']['group'].get('page')}
                 for part in line['operations']['parts'] + line['operations'].get('supplies', []):
-                    part['source'].update(title=item.get('estimate_title') or item['title'],
-                                          sha256=item.get('estimate_sha256'), edition_date=item.get('date'))
+                    part['source'].update(title=part['source'].get('title') or item.get('estimate_title') or item['title'],
+                                          sha256=part['source'].get('sha256') or item.get('estimate_sha256'), edition_date=item.get('date'))
         entry["planned"] = sum(line["planned"] for line in entry["lines"]) if entry["in_force"] else None
         entry["overdue"] = sum(1 for line in entry["lines"] if line["overdue"])
+        if (item.get('estimate_composition') or {}).get('state') == 'unknown':
+            entry.update(total=None, planned=None, note=item['estimate_composition']['reason'])
         if entry["lines"]:
             first = start or min(_day(line["start"]) for line in entry["lines"])
             last = max(max(_day(line["finish"]) for line in entry["lines"]), first)

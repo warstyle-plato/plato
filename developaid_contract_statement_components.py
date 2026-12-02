@@ -238,7 +238,8 @@ def project(found, current, cut):
         record=positions.setdefault((e,i),{'estimate':e,'index':i,'key':key,'number':position['number'],
             'name':position['name'],'unit':position['unit'],'quantity':0.0,'reported_amount':0.0,
             'base_quantity':position['quantity'],'current_amount':(position.get('amount') or {}).get('material'),
-            'source_sha256':current.get('estimate_sha256'),'events':[],'last':None})
+            'source_sha256':(current['estimates'][e].get('source_document') or {}).get('sha256') or current.get('estimate_sha256'),
+            'events':[],'last':None})
         record['quantity'] += quantity
         record['reported_amount'] = (record['reported_amount']+reported
             if record['reported_amount'] is not None and numeric(reported) else None)

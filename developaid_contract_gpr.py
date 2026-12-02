@@ -549,8 +549,9 @@ def physical_overlays(listed, rds):
             continue
         code = targets[0]['code']
         collected.setdefault(code, []).append(row)
+    source_shas={(row.get('estimate'),row.get('index')):row.get('source_sha256') for row in rds.get('rows') or []}
     observations={(item.get('estimate'),item.get('index')):item for item in (listed.get('fact') or {}).get('rds_positions') or []
-                  if item.get('estimate_sha256')==rds.get('estimate_sha256')}
+                  if item.get('estimate_sha256')==source_shas.get((item.get('estimate'),item.get('index')))}
     result = {}
     for code, rows in collected.items():
         row = rows[0]
@@ -599,9 +600,10 @@ def position_projections(listed, rds, schedule):
         if not heading.get('number') or re.fullmatch(r'\d+',str(heading.get('number'))):
             headings.setdefault(heading['before_position'],[]).append(heading['name'])
     result, section, previous_estimate = [], '', None
+    source_shas={(row.get('estimate'),row.get('index')):row.get('source_sha256') for row in rds.get('rows') or []}
     observations = {(item.get('estimate'), item.get('index')): item
                     for item in (listed.get('fact') or {}).get('rds_positions') or []
-                    if item.get('estimate_sha256') == rds.get('estimate_sha256')}
+                    if item.get('estimate_sha256') == source_shas.get((item.get('estimate'),item.get('index')))}
     for index, row in enumerate(rds.get('rows') or []):
         if row.get('estimate') != previous_estimate:
             section = ''

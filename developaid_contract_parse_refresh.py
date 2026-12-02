@@ -12,6 +12,7 @@ import re
 
 import developaid_contract_documents as documents
 import developaid_contract_files as files
+import developaid_contract_estimate_composition as composition
 import developaid_contract_identity as identity
 import developaid_contract_identity_store as store
 import developaid_contract_ownership as ownership
@@ -106,6 +107,7 @@ def _plan(project, cut, context, groups, read, source_context):
     guard = store.digest({'project_scope': store.project_scope(project), 'cut': cut,
         'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
         'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
+        'estimate_composition_reader': composition.READER_VERSION,
         'source_context': source_context, 'groups': inventories})
     return guard, stale, inventories
 

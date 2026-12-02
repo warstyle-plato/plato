@@ -108,7 +108,7 @@ def write_builder_template(book, comparison, schedule=None):
             method=spec['method'] if spec else ('Отдельный график поставки не указан.' if kind=='Поставка' else 'Нет принятой связи с ГПР; план неизвестен.')
             sheet.append([section,row.get('number'),row.get('name'),kind,row.get('unit'),row.get('contract_quantity'),
                 date(spec['start']) if spec else None,date(spec['finish']) if spec else None,
-                None,None,None,0,None,None,None,None,None,None,comparison.get('estimate_sha256'),
+                None,None,None,0,None,None,None,None,None,None,row.get('source_sha256') or comparison.get('estimate_sha256'),
                 str(row.get('estimate'))+':'+str(row.get('index')),method])
             number=sheet.max_row;editable_rows.append(number)
             style_row(sheet,number,row.get('number'),name_column=3)

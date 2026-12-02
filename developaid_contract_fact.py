@@ -337,7 +337,7 @@ def _rds_observation(records, current, act, components, edition):
     estimate, index, how = matched
     record = records.setdefault((estimate, index), {
         'estimate': estimate, 'index': index, 'how': how,
-        'estimate_sha256': current.get('estimate_sha256'),
+        'estimate_sha256': (current['estimates'][estimate].get('source_document') or {}).get('sha256') or current.get('estimate_sha256'),
         'work_quantity': 0.0, 'material_quantity': 0.0,
         'work_observed': False, 'material_observed': False,
         'work_amount': 0.0, 'material_amount': 0.0, 'amount': 0.0,
@@ -566,6 +566,9 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         rows = found.get("acts") or []
         result['preliminary'] = any(row.get('preliminary') for row in rows)
     current = next((e for e in editions if e["sha256"] == in_force), None)
+    if current and (current.get('estimate_composition') or {}).get('state') == 'unknown':
+        result.update(total=None, note=current['estimate_composition']['reason'], source_incomplete=True)
+        return result
     material_projection = (statement_components.project(found,current,cut) if result['source']=='ks6a'
                            else {'available':False})
     result['statement_components'] = statement_components.public(material_projection)
@@ -781,7 +784,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         e, i, _ = matched
         position = current['estimates'][e]['positions'][i]
         result['rds_unread'].append({'estimate': e, 'index': i,
-            'estimate_sha256': current.get('estimate_sha256'),
+            'estimate_sha256': (current['estimates'][e].get('source_document') or {}).get('sha256') or current.get('estimate_sha256'),
             'work_zero_proved': _proved_zero_work(work),
             'reason': work.get('reason') or 'Объём в КС-6а не подтверждён.'})
         observed = rds_positions.get((e, i))
