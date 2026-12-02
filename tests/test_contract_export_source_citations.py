@@ -65,7 +65,8 @@ def test_existing_known_composition_name_comment_bytes_and_other_cells_stay_unch
     assert len(found) == 1 and found[0].comment.text == expected
 
 
-@pytest.mark.parametrize('bad', [None, 'project', 'cut', 'contract_id', 'schema', 'unavailable', 'missing'])
+@pytest.mark.parametrize('bad', [None, 'project', 'cut', 'contract_id', 'schema', 'unavailable', 'missing',
+                              'projection_title', 'projection_sha', 'projection_extra', 'documents_malformed'])
 def test_unified_formatter_passes_only_native_same_context_comparison_citations(bad):
     from tests.test_contract_comparison_export_ui import _full_card
     import developaid_contract_gpr_export as gpr_export
@@ -76,6 +77,10 @@ def test_unified_formatter_passes_only_native_same_context_comparison_citations(
     if bad == 'missing': cached.pop('comparison_export')
     elif bad == 'unavailable': meta['available'] = False
     elif bad == 'schema': meta['schema'] = 'future'
+    elif bad == 'projection_title': meta['source_documents'][0]['title'] = 'Unbound title.pdf'
+    elif bad == 'projection_sha': meta['source_documents'][0]['sha256'] = 'f' * 64
+    elif bad == 'projection_extra': meta['source_documents'][0]['unbound'] = 'extra field'
+    elif bad == 'documents_malformed': cached['documents'] = None
     elif bad is not None: meta[bad] = 'foreign-context'
     before = copy.deepcopy(cached)
     book = load_workbook(io.BytesIO(gpr_export.workbook(cached['gpr_export'], cached)))

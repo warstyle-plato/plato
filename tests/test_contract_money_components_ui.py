@@ -6,7 +6,7 @@ from tests import page_blocks
 
 
 @pytest.mark.parametrize('field,value',[('planned',100),('fact',0),('deviation',-100)])
-def test_native_page_displays_the_work_component_first_and_keeps_material_unknown(field,value):
+def test_native_page_displays_combined_first_and_keeps_material_unknown(field,value):
     row={'planned':900,'fact':800,'deviation':-100,'money_components':{
         'schema':'rds-money-components-v1',
         'work':{field:value,'comments':{field:'Раздельная стоимость работ.'}},
@@ -15,7 +15,9 @@ def test_native_page_displays_the_work_component_first_and_keeps_material_unknow
     prelude='const row='+json.dumps(row,ensure_ascii=False)+';'
     out=page_blocks.run_json(prelude,'const html=contractRdsMoneyHtml(row,'+json.dumps(field)+');console.log(JSON.stringify({html}));',page=MONITOR_PAGE)['html']
     assert 'data-money-component="work"' in out and 'data-money-component="material"' in out
-    assert out.index('data-money-component="work"') < out.index('<summary>Материалы и полный итог</summary>')
+    assert out.index('data-money-component="combined"') < out.index('<summary>Работы и материалы отдельно</summary>')
+    assert out.index('<summary>Работы и материалы отдельно</summary>') < out.index('data-money-component="work"')
+    assert out.count('data-money-component="combined"') == 1
     assert 'Неизвестно' in out and 'Цена материала не подтверждена.' in out
     assert ('0 ₽' in out) if value==0 else (str(abs(value)) in out)
 
@@ -31,7 +33,7 @@ def test_missing_or_invalid_component_metadata_never_relabels_legacy_mixed_cash(
     combined = out.split('data-money-component="combined"', 1)[1].split('</div>', 1)[0]
     assert '9999' not in work and '9 999' not in work
     assert 'Работы без материалов: Неизвестно' in work
-    assert 'Всего работ и материалов: 9 999 ₽' in combined.replace('\xa0',' ')
+    assert 'Учтённая стоимость работ и материалов: 9 999 ₽' in combined.replace('\xa0',' ')
 
 
 def test_component_notes_and_values_are_literal_not_html():
@@ -78,7 +80,13 @@ def test_native_mobile_row_keeps_zero_visible_and_can_expand_the_entire_source_b
         work=actual.locator('[data-money-component="work"]')
         short=actual.locator('.contract-ks-reporting-short')
         detail=actual.locator('.contract-ks-reporting-details')
+        combined=actual.locator('[data-money-component="combined"]')
+        expect(combined).to_contain_text('Учтённая стоимость работ и материалов: Неизвестно')
+        expect(combined).to_be_visible()
+        expect(work).not_to_be_visible()
+        actual.locator('.contract-money-secondary > summary').click()
         expect(work).to_contain_text('Работы без материалов: 0 ₽')
+        expect(work).to_be_visible()
         expect(short).to_be_visible()
         assert work.bounding_box()['y']+work.bounding_box()['height'] <= short.bounding_box()['y']
         assert not detail.evaluate('element=>element.open')

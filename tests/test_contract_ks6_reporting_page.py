@@ -40,15 +40,15 @@ def test_native_ks6_zero_is_visible_with_its_canonical_basis_and_unchanged_physi
         expect(basis.locator('.contract-ks-reporting-full')).to_have_text(raw['ks_reporting']['basis_note'])
         expect(basis.locator('.contract-ks-reporting-full')).to_be_visible()
         if mode == 'independent_cash_zero':
-            expect(actual).to_contain_text('Всего работ и материалов: 0 ₽')
+            expect(actual).to_contain_text('Учтённая стоимость работ и материалов: 0 ₽')
             expect(actual).to_contain_text('не выведен из объёма работ')
             expect(shown.locator('[data-label="Отклонение"]')).to_contain_text('-500 ₽')
         elif raw['fact'] is None:
-            expect(actual).to_contain_text('Всего работ и материалов: Неизвестно')
+            expect(actual).to_contain_text('Учтённая стоимость работ и материалов: Неизвестно')
         else:
             assert raw['fact'] >= 0
             expected = page.evaluate('(value)=>contractMoney(value)', raw['fact'])
-            expect(actual).to_contain_text('Всего работ и материалов: ' + expected)
+            expect(actual).to_contain_text('Учтённая стоимость работ и материалов: ' + expected)
         if mode == 'accounted_material_positive':
             assert cached['fact']['statement_components']['cash']['source']['material'] == 100
         expect(shown.locator('[data-label="Прогноз окончания"]')).to_contain_text('нет подтверждённого темпа')
@@ -113,10 +113,12 @@ def test_ks6_projection_rejects_unqualified_quantity_and_never_masks_raw_positiv
         page.evaluate('''row=>renderContractComparison({lines:[],cut:'2026-03-05'},null,null,{available:true,layout:'rds-plan-fact-v3',cut:'2026-03-05',rows:[row]})''', quantity_only[-1])
         actual = page.locator('#contractComparisonRows [data-label="Факт по загруженным КС"]')
         combined = actual.locator('[data-money-component="combined"]')
-        expect(combined).to_contain_text('Всего работ и материалов: 29 ₽')
-        expect(combined).not_to_be_visible()
+        expect(combined).to_contain_text('Учтённая стоимость работ и материалов: 29 ₽')
+        expect(combined).to_be_visible()
+        expect(actual.locator('[data-money-component="work"]')).not_to_be_visible()
         actual.locator('.contract-money-secondary > summary').click()
         expect(combined).to_be_visible()
+        assert actual.locator('[data-money-component="combined"]').count() == 1
         expect(actual.locator('[data-money-component="work"]')).to_contain_text('Работы без материалов: Неизвестно')
         expect(actual.locator('[data-money-component="material"]')).to_contain_text('Материалы: Неизвестно')
         expect(actual).not_to_contain_text('Полная стоимость работ и материалов')

@@ -555,11 +555,15 @@ def workbook(meta, cached):
     comparison = cached.get('rds_comparison') or {}
     rows = comparison.get('rows') or [] if comparison.get('available') else []
     source_meta = cached.get('comparison_export')
+    documents = cached.get('documents')
+    bound_sources = ([{'sha256': item.get('sha256'), 'title': item.get('title')} for item in documents]
+                     if isinstance(documents, list) and all(isinstance(item, dict) for item in documents) else None)
     source_documents = None
     if (isinstance(source_meta, dict) and source_meta.get('schema') == rds_export.SCHEMA
-            and source_meta.get('available') is True
+            and source_meta.get('available') is True and bound_sources is not None
+            and source_meta.get('source_documents') == bound_sources
             and all(source_meta.get(key) == meta.get(key) for key in ('project', 'cut', 'contract_id'))):
-        source_documents = source_meta.get('source_documents')
+        source_documents = source_meta['source_documents']
     # Local formatter context only; the captured DTO and its bindings stay intact.
     base = rds_export.workbook({**meta, 'layout': LAYOUT, 'source_documents': source_documents},
                               {**comparison, 'layout': LAYOUT, 'rows': rows}, rows)
