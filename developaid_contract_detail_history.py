@@ -584,6 +584,10 @@ def compose(sources, cut, *, statement_families=None):
     day = _day(cut)
     if day is None:
         raise ValueError('Укажите действительную дату среза в формате ГГГГ-ММ-ДД.')
+    from developaid_contract_period_stream import prepare as period_selection
+    eligible_sources = [(ledger, views) for ledger, views in sources
+                        if not _day(ledger.get('source_date')) or _day(ledger['source_date']) <= day]
+    rejected_sources, selection = period_selection(eligible_sources, statement_families or {})
     buckets, warnings, observations = {}, [], []
     places = {}
     for ledger, views in sources:
@@ -641,6 +645,12 @@ def compose(sources, cut, *, statement_families=None):
     items = []
     for identity, valid, records in buckets.values():
         item, messages = _project(records, day, identity, valid)
+        from developaid_monitor_statement_union import _source as source_key
+        if any(source_key(dict(record['provenance']['source'],
+                              snapshot_id=record['provenance']['snapshot_id'],
+                              file_sha256=record['provenance']['file_sha256'])) in rejected_sources for record in records):
+            item['period_source_selection'] = {'state': 'unknown', 'reason': selection['reason']}
         items.append(item)
         warnings.extend(messages)
-    return {'items': items, 'warnings': list(dict.fromkeys(warnings))}
+    return {'items': items, 'warnings': list(dict.fromkeys(warnings)),
+            **({'source_selection': selection} if selection else {})}

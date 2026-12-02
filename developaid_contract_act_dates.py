@@ -134,6 +134,11 @@ def resolve(found: dict | None, records: list[dict], cut: str = '') -> dict | No
     for n, row in dates.items():
         row["label"] = labels[n]
         row["ks6_amount"] = (found.get("period_amounts") or {}).get(labels[n])
+        selection = found.get('source_selection')
+        if selection and any(p['label'] == labels[n] for entry in selection['per_source'] for p in entry['period_amounts']):
+            row.update(ks6_amount=None, ks6_amount_state='unknown', ks6_amount_reason=selection['reason'],
+                       ks6_source_amounts=[{'source': entry['source'], 'amount': p['amount']}
+                           for entry in selection['per_source'] for p in entry['period_amounts'] if p['label'] == labels[n]])
         if row["ks6_amount"] is not None and row["act_amount"] is not None \
                 and _differs(row["ks6_amount"], row["act_amount"]):
             row["warnings"].append(f"Сумма периода «{labels[n]}» в КС-6а — {_money(row['ks6_amount'])}, а по акту — "
@@ -166,6 +171,8 @@ def resolve(found: dict | None, records: list[dict], cut: str = '') -> dict | No
 def _dated(work: dict, dates: dict):
     """(None, dated periods with volume) of a work the acts date, else (why it stays out of the fact, None)."""
     periods = work.get("periods") or []
+    if (work.get('period_source_selection') or {}).get('state') == 'unknown':
+        return work['period_source_selection']['reason'], None
     if work.get("reported_quantity") is None or not any(
             number(p["label"]) in dates for p in periods if not p.get("end")):
         return work.get("reason") or "", None

@@ -356,6 +356,12 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         excel_row+=2
         raw=(statement.get('cash') or {}).get('source') or {}
         put(excel_row,2,'Сверка исходной КС-6а — денежное закрытие, не оплата')
+        from developaid_contract_period_stream import describe
+        for text in describe(statement.get('source_selection'), _money):
+            excel_row+=1
+            put(excel_row,2,text)
+            sheet.merge_cells(start_row=excel_row,start_column=2,end_row=excel_row,end_column=len(EXPORT_FIELDS))
+            sheet.row_dimensions[excel_row].height=48
         for key,label in (('work','Работы по исходной КС-6а'),('material','Материалы по исходной КС-6а'),('total','Всего по исходной КС-6а')):
             excel_row+=1;put(excel_row,2,label)
             put(excel_row,COLUMN_INDEX[{'work':'work_fact','material':'material_fact','total':'combined_fact'}[key]],_number(raw.get(key)),statement.get('date_basis') or '').number_format='#,##0.00'

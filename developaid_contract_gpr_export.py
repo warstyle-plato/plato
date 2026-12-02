@@ -314,6 +314,7 @@ def statement_projection(comparison):
         return {key: part.get(key) if type(part.get(key)) in (int, float) and math.isfinite(part[key]) else None
                 for key in keys}
     return {'source_dates': summary.get('source_dates') or [], 'kind': comparison.get('source'),
+            **({'source_selection': summary['source_selection']} if summary.get('source_selection') else {}),
             **values(source), 'cut': comparison.get('cut'),
             **{key: values((summary.get('cash') or {}).get(key) or {}) for key in ('current', 'after_cut', 'undated')}}
 
@@ -330,6 +331,8 @@ def statement_text(statement):
         return 'известная часть '+money(known)+'; полный итог не подтверждён' if known is not None else 'не подтверждено'
     lines = ['Всего в исходной КС-6а: '+amount(statement, 'total'),
              'Работы: '+amount(statement, 'work')+' · материалы: '+amount(statement, 'material')+'.']
+    from developaid_contract_period_stream import describe
+    lines.extend(describe(statement.get('source_selection'), money))
     if any(statement[key].get('total') != 0 for key in ('after_cut', 'undated')):
         lines.append('В учёте на срез: '+amount(statement['current'], 'total')+
             '; позже среза: '+amount(statement['after_cut'], 'total')+

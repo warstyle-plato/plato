@@ -222,7 +222,8 @@ def test_native_preview_rechecks_sources_after_book_generation(card, monkeypatch
 
 @pytest.mark.parametrize('legacy_revision', ['contract-gpr-source-material-components-v5',
                                           'contract-gpr-source-material-components-v6', 'contract-gpr-source-material-components-v7',
-                                          'contract-gpr-source-material-components-v8', 'contract-gpr-source-material-components-v9'])
+                                          'contract-gpr-source-material-components-v8', 'contract-gpr-source-material-components-v9',
+                                          'contract-gpr-source-material-components-v10'])
 def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_current_nonce_builds_once(card, monkeypatch, legacy_revision):
     import main
     import developaid_contract_control as control

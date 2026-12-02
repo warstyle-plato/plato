@@ -576,7 +576,8 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
         result['period_scope'] = SCOPE
     result["warnings"] = _warnings(item.get("warnings"))
     result["snapshot_date"] = _date(ledger.get("source_date"))
-    periods = list(item.get("periods") or [])
+    from developaid_contract_period_stream import normalize as period_origin
+    periods = [period_origin(period, result['source']) for period in item.get('periods') or []]
     period_year = ledger.get("period_year")
     future_year = type(period_year) is int and period_year > int(cut[:4])
     year_conflict = type(period_year) is int and any(
@@ -774,6 +775,10 @@ def _cumulative_money(physical: list[dict], warnings: list[str],
     uncertain = False
     import developaid_monitor_ledgers as ledgers
     for item in ledgers.aggregation_members(physical):
+        from developaid_contract_period_stream import blocked
+        if blocked(item):
+            uncertain = True
+            continue
         if item.get('detail_history_state') == 'unknown':
             uncertain = True
         work = _physical_key(item)
@@ -1369,10 +1374,12 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
         if detail_history is not None:
             row['detail_history'] = {
                 'source_count': len(physical_sources),
-                'state': 'unknown' if any(item.get('detail_history_state') == 'unknown' for item in physical) else 'known',
+                'state': 'unknown' if detail_history.get('source_selection') or any(item.get('detail_history_state') == 'unknown' for item in physical) else 'known',
                 'source_dates': sorted({item.get('source_date') for item, _ in physical_sources if item.get('source_date')}),
                 'note': 'Сохранённые КС объединены по работам и периодам. Отсутствие ведомости в новой загрузке не отменяет прежние данные.',
             }
+            if detail_history.get('source_selection'):
+                row['source_selection'] = detail_history['source_selection']
         if snapshot and row_snapshot.get("snapshot_id") != snapshot.get("snapshot_id"):
             # Not a source warning: the figures are complete for their own date.
             row["carried_from_archive"] = {"snapshot_id": row_snapshot.get("snapshot_id"),
