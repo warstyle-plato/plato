@@ -27,13 +27,14 @@ def test_native_page_manual_preview_apply_and_literal_source_text(width):
         page.route('**/monitor/contracts/disk/**',handle)
         assert not calls
         page.locator('#dataTab').click()
-        page.locator('#contractDiskUrl').fill('https://disk.yandex.ru/d/fixture-source')
+        page.locator('#contractDiskUrl').fill('https://disk.360.yandex.ru/d/fixture-source')
         page.locator('#contractDiskScan').click()
         expect(page.locator('#contractDiskMsg')).to_contain_text('Каталог проверен')
         expect(page.locator('.contract-disk-choice')).to_have_count(1)
         expect(page.locator('#contractDiskScope')).to_contain_text('Не просмотрены: Служебные, Бухгалтер, Строитель')
         expect(page.locator('#contractDiskScope')).to_contain_text(marker)
         assert len(calls)==1
+        assert calls[0][1]['source']=='https://disk.360.yandex.ru/d/fixture-source'
         page.locator('#contractDiskStage').click()
         expect(page.locator('#contractDiskMsg')).to_contain_text('исходники готовы')
         page.locator('#contractDiskDate').fill('2026-11-25')

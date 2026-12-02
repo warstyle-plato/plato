@@ -41,7 +41,7 @@ def need(ok, text):
 def source_url(value):
     need(isinstance(value, str) and len(value) <= 512, 'Укажите публичную ссылку на папку Яндекс.Диска.')
     url = urllib.parse.urlsplit(value.strip())
-    need(url.scheme == 'https' and url.netloc == 'disk.yandex.ru' and re.fullmatch(r'/d/[A-Za-z0-9_-]{5,160}/?', url.path)
+    need(url.scheme == 'https' and url.netloc in {'disk.yandex.ru', 'disk.360.yandex.ru'} and re.fullmatch(r'/d/[A-Za-z0-9_-]{5,160}/?', url.path)
          and not url.query and not url.fragment, 'Нужна ссылка https://disk.yandex.ru/d/… без параметров и пароля.')
     return 'https://disk.yandex.ru'+url.path.rstrip('/')
 
