@@ -225,3 +225,23 @@ def test_a_blank_cost_continuation_cannot_replace_a_conflicting_zero_caption(chi
 def test_unread_coded_parent_never_borrows_a_prior_caption_with_the_same_number(bad):
     estimate=parsed([('8','Предыдущий заголовок')+('',)*8,bad,work()])
     assert estimate['positions'][0]['group']is None
+
+
+def test_a_later_section_conflict_preserves_prior_section_source_parents():
+    first=('', 'Раздел 1. Корпус 1')+('',)*8
+    second=('', 'Раздел 2. Корпус 2')+('',)*8
+    estimate=parsed([first,heading(),work(),second,heading(name='Второй монтаж'),work('8.2'),
+                     heading(name='Противоречащий монтаж'),work('8.3')])
+    a,b,c=estimate['positions']
+    assert a['section']=='Раздел 1. Корпус 1' and a['group']['name']=='Монтаж учебного оборудования'
+    assert b['section']==c['section']=='Раздел 2. Корпус 2' and b['group']is c['group']is None
+
+
+@pytest.mark.parametrize('zero',[True,False])
+def test_implicit_source_section_resets_earlier_conflict_before_new_numbered_header(zero):
+    section=('', 'Корпус 2')+('',)*8
+    new=heading(name='Новый монтаж') if zero else ('8','Новый монтаж')+('',)*8
+    estimate=parsed([heading(),heading(name='Противоречащий монтаж'),work(),section,new,work('8.2')])
+    assert estimate['positions'][0]['group']is None
+    assert estimate['positions'][1]['section']=='Корпус 2'
+    assert estimate['positions'][1]['group']=={'number':'8','name':'Новый монтаж'}
