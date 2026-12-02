@@ -122,13 +122,14 @@ def test_partial_raw_identity_is_diagnostic_only_and_keeps_legacy_normalization(
     assert evidence['flags']['contract_normalized_empty']is True
 
 
-def test_signed_zero_and_refund_rows_are_not_deduplicated_or_dropped():
+def test_refunds_and_duplicate_nonzero_rows_remain_while_zero_has_no_monetary_classification():
     reg=register(_row(PARTY,'','2.4.1','2.6'))
     rows=[payment(12),payment(-3,row=2),payment(0,row=3),payment(12,row=4)]
     before=copy.deepcopy(rows)
     out,events=mapped(rows,reg,crosswalk=official({'financing'}))
     assert rows==before and out['matched']=={'по коду РСС':21}
-    assert [e['amount']for e in events]==[12,-3,0,12] and out['mapped']==21
+    # Raw input rows stay intact; zero contributes no classification event.
+    assert [e['amount']for e in events]==[12,-3,12] and out['mapped']==21
 
 
 def test_bdds_replacement_and_known_part_semantics_are_unchanged():

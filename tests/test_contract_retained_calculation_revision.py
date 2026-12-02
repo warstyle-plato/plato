@@ -65,7 +65,7 @@ def test_fresh_producer_stamps_calculation_once_and_middle_piece_needs_no_full_d
     fresh=poll(client,'b'*32)
     assert fresh.status_code==200 and fresh.json()['contract_calculation_revision']==control.CALCULATION_REVISION
     store=jobs.Store(root/'monitor'/'.cumulative_jobs')
-    assert store._meta('b'*32)['result_revision']==control.CALCULATION_REVISION
+    assert store._meta('b'*32)['result_revision']==control.BOOK_READ_ADMISSION_REVISION
     monkeypatch.setattr(jobs.Store,'poll',lambda *a,**k:pytest.fail('Middle piece must use bounded metadata'))
     assert post(client,'contracts/result-part',ticket='b'*32,offset=jobs.RESULT_PART_BYTES).status_code==200
     assert len(calls)==1 and source==frozen

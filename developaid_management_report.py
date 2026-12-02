@@ -499,6 +499,8 @@ def _sums(rows: list[dict[str, Any]], bounds: dict[str, datetime.date],
     monthly, monthly_known, issues = {}, {}, []
     undated = False
     for row in rows:
+        if actuals.payment_is_zero(row):
+            continue
         day = row.get("date")
         if day is not None and day > bounds["end"]:
             continue
@@ -538,9 +540,13 @@ def _sums(rows: list[dict[str, Any]], bounds: dict[str, datetime.date],
 def _payment_observation_note(observation: dict[str, Any]) -> str:
     if observation.get("state") != "incomplete":
         return ""
-    return ("Выборка кредита не определена полностью: не прочитан состав, дата или сумма части оплат. "
+    from developaid_funding_reconciliation import payment_gap_note
+
+    reason = payment_gap_note(observation.get('incomplete_rows') or [])
+    return ("Выборка кредита не определена полностью. "
+            + (reason or "Для части оплат не определены дата, сумма или вид расходов.") + " "
             "Известная часть учтённых оплат — " + _rub((observation.get("known_part") or {}).get("total"))
-            + "; это не полный итог выбранного состава.")
+            + ". Это не полный итог выбранных расходов.")
 
 
 
@@ -559,12 +565,29 @@ def _payment_total_gap_note(observation: dict[str, Any]) -> str:
         rows = list(unique.values())
     if not rows:
         return ""
-    fields = {field for row in rows for field in row.get("fields") or []}
-    names = [label for field, label in (("date", "дата"), ("amount", "сумма"),
-                                       ("estimate_code", "привязка к главе РСС"))
-             if field in fields]
-    return (f"Итог оплат не определён: строк с непрочитанными реквизитами — {len(rows)}"
-            + (" (" + ", ".join(names) + ")" if names else "") + ".")
+    from developaid_funding_reconciliation import payment_gap_note
+
+    return "Полный итог оплат не определён. " + payment_gap_note(rows)
+
+
+def _budget_missing_plan_note(block: dict[str, Any], line: dict[str, Any]) -> str:
+    """A missing monthly plan is distinct from an unreadable or zero value."""
+    try:
+        month = _date(block['month']) if block.get('month') else None
+    except (ValueError, TypeError):
+        month = None
+    label = _months_label(month.isoformat()) if month else 'выбранный месяц'
+    if line.get('plan') == 0:
+        return f'План за {label} равен нулю. Процент выполнения не определяется.'
+    reason = str(block.get('reason') or '').strip()
+    if (block.get('state') == 'partial' and not block.get('budget_file')
+            and month and reason.startswith('Не загружен бюджет')
+            and 'плана на месяц нет' in reason):
+        return f'В загруженных бюджетах нет плана на {label}.'
+    if reason:
+        return reason
+    return ('В загруженном бюджете нет плановой суммы для этого раздела.'
+            if block.get('budget_file') else 'План на выбранный месяц не получен.')
 
 
 def _monitor_view(project: str, end: datetime.date) -> dict[str, Any]:
@@ -4689,7 +4712,7 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
                    f"{_plural(len(hit), 'статье', 'статьям', 'статьям')}" if hit else ""),
                 "bad" if hit or line["share"] > elapsed + 0.1 else "")
         else:
-            add(f"{label} за месяц", None, "плана месяца нет")
+            add(f"{label} за месяц", None, _budget_missing_plan_note(block, line))
         out[-1]['group'] = 'monthly_budget'
     return out
 

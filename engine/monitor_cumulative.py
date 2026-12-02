@@ -62,6 +62,7 @@ class MonitorContractDiskApply(MonitorContractsBuild):
 
 
 class MonitorContractRegisterBuild(MonitorContractsBuild):
+    wire_format: str = _CumulativeField(default='', pattern=r'^(contract-dictionary-v1)?$')
     chunked: bool = _CumulativeField(default=False, strict=True)
     profile_stages: bool = _CumulativeField(default=False, strict=True)
     profile_matching_cache_off: bool = _CumulativeField(default=False, strict=True)
@@ -212,6 +213,7 @@ class MonitorContractCorrectionPreview(MonitorContractCorrectionInventory):
     execution_token: _IdentityHash
     price_token: _IdentityHash | None
     documents_raw_id: _IdentityHash
+    supersedes_decision_id: _IdentityHash | None = None
 
 
 class MonitorContractCorrectionConfirm(MonitorContractCorrectionPreview):
@@ -232,6 +234,23 @@ class MonitorContractIdentityRevoke(MonitorContractsBuild):
 
 class MonitorContractIdentityResolve(MonitorContractDocuments):
     model_config = {"extra": "forbid", "strict": True}
+
+
+class MonitorContractExecutionBooks(MonitorContractsBuild):
+    model_config = {"extra": "forbid", "strict": True}
+    contract_id: _IdentityHash
+
+
+class MonitorContractExecutionBookPreview(MonitorContractExecutionBooks):
+    book_token: _IdentityHash | None
+
+
+class MonitorContractExecutionBookConfirm(MonitorContractExecutionBookPreview):
+    expected_revision: int = _CumulativeField(ge=0, strict=True)
+    expected_head: _IdentityHash
+    inventory_sha256: _IdentityHash
+    preview_sha256: _IdentityHash
+    note: str = _CumulativeField(min_length=1, max_length=500)
 
 
 class MonitorContractIdentityResult(MonitorCumulativeAuth):
@@ -310,6 +329,7 @@ class MonitorCumulativeResult(MonitorCumulativeAuth):
 
 
 class MonitorContractResultPart(MonitorCumulativeResult):
+    wire_format: str = _CumulativeField(default='', pattern=r'^(contract-dictionary-v1)?$')
     offset: int = _CumulativeField(default=0, ge=0, le=64 * 1024 * 1024, strict=True)
     accept_gzip: bool = _CumulativeField(default=False, strict=True)
 
@@ -370,7 +390,8 @@ class MonitorGprPhysicalSave(MonitorCumulativeProject):
 
 _IDENTITY_PATHS = frozenset('/monitor/contracts/identity/'+name for name in
                             ('inventory', 'confirm', 'revoke', 'resolve', 'result',
-                             'correction-inventory', 'correction-preview', 'correct-sources'))
+                             'correction-inventory', 'correction-preview', 'correct-sources',
+                             'execution-books', 'execution-book-preview', 'execution-book-confirm'))
 _CONTRACT_DISK_PATHS = frozenset('/monitor/contracts/disk/'+name for name in ('scan','stage','apply','result'))
 _SNAPSHOT_ACTIVITY_PATHS = frozenset({'/monitor/cumulative/remove'})
 _PDF_INTAKE_PATHS = frozenset('/monitor/contracts/pdf-intake/'+name for name in ('preview', 'commit', 'result'))
@@ -748,7 +769,19 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
     try:
         if operation.startswith('identity-'):
             values = dict(payload)
-            if operation in {'identity-correction-inventory', 'identity-correction-preview', 'identity-correct-sources'}:
+            if operation in {'identity-execution-books', 'identity-execution-book-preview', 'identity-execution-book-confirm'}:
+                import developaid_contract_execution_books as execution_books
+                function = {'identity-execution-books': execution_books.inventory,
+                            'identity-execution-book-preview': execution_books.preview,
+                            'identity-execution-book-confirm': execution_books.confirm}[operation]
+                try:
+                    result = {'execution_books': function(**values)}
+                except execution_books.BookProblem as exc:
+                    result = {'ok': False, 'status': exc.status, 'detail': str(exc)}
+                    if getattr(exc, 'execution_book_after_pin', None) is not None:
+                        result['_execution_book_after_pin'] = exc.execution_book_after_pin
+                    return result
+            elif operation in {'identity-correction-inventory', 'identity-correction-preview', 'identity-correct-sources'}:
                 import developaid_contract_correction as correction
                 function = {'identity-correction-inventory': correction.inventory,
                             'identity-correction-preview': correction.preview,
@@ -1008,6 +1041,8 @@ def _monitor_contract_gpr_current(value):
     if contract_control.is_calculation_result(value):
         if value.get('contract_calculation_revision') != contract_control.CALCULATION_REVISION:
             raise jobs.JobProblem(409, jobs.CALCULATION_CHANGED_DETAIL, code='calculation_changed')
+        import developaid_contract_execution_books as execution_books
+        execution_books.require_read_seal(value.get('contract_execution_book_seal'))
     if value.get('gpr'):
         import developaid_contract_gpr_export as gpr_export
         if (value['gpr'].get('presentation') or {}).get('schema') != gpr_export.PRESENTATION_SCHEMA:
@@ -1047,6 +1082,14 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
         if matching_cache_off and not getattr(req, 'profile_stages', False):
             raise HTTPException(400, 'Режим сравнения требует включённой диагностики этапов.')
         profile = "monitor-cumulative-v1:" + family
+        compact_register = bool(getattr(req,'wire_format',''))
+        if compact_register:
+            import developaid_contract_wire as wire
+            if (family != 'contracts' or operation not in ('','view')
+                    or operation == 'view' and not req.chunked
+                    or not operation and getattr(req,'offset',None) is None):
+                raise HTTPException(400,'Эта версия доставки предназначена только для реестра договоров.')
+            profile = wire.PROFILE
         owner = jobs.owner_binding(_env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.session, profile)
         import developaid_monitor_ledgers as _job_ledgers
         store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / ".cumulative_jobs",
@@ -1055,18 +1098,34 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             if family == "contracts" and getattr(req, "offset", None) is not None:
                 import developaid_contract_control as contract_control
                 result = store.poll_part(req.ticket, owner, profile, req.offset, accept_gzip=req.accept_gzip,
-                                         required_result_revision=contract_control.CALCULATION_REVISION)
+                                         required_result_revision=contract_control.BOOK_READ_ADMISSION_REVISION)
                 part = result.get('result_part') or {}
                 # The DTO is immutable. Seal its source/anchor at admission of
                 # the first piece and again before the final assembly piece;
                 # intermediate pieces keep the native bounded-read path.
                 # Do not decode a multi-megabyte register for every 256KB part.
                 if req.offset == 0 or (part and req.offset+jobs.RESULT_PART_BYTES >= part['total_bytes']):
-                    _monitor_contract_gpr_current(store.poll(req.ticket, owner, profile))
+                    readback_policy = ({'required_result_sha256':part['wire_sha256']}
+                        if compact_register and part else {})
+                    _monitor_contract_gpr_current(store.poll(req.ticket, owner, profile, **readback_policy))
             else:
                 result = store.poll(req.ticket, owner, profile)
         else:
-            source_context = _job_ledgers.snapshot_job_context(req.project.strip())
+            # These native source operations return receipts, never a financial DTO.
+            # Their own source-decision/header write must not invalidate its
+            # acknowledgement. All readonly and full-card calculations keep
+            # the ownership inputs captured before business execution.
+            # Initial PDF intake has no dated execution input or cut field.
+            source_receipt = operation in {'identity-confirm', 'identity-revoke',
+                'identity-correct-sources', 'header-date', 'upload', 'disk-source-apply',
+                'pdf-initial-preview', 'pdf-initial-commit'}
+            source_context = _job_ledgers.snapshot_job_context(req.project.strip(),
+                execution_book_mutation=operation == 'identity-execution-book-confirm',
+                execution_cut=None if source_receipt else _monitor_cumulative_day(req.cut),
+                force_execution_roster=family in {'contracts', 'contract-identity'})
+            import developaid_contract_execution_books as execution_books
+            admitted_book_seal = (execution_books.read_seal(source_context)
+                                  if 'execution_book_read' in source_context else None)
             payload = {"project": req.project.strip()}
             if not payload["project"]:
                 raise HTTPException(400, "Выберите проект.")
@@ -1109,7 +1168,7 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
                     fields = req.model_dump(exclude={'key', 'session', 'ticket', 'project', 'cut',
                                                      'view', 'correction_id', 'correction_guard', 'logical_contract_id'})
                     payload.update(fields)
-                    if operation in {'identity-confirm', 'identity-revoke', 'identity-correct-sources'}:
+                    if operation in {'identity-confirm', 'identity-revoke', 'identity-correct-sources', 'identity-execution-book-confirm'}:
                         payload['actor'] = owner
                 elif operation == 'parse-refresh':
                     payload['expected_guard'] = req.expected_guard
@@ -1173,6 +1232,8 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             if family == 'contracts' and operation == 'view':
                 import developaid_contract_register_display as register_display
                 fingerprint['contract_register_display_schema'] = register_display.SCHEMA
+                if compact_register:
+                    fingerprint['wire_format'] = wire.FORMAT
             if archive:
                 fingerprint["archive_sha256"] = _hashlib.sha256(archive).hexdigest()
             profile_stages = operation == "view" and getattr(req, "profile_stages", False)
@@ -1213,12 +1274,33 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             def build():
                 _job_ledgers.validate_snapshot_job_context(source_context)
                 value = build_raw()
+                if operation == 'identity-execution-book-confirm':
+                    # The receipt is bound to this exact native write. An
+                    # external later change cannot satisfy its expected pin.
+                    after = value.pop('_execution_book_after_pin', None)
+                    if value.get('ok') is True:
+                        receipt = value.get('execution_books') or {}
+                        if (set(receipt) != {'schema', 'event_id', 'revision', 'raw_id', 'applies_from',
+                                'book_token', 'journal_pin', 'financial_acceptance'}
+                                or receipt.get('schema') != 'contract-execution-book-v1'
+                                or receipt.get('financial_acceptance') is not False
+                                or receipt.get('revision') != payload['expected_revision']+1
+                                or receipt.get('book_token') != payload['book_token']
+                                or receipt.get('applies_from') != payload['cut']
+                                or not isinstance(receipt.get('journal_pin'), dict)):
+                            raise jobs.JobProblem(409, 'Не получено подтверждение сохранения выбора. Обновите источники.')
+                        after = receipt['journal_pin']
+                    if after is not None:
+                        source_context['execution_book_mutation']['after'] = after
                 # Stamp only a newly executed business calculation, before the
                 # job store persists it. Polling must never bless an older DTO.
                 if family == 'contracts':
                     import developaid_contract_control as contract_control
                     if value.get('ok') is True and contract_control.is_calculation_result(value):
-                        value = {**value, 'contract_calculation_revision': contract_control.CALCULATION_REVISION}
+                        if admitted_book_seal is None:
+                            raise jobs.JobProblem(409, jobs.CALCULATION_CHANGED_DETAIL, code='calculation_changed')
+                        value = {**value, 'contract_calculation_revision': contract_control.CALCULATION_REVISION,
+                                 'contract_execution_book_seal': admitted_book_seal}
                 _job_ledgers.validate_snapshot_job_context(source_context)
                 return value
             # Only the ordinary register transports its complete history/rows.
@@ -1227,10 +1309,12 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
                              if operation == "view" else {})
             if family == 'contracts':
                 import developaid_contract_control as contract_control
-                result_policy['result_revision'] = contract_control.CALCULATION_REVISION
+                result_policy['result_revision'] = contract_control.BOOK_READ_ADMISSION_REVISION
             if operation == "view" and getattr(req, "chunked", False):
                 result_policy["include_result"] = False
                 result_policy["compress_result"] = True
+            if compact_register:
+                result_policy['result_codec'] = wire.FORMAT
             result = store.start(owner, profile, fingerprint, build, req.ticket, context=source_context, **result_policy)
         if family == 'contracts':
             _monitor_contract_gpr_current(result)
@@ -1372,6 +1456,21 @@ def monitor_contract_identity_resolve(req: MonitorContractIdentityResolve) -> Re
     return _monitor_cumulative_job(req, family='contract-identity', operation='identity-resolve')
 
 
+@app.post('/monitor/contracts/identity/execution-books', include_in_schema=False)
+def monitor_contract_execution_books(req: MonitorContractExecutionBooks) -> Response:
+    return _monitor_cumulative_job(req, family='contract-identity', operation='identity-execution-books')
+
+
+@app.post('/monitor/contracts/identity/execution-book-preview', include_in_schema=False)
+def monitor_contract_execution_book_preview(req: MonitorContractExecutionBookPreview) -> Response:
+    return _monitor_cumulative_job(req, family='contract-identity', operation='identity-execution-book-preview')
+
+
+@app.post('/monitor/contracts/identity/execution-book-confirm', include_in_schema=False)
+def monitor_contract_execution_book_confirm(req: MonitorContractExecutionBookConfirm) -> Response:
+    return _monitor_cumulative_job(req, family='contract-identity', operation='identity-execution-book-confirm')
+
+
 @app.post('/monitor/contracts/identity/result', include_in_schema=False)
 def monitor_contract_identity_result(req: MonitorContractIdentityResult) -> Response:
     return _monitor_cumulative_job(req, family='contract-identity')
@@ -1470,6 +1569,7 @@ def monitor_contract_gpr_xlsx(req: MonitorContractGprExport) -> Response:
         # worker cannot return an Excel of an obsolete card.
         comparison_export.require_current_sources(meta)
         gpr_export.require_current_workforce(cached, req.project.strip())
+        _monitor_contract_gpr_current(cached)
         return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         headers={**private, 'Content-Disposition':
                             gpr_export.disposition(meta)})
@@ -1519,6 +1619,7 @@ def monitor_contract_comparison_xlsx(req: MonitorContractComparisonExport) -> Re
             cached, project, cut, req.contract_id, req.revision, req.selected_tokens)
         comparison_export.require_current_sources(meta)
         raw = comparison_export.workbook(meta, comparison, rows, query=req.query, filter=req.filter)
+        _monitor_contract_gpr_current(cached)
         return Response(raw, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={**private, "Content-Disposition":
                                  f'attachment; filename="contract-plan-fact-{cut}.xlsx"'})

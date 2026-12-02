@@ -134,6 +134,54 @@ def calculation_values(reconciliation: dict) -> dict:
     return values
 
 
+def payment_gap_note(rows: list[dict]) -> str:
+    """Explain retained issue DTOs without re-reading or repairing the source.
+
+    Literal native blanks are known zeros and never reach this issue list.
+    ``missing_formula_result`` and unavailable formula provenance remain
+    undefined amounts. Retained legacy missing-value states describe only the
+    saved observation, never proof that an Excel cell was literally blank.
+    Old projections without cell metadata cannot prove that distinction.
+    """
+    if not rows:
+        return ""
+    amount_rows = [row for row in rows if 'amount' in (row.get('fields') or [])]
+    missing, invalid, unknown = [], [], []
+    for row in amount_rows:
+        state = (row.get('amount_cell') or {}).get('state')
+        if state in {'missing_saved_value', 'empty_saved_string'}:
+            missing.append(row)
+        elif state in {'saved_value', 'non_finite_saved_value', 'unsupported_saved_type'}:
+            invalid.append(row)
+        else:
+            unknown.append(row)
+
+    def payments(count):
+        noun = 'платежа' if count % 10 == 1 and count % 100 != 11 else 'платежей'
+        return f'{count} {noun}'
+
+    notes = []
+    if missing:
+        notes.append('В сохранённом РСС отсутствует сумма ' + payments(1) + '.' if len(missing) == 1
+                     else 'В сохранённом РСС отсутствуют суммы ' + payments(len(missing)) + '.')
+    for selected, singular, plural in (
+            (invalid, 'не распознана', 'не распознаны'),
+            (unknown, 'не определена', 'не определены')):
+        if selected:
+            notes.append(f'Сумма {payments(1)} {singular}.' if len(selected) == 1
+                         else f'Суммы {payments(len(selected))} {plural}.')
+    dates = [row for row in rows if 'date' in (row.get('fields') or [])]
+    if dates:
+        counted = (f'{len(dates)} из них' if len(amount_rows) == len(rows)
+                   else payments(len(dates)))
+        notes.append(f'Дата {counted} не определена.' if len(dates) == 1
+                     else f'Даты {counted} не определены.')
+    scopes = [row for row in rows if {'scope', 'estimate_code'} & set(row.get('fields') or [])]
+    if scopes:
+        notes.append(f'Для {payments(len(scopes))} не определён вид расходов.')
+    return ' '.join(notes) or f'Недостаточно данных для {payments(len(rows))}.'
+
+
 def calculation_note(reconciliation: dict) -> str:
     calculation = calculation_values(reconciliation)
     notes = ["Расчёт по учтённым оплатам." if calculation.get("partial")
@@ -141,7 +189,7 @@ def calculation_note(reconciliation: dict) -> str:
     gaps = (calculation.get("missing_payment_rows")
             or _payment_gaps(reconciliation.get("source_completeness") or {}))
     if gaps:
-        notes.append(f"Строк с непрочитанными реквизитами: {len(gaps)}.")
+        notes.append(payment_gap_note(gaps))
     missing = calculation.get("missing_fields") or []
     names = {"payments": "не прочитано ни одной оплаты выбранного состава",
              "bank_limit": "не прочитан лимит банка", "chapter_payments": "не прочитаны оплаты части глав",

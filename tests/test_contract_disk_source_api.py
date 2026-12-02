@@ -83,6 +83,25 @@ def test_scan_error_does_not_print_or_return_the_share_token(api,monkeypatch):
     assert token not in result.text
 
 
+def test_official_alias_uses_native_scan_and_keeps_one_canonical_catalog(api,monkeypatch):
+    from test_contract_disk_source import Client, URL
+    client,_=api
+    class Observed(Client):
+        def metadata(self,url,path='/',offset=0):
+            assert url==URL
+            return super().metadata(url,path,offset)
+    monkeypatch.setattr(disk,'Client',lambda:Observed({}))
+    canonical=post(client,'scan',source=URL,ticket='4'*32)
+    first=poll(client,canonical.json()['ticket'])
+    alias=post(client,'scan',source='https://disk.360.yandex.ru/d/fixture-source',ticket='5'*32)
+    second=poll(client,alias.json()['ticket'])
+    assert first.status_code==second.status_code==200
+    assert first.json()['ok'] is second.json()['ok'] is True
+    assert first.json()['disk_source']['revision']==second.json()['disk_source']['revision']
+    latest=disk.load(disk.folder('Fixture')/'latest.json')
+    assert latest['source']==URL
+
+
 @pytest.mark.parametrize('private',['_source_policy','_disk_context','_disk_owner_guard','row_provider','document_commit','book_commit'])
 def test_public_disk_request_rejects_server_internal_policy(api,private):
     client,_=api
