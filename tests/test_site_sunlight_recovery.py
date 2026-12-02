@@ -35,7 +35,11 @@ def test_reset_clears_project_state_and_rejects_late_reply_after_reopening(nativ
       return {generation:siteSunlightState.generation,signature:siteSunlightContext().signature,overflow:siteSunlightState.overflow};
     }""")
     if reset=='all':
-        assert page.evaluate('resetAll()')==[]
+        assert page.evaluate("""()=>{
+          const original=refreshCurrentKeyRate;
+          refreshCurrentKeyRate=(...args)=>(window.resetRateRefresh=original(...args));
+          return resetAll();
+        }""")==[]
     else:page.evaluate('siteSunlightForget()')
     state=page.evaluate('({...siteSunlightState})')
     assert state=={'generation':old['generation']+1,'signature':'','controller':None,'timer':None,
@@ -44,6 +48,11 @@ def test_reset_clears_project_state_and_rejects_late_reply_after_reopening(nativ
     assert page.evaluate('document.body.style.overflow')==old['overflow']
     expect(page.locator('#siteSunlightDialog')).not_to_be_visible()
     assert not page.locator('#siteSunlightClearSite').is_checked()
+    if reset=='all':
+        # Reset starts a real asynchronous rate refresh/recalculation. Wait
+        # for that work before installing another geometry fixture.
+        page.evaluate('async()=>{await window.resetRateRefresh}')
+        page.wait_for_function('calcIdle()')
     page.evaluate(SETUP)
     if reset=='forget':assert page.evaluate('siteSunlightContext().signature')==old['signature']
     page.locator('#siteSunlightOpen').click()
