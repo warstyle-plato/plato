@@ -3968,7 +3968,8 @@ function syncTep(rerender=true){
 }
 // Солнце и тени открываются явно из текущей посадки. Окно не меняет вводные;
 // геометрия, Солнце и предварительная оценка приходят от одного владельца — движка.
-let siteSunlightState={generation:0,signature:'',controller:null,timer:null,key:'',data:null,cache:null,opener:null,frame:6,all:false,overflow:''};
+function siteSunlightInitialState(generation){return {generation,signature:'',controller:null,timer:null,key:'',data:null,cache:null,opener:null,frame:6,all:false,overflow:''}}
+let siteSunlightState=siteSunlightInitialState(0);
 function siteSunlightRing(r){return Array.isArray(r)&&r.length>=3&&r.every(p=>Array.isArray(p)&&p.length>=2&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1])))}
 function siteSunlightContext(){
  const m=siteMassingResult()||{},layout=(m.scheme||{}).layout||{};
@@ -4011,7 +4012,8 @@ function siteSunlightOpen(){
 }
 function siteSunlightForget(){
  const d=document.getElementById('siteSunlightDialog');if(d&&d.open)siteSunlightClose();else siteSunlightAbort();
- siteSunlightState.signature='';siteSunlightState.key='';siteSunlightState.data=null;siteSunlightState.cache=null;
+ const clear=d&&d.querySelector('#siteSunlightClearSite');if(clear)clear.checked=false;
+ siteSunlightState=siteSunlightInitialState(siteSunlightState.generation);
 }
 function siteSunlightClose(){
  const d=document.getElementById('siteSunlightDialog');siteSunlightAbort();
@@ -4048,7 +4050,7 @@ async function siteSunlightStart(){
   const response=await fetch('/site-massing/sunlight/build',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
    body:JSON.stringify({...c.payload,date,timezone_offset_minutes:Number(document.getElementById('siteSunlightTimezone').value),clear_site:document.getElementById('siteSunlightClearSite').checked})});
   const data=await response.json();if(!siteSunlightCurrent(g))return;
-  if(!response.ok)throw new Error(typeof serverDetail==='function'?serverDetail(data)||'Не удалось начать анализ.':data.detail||'Не удалось начать анализ.');
+  if(!response.ok)throw new Error(serverDetail(data)||'Не удалось начать анализ.');
   siteSunlightReceive(data,g,0);
  }catch(e){if(!siteSunlightCurrent(g)||e.name==='AbortError')return;siteSunlightError(e.message)}
 }
@@ -4063,7 +4065,7 @@ function siteSunlightReceive(answer,g,tries){
   document.getElementById('siteSunlightStatus').textContent='';document.getElementById('siteSunlightRetry').disabled=false;
   const frames=answer.result.frames||[];const noon=frames.findIndex(f=>f.time==='12:00');siteSunlightState.frame=Math.max(0,noon);siteSunlightRender();return;
  }
- if(answer.status==='error'){siteSunlightError(answer.detail||'Анализ не завершён. Повторите запрос.');return}
+ if(answer.status==='error'){siteSunlightError(serverDetail(answer)||'Анализ не завершён. Повторите запрос.');return}
  const key=String(answer.key||'');if(answer.status!=='pending'||!/^[a-f0-9]{40}$/.test(key)){siteSunlightError('Сервис не вернул результат анализа. Повторите запрос.');return}
  siteSunlightState.key=key;
  if(tries>=120){siteSunlightError('Анализ ещё обрабатывается. Нажмите «Проверить готовность», чтобы получить результат.');const b=document.getElementById('siteSunlightRetry');b.textContent='Проверить готовность';b.onclick=()=>{b.disabled=true;siteSunlightPoll(g,0)};return}
@@ -4074,7 +4076,7 @@ async function siteSunlightPoll(g,tries){
  try{
   const response=await fetch('/site-massing/sunlight/'+encodeURIComponent(siteSunlightState.key),{signal:siteSunlightState.controller.signal,cache:'no-store'});
   const answer=await response.json();if(!siteSunlightCurrent(g))return;
-  if(!response.ok)throw new Error(typeof serverDetail==='function'?serverDetail(answer)||'Не удалось получить результат.':answer.detail||'Не удалось получить результат.');
+  if(!response.ok)throw new Error(serverDetail(answer)||'Не удалось получить результат.');
   siteSunlightReceive(answer,g,tries);
  }catch(e){if(siteSunlightCurrent(g)&&e.name!=='AbortError')siteSunlightError(e.message)}
 }
