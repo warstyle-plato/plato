@@ -104,12 +104,20 @@ def test_accepted_ks2_event_keeps_original_quantity_date_and_page_row_in_physica
 
 @pytest.mark.parametrize('quantity',[None,0,6])
 def test_native_deviation_formula_and_cached_result_require_two_numbers_but_keep_explicit_zero(quantity):
-    card=native_card();table=card['rds_comparison'];table['rows'][0].update(fact_quantity=quantity,fact=None if quantity is None else quantity*50)
+    card=native_card();table=card['rds_comparison'];row=table['rows'][0]
+    amount=None if quantity is None else quantity*50
+    row.update(fact_quantity=quantity,fact=amount,deviation=None if amount is None else amount-500)
+    # Keep this prepared fixture coherent: the test varies one known work fact,
+    # not stale component metadata from a different observation.
+    for component in ('work','combined'):
+        row['money_components'][component].update(fact=amount,deviation=row['deviation'])
     meta=comparison_export.bind_snapshot('Учебный проект',table['cut'],card['contract_id'],card,{})
     raw=comparison_export.workbook(meta,table,table['rows'])
     formula=load_workbook(io.BytesIO(raw));cached=load_workbook(io.BytesIO(raw),data_only=True)
     f=formula.active['J7'].value
     assert f=='=IF(COUNT(F7,H7)<2,"",H7-F7)'
+    for cell,planned,actual in [('M7','K7','L7'),('P7','N7','O7'),('S7','Q7','R7')]:
+        assert formula.active[cell].value==f'=IF(COUNT({planned},{actual})<2,"",{actual}-{planned})'
     assert cached.active['J7'].value==(None if quantity is None else quantity-10)
     assert cached.active['M7'].value==(None if quantity is None else quantity*50-500)
     assert cached.active['H7'].value==quantity

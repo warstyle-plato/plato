@@ -73,7 +73,8 @@ def test_native_register_keeps_verification_and_past_deadline_for_partial_result
         row.update(deadline='2026-03-01',deadline_passed=True)
         page.locator('#contractsTab').click()
         graph=page.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-schedule')
-        expect(graph).to_have_text('Сверить с КС-6а')
-        assert len(graph.inner_text())<30
+        expect(graph.locator(':scope > .contract-risk')).to_have_text('Сверить с КС-6а')
+        assert len(graph.locator(':scope > .contract-risk').inner_text())<30
+        assert graph.locator('.contract-gpr-plan-basis').get_attribute('open') is None
         expect(page.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-attention')).to_contain_text('Срок прошёл')
         assert not errors

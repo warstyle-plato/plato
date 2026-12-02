@@ -20,7 +20,7 @@ def _origin(x: dict, field: str) -> str:
     origin = (x.get('_field_origin') or {}).get('inputs.' + field) or {}
     origin = origin if isinstance(origin, dict) else {}
     return str(origin.get('text') or origin.get('source') or
-               'вводные расчёта; ручной ввод или умолчание не различены в сохранённых данных')
+               'Параметры расчёта. Сохранённые данные не позволяют отличить ручной ввод от значения по умолчанию.')
 
 
 def _parking(x: dict, t: dict, obj: Any) -> list[dict]:
@@ -43,7 +43,7 @@ def _parking(x: dict, t: dict, obj: Any) -> list[dict]:
         price = None if price is None else price * (1000 if fallback else 1e6)
         out.append(dict(key=f'{obj.key}:parking:{kind}', label=f'{obj.tep_label or obj.label} — {label}',
                         quantity=saleable * count / total, unit='шт.', base_price=price,
-                        origin=('общая цена машино-места проекта (правило модели при пустой/нулевой цене типа); '
+                        origin=('Общая цена машино-места проекта. Она применяется, если цена этого типа не задана или равна нулю. '
                                 + _origin(x, 'parking_price_th')) if fallback else _origin(x, field)))
     return out
 
@@ -164,9 +164,9 @@ def build(x: dict, t: dict, op: dict, fin: dict, products: list[dict], objects: 
                 revenues = {m: revenues[m] for m in quantities}
                 add(c, quantities, revenues, strategy='ДКП', reference=str(book.get('price_start') or '')[:7],
                     note=f"Расчётный план, не факт. Рост до ввода {book.get('growth_pre', 0)*100:g}%/мес., "
-                         f"после {book.get('growth_post', 0)*100:g}%/мес.; основание — вводные модели. "
+                         f"после {book.get('growth_post', 0)*100:g}%/мес. Основание — параметры модели. "
                          f"Профиль: {params.get('direct_sale_curve', 'flat')}. Происхождение роста: "
-                         + _origin(x, obj.prefix + '_growth_pre_pct') + '; после ввода: '
+                         + _origin(x, obj.prefix + '_growth_pre_pct') + '. После ввода: '
                          + _origin(x, obj.prefix + '_growth_post_pct'))
         else:
             # Cash rent and transaction exit are separate from residual valuation.
@@ -175,7 +175,7 @@ def build(x: dict, t: dict, op: dict, fin: dict, products: list[dict], objects: 
             rent = item['totals'].get('rent_revenue')
             result.append(dict(key=key+':rent', label=item['title']+' — аренда (включая сдаваемые места)',
                                unit='м² и машино-места', quantity=None, revenue=rent, strategy='Аренда',
-                               rows=rent_rows, note='Расчётное заполнение и аренда; ставки и индексация — в стратегии объекта.'))
+                               rows=rent_rows, note='Показаны расчётные заполнение и аренда. Ставки и индексация указаны в стратегии объекта.'))
             value_reason = ('ставка капитализации не задана' if (_number(params.get('exit_cap_pct')) or 0) <= 0 else
                             'нет положительного NOI для оценки' if float((item.get('kpi') or {}).get('forward_noi') or 0) <= 0 else '')
             if item.get('exit_mode') == 'hold' and value_reason:
@@ -187,7 +187,7 @@ def build(x: dict, t: dict, op: dict, fin: dict, products: list[dict], objects: 
                 if exit_date is not None and value is not None and value > 0:
                     add(dict(key=key+':exit', label=item['title']+' — продажа объекта при выходе',
                              quantity=1.0, unit='объект', base_price=value,
-                             origin='Допущение модели: капитализация NOI следующих 12 месяцев; ставка капитализации — вводные объекта.'),
+                             origin='Допущение модели: капитализация чистого арендного дохода следующих 12 месяцев. Ставка капитализации взята из параметров объекта.'),
                         {exit_date: 1.0}, {exit_date: value}, strategy='Выход', reference=exit_date[:7],
                         note='Расчётная продажа целого объекта по капитализации NOI, не цена продажи м². '
                              'Цена определяется на дату выхода, отдельная исходная цена продажи не задаётся.')
@@ -242,9 +242,9 @@ def blocks(data: dict) -> tuple[list[dict], list[dict], list[dict]]:
                           first=p.get('first_price', None), last=p.get('last_price', None),
                           average=p.get('average_price', None), revenue=p.get('revenue'), share=p.get('share')))
     income.append(dict(title='Состав денежной выручки по продуктам', kind='product_revenue',
-                       note='Цены — ₽ за указанную единицу, с НДС; м² — продаваемая площадь. '
-                            'Первая/последняя — цены периодов продаж; средняя взвешена объёмами. '
-                            'Аренда и выход — отдельные денежные потоки; оценка удержания в доли не входит.',
+                       note='Цены указаны в рублях за единицу с НДС. Площадь в м² относится к продаваемой части. '
+                            'Показаны первая и последняя цены периодов продаж. Средняя цена взвешена объёмами. '
+                            'Аренда и выход показаны отдельными денежными потоками. Оценка удержания в доли не входит.',
                        columns=[['label','Продукт / тип','text'],['quantity','Объём','num'],['unit','Ед.','text'],
                                 ['first','Первая цена, ₽/ед.','num'],['last','Последняя цена, ₽/ед.','num'],
                                 ['average','Средняя цена, ₽/ед.','num'],['revenue','Выручка','rub'],['share','Доля','pct']],
@@ -293,7 +293,7 @@ def blocks(data: dict) -> tuple[list[dict], list[dict], list[dict]]:
                        dict(label='Цена на конец расчёта',value=p['price_end_note'],unit='text')]
         sales.append(dict(title=p['label']+' — цены',rows=price_rows))
         sales.append(dict(title=p['label']+' — расчётный план продаж', kind='monthly_plan', years=periods,
-                          note=f'Объёмы в {unit}; деньги с НДС. Накопление и остаток — физический объём, не доля выручки. '
+                          note=f'Объёмы указаны в {unit}. Денежные суммы включают НДС. Накопление и остаток — физический объём, не доля выручки. '
                                'Таблица показывает изменения цены и темпа по месяцам, включая паузы.',
                           columns=[['month','Месяц','text'],['quantity',f'{unit}/мес.','num'],
                                    ['cumulative',f'Продано, {unit}','num'],['remaining',f'Остаток, {unit}','num'],
@@ -304,7 +304,7 @@ def blocks(data: dict) -> tuple[list[dict], list[dict], list[dict]]:
                                   dict(title=f'Цена, тыс. ₽/{unit}',unit=f'тыс. ₽/{unit}',fields=[['price','Цена']],multiplier=.001)]))
     assumptions.append(dict(title='Основания и ограничения раскрытия',rows=[
         dict(label='Статус продаж',value='Расчётный план. Фактические сделки в этих рядах отсутствуют.',unit='text'),
-        dict(label='Машино-места',value='Размещение — только заданные в ТЭП типы. Гостевые исключены пропорционально, как в расчёте. Дробные места — расчётное распределение; округление не меняет выручку.',unit='text'),
-        dict(label='Отсутствующие значения',value='Прочерк означает: показатель не задан либо неприменим к этому потоку. У аренды нет цены продажи м², у выхода цена определяется NOI. Нулевая цена типа парковки по правилу текущей модели наследует общую цену; это подписано у продукта.',unit='text'),
+        dict(label='Машино-места',value='Размещение — только заданные в ТЭП типы. Гостевые исключены пропорционально, как в расчёте. Дробные места — расчётное распределение. Округление не меняет выручку.',unit='text'),
+        dict(label='Отсутствующие значения',value='Прочерк означает: показатель не задан либо неприменим к этому потоку. У аренды нет цены продажи м², при выходе цена определяется чистым доходом от аренды. Нулевая цена типа парковки по правилу текущей модели наследует общую цену. Это подписано у продукта.',unit='text'),
         *[dict(label='Сверка',value=w,unit='text') for w in data.get('warnings') or []]]))
     return income, sales, assumptions

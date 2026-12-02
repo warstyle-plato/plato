@@ -75,7 +75,7 @@ def test_the_front_page_of_an_object_has_object_tiles(office, hotel) -> None:
     assert "Стабилизированный NOI, год" in office[0]
     assert "EBITDA стабилизированного года" in hotel[0]
     # Подпись покрытия — движка: у гостиницы её кредит.
-    assert "DSCR кредита гостиницы" in hotel[0]
+    assert "Покрытие платежей по кредиту гостиницы" in hotel[0]
     assert "кредита объектов" not in hotel[0]
 
 

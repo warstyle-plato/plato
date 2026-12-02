@@ -99,7 +99,7 @@ VARIANTS = {
     "ТЦ блоками и ФОК по ДДУ": dict(RETAIL_ONLY, retail_strategy="direct", **SPORTS),
 }
 DDU_NAMES = [name for name in VARIANTS if "ДДУ" in name]
-RETAIL = "Коммерция ОСЗ"
+RETAIL = "Отдельное торговое здание"
 SPORTS_SHEET = "ФОК - медцентр"
 _BOOKS: dict[str, tuple[bytes, dict]] = {}
 

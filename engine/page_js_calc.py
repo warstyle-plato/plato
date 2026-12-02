@@ -1356,7 +1356,7 @@ function dropSavedObjectParkingArea(){
 // продуктом. Строки шаблона стоят всегда; дописанный объект (ФОК, второй
 // офисник) — когда у него есть маржа: иначе строки таблицы не складывались
 // бы в итог, как было у ФОКа.
-const TAX_MARGIN_LABELS={offices:'Маржа МФОЦ / офисов',standalone_retail:'Маржа ТЦ / ОСЗ',
+const TAX_MARGIN_LABELS={offices:'Маржа офисов',standalone_retail:'Маржа торговых объектов',
  above_parking:'Маржа наземного паркинга'};
 function taxMarginRows(margins,row,onlyNonzero){
  // Порядок таблиц отчёта — офисы первыми (`standalone_objects_report_order`).

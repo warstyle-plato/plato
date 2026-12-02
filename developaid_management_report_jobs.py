@@ -32,10 +32,13 @@ MAX_RESULT_BYTES = 16 * 1024 * 1024
 MAX_EXTENDED_RESULT_BYTES = 64 * 1024 * 1024
 RESULT_PART_BYTES = 256 * 1024
 FAILURE_CODES = frozenset({"builder_failed", "serialization_failed", "result_too_large",
-                           "storage_failed", "interrupted", "source_changed"})
+                           "storage_failed", "interrupted", "source_changed", "calculation_changed"})
 FAILED = "Не удалось собрать сводку. Повторите запрос."
 SOURCE_CHANGED_DETAIL = ("Состав архивов изменился. Обновите данные проекта; "
                          "повторная загрузка файлов не требуется.")
+CALCULATION_CHANGED_DETAIL = ("Расчёт договоров обновлён. Нажмите «Обновить договоры» "
+                              "и откройте карточку снова. Загруженные файлы сохранены.")
+RESULT_REVISION = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$")
 MISSING = "Сборка сводки не найдена или срок её хранения истёк. Запросите сводку снова."
 
 
@@ -155,10 +158,14 @@ class Store:
                 kept.remove(meta)
         return kept
 
-    def _state(self, meta: dict, *, include_result: bool = True) -> dict:
+    def _state(self, meta: dict, *, include_result: bool = True, compact_bytes: bytes | None = None) -> dict:
         if self.context_validator is not None:
             self.context_validator(meta.get("context"))
         ticket = meta["ticket"]
+        import developaid_contract_wire as wire
+        if (meta.get('profile') == wire.PROFILE or meta.get('result_codec')) and (
+                meta.get('profile') != wire.PROFILE or meta.get('result_codec') != wire.FORMAT):
+            raise JobProblem(500, FAILED, code="storage_failed")
         extended = meta.get("result_limit_bytes", MAX_RESULT_BYTES) > MAX_RESULT_BYTES
         if time.time() - meta["created"] > TTL_SECONDS:
             raise JobProblem(404, MISSING)
@@ -166,11 +173,24 @@ class Store:
             if not include_result:
                 return {"pending": False, "ticket": ticket, "result_ready": True}
             try:
-                result = json.loads(self._path(ticket, "result").read_text())
+                if meta.get('result_codec'):
+                    if type(compact_bytes) is not bytes or not 0 < len(compact_bytes) <= wire.MAX_PACKED_BYTES:
+                        raise ValueError('unbound compact result bytes')
+                    result = json.loads(compact_bytes)
+                else:
+                    result = json.loads(self._path(ticket, "result").read_text())
             except (OSError, ValueError):
                 if extended:
                     raise JobProblem(500, FAILED, code="storage_failed") from None
                 raise
+            if meta.get('result_codec'):
+                import developaid_contract_wire as wire
+                try:
+                    if meta['result_codec'] != wire.FORMAT or meta['profile'] != wire.PROFILE:
+                        raise ValueError('invalid compact profile')
+                    result = wire.check_result(wire.unpack(result))
+                except (ValueError, TypeError, RecursionError, OverflowError):
+                    raise JobProblem(500, FAILED, code="storage_failed") from None
             if self.context_validator is not None:
                 self.context_validator(meta.get("context"))
             return {"pending": False, "ticket": ticket, **result}
@@ -180,15 +200,40 @@ class Store:
         return {"pending": True, "ticket": ticket,
                 "detail": "Собираю сводку. Можно оставить страницу открытой."}
 
-    def poll(self, ticket: str, owner: str, profile: str) -> dict:
+    def poll(self, ticket: str, owner: str, profile: str, *, required_result_sha256: str = "") -> dict:
+        if type(required_result_sha256) is not str or (required_result_sha256 and not re.fullmatch('[a-f0-9]{64}',required_result_sha256)):
+            raise ValueError('invalid required result digest')
         with self._locked():
             meta = self._meta(ticket)
             if meta is None or not hmac.compare_digest(meta["owner"], owner) or meta["profile"] != profile:
                 raise JobProblem(404, MISSING)
-            return self._state(meta)
+            if required_result_sha256 and meta.get('result_sha256') != required_result_sha256:
+                raise JobProblem(409, CALCULATION_CHANGED_DETAIL, code='calculation_changed')
+            if not meta.get('result_codec') or meta.get('state') != 'done':
+                return self._state(meta)
+            # Capture the artifact under the SAME owner/profile lock. Retention
+            # may unlink a completed ticket and another owner may reuse its id;
+            # reopening by path after unlocking would read the wrong artifact.
+            import developaid_contract_wire as wire
+            self._state(meta, include_result=False)
+            try:
+                with self._path(ticket, "result").open('rb') as handle:
+                    if not 0 < os.fstat(handle.fileno()).st_size <= wire.MAX_PACKED_BYTES:
+                        raise ValueError('invalid compact result size')
+                    captured = handle.read(wire.MAX_PACKED_BYTES+1)
+                if (not 0 < len(captured) <= wire.MAX_PACKED_BYTES or
+                        not re.fullmatch('[a-f0-9]{64}',str(meta.get('result_sha256')or'')) or
+                        not hmac.compare_digest(hashlib.sha256(captured).hexdigest(),meta['result_sha256'])):
+                    raise ValueError('invalid compact result artifact')
+            except (OSError, ValueError):
+                raise JobProblem(500, FAILED, code="storage_failed") from None
+            completed = dict(meta)
+        # Only decoding is outside the lock. _state validates current source
+        # context before and after restoring these owner-bound captured bytes.
+        return self._state(completed, compact_bytes=captured)
 
     def poll_part(self, ticket: str, owner: str, profile: str, offset: int = 0, *,
-                  accept_gzip: bool = False) -> dict:
+                  accept_gzip: bool = False, required_result_revision: str = "") -> dict:
         """Read an immutable result in bounded pieces, authenticating each read.
 
         No JSON decoding or full-file read is needed while holding the shared
@@ -196,13 +241,26 @@ class Store:
         """
         if type(offset) is not int or not 0 <= offset <= MAX_EXTENDED_RESULT_BYTES:
             raise JobProblem(400, "Неверная часть результата.")
+        if type(required_result_revision) is not str or (required_result_revision and
+                not RESULT_REVISION.fullmatch(required_result_revision)):
+            raise ValueError("invalid required result revision")
         with self._locked():
             meta = self._meta(ticket)
             if meta is None or not hmac.compare_digest(meta["owner"], owner) or meta["profile"] != profile:
                 raise JobProblem(404, MISSING)
+            # The producer binds this small policy before persistence. Check it
+            # on EVERY piece, including a direct middle-piece request, without
+            # decoding a potentially 64 MiB DTO or changing old job metadata.
+            if required_result_revision and meta.get("result_revision") != required_result_revision:
+                raise JobProblem(409, CALCULATION_CHANGED_DETAIL, code="calculation_changed")
+            import developaid_contract_wire as wire
+            if ((profile == wire.PROFILE) != (meta.get('result_codec') == wire.FORMAT)):
+                raise JobProblem(500, FAILED, code="storage_failed")
             state = self._state(meta, include_result=False)
             if state["pending"]:
                 return state
+            if meta.get('result_codec') and not re.fullmatch('[a-f0-9]{64}',str(meta.get('result_sha256')or'')):
+                raise JobProblem(500, FAILED, code='storage_failed')
             compressed = accept_gzip and meta.get("gzip_result") is True
             try:
                 with self._path(ticket, "gzip" if compressed else "result").open("rb") as handle:
@@ -225,25 +283,43 @@ class Store:
             return {"pending": False, "ticket": ticket, "result_part": {
                 "offset": offset, "total_bytes": size,
                 "encoding": "gzip" if compressed else "identity", "json_bytes": json_bytes,
-                "content_base64": base64.b64encode(data).decode("ascii")}}
+                "content_base64": base64.b64encode(data).decode("ascii"),
+                **({'wire_format': meta['result_codec'], 'wire_sha256': meta['result_sha256']} if meta.get('result_codec') else {})}}
 
     def start(self, owner: str, profile: str, params: dict,
               builder: Callable[[], dict], ticket: str = "", *,
               result_limit_bytes: int = MAX_RESULT_BYTES,
               include_result: bool = True, compress_result: bool = False,
-              context: dict | None = None) -> dict:
+              context: dict | None = None, result_revision: str = "", result_codec: str = "") -> dict:
         # Server policy only: request payloads never select this budget. An
         # existing ticket retains its admitted metadata, including legacy 16 MiB.
         if type(result_limit_bytes) is not int or not 1 <= result_limit_bytes <= MAX_EXTENDED_RESULT_BYTES:
             raise ValueError("invalid job result limit")
+        if type(result_codec) is not str:
+            raise ValueError('invalid compact register policy')
+        import developaid_contract_wire as wire
+        if profile == wire.PROFILE and result_codec != wire.FORMAT:
+            raise ValueError('invalid compact register policy')
+        if result_codec:
+            if (result_codec != wire.FORMAT or profile != wire.PROFILE or params.get('operation') != 'view'
+                    or result_limit_bytes != MAX_EXTENDED_RESULT_BYTES or include_result is not False):
+                raise ValueError('invalid compact register policy')
         if type(compress_result) is not bool:
             raise ValueError("invalid result compression policy")
+        if type(result_revision) is not str or (result_revision and not RESULT_REVISION.fullmatch(result_revision)):
+            raise ValueError("invalid result revision")
         if context is not None and (not isinstance(context, dict)
                 or len(json.dumps(context, ensure_ascii=False, allow_nan=False).encode()) > 4096):
             raise ValueError("invalid server job context")
         if ticket and not TICKET.fullmatch(ticket):
             raise JobProblem(400, "Неверный номер сборки сводки.")
         bound_params = {"params": params, "source_context": context} if context is not None else params
+        if result_codec:
+            bound_params = {'request': bound_params, 'result_codec': result_codec}
+        # Revision is an admitted OUTPUT policy, like the byte budget. Do not
+        # change a saved mutation's request identity merely because the server
+        # gained this policy: a lost acknowledgement must remain idempotent.
+        # Contract view/card input fingerprints already bind their method.
         fingerprint = hashlib.sha256(json.dumps(bound_params, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if self.context_validator is not None:
             self.context_validator(context)
@@ -272,8 +348,12 @@ class Store:
             _claim(run_lock, wait=False)
             meta = {"ticket": ticket, "owner": owner, "profile": profile,
                     "request": fingerprint, "created": now, "state": "pending"}
+            if result_codec:
+                meta['result_codec'] = result_codec
             if context is not None:
                 meta["context"] = context
+            if result_revision:
+                meta["result_revision"] = result_revision
             if result_limit_bytes != MAX_RESULT_BYTES:
                 meta["result_limit_bytes"] = result_limit_bytes
             if compress_result:
@@ -307,7 +387,14 @@ class Store:
         try:
             result = builder()
             failure_code = "serialization_failed"
-            data = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
+            if meta.get('result_codec'):
+                import developaid_contract_wire as wire
+                if meta['result_codec'] != wire.FORMAT or meta['profile'] != wire.PROFILE:
+                    raise ValueError('invalid compact register policy')
+                result = wire.pack(wire.check_result(result))
+                data = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+            else:
+                data = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
             failure_code = "result_too_large"
             if len(data) > limit:
                 raise ValueError("report result too large")
@@ -318,6 +405,8 @@ class Store:
             failure_code = "storage_failed"
             with self._locked():
                 self._write(self._path(meta["ticket"], "result"), data)
+                if meta.get('result_codec'):
+                    meta['result_sha256'] = hashlib.sha256(data).hexdigest()
                 if compressed is not None:
                     self._write(self._path(meta["ticket"], "gzip"), compressed)
                     meta.update(gzip_result=True, result_bytes=len(data))

@@ -66,6 +66,10 @@ def acts(row: dict | None) -> dict | None:
     """
     if row is None:
         return None
+    if (row.get('execution_book_choice') or {}).get('state') == 'stale':
+        return {**unavailable(row['execution_book_choice']['reason']),
+                'document_source_ids': row.get('document_source_ids') or [],
+                'execution_choice_blocked': True}
     if row.get('source_kind') == 'contract_document':
         return {**unavailable(row.get('performance_basis') or 'КС этого договора не предоставлены.'),
                 'document_source_ids': row.get('document_source_ids') or []}
@@ -136,9 +140,12 @@ def acts(row: dict | None) -> dict | None:
             'physical_source_rows': [{key:item[key] for key in (
                 'position','name','unit','plan_quantity','source','snapshot_date',
                 'reported_completed_quantity','completed_quantity','reported_material_quantity','material_quantity',
+                'period_year','period_scope','quantity_cut','future_periods_excluded','quantity_basis',
+                'reported_completed_amount','completed_amount','completed_amount_derivation',
+                'reported_component_amounts','reported_lifetime_component_amounts',
                 'periods','undated_periods') if key in item} for item in row.get('physical_items') or []
                 if not item.get('is_group') and not item.get('is_duplicate')],
-            'statement_sources':[{k:x[k] for k in ('source','source_date','period_year','completed',
+            'statement_sources':[{k:x[k] for k in ('source','source_date','period_year','period_scope','native_lifetime_scope','monetary_cut_proven','quantity_cut','completed',
                 'completed_materials','completed_works','financial_complete','period_dates_known',
                 'planned','planned_materials','planned_works','monetary_comparable','parts_monetary_comparable',
                 'completed_amount_basis','planned_amount_basis') if k in x}
@@ -383,6 +390,28 @@ def _month_ends(first: dt.date, last: dt.date):
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
 
 
+def _ks2_reporting_context(performed):
+    """Scope attestation for a reporting zero, separate from accepted physical evidence."""
+    import math
+    performed = performed or {}
+    evidence = performed.get('evidence') or {}
+    unread_rows = [{**row, 'source_sha256': item.get('sha256')}
+                  for item in evidence.get('acts') or [] for row in item.get('unread_positions') or []]
+    typed_warnings = {row.get('warning') for row in unread_rows if row.get('warning')}
+    unclassified_warnings = [warning for item in evidence.get('acts') or []
+                             for warning in item.get('warnings') or [] if warning not in typed_warnings]
+    parts = [part for position in performed.get('positions') or [] for part in position.get('parts') or []]
+    def quantity(value):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    readable = (type(evidence.get('count')) is int and evidence['count'] > 0
+        and evidence.get('unread_count') == 0 and not performed.get('excluded') and bool(parts)
+        and not unclassified_warnings
+        and all(quantity(part.get('quantity')) or quantity(part.get('quantity_material')) for part in parts))
+    return {'schema': 'loaded-ks2-reporting-scope-v1', 'readable_at_cut': bool(readable and not unread_rows),
+            'reporting_scope_available': bool(readable), 'unread_rows': unread_rows,
+            'excluded_count': len(performed.get('excluded') or [])}
+
+
 def from_acts(performed: dict | None) -> list[dict]:
     """КС-2 rows for reconciliation or fallback fact: one row per act and position."""
     rows = []
@@ -499,9 +528,14 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
               "component_gaps": [], 'material_statement': statement_materials(found, cut),
               'physical_groups': (found or {}).get('physical_groups') or [],
               'act_evidence': (performed or {}).get('evidence'),
+              'ks_reporting_context': _ks2_reporting_context(performed),
               'physical_source_rows': (found or {}).get('physical_source_rows') or []}
     result['reconciliation'] = reconcile(performed, None if (found or {}).get('problem') else found, cut)
     result['confirmation'] = confirmation(performed, found, cut, result['reconciliation'])
+    if (found or {}).get('execution_choice_blocked'):
+        result.update(total=None, note=found['problem'], ks_reporting_context=None,
+                      source_note=found['problem'], source_incomplete=True)
+        return result
     act_rows = from_acts(performed)
     statement_usable = found is not None and not found.get('problem') and bool(found.get('works'))
     if not statement_usable and act_rows:

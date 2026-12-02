@@ -95,6 +95,12 @@ _ENDPOINT_PAYLOADS = {
         "cut": "2036-08-19", "revision": "a" * 64, "item_ids": ["b" * 64]},
     ("POST", "/monitor/contracts/disk/apply"): {
         "cut": "2036-08-19", "stage_token": "c" * 64, "taken_at": "2036-08-19"},
+    ("POST", "/monitor/contracts/disk/weekly/settings"): {
+        "source": "https://disk.yandex.ru/d/synthetic-auth-fixture", "enabled": False,
+        "expected_revision": "a" * 64},
+    ("POST", "/monitor/contracts/disk/weekly/reviewed"): {
+        "expected_revision": "a" * 64, "pending_revision": "b" * 64,
+        "observation_ids": ["c" * 64]},
     ("POST", "/monitor/contracts/document-upload"): {"contract_id": "a" * 64},
     ("POST", "/monitor/contracts/pdf-intake/preview"): _PDF_INTAKE_PAYLOAD,
     ("POST", "/monitor/contracts/pdf-intake/commit"): {
@@ -120,6 +126,7 @@ _ENDPOINT_PAYLOADS = {
 }
 _CORRECTION_PREVIEW = {"raw_ids": ["a" * 64, "b" * 64], "canonical_source_token": "c" * 64,
                        "execution_token": "d" * 64, "price_token": None, "documents_raw_id": "a" * 64}
+_EXECUTION_BOOK = {"cut": "2036-08-19", "contract_id": "a" * 64}
 _ENDPOINT_PAYLOADS.update({
     ("POST", "/monitor/contracts/identity/correction-inventory"): {"raw_ids": ["a" * 64, "b" * 64]},
     ("POST", "/monitor/contracts/identity/correction-preview"): _CORRECTION_PREVIEW,
@@ -127,6 +134,13 @@ _ENDPOINT_PAYLOADS.update({
         **_CORRECTION_PREVIEW, "expected_revision": 0, "expected_decision_head": "0" * 64,
         "inventory_sha256": "e" * 64, "preview_sha256": "f" * 64,
         "source_tokens": ["1" * 64, "2" * 64], "note": "Synthetic reviewed sources."},
+    ("POST", "/monitor/contracts/identity/execution-books"): _EXECUTION_BOOK,
+    ("POST", "/monitor/contracts/identity/execution-book-preview"): {
+        **_EXECUTION_BOOK, "book_token": "b" * 64},
+    ("POST", "/monitor/contracts/identity/execution-book-confirm"): {
+        **_EXECUTION_BOOK, "book_token": "b" * 64, "expected_revision": 0,
+        "expected_head": "0" * 64, "inventory_sha256": "c" * 64,
+        "preview_sha256": "d" * 64, "note": "Synthetic explicit book review."},
 })
 
 
@@ -287,7 +301,17 @@ def test_the_admin_key_passes(method, path, monkeypatch):
             # This auth smoke does not confirm/revoke any source identity.
             if profile == "monitor-cumulative-v1:contract-identity":
                 import developaid_monitor_ledgers as ledgers
-                assert policy.get('context') == ledgers.snapshot_job_context(params['project'])
+                # Source receipts, readonly inventories and book mutations
+                # have distinct native admission contexts. Keep that real
+                # boundary while substituting only this ACL smoke's work.
+                source_receipt = params['operation'] in {
+                    'identity-confirm', 'identity-revoke', 'identity-correct-sources'}
+                context_policy = ({} if source_receipt else {
+                    'execution_cut': params['cut'], 'force_execution_roster': True})
+                if params['operation'] == 'identity-execution-book-confirm':
+                    context_policy['execution_book_mutation'] = True
+                assert policy.get('context') == ledgers.snapshot_job_context(
+                    params['project'], **context_policy)
                 assert params['source_context'] == policy['context']
                 builder = lambda: {"ok": True}
             return start(store, owner, profile, params, builder, ticket, **policy)

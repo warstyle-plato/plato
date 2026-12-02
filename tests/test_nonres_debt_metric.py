@@ -169,7 +169,7 @@ def test_a_direct_sale_is_not_searched(client: TestClient, monkeypatch) -> None:
 def test_the_pdf_front_tile_reads_the_debt_metric() -> None:
     import pdf_first_page_extension as front
     # Подпись плитки — движка (`debt_metric.label`): одна на карточку и PDF.
-    assert front._debt_metric_tile(_nonres(), core)[0] == "DSCR кредита объектов — минимум по годам"
+    assert front._debt_metric_tile(_nonres(), core)[0] == "Покрытие платежей по кредиту объектов — минимум по годам"
     assert front._debt_metric_tile(_nonres(offices_strategy="direct"), core) == \
         ("Покрытие кредита объектов", "не считается")
     x, t = _spec(offices_strategy="ddu", retail_strategy="ddu")
@@ -255,7 +255,7 @@ def test_the_verdict_card_of_a_rent_project_reads_the_dscr(drawn) -> None:
     first = state["cells"][0]
     assert first[0] == state["metric"]["label"].upper() or first[0] == state["metric"]["label"]
     assert first[1] == f"{state['metric']['value']:.2f}".replace(".", ",") + "x"
-    assert "порог банка DSCR 1,20x" in state["text"]
+    assert "Требование банка к показателю «покрытие платежей по кредиту объектов» — 1,20x" in state["text"]
     assert not any("LLCR" in chip for chip in state["chips"])
     assert drawn["errors"] == []
 

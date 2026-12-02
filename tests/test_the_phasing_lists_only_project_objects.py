@@ -140,8 +140,8 @@ def test_a_hidden_object_keeps_its_queue(drawn) -> None:
     """Спрятанный — не сброшенный: ТЦ, включённый обратно, стоит в своей очереди."""
     assert drawn["real"]["keptQueue"] == 3
     back = {item["label"]: item["value"] for item in drawn["real"]["back"]}
-    assert back.get("Коммерция ОСЗ") == "3", back
-    assert set(back) == {"Офисы", "Коммерция ОСЗ"}, back
+    assert back.get("Отдельное торговое здание") == "3", back
+    assert set(back) == {"Офисы", "Отдельное торговое здание"}, back
 
 
 def test_the_queue_engine_does_not_count_disabled_objects() -> None:

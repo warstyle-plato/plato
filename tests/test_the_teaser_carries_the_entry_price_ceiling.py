@@ -129,7 +129,7 @@ def test_the_teaser_prints_the_page_ceiling_without_a_second_search(
         assert label in text
     assert _mln(ceiling) in text
     assert _mln(ceiling - PRICE) in text
-    assert "Подбор выполнен полным пересчётом модели DevelopAid " + core.VERSION in text
+    assert "Подбор цены выполнен полным пересчётом модели DevelopAid " + core.VERSION in text
 
 
 def test_without_a_page_answer_the_build_finds_the_same_ceiling(
@@ -153,7 +153,7 @@ def test_a_ceiling_for_other_inputs_is_searched_again_and_said_so(
     other = client.post("/ia/goal-seek", json=_payload(apartment_price_th=700)).json()
     text = _teaser(monkeypatch, tmp_path, {**_payload(), "goal_seek": other})
     assert _mln(other["solution"]["variable"]) not in text
-    assert "относился к другим вводным" in text
+    assert "относился к другим параметрам проекта" in text
 
 
 def test_the_full_pdf_prints_the_number_instead_of_the_promise(

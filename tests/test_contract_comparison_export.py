@@ -49,17 +49,17 @@ def test_native_known_values_zero_units_and_dates_survive_roundtrip():
     cached = native_card()
     before = copy.deepcopy(cached)
     sheet, header = table(xlsx(cached), data_only=True)
-    assert len(sheet.parent.worksheets) == 1 and sheet.max_column == 16
+    assert len(sheet.parent.worksheets) == 1 and sheet.max_column == 22
     first, zero = cached['rds_comparison']['rows']
-    assert [sheet.cell(header+1, i).value for i in (6,7,8,9,10,11,12,13,14)] == [10,.5,6,.3,-4,500,300,-200,2]
+    assert [sheet.cell(header+1, i).value for i in (6,7,8,9,10,11,12,13,20)] == [10,.5,6,.3,-4,500,300,-200,2]
     assert sheet.cell(header+1,3).value == 'м3'
     assert sheet.cell(header+1,4).value.date() == dt.date(2026,3,1)
     assert sheet.cell(header+1,5).value.date() == dt.date(2026,3,10)
     assert sheet.cell(header+2,8).value == 0 and sheet.cell(header+2,8).data_type == 'n'
-    assert sheet.cell(6,14).value == 'Отставание на дату среза, дни'
-    assert sheet.cell(header+1,14).number_format.startswith('[Red]+0')
-    assert 'плюс — отставание' in sheet['N6'].comment.text
-    assert sheet.freeze_panes is None and sheet.auto_filter.ref.startswith('A6:P')
+    assert sheet.cell(6,20).value == 'На срез: отставание по объёму / дни после срока ГПР'
+    assert sheet.cell(header+1,20).number_format.startswith('[Red]+0')
+    assert 'плюс — отставание' in sheet['T6'].comment.text
+    assert sheet.freeze_panes is None and sheet.auto_filter.ref.startswith('A6:V')
     assert sheet.page_setup.orientation == 'landscape' and str(sheet.page_setup.paperSize) == sheet.PAPERSIZE_A3
     assert all(cell.data_type!='e' for row in sheet for cell in row)
     assert cached == before
@@ -79,7 +79,10 @@ def test_remaining_start_source_and_missing_data_are_comments_not_extra_rows_or_
 def test_unknown_and_no_rds_are_not_zero_or_pseudo_estimate_rows():
     sheet, header = table(xlsx(native_card(unknown=True)), data_only=True)
     assert sheet.cell(header+1,6).value == 10
-    assert all(sheet.cell(header+1,i).value is None for i in (8,9,12,14,15,16))
+    assert all(sheet.cell(header+1,i).value is None for i in (8,9,12))
+    assert 'ещё не наступил' in sheet.cell(header+1,20).value
+    assert sheet.cell(header+1,21).value == 'Дата завершения не определена'
+    assert sheet.cell(header+1,22).value == 'Задержка к сроку ГПР не определена'
     assert sheet.cell(header+1,10).value is None
     assert sheet.cell(header+1,13).value is None
     assert 'не подтверждена' in sheet.cell(header+1,8).comment.text
@@ -93,10 +96,10 @@ def test_completed_row_has_signed_canonical_days_and_no_forecast_columns():
     cached=native_card(finished=True)
     sheet,header=table(xlsx(cached), data_only=True)
     canonical=cached['control']['lines'][0]
-    assert sheet.cell(header+1,14).value == canonical['lag_days']-canonical['ahead_days']
-    assert sheet.cell(header+1,15).value.date() == dt.date(2026,3,14)
-    assert sheet.cell(header+1,16).value == 4
-    assert sheet.cell(header+1,14).value != 4  # Finished four days after GPR is a different metric.
+    assert sheet.cell(header+1,20).value == canonical['lag_days']-canonical['ahead_days']
+    assert sheet.cell(header+1,21).value.date() == dt.date(2026,3,14)
+    assert sheet.cell(header+1,22).value == 4
+    assert sheet.cell(header+1,20).value != 4  # Finished four days after GPR is a different metric.
     assert not any('Прогноз' in str(cell.value) for cell in sheet[header])
 
 
@@ -144,11 +147,11 @@ def test_source_strings_remain_literal_without_formulas_macros_or_links(prefix):
     cached['comparison_export']=export.bind_snapshot(PROJECT,CUT,CONTRACT,cached,{'contract':prefix})
     raw=xlsx(cached);sheet,header=table(raw)
     assert sheet.cell(header+1,2).value==prefix
-    assert all(cell.column in (10,13,16) for row in sheet for cell in row if cell.data_type=='f')
+    assert all(cell.column in (10,13,16,19,22) for row in sheet for cell in row if cell.data_type=='f')
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         assert not any('externalLink' in name or 'vbaProject' in name for name in archive.namelist())
         assert not any(b'TargetMode="External"' in archive.read(name) for name in archive.namelist() if name.endswith('.rels'))
-        assert all(cell.column in (10,13,16) for row in sheet for cell in row if cell.data_type=='f')
+        assert all(cell.column in (10,13,16,19,22) for row in sheet for cell in row if cell.data_type=='f')
 
 
 @pytest.mark.parametrize('name',['x'*32768,'bad\x01text'])
@@ -180,7 +183,8 @@ def test_writer_does_not_rescan_the_entire_sheet_for_each_work(monkeypatch):
 def route(tmp_path, monkeypatch):
     source = ast.parse((ROOT / "engine/monitor_cumulative.py").read_bytes())
     names = {"MonitorCumulativeAuth", "MonitorCumulativeProject", "MonitorContractsBuild", "MonitorContractDocuments",
-             "MonitorContractComparisonExport", "_monitor_cumulative_day", "monitor_contract_comparison_xlsx"}
+             "MonitorContractComparisonExport", "_monitor_cumulative_day", "_monitor_contract_gpr_current",
+             "monitor_contract_comparison_xlsx"}
     nodes = [n for n in source.body if isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name in names]
     key = [KEY]
     def require_key(given, _section, _session):
@@ -192,6 +196,7 @@ def route(tmp_path, monkeypatch):
                  _env_str=lambda *a: key[0], developaid_monitor=SimpleNamespace(_SNAPSHOT_DIR=tmp_path))
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "<exact-native-export-route>", "exec"), scope)
     cached = native_card()
+    cached['contract_calculation_revision'] = control.CALCULATION_REVISION
     monkeypatch.setattr(jobs.Store, "start", lambda *a, **k: pytest.fail("new job during export"))
     root = tmp_path / ".cumulative_jobs"
     root.mkdir()
@@ -199,9 +204,12 @@ def route(tmp_path, monkeypatch):
     import developaid_monitor as monitor
     import developaid_monitor_ledgers as ledgers
     monkeypatch.setattr(monitor, "_SNAPSHOT_DIR", tmp_path)
+    context = ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
+    import developaid_contract_execution_books as execution_books
+    cached['contract_execution_book_seal'] = execution_books.read_seal(context)
     metadata = dict(ticket=TICKET, owner=jobs.owner_binding(KEY, SESSION, profile), profile=profile,
                     request="synthetic", created=time.time(), state="done",
-                    context=ledgers.snapshot_job_context(PROJECT))
+                    context=context)
     (root / (TICKET + ".json")).write_text(json.dumps(metadata))
     (root / (TICKET + ".result")).write_text(json.dumps(cached))
     values = dict(key=KEY, session=SESSION, project=PROJECT, cut=CUT, contract_id=CONTRACT,
@@ -357,7 +365,7 @@ def test_previous_export_v4_schema_cannot_be_reused_as_current_snapshot():
         export.select_snapshot(cached,PROJECT,binding['cut'],CONTRACT,binding['revision'],binding['row_tokens'])
 
 
-@pytest.mark.parametrize('previous_schema',['contract-rds-plan-fact-export-v5','contract-rds-plan-fact-export-v6','contract-rds-plan-fact-export-v7'])
+@pytest.mark.parametrize('previous_schema',['contract-rds-plan-fact-export-v5','contract-rds-plan-fact-export-v6','contract-rds-plan-fact-export-v7','contract-rds-plan-fact-export-v10'])
 def test_previous_runtime_export_is_rejected_even_with_unchanged_sources(monkeypatch,previous_schema):
     cached=native_card()
     schema=export.SCHEMA

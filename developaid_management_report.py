@@ -499,6 +499,8 @@ def _sums(rows: list[dict[str, Any]], bounds: dict[str, datetime.date],
     monthly, monthly_known, issues = {}, {}, []
     undated = False
     for row in rows:
+        if actuals.payment_is_zero(row):
+            continue
         day = row.get("date")
         if day is not None and day > bounds["end"]:
             continue
@@ -538,9 +540,13 @@ def _sums(rows: list[dict[str, Any]], bounds: dict[str, datetime.date],
 def _payment_observation_note(observation: dict[str, Any]) -> str:
     if observation.get("state") != "incomplete":
         return ""
-    return ("Выборка кредита не определена полностью: не прочитан состав, дата или сумма части оплат. "
+    from developaid_funding_reconciliation import payment_gap_note
+
+    reason = payment_gap_note(observation.get('incomplete_rows') or [])
+    return ("Выборка кредита не определена полностью. "
+            + (reason or "Для части оплат не определены дата, сумма или вид расходов.") + " "
             "Известная часть учтённых оплат — " + _rub((observation.get("known_part") or {}).get("total"))
-            + "; это не полный итог выбранного состава.")
+            + ". Это не полный итог выбранных расходов.")
 
 
 
@@ -559,12 +565,29 @@ def _payment_total_gap_note(observation: dict[str, Any]) -> str:
         rows = list(unique.values())
     if not rows:
         return ""
-    fields = {field for row in rows for field in row.get("fields") or []}
-    names = [label for field, label in (("date", "дата"), ("amount", "сумма"),
-                                       ("estimate_code", "привязка к главе РСС"))
-             if field in fields]
-    return (f"Итог оплат не определён: строк с непрочитанными реквизитами — {len(rows)}"
-            + (" (" + ", ".join(names) + ")" if names else "") + ".")
+    from developaid_funding_reconciliation import payment_gap_note
+
+    return "Полный итог оплат не определён. " + payment_gap_note(rows)
+
+
+def _budget_missing_plan_note(block: dict[str, Any], line: dict[str, Any]) -> str:
+    """A missing monthly plan is distinct from an unreadable or zero value."""
+    try:
+        month = _date(block['month']) if block.get('month') else None
+    except (ValueError, TypeError):
+        month = None
+    label = _months_label(month.isoformat()) if month else 'выбранный месяц'
+    if line.get('plan') == 0:
+        return f'План за {label} равен нулю. Процент выполнения не определяется.'
+    reason = str(block.get('reason') or '').strip()
+    if (block.get('state') == 'partial' and not block.get('budget_file')
+            and month and reason.startswith('Не загружен бюджет')
+            and 'плана на месяц нет' in reason):
+        return f'В загруженных бюджетах нет плана на {label}.'
+    if reason:
+        return reason
+    return ('В загруженном бюджете нет плановой суммы для этого раздела.'
+            if block.get('budget_file') else 'План на выбранный месяц не получен.')
 
 
 def _monitor_view(project: str, end: datetime.date) -> dict[str, Any]:
@@ -3621,6 +3644,8 @@ def render_text(report: dict[str, Any]) -> str:
     lines.extend(esc(line) for line in report_gantt.text_lines(report.get("gantt") or {}))
 
     lines += ["", "<b>Продажи</b>"]
+    escrow_total = _escrow_total_tile(report)
+    lines.append(esc(f"{escrow_total['label']}: {escrow_total['value']}. {escrow_total['note']}"))
     block = report.get("sales") or {}
     if block.get("state") == "ok":
         lines.append(_sales_line(f"За {PERIODS[report['kind']]}", block["period"]))
@@ -4300,6 +4325,62 @@ def _month_shift_up(month: datetime.date, ahead: int) -> datetime.date:
     return datetime.date(index // 12, index % 12 + 1, 1)
 
 
+def _escrow_total_tile(report: dict[str, Any]) -> dict[str, str]:
+    """Present the existing financing pair; never recalculate buyer cash here."""
+    funding = report.get("funding") or {}
+    track = funding.get("escrow_track") or {}
+    notes = []
+
+    def known(value):
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value >= 0)
+
+    try:
+        end = _date(report.get("end"))
+    except (TypeError, ValueError):
+        end = None
+    month = str(track.get("data_month") or "")
+    month_known = contracting._valid_month(month)
+    uploaded = (report.get("sales") or {}).get("uploaded")
+    try:
+        uploaded_at = datetime.datetime.fromisoformat(str(uploaded).replace("Z", "+00:00"))
+        if uploaded_at.tzinfo is not None:
+            uploaded_at = uploaded_at.astimezone(datetime.timezone(datetime.timedelta(hours=3)))
+        uploaded_day = uploaded_at.date()
+    except (TypeError, ValueError):
+        uploaded_day = None
+
+    current = funding.get("state") == "ok" and track.get("state") == "ok"
+    if not current:
+        notes.append(str(track.get("reason") or funding.get("reason")
+                         or "Расчёт наполнения эскроу не подключён."))
+    elif not month_known or end is None:
+        current = False
+        notes.append("Не удалось сопоставить месяц учтённых поступлений с датой сводки.")
+    elif month > end.strftime("%Y-%m") or uploaded_day is not None and uploaded_day > end:
+        current = False
+        notes.append("Последние загруженные данные позже даты сводки. Состояние на выбранную дату не подтверждено.")
+
+    paid = track.get("paid_now") if current and known(track.get("paid_now")) else None
+    owed = track.get("owed") if current and known(track.get("owed")) else None
+    notes.append(f"Ещё ожидается {_rub(owed)} по загруженным договорам." if owed is not None
+                 else "Сколько ещё ожидается от покупателей, не определено.")
+    if paid is None:
+        notes.append("Оплаченная сумма не определена.")
+    if month_known:
+        notes.append(f"Последний месяц учтённых поступлений — {_months_label(month)}.")
+    notes.append(f"Источник загружен {_day(uploaded_day)}." if uploaded_day
+                 else "Дата загрузки источника не указана.")
+    notes.append("Оплата по загруженным договорам всех периодов с учётом отражённых возвратов. "
+                 "Это не остаток банка после раскрытий.")
+    return {"label": "Оплачено на эскроу всего",
+            "value": _rub(paid) if paid is not None else "нет данных",
+            "note": " ".join(notes), "tone": "" if paid is not None and owed is not None else "missing",
+            "hint": "Те же оплаченная сумма и остаток к оплате, что в расчёте наполнения эскроу "
+                    "отчёта о продажах. Период сводки не ограничивает их одним месяцем или кварталом. "
+                    "Дата загрузки не является датой состояния банковских счетов."}
+
+
 def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
     """Плитки первой страницы: главное число блока и тон отклонения.
 
@@ -4408,6 +4489,8 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
                else ", оплачено полностью"))
     elif quarter:
         add("На эскроу по продажам квартала", None, "договоров в квартале нет")
+
+    out.append(_escrow_total_tile(report))
 
     # Деньги стройки — пятью плашками подряд (владелец, 21.10.2026: «в
     # плашках сверху должен быть ещё бюджет утверждённый, лимит банка,
@@ -4603,13 +4686,13 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
         row = due["rows"][0]
         put = row["own"].get("pace")
         if put is None:
-            add("Эскроу на платежи по НКЛ", None, credit_verdict(due))
+            add("Хватит ли эскроу на погашение кредита", None, credit_verdict(due))
         else:
-            add("Эскроу на платежи по НКЛ",
+            add("Хватит ли эскроу на погашение кредита",
                 f"не хватает {_rub(put)}" if put > 0.5 else "хватает", _first_due_words(due),
                 "bad" if put > 0.5 else "good")
     else:
-        add("Эскроу на платежи по НКЛ", None,
+        add("Хватит ли эскроу на погашение кредита", None,
             "Параметры кредита не подтверждены." if raw_reconciliation else due.get("reason") or "не посчитано")
     out[-1]['group'] = 'credit_due'
 
@@ -4629,7 +4712,7 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
                    f"{_plural(len(hit), 'статье', 'статьям', 'статьям')}" if hit else ""),
                 "bad" if hit or line["share"] > elapsed + 0.1 else "")
         else:
-            add(f"{label} за месяц", None, "плана месяца нет")
+            add(f"{label} за месяц", None, _budget_missing_plan_note(block, line))
         out[-1]['group'] = 'monthly_budget'
     return out
 
@@ -5182,7 +5265,7 @@ def render_html(report: dict[str, Any]) -> str:
              or item.get('gpr_role') == 'forecast']
     if not any(item.get('gpr_role') == 'forecast' for item in cover):
         cover.append(dict(label='Оценка окончания учтённых работ', value='нет данных',
-                          note='Каноническая оценка для этого среза отсутствует; плановая дата её не заменяет.',
+                          note='На выбранную дату нет подтверждённого прогноза окончания работ. Плановая дата не заменяет прогноз.',
                           tone='missing', group='gpr_readiness', gpr_role='forecast'))
     out.append(_tiles_html(cover, tiles_footnote(report)))
     out.append(_block_heading("main") + "<ul class='findings'>")

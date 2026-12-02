@@ -37,7 +37,8 @@ def test_verify_only_admits_admin_stage_profile_with_normal_cache(api,monkeypatc
     assert not (root/'monitor'/'.cumulative_jobs').exists()
 
 
-def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_stay_local(api,monkeypatch):
+@pytest.mark.parametrize('unidentified_amount', [0, 5])
+def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_stay_local(api,monkeypatch,unidentified_amount):
     client,root=api
     ledgers.store_archive(PROJECT,header_archive([('A.xlsx',ks()),('B.xlsx',ks(number='B-24'))]),'2026-10-01','first.zip')
     ledgers.store_archive(PROJECT,header_archive([('A.xlsx',grown())]),'2026-11-01','second.zip')
@@ -49,7 +50,7 @@ def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_
         for col,value in ((2,'ООО «Подрядчик»'),(3,number),(4,dt.date(2026,1,1)),(8,1000),(12,900)):sheet.cell(row,col,value)
     payments=workbook.create_sheet('Реестр платежей')
     for row,(number,day,amount) in enumerate((('A-12',dt.date(2026,1,1),100),('A-12',dt.date(2026,1,1),-25),
-                                            ('A-12',None,0),('B-24',dt.date(2026,1,1),0)),10):
+                                            ('A-12',None,unidentified_amount),('B-24',dt.date(2026,1,1),0)),10):
         for col,value in ((2,'Подрядчик ООО'),(3,number),(4,day),(6,'Аванс'),(9,dt.date(2026,10,5)),(10,amount)):payments.cell(row,col,value)
     workbook.save(folder/'2026-11-01.xlsx');workbook.close()
     reports=monitor._project_dir(PROJECT)/'daily';reports.mkdir()
@@ -73,9 +74,11 @@ def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_
     assert output['register']==expected['register']
     assert json.dumps(output['register'],ensure_ascii=False)==json.dumps(expected['register'],ensure_ascii=False)
     rows={row['contract']:row for row in output['register']['rows']}
-    assert rows['A-12']['advance']['paid'] is None
+    # Keep both the owner's zero-neutral rule and the nonzero unknown case
+    # through the full native verification endpoint and cache comparison.
+    assert rows['A-12']['advance']['paid'] == (None if unidentified_amount else 75)
     assert rows['A-12']['advance']['confirmed_paid']==75
-    assert rows['A-12']['advance']['unmatched_candidates']==1
+    assert rows['A-12']['advance']['unmatched_candidates']==int(bool(unidentified_amount))
     assert rows['B-24']['advance']['paid']==0
     assert len(rows['A-12']['progress']['series'])==2
     proof=output['diagnostics']['matching_cache_verification']
@@ -136,15 +139,24 @@ def test_ticket_modes_are_bound_but_false_and_omitted_keep_old_fingerprints(api,
 def test_explicit_source_bound_payload_accepts_false_verify_without_rebuilding(api,monkeypatch,mode):
     client,root=api;store=jobs.Store(root/'monitor'/'.cumulative_jobs')
     family='monitor-cumulative-v1:contracts';owner=jobs.owner_binding(KEY,'',family)
-    context=ledgers.snapshot_job_context(PROJECT)
+    context=ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
     import developaid_contract_control as control
+    import developaid_contract_register_display as display
     payload={'operation':'view','click':'a'*32,'project':PROJECT,'cut':CUT,'source_context':context,
-             'contract_calculation_revision':control.CALCULATION_REVISION}
+             'contract_calculation_revision':control.CALCULATION_REVISION,
+             'contract_register_display_schema':display.SCHEMA}
     flags={}
     if mode!='ordinary':payload['diagnostics']=stages.PURPOSE;flags['profile_stages']=True
     if mode=='off':payload['matching_cache']=cache.DISABLED_PURPOSE;flags['profile_matching_cache_off']=True
-    store.start(owner,family,payload,lambda:{'ok':True,'register':{'rows':[]}},'a'*32,
-                result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES,context=context)
+    # This is a current calculation with an older diagnostics request shape;
+    # seed the producer's current output policy instead of a legacy money DTO.
+    import developaid_contract_execution_books as execution_books
+    stored={'ok':True,'register':{'rows':[],'display_schema':display.SCHEMA},
+            'contract_calculation_revision':control.CALCULATION_REVISION,
+            'contract_execution_book_seal':execution_books.read_seal(context)}
+    store.start(owner,family,payload,lambda:stored,'a'*32,
+                result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES,context=context,
+                result_revision=control.BOOK_READ_ADMISSION_REVISION)
     response=poll(client,'a'*32);assert response.status_code==200
     expected=response.json();before=store._meta('a'*32)
     monkeypatch.setattr(core,'_monitor_cumulative_execute',lambda *a:pytest.fail('Legacy ticket rebuilt'))
@@ -165,16 +177,20 @@ def test_no_hits_is_not_a_successful_verification_proof(api,monkeypatch):
 def test_v1_verify_ticket_is_immutable_and_cannot_be_readmitted_as_v2(api,monkeypatch,failed):
     client,root=api;store=jobs.Store(root/'monitor'/'.cumulative_jobs')
     family='monitor-cumulative-v1:contracts';owner=jobs.owner_binding(KEY,'',family)
-    context=ledgers.snapshot_job_context(PROJECT)
+    context=ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
     import developaid_contract_control as control
+    import developaid_contract_execution_books as execution_books
     payload={'operation':'view','click':'a'*32,'project':PROJECT,'cut':CUT,'source_context':context,
              'contract_calculation_revision':control.CALCULATION_REVISION,
              'diagnostics':stages.PURPOSE,'matching_cache':'contract-pure-matching-hit-verify-v1'}
     def legacy():
         if failed:raise ValueError('synthetic legacy failure')
-        return {'ok':True,'register':{'rows':[]},'diagnostics':{
+        # VERIFY-v1 is the diagnostic format, not an older financial method.
+        return {'ok':True,'register':{'rows':[]},'contract_calculation_revision':control.CALCULATION_REVISION,
+            'contract_execution_book_seal':execution_books.read_seal(context),'diagnostics':{
             'matching_cache_verification':{'purpose':'contract-pure-matching-hit-verify-v1'}}}
-    store.start(owner,family,payload,legacy,'a'*32,result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES,context=context)
+    store.start(owner,family,payload,legacy,'a'*32,result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES,context=context,
+                result_revision=control.BOOK_READ_ADMISSION_REVISION)
     expected=poll(client,'a'*32);assert expected.status_code==(500 if failed else 200)
     before=store._meta('a'*32)
     monkeypatch.setattr(core,'_monitor_cumulative_execute',lambda *a:pytest.fail('Legacy VERIFY rebuilt'))

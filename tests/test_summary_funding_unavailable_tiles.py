@@ -2,6 +2,7 @@
 import ast
 import copy
 import datetime as dt
+import math
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
@@ -12,15 +13,21 @@ import pytest
 
 @pytest.fixture
 def cover(monkeypatch):
+    from market_search import contracting
+
     # Execute the exact pure presentation functions without importing the app,
     # starting background services or loading any saved project sources.
     source = Path(__file__).resolve().parents[1] / "developaid_management_report.py"
-    names = {"tiles", "_rub", "_payment_total_gap_note", "_payment_observation_note",
-             "_report_uses_owner"}
+    names = {"tiles", "_rub", "_payment_total_gap_note", "_payment_observation_note", "_budget_missing_plan_note",
+             "_report_uses_owner", "_escrow_total_tile", "_date", "_day", "_months_label"}
     nodes = [node for node in ast.parse(source.read_text()).body
-             if isinstance(node, ast.FunctionDef) and node.name in names]
+             if (isinstance(node, ast.FunctionDef) and node.name in names)
+             or (isinstance(node, ast.Assign) and any(
+                 isinstance(target, ast.Name) and target.id == "_MONTHS"
+                 for target in node.targets))]
     scope = {
-        "Any": Any, "_date": dt.date.fromisoformat, "PERIODS": {"week": "week"},
+        "Any": Any, "datetime": dt, "math": math, "contracting": contracting,
+        "PERIODS": {"week": "week"},
         "_report_gpr_summary": lambda _: None, "_quarter_elapsed": lambda _: 0.5,
         "admin_cash": SimpleNamespace(funding_base_for_limit=lambda *_: None),
         "_funding_cash_summary": lambda *_: {
@@ -61,6 +68,31 @@ def test_known_rss_payments_survive_an_unreadable_model(cover, paid, available):
     assert report == before
 
 
+@pytest.mark.parametrize("paid,available,escrow_paid,owed", [
+    (None, None, 250, 750), (0, 1000, 0, 0)])
+def test_all_time_escrow_coexists_with_unknown_or_zero_rss_payments(
+        cover, paid, available, escrow_paid, owed):
+    report = report_case(paid, available)
+    report["funding"]["escrow_track"] = {
+        "state": "ok", "paid_now": escrow_paid, "owed": owed, "data_month": "2026-03"}
+    report["sales"] = {"uploaded": "2026-03-12T14:00:00+00:00"}
+    before = copy.deepcopy(report)
+    tiles = {tile["label"]: tile for tile in cover["tiles"](report)}
+    escrow = tiles["Оплачено на эскроу всего"]
+    assert escrow["value"] == cover["_rub"](escrow_paid) and escrow["tone"] == ""
+    assert f"Ещё ожидается {cover['_rub'](owed)}" in escrow["note"]
+    assert "март 2026" in escrow["note"]
+    assert "Источник загружен 12.03.2026" in escrow["note"]
+    for label, amount in (("Оплачено с начала проекта", paid),
+                          ("Осталось по смете после всех оплат", available)):
+        assert tiles[label]["value"] == ("нет данных" if amount is None else cover["_rub"](amount))
+    assert tiles["Утверждённый бюджет"]["value"] == "нет данных"
+    need = tiles["Потребность в допфинансировании"]
+    assert need["value"] == "нет данных" and need["tone"] == "missing"
+    assert "Единицы ФМ не указаны" in need["note"]
+    assert report == before
+
+
 def test_incomplete_payment_readings_keep_their_reason_and_separate_loan_part(cover):
     issues = [{"source_row": 10, "fields": ["date", "estimate_code"]},
               {"source_row": 11, "fields": ["amount"]}]
@@ -72,8 +104,10 @@ def test_incomplete_payment_readings_keep_their_reason_and_separate_loan_part(co
     for label in ("Оплачено с начала проекта", "Осталось по смете после всех оплат"):
         tile = tiles[label]
         assert tile["value"] == "нет данных" and tile["tone"] == "missing"
-        assert "строк с непрочитанными реквизитами — 2" in tile["note"]
-        assert "дата, сумма, привязка к главе РСС" in tile["note"]
+        assert 'Полный итог оплат не определён.' in tile['note']
+        assert 'Сумма 1 платежа не определена.' in tile['note']
+        assert 'Дата 1 платежа не определена.' in tile['note']
+        assert 'Для 1 платежа не определён вид расходов.' in tile['note']
         assert "123" not in tile["note"]
     assert tiles["Выбрано у банка"]["value"] == "учтено 123 ₽"
     assert "не полный итог" in tiles["Выбрано у банка"]["note"]
@@ -96,7 +130,7 @@ def test_canonical_payment_gaps_are_visible_and_counted_once_per_source_row(cove
     tiles = {tile["label"]: tile for tile in cover["tiles"](report)}
     for label in ("Оплачено с начала проекта", "Доступный остаток лимита банка"):
         assert tiles[label]["value"] == "нет данных" and tiles[label]["tone"] == "missing"
-        assert "строк с непрочитанными реквизитами — 1" in tiles[label]["note"]
-        assert "привязка к главе РСС" in tiles[label]["note"]
+        assert 'Для 1 платежа не определён вид расходов' in tiles[label]['note']
+        assert tiles[label]['note'].count('Для 1 платежа') == 1
     assert tiles["Потребность в допфинансировании"]["value"] == "нет данных"
     assert report == before

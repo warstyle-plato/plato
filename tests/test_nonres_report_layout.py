@@ -173,15 +173,15 @@ def test_the_object_estimate_and_the_common_costs_add_up_to_the_capex() -> None:
     result = _run()
     costs = _sections(result)["expenses"]
     estimates = [b for b in _walk_blocks(costs["blocks"]) if str(b.get("title", "")).startswith("Смета объекта")]
-    assert {b["title"] for b in estimates} == {"Смета объекта — Офисы", "Смета объекта — Коммерция ОСЗ"}
+    assert {b["title"] for b in estimates} == {"Смета объекта — Офисы", "Смета объекта — Отдельное торговое здание"}
     total = sum(_values(b)["Итого смета объекта"] for b in estimates)
-    common = _values(_block(costs, "Общие затраты проекта — участок, ИРД, проект, сети"))
+    common = _values(_block(costs, "Общие затраты проекта — участок, документы, проектирование и сети"))
     assert total + common["Итого общие затраты"] == pytest.approx(result["capex"]["total"], rel=1e-9)
     # Части сметы объекта — его статья плюс начисленное от неё.
     for block in estimates:
         rows = _values(block)
         parts = sum(v for k, v in rows.items() if k not in (
-            "Итого смета объекта", "на м² наземной ГНС объекта", "на м² арендопригодной / продаваемой"))
+            "Итого смета объекта", "на м² наземной площади объекта", "на м² арендопригодной / продаваемой"))
         assert parts == pytest.approx(rows["Итого смета объекта"])
     # Генподряд и техзаказчик проекта без жилья — целиком доли объектов:
     # «общими» строками их нет. Резерв — доля объекта со своей стройки, а
@@ -243,12 +243,12 @@ def test_strategy_and_income_come_from_the_object_rows() -> None:
     objects = {o["title"]: o for o in result["finance"]["nonres"]["objects"]}
     offices = _values(_block(_block(sections["income"], "Нежильё — стратегия реализации"), "Офисы"))
     assert offices["Ставка аренды"] == core.DEFAULT_INPUTS["offices_rent_th_per_sqm_month"] and offices["Выход"] == "Продажа по ставке капитализации"
-    retail = _values(_block(_block(sections["income"], "Нежильё — стратегия реализации"), "Коммерция ОСЗ"))
+    retail = _values(_block(_block(sections["income"], "Нежильё — стратегия реализации"), "Отдельное торговое здание"))
     assert retail["Стартовая цена ДКП"] == pytest.approx(450.0)
     years = _block(sections["income"], "По годам — Офисы")["years"]
     assert sum(y["noi"] for y in years) == pytest.approx(objects["Офисы"]["totals"]["noi"])
     assert sum(y["rent_revenue"] for y in years) == pytest.approx(objects["Офисы"]["totals"]["rent_revenue"])
-    sold = _block(sections["income"], "График продаж — Коммерция ОСЗ")["years"]
+    sold = _block(sections["income"], "График продаж — Отдельное торговое здание")["years"]
     assert sold[-1]["sold_share"] == pytest.approx(1.0)
 
 
@@ -257,7 +257,7 @@ def test_the_calendar_has_no_escrow_milestones() -> None:
     labels = [e["label"] for e in events]
     assert not {"Старт продаж", "РВЭ / РНВ", "Окончание продаж", "Продажи"} & set(labels)
     assert {"Заполнение — Офисы", "Аренда — Офисы", "Выход: продажа — Офисы",
-            "Продажи ДКП — Коммерция ОСЗ", "Кредит объекта — Офисы"} <= set(labels)
+            "Продажи ДКП — Отдельное торговое здание", "Кредит объекта — Офисы"} <= set(labels)
 
 
 def test_sensitivity_moves_the_factors_of_the_objects() -> None:

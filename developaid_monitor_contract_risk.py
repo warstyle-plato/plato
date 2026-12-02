@@ -162,6 +162,8 @@ def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
     out, undated = [], 0
     source_key = hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()
     for row in rows:
+        if actuals.payment_is_zero(row):
+            continue
         day = _day(row.get("date"))
         if day is not None and day > cut:
             continue

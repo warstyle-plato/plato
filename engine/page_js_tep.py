@@ -23,7 +23,7 @@ PAGE += r"""function vriTotalsRows(t,summary){
   const value=Number(t.amount||0);
   if(!(value>0)||!(gns>0))return '';
   const per=(area)=>area>0?num2(value/area/1000)+' тыс ₽/м²':'—';
-  return row('Плата на метр',per(gns)+' ГНС · '+per(saleable)+' прод.');
+  return row('Плата на метр',per(gns)+' наземной площади. '+per(saleable)+' продаваемой площади.');
  })();
  return ((Number(t.relief||0)>0)?row('Обязательство до льготы',money(t.gross))+
    row('Льгота'+(t.relief_source?' — '+escapeHtml(t.relief_source):''),money(t.relief)):'')+
@@ -31,10 +31,10 @@ PAGE += r"""function vriTotalsRows(t,summary){
    row('Основной долг',money(t.principal))+
    row('Проценты по рассрочке',money(t.interest))+
    row('Расходы на обеспечение',money(t.security_cost))+
-   row('Выплаты до открытия ПФ',money(t.before_pf))+
-   row('Выплаты после открытия ПФ',money(t.after_pf))+
-   row('Профинансировано БРИДЖем',money(t.bridge))+
-   row('Профинансировано ПФ',money(t.pf))+
+   row('Выплаты до открытия проектного финансирования',money(t.before_pf))+
+   row('Выплаты после открытия проектного финансирования',money(t.after_pf))+
+   row('Оплачено краткосрочным кредитом',money(t.bridge))+
+   row('Оплачено кредитом проектного финансирования',money(t.pf))+
    row('Профинансировано капиталом',money(t.equity))+
    row('Денежный поток по ВРИ, всего',money(t.cash))+perMetre;
 }
@@ -42,8 +42,8 @@ PAGE += r"""function vriTotalsRows(t,summary){
 function vriScheduleRows(rows){
  return (rows||[]).map(x=>{
    const sources=[];
-   if(Number(x.bridge||0)>0.5)sources.push('БРИДЖ');
-   if(Number(x.pf||0)>0.5)sources.push('ПФ');
+   if(Number(x.bridge||0)>0.5)sources.push('краткосрочный кредит');
+   if(Number(x.pf||0)>0.5)sources.push('проектное финансирование');
    if(Number(x.equity||0)>0.5)sources.push('капитал');
    return `<tr>
     <td>${dateRu(x.date)}${x.security?' · обеспечение':''}</td>
@@ -323,7 +323,7 @@ function renderVri(vri){
    if(enabled){
      const basis=(vri.settings&&vri.settings.obligation_basis)||'';
      document.getElementById('vriMode').textContent=
-       (REGION[vri.region]||vri.region||'')+' · '+(MODE[vri.payment_mode]||vri.payment_mode||'')+(basis?' · '+basis:'');
+       'Регион: '+(REGION[vri.region]||vri.region||'')+'. Оплата: '+(MODE[vri.payment_mode]||vri.payment_mode||'')+'.'+(basis?' '+basis+'.':'');
      document.getElementById('vriTotalsTable').innerHTML=vriTotalsRows(t,(lastResult||{}).summary);
      document.getElementById('vriScheduleTable').innerHTML=vriScheduleRows(vri.rows);
      const warn=document.getElementById('vriWarnings');

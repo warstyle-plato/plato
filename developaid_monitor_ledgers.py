@@ -32,7 +32,7 @@ import developaid_monitor_archive_cache as archive_cache
 import developaid_contract_stage_profile as stage_profile
 
 MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
-PARSER_SCHEMA = 5
+PARSER_SCHEMA = 7
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES = 100
@@ -55,7 +55,8 @@ _PARSE_CACHE_LOCK = threading.Lock()
 _PARSE_CACHE_ENTRIES = 16
 _PARSE_CACHE_BYTES = 4 * 1024 * 1024
 _PARSE_CACHE_TOTAL_BYTES = 8 * 1024 * 1024
-_PARSER_FINGERPRINT = archive_cache.fingerprint(Path(__file__))
+_PARSER_FINGERPRINT = hashlib.sha256((archive_cache.fingerprint(Path(__file__))
+    + archive_cache.fingerprint(Path(__file__).with_name('developaid_monitor_ledger_lifetime.py'))).encode()).hexdigest()
 
 
 class _SheetRows(list):
@@ -300,7 +301,21 @@ def _read_workbook(filename: str, data: bytes, budget: dict | None = None, *,
                     cells += sheet.nrows * sheet.ncols
                     if cells > MAX_CELLS:
                         raise LedgerProblem('В книге слишком большая таблица для загрузки накопительных.')
-                    out.append((sheet.name, [_bounded_row([sheet.cell_value(r, c) for c in range(sheet.ncols)], budget)
+                    def saved_value(r, c):
+                        cell = sheet.cell(r, c)
+                        # BIFF explicitly types dates; never reinterpret an
+                        # ordinary numeric quantity or amount as a date.
+                        if cell.ctype == xlrd.XL_CELL_ERROR:
+                            return xlrd.error_text_from_code.get(cell.value, '#VALUE!')
+                        if cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                            return bool(cell.value)
+                        if cell.ctype == xlrd.XL_CELL_DATE:
+                            try:
+                                return xlrd.xldate.xldate_as_datetime(cell.value, wb.datemode)
+                            except (ValueError, OverflowError):
+                                return None
+                        return cell.value
+                    out.append((sheet.name, [_bounded_row([saved_value(r, c) for c in range(sheet.ncols)], budget)
                                              for r in range(sheet.nrows)]))
                     wb.unload_sheet(index)
                 return out
@@ -340,6 +355,8 @@ def _read_workbook(filename: str, data: bytes, budget: dict | None = None, *,
                                           for column, raw in enumerate(source) if raw.data_type == 'f'})
                     rows.bold_text_cells.update((row_number, column) for column, cell in enumerate(cached)
                                                 if isinstance(cell.value, str) and cell.font.bold)
+                    from developaid_monitor_ledger_lifetime import observe_formats
+                    observe_formats(rows, cached, row_number)
                     rows.append(_bounded_row(values, budget))
                 out.append((sheet.title, rows))
             return out
@@ -393,7 +410,9 @@ def _metadata(rows: list[list[Any]], filename: str = "", sheet: str = "") -> dic
     refs, dates = [], []
     for i, row in enumerate(rows[:40]):
         for j, value in enumerate(row):
-            label = _norm(value)
+            # A terminal colon belongs to the field label, not its identity.
+            # Keep the original label and exact value/label cells as evidence.
+            label = _norm(value).rstrip(' :')
             right = next(((k, v) for k, v in enumerate(row[j+1:], j+1)
                           if v is not None and _text(v)), None)
             if label in {'подрядчик', 'субподрядчик', 'генподрядчик', 'заказчик'} and right:
@@ -949,6 +968,12 @@ def _merged_cost_column(rows, hi: int, qi: int, plan_col: int, first_period: int
 
 
 def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
+    from developaid_monitor_ledger_lifetime import parse
+    lifetime = parse(filename, sheet, rows)
+    return lifetime if lifetime is not None else _annual_ledger(filename, sheet, rows)
+
+
+def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
     # Recognize a labelled table, not the file's name or a particular contractor.
     top = rows[:45]
     main_headers = [(i, r) for i, r in enumerate(top)
@@ -1252,6 +1277,7 @@ def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
                         planned_cost_method = 'reconciled_residual'
                 else:
                     item_warnings.append('Подписанные плановые стоимости СМР и материалов не сходятся с полной стоимостью позиции; веса выполнения не использованы.')
+        annual_parts = _money_pair_columns(qhead, year_col+2) if split else {}
         items.append({'position': position, 'name': name, 'period_year': int(year_label[:4]),
                       'scope': scope, 'unit': unit if unit_known else '', 'plan_quantity': plan,
                       'section_path': parents, 'context_headings': list(context_headings),
@@ -1269,6 +1295,14 @@ def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
                       'completed_amount_basis': completed_amount_basis,
                       'completed_work_amount': completed_work, 'completed_material_amount': completed_material,
                       'amount_split': split and completed_work is not None and completed_material is not None,
+                      'reported_component_amounts': {
+                          'schema': 'ks6-annual-source-components-v1',
+                          'basis': 'labelled_annual_work_material_columns', 'split': bool(annual_parts),
+                          'year': int(year_label[:4]),
+                          'work': _number(at(annual_parts['work'])) if annual_parts else None,
+                          'material': _number(at(annual_parts['material'])) if annual_parts else None,
+                          'work_cell': _cell(annual_parts['work']+1, ri) if annual_parts else None,
+                          'material_cell': _cell(annual_parts['material']+1, ri) if annual_parts else None},
                       'periods': periods, 'warnings': item_warnings,
                       'source': _source(filename, sheet, ri,
                                         unit_cell=_cell(unit_col+1, ri),
@@ -1539,6 +1573,8 @@ def parse_archive(data: bytes, filename: str = '') -> dict:
                 ledger = _ledger(name, title, rows)
                 if ledger is not None:
                     ledger['file_sha256'] = hashlib.sha256(payload).hexdigest()
+                    if ledger.get('period_scope') == 'construction_lifetime':
+                        ledger['scope_proof']['file_sha256'] = ledger['file_sha256']
                     result['ledgers'].append(ledger)
                     if (sum(len(l['items']) for l in result['ledgers']) > MAX_ITEMS
                             or sum(len(i['periods']) for l in result['ledgers'] for i in l['items']) > MAX_PERIOD_VALUES):
@@ -1746,7 +1782,65 @@ def _require_active(project: str, snapshot_id: str) -> None:
         raise LedgerConflict('Архив удалён из расчёта. Обновите данные проекта или восстановите его в истории снимков.')
 
 
-def snapshot_job_context(project: str) -> dict:
+def execution_roster_pin(project: str, cut: str) -> dict:
+    """Cheap bounded locator seal; native ZIP parsing stays in the worker.
+
+    Stat identities also invalidate a retained financial DTO when an original
+    disappears or is changed without a normal import/activity event.
+    """
+    import developaid_contract_identity_store as identity_store
+    if identity_store.day(cut) != cut:
+        raise LedgerProblem('Дата проверки источников не подтверждена.')
+    root = _root(project)
+    entries = list(root.iterdir()) if root.exists() else []
+    if len(entries) > 32*4+16:
+        raise LedgerProblem('Число исходных файлов превышает предел проверки.')
+    removed = removed_snapshot_ids(project)
+    pins = []
+    for path in sorted(entries):
+        if path.suffix != '.json' or not re.fullmatch(r'\d{4}-\d{2}-\d{2}-[0-9a-f]{64}', path.stem):
+            continue
+        if identity_store.day(path.stem[:10]) != path.stem[:10]:
+            raise LedgerProblem('Дата сохранённого источника не подтверждена.')
+        if path.stem[:10] > cut or path.stem in removed:
+            continue
+        source = []
+        for selected in (path, root/(path.stem+'.zip')):
+            try:
+                info = selected.lstat()
+            except FileNotFoundError:
+                source.append(None)
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise LedgerProblem('Исходный источник не является отдельным обычным файлом.')
+            source.append([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+        pins.append({'snapshot_id': path.stem, 'files': source})
+    if len(pins) > 32:
+        raise LedgerProblem('Число исходных архивов превышает предел проверки.')
+    return {'cut': cut, 'sha256': _activity_digest({'sources': pins})}
+
+
+def execution_ownership_pin(project: str) -> dict:
+    """Bounded ownership inputs read by the native execution-book selector.
+
+    The persistent book choice deliberately survives a same-family source
+    reconfirmation. A derived financial DTO must still be recalculated after
+    any source-decision change. Header-date confirmations can change the raw
+    owner outside that journal, so their exact bytes are a separate input.
+    Namespace/aliases, source activity and original archives are pinned by
+    the surrounding context; no native book or document parsing happens here.
+    """
+    import developaid_contract_identity_store as identity_store
+    state = identity_store.load(project)
+    header = identity_store.read_bytes(
+        identity_store.project_root(project)/'cumulative_header_dates.json', 4*1024*1024)
+    return {'decision_revision': state['revision'], 'decision_head': state['head'],
+            'header_dates': None if header is None else
+                {'bytes': len(header), 'sha256': hashlib.sha256(header).hexdigest()}}
+
+
+def snapshot_job_context(project: str, *, execution_book_mutation: bool = False,
+                         execution_cut: str | None = None, force_execution_roster: bool = False) -> dict:
     """Only a resolved namespace and selection generation enter private job metadata."""
     import developaid_contract_identity_store as identity_store
     # Admission is already authenticated; create only the existing private project namespace.
@@ -1757,19 +1851,71 @@ def snapshot_job_context(project: str) -> dict:
         aliases = identity_store.read_bytes(Path(monitor._SNAPSHOT_DIR) / monitor._ALIASES_FILE, 64 * 1024)
         generation = {'activity': _activity(root), 'namespace_identity': [info.st_dev, info.st_ino],
                       'aliases_sha256': hashlib.sha256(aliases).hexdigest() if aliases is not None else None}
-        return {'namespace': root.parent.name, 'generation': _activity_digest(generation)}
+        import developaid_contract_execution_books as execution_books
+        book_pin = (execution_books.journal_pin(project)
+                    if execution_book_mutation or execution_cut is not None else None)
+        result = {'namespace': root.parent.name, 'generation': _activity_digest(generation)}
+        if execution_book_mutation:
+            # Only the closed server choose/clear operation uses this mode.
+            # Its own exact post-write pin is filled from the native receipt;
+            # ordinary result jobs always keep the full read-only generation.
+            result['execution_book_mutation'] = {'before': book_pin, 'after': None}
+        if execution_cut is not None and (book_pin is not None or force_execution_roster):
+            roster = execution_roster_pin(project, execution_cut)
+            if execution_book_mutation:
+                result['execution_book_roster'] = roster
+            else:
+                result['execution_book_read'] = {'journal_pin': book_pin, 'roster': roster,
+                                                'ownership_inputs': execution_ownership_pin(project)}
+        return result
 
 
 def validate_snapshot_job_context(value) -> None:
     import developaid_management_report_jobs as jobs
     try:
-        if (not isinstance(value, dict) or set(value) != {'namespace', 'generation'}
+        mutation = value.get('execution_book_mutation') if isinstance(value, dict) else None
+        keys = {'namespace', 'generation', 'execution_book_mutation'} if mutation is not None else {'namespace', 'generation'}
+        book_read = value.get('execution_book_read') if isinstance(value, dict) else None
+        if book_read is not None:
+            if mutation is not None or not isinstance(book_read, dict) or set(book_read) != {
+                    'journal_pin', 'roster', 'ownership_inputs'}:
+                raise ValueError('source changed')
+            keys.add('execution_book_read')
+        roster = value.get('execution_book_roster') if isinstance(value, dict) else None
+        if book_read is not None:
+            roster = book_read['roster']
+        if roster is not None and book_read is None:
+            keys.add('execution_book_roster')
+        if (not isinstance(value, dict) or set(value) != keys
                 or not isinstance(value['namespace'], str) or not value['namespace']
                 or len(value['namespace']) > 200 or monitor._slug(value['namespace']) != value['namespace']
                 or not isinstance(value['generation'], str) or not re.fullmatch('[0-9a-f]{64}', value['generation'])
-                or monitor._resolved_slug(value['namespace']) != value['namespace']
-                or snapshot_job_context(value['namespace']) != value):
+                or monitor._resolved_slug(value['namespace']) != value['namespace']):
             raise ValueError('source changed')
+        if roster is not None and (not isinstance(roster, dict) or set(roster) != {'cut', 'sha256'}
+                or not isinstance(roster['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', roster['sha256'])
+                or not isinstance(roster['cut'], str)):
+            raise ValueError('source changed')
+        current = snapshot_job_context(value['namespace'], execution_book_mutation=mutation is not None,
+                                       execution_cut=roster['cut'] if roster is not None else None,
+                                       force_execution_roster=roster is not None)
+        current_roster = ((current.get('execution_book_read') or {}).get('roster')
+                          if book_read is not None else current.get('execution_book_roster'))
+        if roster is not None and current_roster != roster:
+            raise ValueError('source changed')
+        if mutation is None:
+            if current != value:
+                raise ValueError('source changed')
+        else:
+            def valid_pin(pin):
+                return pin is None or (isinstance(pin, dict) and set(pin) == {'sha256', 'bytes'}
+                    and isinstance(pin['sha256'], str) and re.fullmatch('[0-9a-f]{64}', pin['sha256'])
+                    and type(pin['bytes']) is int and 0 < pin['bytes'] <= 1024*1024)
+            if (not isinstance(mutation, dict) or set(mutation) != {'before', 'after'}
+                    or not valid_pin(mutation['before']) or not valid_pin(mutation['after'])
+                    or any(current[k] != value[k] for k in ('namespace', 'generation'))
+                    or mutation['after'] is not None and current['execution_book_mutation']['before'] != mutation['after']):
+                raise ValueError('source changed')
     except (OSError, ValueError):
         raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed') from None
 

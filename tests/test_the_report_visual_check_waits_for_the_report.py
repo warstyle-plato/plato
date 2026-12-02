@@ -33,10 +33,14 @@ def fixture_browser(browser, outcome):
     """Serve the actual report page and its JS; no live credentials or data."""
     from developaid_report_page import REPORT_PAGE
     import developaid_management_report as report
+    import developaid_admin_expenses as admin
+    from test_admin_expenses_source_scope import workbook
 
+    source_model = admin.read(workbook(None), filename='finance-source.xlsx', cut="2026-11-06")
     html = report.render_html({"project": "Visual fixture", "kind": "week",
                                "start": "2026-11-01", "end": "2026-11-06",
-                               "findings": []})
+                               "findings": [],
+                               "admin_expenses": source_model})
 
     def reply(route):
         path = urlsplit(route.request.url).path
@@ -65,7 +69,9 @@ def fixture_browser(browser, outcome):
             context.route("**/*", reply)
             return context
 
-    return RoutedBrowser()
+    routed = RoutedBrowser()
+    routed.source_model = source_model
+    return routed
 
 
 @pytest.mark.parametrize("outcome", ["connection", "http-error", "login-error"])
@@ -90,7 +96,35 @@ def test_a_report_request_failure_is_a_break(report_browser, tmp_path, outcome):
 def test_a_rendered_report_passes(report_browser, tmp_path):
     found = visual.check_team_report(fixture_browser(report_browser, "success"),
                                      "https://report-fixture.test", "fixture-key", tmp_path)
-    assert not [f for f in found if f.severity == visual.BREAK]
+    # Unknown source units stay unknown. Their visible explanation and the
+    # closed source details must not become jargon or an empty-section warning.
+    assert found == []
+
+
+@pytest.mark.parametrize('width', [1440, 390])
+def test_opened_report_details_use_plain_source_words_and_keep_raw_identity(report_browser, width):
+    routed = fixture_browser(report_browser, 'success')
+    context, page = visual._new_page(routed, 'fixture-key', {'width': width, 'height': 1000})
+    try:
+        page.goto('https://report-fixture.test/report', wait_until='domcontentloaded')
+        page.wait_for_function("() => document.querySelector('#reportBox h1')")
+        page.locator('#reportBox details').evaluate_all('els => els.forEach(e => e.open = true)')
+        scan = page.evaluate(visual.SCAN_JS, {})
+        assert visual.judge_scan(scan, 'сводка') == []
+        assert visual.judge_language(scan['texts'], 'сводка', limit=1000) == []
+        source = page.locator('#reportBox section.admin-expenses p').filter(has_text='Источник —').first
+        assert 'Источник — финансовая модель.' in source.inner_text()
+        assert 'Дата версии не указана.' in source.inner_text()
+        assert 'cf_1_new' not in source.inner_text() and 'finance-source.xlsx' not in source.inner_text()
+        assert routed.source_model['source']['sheet'] == 'cf_1_new'
+        assert routed.source_model['source']['filename'] == 'finance-source.xlsx'
+        # Reintroducing the exact old source paragraph remains a finding.
+        source.evaluate("e => e.textContent = 'Источник: сохранённая финмодель, cf_1_new; дата версии не указана.'")
+        scan = page.evaluate(visual.SCAN_JS, {})
+        assert any('телеграф' in f.kind and 'cf_1_new' in f.text
+                   for f in visual.judge_language(scan['texts'], 'сводка', limit=1000))
+    finally:
+        context.close()
 
 
 def test_an_empty_success_response_does_not_pass_as_a_report(report_browser, tmp_path):

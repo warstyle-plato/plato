@@ -189,7 +189,7 @@ def nonresidential_walk() -> dict:
 def test_a_mixed_project_keeps_the_bank_blocks(nonresidential_walk) -> None:
     state = nonresidential_walk["mixed_ddu"]
     assert state["layout"]["housing"] and state["layout"]["project_finance"]
-    assert "LLCR (расчётный)" in state["tiles"]
+    assert "Покрытие кредита за весь срок" in state["tiles"]
     assert state["reportBankHidden"] is False
     assert all(card["hidden"] for card in state["objectLoanCards"])
     assert not state["llcrCardHidden"] and not state["socialHidden"]
@@ -199,8 +199,8 @@ def test_a_nonresidential_rent_project_reads_as_its_own_report(nonresidential_wa
     state = nonresidential_walk["nonres_income"]
     assert state["layout"]["project_finance"] is False
     # Шапка — деньги объекта, а не БРИДЖ/ПФ/LLCR.
-    assert not {"LLCR (расчётный)", "Пиковый БРИДЖ", "Собственные средства до ПФ"} & set(state["tiles"])
-    assert "DSCR — минимум по годам" in state["tiles"]
+    assert not {"Покрытие кредита за весь срок", "Пиковая потребность в краткосрочном кредите", "Собственные средства до банковского финансирования"} & set(state["tiles"])
+    assert "Покрытие платежей по кредиту — минимум по годам" in state["tiles"]
     assert "Стабилизированный NOI, год" in state["tiles"]
     shown = {label: value for label, value in state["values"]}
     for label, value in state["expected"]:

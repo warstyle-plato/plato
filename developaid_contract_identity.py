@@ -276,6 +276,11 @@ def metadata_inventory(project, raw_ids, *, correction=False, _read=None):
     result = {'terms_file': terms_pin, 'work_links_file': links_pin, 'header_dates_file': header_pin, 'cards': out,
             'metadata_files_read': read.files, 'metadata_bytes_read': read.bytes,
             'old_choice_files_modified': False}
+    import developaid_contract_execution_books as execution_books
+    book_pin = execution_books.journal_pin(project, read.read)
+    if book_pin is not None:
+        result['execution_book_choices'] = book_pin
+        result.update(metadata_files_read=read.files, metadata_bytes_read=read.bytes)
     if read.price_pdf_files:
         result.update(price_source_bytes_read=read.price_pdf_bytes, price_source_files_read=read.price_pdf_files)
     return result
@@ -461,7 +466,7 @@ def _binding_conflicts(bindings):
 
 
 @store.in_namespace
-def resolve(project, raw_id, cut, *, source_token=None):
+def resolve(project, raw_id, cut, *, source_token=None, _read=None):
     """Read seam for composition. It does not merge money, documents or choices.
 
     Both raw IDs remain valid addresses. A revoked or stale correction is an
@@ -497,7 +502,7 @@ def resolve(project, raw_id, cut, *, source_token=None):
     ids = sorted({member['raw_id'] for member in payload['members']})
     versions, reviewed_archives = _source_inventory(project, cut, ids)
     checked = {'source_versions': versions,
-               'bindings': metadata_inventory(project, ids)}
+               'bindings': metadata_inventory(project, ids, _read=_read)}
     # A historical cut selects only the versions already saved by that date.
     # Missing/rekeyed approved sources are drift too, not proof of absence.
     import developaid_monitor_contracts as contracts

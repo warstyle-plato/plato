@@ -131,12 +131,12 @@ def test_the_table_shows_lag_deviation_and_forecast_in_plain_words(card, width):
         row = page.locator(f'tr[data-contract-id="{CONTRACT}"]')
         # The register gives an action, with scoped figures inside the card.
         brief = row.locator(".contract-schedule")
-        expect(brief).to_have_text('Сверить с КС-6а')
+        expect(brief.locator(':scope > .contract-risk')).to_have_text('Сверить с КС-6а')
         assert brief.get_attribute("data-label") == "График договора"
         head = page.locator(".contract-register thead th")
         expect(head).to_have_count(6)
         names = [" ".join(x.split()) for x in head.evaluate_all("hs => hs.map(h => h.textContent)")]
-        assert names == ["Договор", "Сумма и выполнение", "Срок", "График договора", "Внимание", "Открыть"]
+        assert names == ["Договор", "Сумма и выполнение", "Срок завершения", "График договора", "Внимание", "Открыть"]
         color = "e => getComputedStyle(e).color"
         red = brief.locator(".contract-risk").evaluate(color)
         # The same native result is presented once, in the modal work table.
@@ -149,6 +149,7 @@ def test_the_table_shows_lag_deviation_and_forecast_in_plain_words(card, width):
         expect(more.locator('#contractComparisonInfo')).to_contain_text('Не учтено периодов КС: 2')
         first=more.locator('[data-comparison-code="1.1"]')
         expect(first).to_contain_text('Отставание: 3 дня')
+        more.locator('#contractExecution > summary').click()
         more.locator('#contractComparisonMethodology > details > summary').click()
         expect(more.locator('.contract-comparison-money')).to_have_text(
             'Денежный план и факт, включая материалы: план 10 000 ₽, факт 5 500 ₽, отклонение −4 500 ₽.')
@@ -157,7 +158,7 @@ def test_the_table_shows_lag_deviation_and_forecast_in_plain_words(card, width):
         assert red!=row.evaluate(color)
         page.locator('#contractDialogClose').click()
         other = page.locator(f'tr[data-contract-id="{OTHER}"]')
-        expect(other.locator(".contract-schedule")).to_have_text("Загрузить ГПР")
+        expect(other.locator(".contract-schedule > .contract-risk")).to_have_text("Загрузить ГПР")
         more = opened(page, OTHER)
         expect(more.locator('#contractComparisonInfo')).to_contain_text(files.listing(PROJECT,OTHER,CUT)['comparison']['reason'])
         expect(more.locator('#contractCardSummary [data-label="Прогноз окончания"]')).to_contain_text('Не рассчитан')

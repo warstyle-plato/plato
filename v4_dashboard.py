@@ -325,7 +325,7 @@ LAND_STRUCTURE_ITEMS: tuple[tuple[str, str], ...] = (
 STRUCTURE_ITEMS: tuple[tuple[str, str], ...] = (
     ("Цена приобретения", "'ОТЧЕТ'!B33"),
     *LAND_STRUCTURE_ITEMS,
-    ("ИРД и проектирование", "{ird}+{design_p}+{design_rd}+{author_supervision}"),
+    ("Подготовка документов и проектирование", "{ird}+{design_p}+{design_rd}+{author_supervision}"),
     ("Основное строительство", "{preparation}+{main_above}+{main_under}+{utilities}+{landscaping}"
                                "+{commissioning}+{site_maintenance}+{gc_fee}"),
     ("Отдельные объекты", _sheet_sum("ОБЪЕКТЫ", "B", _OBJECT_CAPEX_ROWS)),

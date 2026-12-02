@@ -148,7 +148,9 @@ def test_native_headers_and_unused_lookup_rows_share_one_closed_definition(tmp_p
     path = native_book(tmp_path, edit)
     parsed = actuals.read_payments(path, include_incomplete=True)
     assert [r['source_row'] for r in parsed['rows']] == [10, 12, 13, 14]
-    assert parsed['rows'][1]['amount'] == 0 and parsed['rows'][2]['amount'] is None
+    assert all(row['amount'] == 0 for row in parsed['rows'][1:])
+    # The independent source audit below describes raw cells; it is not the
+    # canonical monetary completeness calculation.
     bank = funding._bank(path.read_bytes(), DAY)
     assert bank['row_counts']['nonempty'] == 4 and bank['row_counts']['incomplete'] == 2
     assert all(role['state'] == 'observed' for role in bank['payment_role_evidence'].values())

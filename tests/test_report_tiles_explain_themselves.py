@@ -257,7 +257,7 @@ def test_the_rate_comes_from_the_calculation(seen) -> None:
     rate = f"{seen['rate']:g}".replace(".", ",")
     assert npv["label"] == f"NPV @{rate}%"
     assert f"по ставке {rate}% годовых" in npv["text"]
-    llcr = next(t for t in seen["desk"]["tiles"] if t["label"].startswith("LLCR"))
+    llcr = next(t for t in seen["desk"]["tiles"] if t["label"] == "Покрытие кредита за весь срок")
     assert re.search(r"не ниже \d,\d\dx", llcr["text"]), llcr["text"]
     assert "{" not in "".join(t["text"] for t in seen["desk"]["tiles"])
 
@@ -265,4 +265,4 @@ def test_the_rate_comes_from_the_calculation(seen) -> None:
 def test_the_check_fails_without_a_hint(seen) -> None:
     """Подделка: без текста в словаре у LLCR нет значка — и это видно."""
     broken = [t["label"] for t in seen["broken"] if not t["has"]]
-    assert broken == ["LLCR (расчётный)"]
+    assert broken == ["Покрытие кредита за весь срок"]

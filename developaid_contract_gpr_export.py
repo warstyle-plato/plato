@@ -20,32 +20,91 @@ import developaid_contract_workforce as workforce
 import developaid_contract_gpr_reporting as reporting
 from developaid_contract_rds import LAYOUT
 
-SCHEMA = 'contract-gpr-performance-xlsx-v11'
+SCHEMA = 'contract-gpr-performance-xlsx-v14'
 PRESENTATION_SCHEMA = 'contract-gpr-known-state-v9'
 COLORS = reporting.COLORS
 LEGEND = reporting.LEGEND
+DRAFT_NOTICE = ('Предпросмотр ГПР: редакция не выбрана для действующего расчёта. '
+                'Черновик только для просмотра. Сроки предпросмотра приведены справочно; '
+                'план и связи с РДС по ним не принимаются. '
+                'Выполнение и численность сохранены по данным карточки и их исходным ограничениям.')
 
 
-def filename(project, contract, cut):
+def filename(project, contract, cut, *, draft=False):
     stem = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', '_', str(project)+'_'+str(contract)).strip(' ._')[:160]
-    return (stem or 'contract')+'_ГПР_выполнение_'+cut+'.xlsx'
+    return (stem or 'contract')+('_ЧЕРНОВИК' if draft else '')+'_ГПР_выполнение_'+cut+'.xlsx'
 
 
 def disposition(meta):
-    return 'attachment; filename="contract-gpr-performance-'+meta['cut']+'.xlsx"; filename*=UTF-8\'\''+quote(meta['filename'], safe='')
+    kind = 'draft' if meta.get('draft') else 'performance'
+    return 'attachment; filename="contract-gpr-'+kind+'-'+meta['cut']+'.xlsx"; filename*=UTF-8\'\''+quote(meta['filename'], safe='')
+
+
+def _export_source(project, cut, contract_id, result):
+    """Resolve the saved visible preview, without selecting or activating a GPR.
+
+    A preview has to retain its exact native document and latest candidate
+    witness. Neither a request parameter nor another pending file can replace it.
+    The source policy remains owned by gpr.view/project_records.
+    """
+    state = result.get('gpr') or {}
+    if state.get('source'):
+        if not (state.get('schedule') or {}).get('lines'):
+            raise rds_export.ExportProblem('У действующего ГПР нет пригодных строк для выгрузки. Откройте карточку заново.')
+        return 'active', state['source'], state['schedule'], None
+    preview = state.get('preview') or {}
+    if not preview:
+        raise rds_export.ExportProblem('В карточке нет действующего ГПР или сохранённого предпросмотра для выгрузки.')
+    if state.get('schedule') or (state.get('project'), state.get('cut'), state.get('contract_id')) != (project, cut, contract_id):
+        raise rds_export.ExportProblem('Предпросмотр не соответствует договору, срезу или состоянию ГПР. Откройте карточку заново.')
+    try:
+        from developaid_contract_files import awaits_confirmation
+        source, schedule = preview['source'], preview['schedule']
+        sha = source['sha256']
+        if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha) or not schedule.get('lines'):
+            raise ValueError
+        documents = [record for record in result.get('documents') or [] if record.get('sha256') == sha]
+        pending = [record for record in state.get('pending') or [] if record.get('source') == source]
+        candidates = state.get('activation_candidate_set') or []
+        matches = [candidate for candidate in candidates if candidate.get('source') == source]
+        if len(documents) != 1 or len(pending) != 1 or len(matches) != 1:
+            raise ValueError
+        record, candidate = documents[0], matches[0]
+        if (record.get('gpr_status') not in {'pending_signed_confirmation', 'conflicting_edition'}
+                or pending[0].get('state') != record.get('gpr_status')
+                or record.get('removed_at') or awaits_confirmation(record)
+                or gpr.source_key(record) != source or record.get('schedule') != schedule
+                or schedule.get('source_identity') != source
+                or record.get('_gpr_candidate_witness') != candidate or gpr._candidate(record) != candidate):
+            raise ValueError
+        if not re.fullmatch(r'[0-9a-f]{64}', state['guard']):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise rds_export.ExportProblem('Точный источник и состав предпросмотра ГПР не подтверждены сохранённой карточкой. Откройте её заново; выбор действующей редакции не выполнялся.') from None
+    return 'preview', source, schedule, candidate
 
 
 def bind_snapshot(project, cut, contract_id, result, label):
     state = result.get('gpr') or {}
-    if not state.get('source') or not (state.get('schedule') or {}).get('lines'):
-        return {'available': False, 'detail': 'Действующий ГПР не определён. Проверьте документы договора.'}
-    context = {'schema': SCHEMA, 'project': project, 'cut': cut, 'contract_id': contract_id, 'label': label, 'filename': filename(project, label.get('contract') or 'contract', cut),
+    try:
+        mode, source, schedule, candidate = _export_source(project, cut, contract_id, result)
+    except rds_export.ExportProblem as exc:
+        return {'available': False, 'detail': str(exc)}
+    draft = mode == 'preview'
+    context = {'schema': SCHEMA, 'mode': mode, 'draft': draft,
+               'project': project, 'cut': cut, 'contract_id': contract_id, 'label': label,
+               'filename': filename(project, label.get('contract') or 'contract', cut, draft=draft),
                'gpr_binding': {key: state[key] for key in ('project', 'contract_id', 'documents_raw_id',
                    'document_source_ids', 'guard', 'source') if key in state}}
+    context['gpr_binding']['source'] = source
+    if draft:
+        context.update(detail=DRAFT_NOTICE, preview_binding={'source': source,
+            'schedule_sha256': gpr.digest(schedule), 'candidate': candidate})
     if result.get('source_correction'):
         context['source_correction'] = result['source_correction']
     return {**context, 'available': True, 'revision': gpr.digest({**context, 'gpr': state,
-                                                               'rds': result.get('rds_comparison')})}
+        'rds': result.get('rds_comparison'), 'canonical': {key: result.get(key) for key in
+            ('documents', 'plan', 'fact', 'price', 'terms', 'comparison', 'control')}})}
 
 
 def select_snapshot(cached, project, cut, contract_id, revision):
@@ -356,25 +415,30 @@ def company_workforce_rows(projection):
     return projection.get('company_rows') if isinstance(projection.get('company_rows'),list) else workforce.company_rows(projection)
 
 
-def write_company_workforce(book,projection):
+def write_company_workforce(book,projection, *, sheet=None, required=False):
     rows = company_workforce_rows(projection)
     if not rows and projection.get('report_input_status') == 'not_loaded':
         rows = [{'date':None,'workers':None,'itr':None,'candidates':[],
                  'reason':projection.get('report_status_note') or workforce.REPORTS_NOT_LOADED}]
+    if not rows and required:
+        rows = [{'date': None, 'workers': None, 'itr': None, 'candidates': [],
+                 'reason': projection.get('reason') or projection.get('report_status_note')
+                     or 'Нет сопоставимых данных численности по этому договору.'}]
     if not rows:
         return None
-    sheet = book.create_sheet('Численность подрядчика')
+    offset = sheet.max_row + 2 if sheet is not None else 0
+    sheet = sheet if sheet is not None else book.create_sheet('Численность подрядчика')
     title = 'Численность подрядчика · '+str(projection.get('contractor') or '')
     scope = 'Записи о подрядчике из отчётов, без распределения по договорам. По нескольким договорам повторно не суммировать. План и отклонение не подтверждены; отсутствие не означает ноль.'
-    for index,text in enumerate((title,scope),1):
+    for index,text in enumerate((title,scope),offset+1):
         cell = sheet.cell(index,1,rds_export._text(text));cell.data_type='s'
         sheet.merge_cells(start_row=index,start_column=1,end_row=index,end_column=8)
         sheet.row_dimensions[index].height=42
     headers=('Дата','План рабочих','Рабочие подрядчика','Отклонение','План ИТР','ИТР подрядчика','Отклонение','Основание / пределы')
     for column,text in enumerate(headers,1):
-        cell=sheet.cell(4,column,text);cell.fill=PatternFill('solid',fgColor='1F4E78')
+        cell=sheet.cell(offset+4,column,text);cell.fill=PatternFill('solid',fgColor='1F4E78')
         cell.font=Font(name='Calibri',size=10,bold=True,color='FFFFFF')
-    for index,item in enumerate(rows,5):
+    for index,item in enumerate(rows,offset+5):
         annotations = [a for a in projection.get('plan_annotations') or [] if
             gpr.day(item.get('date')) and gpr.day(a.get('start')) and gpr.day(a.get('finish')) and a['start'] <= item['date'] <= a['finish']]
         reason = item['reason']
@@ -399,10 +463,11 @@ def write_company_workforce(book,projection):
     for cells in sheet:
         for cell in cells:
             cell.alignment=Alignment(wrap_text=True,vertical='top')
-            if cell.row != 4:cell.font=Font(name='Calibri',size=10)
+            if cell.row not in (5,offset+4):cell.font=Font(name='Calibri',size=10)
     for column,width in zip('ABCDEFGH',(14,15,18,15,13,17,15,66)):
         sheet.column_dimensions[column].width=width
-    sheet.auto_filter.ref='A4:H'+str(sheet.max_row)
+    if offset == 0:
+        sheet.auto_filter.ref='A4:H'+str(sheet.max_row)
     annotations = projection.get('plan_annotations') or []
     if annotations:
         sheet.append([])
@@ -439,19 +504,25 @@ def _fact_source_label(comparison):
 
 def workbook(meta, cached):
     state = cached['gpr']
+    draft = meta.get('mode') == 'preview' and meta.get('draft') is True
+    if draft:
+        mode, source, schedule, candidate = _export_source(meta['project'], meta['cut'], meta['contract_id'], cached)
+        if mode != 'preview' or meta.get('preview_binding') != {
+                'source': source, 'schedule_sha256': gpr.digest(schedule), 'candidate': candidate}:
+            raise rds_export.ExportProblem('Версия предпросмотра изменилась. Откройте карточку заново перед выгрузкой.')
+        # Local render context only. The saved gpr.source/schedule, RDS plan,
+        # links, physical facts and workforce remain exactly as in the card.
+        state = {**state, 'source': source, 'schedule': schedule, 'overlays': {}}
     comparison = cached.get('rds_comparison') or {}
     rows = comparison.get('rows') or [] if comparison.get('available') else []
     base = rds_export.workbook({**meta, 'layout': LAYOUT}, {**comparison, 'layout': LAYOUT, 'rows': rows}, rows)
     book = load_workbook(io.BytesIO(base))
     book.active.title = 'Выполнение'
-    from developaid_contract_physical_sheets import write_audit, write_builder_template
-    write_audit(book, comparison)
-    write_builder_template(book, comparison, state.get('schedule'))
     if not comparison.get('available'):
         book.active['A4'] = comparison.get('detail') or 'РДС или пригодные данные выполнения не определены.'
     sheet = book.create_sheet('ГПР', 0)
     schedule, overlays = state['schedule'], state.get('overlays') or {}
-    positions = ordered_positions(gpr.position_projections(cached, comparison, schedule),meta['cut'])
+    positions = ordered_positions(gpr.position_projections(cached, comparison, {} if draft else schedule),meta['cut'])
     display = presentation(schedule, overlays, meta['cut'], positions,
                            source_dates=fact_source_dates(comparison),
                            _include_day=dt.date.today().isoformat(),_headroom_days=14)
@@ -521,9 +592,10 @@ def workbook(meta, cached):
         cell.fill = PatternFill('solid', fgColor='1F4E78')
         cell.font = Font(color='FFFFFF', bold=True, size=9)
     def identity(line,track):
+        unlinked_preview_position = draft and line.get('position_key') is not None
         return {'track':track,'position_key':line.get('position_key'),'code':line['code'],
-                'source_gpr_code':line.get('gpr_code') or line['code'],'section':line.get('section'),
-                'gpr_sha256':source['sha256']}
+                'source_gpr_code':None if unlinked_preview_position else line.get('gpr_code') or line['code'],
+                'section':line.get('section'), 'gpr_sha256':None if unlinked_preview_position else source['sha256']}
     def status_note(row,status):
         if not status:
             return
@@ -712,9 +784,23 @@ def workbook(meta, cached):
         sheet.merge_cells(start_row=row+1, start_column=1, end_row=row+1, end_column=6)
         sheet.row_dimensions[row+1].height = 44
         row += 1
-    workforce.write_sheet(book, state.get('workforce') or {})
-    write_company_workforce(book,state.get('workforce') or {})
+    personnel = state.get('workforce') or {}
+    personnel_sheet = workforce.write_sheet(book, personnel)
+    if personnel_sheet is not None:
+        personnel_sheet.title = 'Численность подрядчика'
+    write_company_workforce(book, personnel, sheet=personnel_sheet, required=True)
     for page in book:
+        if draft:
+            title = page['A1']
+            title.value = DRAFT_NOTICE+'\n'+str(title.value or '')
+            title.data_type = 's'
+            title.font = Font(name='Calibri', size=11, bold=True, color='9C6500')
+            title.fill = PatternFill('solid', fgColor='FFF2CC')
+            title.alignment = Alignment(vertical='top', wrap_text=True)
+            page.row_dimensions[1].height = max(page.row_dimensions[1].height or 0, 105)
+            note = json.dumps({'export_mode': 'preview', 'view_only': True,
+                'preview_binding': meta['preview_binding'], 'active_gpr_source': cached['gpr'].get('source')}, ensure_ascii=False)
+            title.comment = Comment((title.comment.text+'\n' if title.comment else '')+note, 'DevelopAid')
         page.freeze_panes = None
         page.sheet_view.topLeftCell = 'A1'
     book.active = 0

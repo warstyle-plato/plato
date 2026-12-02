@@ -544,21 +544,36 @@ def _summary_observation(items: list[dict], cut: str) -> dict:
 
 def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
     import developaid_monitor_ledgers as ledgers
+    from developaid_monitor_ledger_lifetime import valid_scope, SCOPE, PROFILE
+    lifetime = valid_scope(ledger)
+    invalid_lifetime = (ledger.get('period_scope') == SCOPE or ledger.get('source_profile') == PROFILE) and not lifetime
     result = {k: item.get(k) for k in
               ("position", "name", "scope", "unit", "plan_quantity", "planned_amount",
                "section_path", "context_headings", "parent_row", "is_group", "planned_work_amount",
                "planned_material_amount", "planned_cost_split", "planned_work_amount_basis", "planned_cost_method",
                "completed_amount_derivation", "duplicate_of", "duplicate_proof", "duplicate_note",
                "duplicate_source_fingerprint")}
+    witness = item.get('reported_component_amounts')
+    if (isinstance(witness, dict) and witness.get('schema') == 'ks6-annual-source-components-v1'
+            and witness.get('basis') == 'labelled_annual_work_material_columns'):
+        result['reported_component_amounts'] = {key: witness[key] for key in (
+            'schema', 'basis', 'split', 'year', 'work', 'material', 'work_cell', 'material_cell') if key in witness}
     if _duplicates is None:
         _duplicates = ledgers.verified_duplicate_sources(ledger.get('items') or []) if item.get('is_duplicate') else {}
     result['is_duplicate'] = ledgers._duplicate_key(dict(item, period_year=ledger.get('period_year'))) in _duplicates
     result["source"] = _source(item.get("source") or ledger.get("source"), "Накопительная ведомость работ")
     result["source"].update(snapshot_id=ledger.get("archive_snapshot_id"),
                             file_sha256=ledger.get("file_sha256"), source_date=ledger.get("source_date"))
+    if 'reported_component_amounts' in result:
+        result['reported_component_amounts']['source'] = {
+            'source_date': result['source'].get('source_date'),
+            'snapshot_id': result['source'].get('snapshot_id'),
+            'file_sha256': result['source'].get('file_sha256'), 'source': dict(result['source'])}
     for field in ("object_scope", "system_scope", "site_scope"):
         result["ledger_"+field] = ledger.get(field) or ""
     result["period_year"] = ledger.get("period_year")
+    if lifetime:
+        result['period_scope'] = SCOPE
     result["warnings"] = _warnings(item.get("warnings"))
     result["snapshot_date"] = _date(ledger.get("source_date"))
     periods = list(item.get("periods") or [])
@@ -585,6 +600,10 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
                             for p in periods)
 
     def asof(field: str, annual_field: str) -> tuple[float | None, str]:
+        if invalid_lifetime:
+            return None, 'Не подтверждено исходное основание накопления с начала строительства.'
+        if lifetime and any(field in (period.get('invalid_fields') or []) for period in periods):
+            return None, 'В периодах не прочитано числовое значение; оно не заменено нулём.'
         if year_conflict:
             return None, 'Даты выполнения не относятся к указанному году ведомости; требуется сверка исходника.'
         if future_year:
@@ -606,7 +625,8 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
                for p, value in values if _date(p.get("date_end"))):
             return None, "Период выполнения пересекает дату среза; делить его объём по дням нельзя."
         total = sum(value for _, value in values if value is not None)
-        if abs(total-annual) > max(1e-6, abs(annual)*1e-7):
+        tolerance = max(1e-6, math.ulp(total)*4, math.ulp(annual)*4) if lifetime else max(1e-6, abs(annual)*1e-7)
+        if abs(total-annual) > tolerance:
             return None, "Накопительный итог не сходится с объёмами периодов; требуется сверка."
         fact = sum(_number(p.get(field)) or 0 for p in included)
         return fact, "По датированным периодам, завершённым не позднее даты среза."
@@ -615,6 +635,20 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
     material, _ = asof("material_quantity", "material_quantity")
     amount, _ = asof("amount", "completed_amount")
     result["completed_amount"] = amount
+    if lifetime:
+        work, _ = asof('work_amount', 'completed_work_amount')
+        material_amount, _ = asof('material_amount', 'completed_material_amount')
+        result['completed_work_amount'] = work
+        result['completed_material_amount'] = material_amount
+        result['amount_split'] = (work is not None and material_amount is not None and amount is not None
+                                  and math.isclose(work+material_amount, amount, rel_tol=0, abs_tol=0.005))
+        witness = item.get('reported_lifetime_component_amounts')
+        if (isinstance(witness,dict) and witness.get('schema') == 'ks6-lifetime-source-components-v1'
+                and witness.get('basis') == 'labelled_lifetime_work_material_columns'):
+            result['reported_lifetime_component_amounts'] = {
+                **{key:witness[key] for key in ('schema','basis','work','material','total','work_cell','material_cell','total_cell') if key in witness},
+                'period_scope':SCOPE,'cut':cut,'work_asof':work,'material_asof':material_amount,
+                'source':dict(result['source'])}
     result["material_quantity"] = material
     result["quantity_basis"] = basis
     result["dated_completed_quantity"] = sum(_number(p.get("quantity")) or 0 for p in included) if included else None
@@ -882,7 +916,7 @@ def _carry(item: dict, newer: dict[tuple, set]) -> str:
 
 
 @stage_profile.stage('archive_composition')
-def _composition(project: str, cut: str, cache: dict | None = None) -> dict:
+def _composition(project: str, cut: str, cache: dict | None = None, *, _verified_archives=None) -> dict:
     """Keep detailed KS history and choose closing-summary editions separately.
 
     Missing books/periods in an incremental upload are not cancellations.
@@ -890,7 +924,7 @@ def _composition(project: str, cut: str, cache: dict | None = None) -> dict:
     duplicates and revisions before any monetary aggregation.
     """
     warnings, archives = [], []
-    for candidate in _archives(project, cut, cache):
+    for candidate in (_verified_archives if _verified_archives is not None else _archives(project, cut, cache)):
         if not _date(candidate.get("taken_at")) or _date(candidate.get("taken_at")) > cut:
             warnings.append("Дата накопительного архива не подтверждена или позже среза; архив не включён в этот срез.")
             continue
@@ -1074,8 +1108,10 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                 if old_amount is not None and amount is not None and abs(old_amount-amount) > .005:
                     row_warnings.append('Полная цена из действующего договора или ДС отличается от суммы '
                                         'в сводной или РСС. В расчёте использована цена договора; источник сохранён для сверки.')
+        import developaid_contract_execution_books as execution_books
+        execution_ledgers, execution_choice = execution_books.select_sources(project, identifier, cut, ledger_items)
         physical_sources = []
-        for ledger in ledger_items:
+        for ledger in execution_ledgers:
             if ledger.get('kind') != 'ledger':
                 continue
             import developaid_monitor_ledgers as ledgers
@@ -1085,7 +1121,9 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                                                   for item in ledger.get('items') or []]))
         physical = [item for _, views in physical_sources for item in views]
         detail_history = None
-        if len({ledger.get('archive_snapshot_id') for ledger, _ in physical_sources}) > 1:
+        mixed_temporal_scope = (any(ledger.get('period_scope') == 'construction_lifetime' for ledger, _ in physical_sources)
+            and any(type(ledger.get('period_year')) is int for ledger, _ in physical_sources))
+        if len({ledger.get('archive_snapshot_id') for ledger, _ in physical_sources}) > 1 or mixed_temporal_scope:
             from developaid_contract_detail_history import compose
             from developaid_monitor_statement_sources import statement_family_map
             detail_history = compose(physical_sources, cut,
@@ -1095,6 +1133,16 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
         money_parts: dict = {}
         dated_money: list = []
         completed, completed_basis = _cumulative_money(physical, row_warnings, money_parts, dated_money)
+        from developaid_monitor_ledger_lifetime import valid_scope as lifetime_scope, SCOPE as LIFETIME_SCOPE
+        lifetime_financial_valid = all(lifetime_scope(ledger) and ledger.get('financial_source_complete') is True
+            for ledger, _ in physical_sources if ledger.get('period_scope') == LIFETIME_SCOPE)
+        if not lifetime_financial_valid:
+            # Readable line observations remain visible, but a contradictory or
+            # unread full source total cannot certify contract cash or pace.
+            completed, completed_basis = None, 'unspecified'
+            money_parts.update(works=None, materials=None, split=False)
+            dated_money.clear()
+            row_warnings.append('Общий денежный итог накопительной не подтверждён: напечатанный итог требует сверки. Значения исходных строк сохранены отдельно; процент и темп договора не рассчитаны.')
         if amount is None:
             row_warnings.append("Нет подтверждённой полной суммы договора. Итог года или отдельной ведомости не использован как цена всего договора.")
         comparable = (amount_basis != "conflicting" and completed_basis != "conflicting"
@@ -1167,8 +1215,17 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
             values = [_number(item.get("completed_amount")) for item in source_items]
             planned_values = [_number(item.get("planned_amount")) for item in source_items]
             future_excluded = any(item.get("future_periods_excluded") for item in views)
+            from developaid_monitor_ledger_lifetime import valid_scope as lifetime_scope, SCOPE as LIFETIME_SCOPE
+            lifetime = lifetime_scope(ledger)
+            monetary_views = ledgers.aggregation_members(views)
+            lifetime_values = [_number(item.get('completed_amount')) for item in monetary_views]
+            lifetime_cut_proven = (lifetime and bool(lifetime_values)
+                and all(v is not None for v in lifetime_values)
+                and all(item.get('period_scope') == LIFETIME_SCOPE and item.get('quantity_cut') == cut for item in monetary_views))
             reported_completed = (sum(values) if not future_excluded and values
                                   and all(v is not None for v in values) else None)
+            if lifetime:
+                reported_completed = math.fsum(lifetime_values) if lifetime_cut_proven else None
             reported_planned = (sum(planned_values) if planned_values
                                 and all(v is not None for v in planned_values) else None)
             planned_bases = {item.get("planned_amount_basis") for item in source_items} - {None, "", "unspecified"}
@@ -1178,12 +1235,16 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                                     and "conflicting" not in planned_bases | completed_bases
                                     and len(planned_bases) <= 1 and len(completed_bases) <= 1
                                     and not (planned_bases and completed_bases and planned_bases != completed_bases))
-            source_split = bool(source_items) and all(item.get("amount_split")
+            split_items = monetary_views if lifetime else source_items
+            source_split = bool(split_items) and all(item.get("amount_split")
                 and _number(item.get("completed_work_amount")) is not None
-                and _number(item.get("completed_material_amount")) is not None for item in source_items)
+                and _number(item.get("completed_material_amount")) is not None for item in split_items)
             financial_complete = bool(source_items) and all(
                 _number(item.get(field)) is not None for item in source_items
                 for field in ('planned_amount', 'completed_amount')) and not ledger.get('unread_rows_count')
+            if lifetime:
+                financial_complete = (financial_complete and lifetime_cut_proven
+                    and ledger.get('financial_source_complete') is not False)
             natural_complete = bool(source_items) and all(item.get('unit') and all(
                 _number(item.get(field)) is not None for field in ('plan_quantity', 'completed_quantity'))
                 for item in source_items)
@@ -1195,9 +1256,9 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                 for item in source_items)
             planned_works = sum(_number(item.get('planned_work_amount')) for item in source_items) if planned_split else None
             planned_materials = sum(_number(item.get('planned_material_amount')) for item in source_items) if planned_split else None
-            completed_works = (sum(_number(item.get('completed_work_amount')) for item in source_items)
+            completed_works = (sum(_number(item.get('completed_work_amount')) for item in split_items)
                                if source_split and reported_completed is not None else None)
-            completed_materials = (sum(_number(item.get('completed_material_amount')) for item in source_items)
+            completed_materials = (sum(_number(item.get('completed_material_amount')) for item in split_items)
                                    if source_split and reported_completed is not None else None)
             part_bases = {item.get('planned_work_amount_basis') for item in source_items} - {None, '', 'unspecified'}
             parts_comparable = (planned_split and source_split and financial_complete and _basis_metadata_current(ledger_snapshot)
@@ -1241,6 +1302,12 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                 "period_dates_known": bool(ledger.get("period_dates_known")),
                 "future_periods_excluded": future_excluded,
                 "label": "Сумма сохранённых итогов позиций этой ведомости; справочно, период закрытия не установлен"})
+            if lifetime:
+                references[-1].update(period_scope=LIFETIME_SCOPE, native_lifetime_scope=True,
+                    monetary_cut_proven=lifetime_cut_proven, quantity_cut=cut,
+                    financial_source_valid=ledger.get('financial_source_complete') is True,
+                    footer_evidence=ledger.get('footer_evidence') or [],
+                    label='Накопление с начала строительства по датированным периодам на дату среза. Годовой итог не выводился.')
         from developaid_monitor_statement_sources import unique_statement_sources
         references = unique_statement_sources(references, physical_sources)
         physical = physical_sections(physical)
@@ -1259,6 +1326,7 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                "subject": str(next((x.get("subject") for x in items if x.get("subject")), "")),
                "amount": amount, "amount_source_label": amount_source,
                "completed": completed, "completion_ratio": ratio,
+               **({"lifetime_financial_sources_valid": lifetime_financial_valid} if any(ledger.get("period_scope") == LIFETIME_SCOPE for ledger, _ in physical_sources) else {}),
                # Works (СМР) and materials supply are separate facts; delivery is
                # not construction. Unknown when the books do not label both halves.
                "completed_works": money_parts.get("works"),
@@ -1283,6 +1351,10 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                "performance_basis": ('Денежное закрытие по КС-2 из сводной; не физическая готовность и не объёмы КС-6а'
                    if summary_only else "Денежное выполнение только по загруженным накопительным и завершённым датированным периодам; не оплата и не физическая готовность"),
                "performance_source_count": len(references), "reported_performance_sources": references}
+        if execution_choice is not None:
+            row['execution_book_choice'] = execution_choice
+            if execution_choice['state'] == 'stale':
+                row['warnings'] = _warnings([*row['warnings'], execution_choice['reason']])
         if summary_items:
             latest_summary = max(summary_items, key=lambda item: str(item.get('source_date') or ''))
             row['summary_source_date'] = latest_summary.get('source_date')
@@ -1416,11 +1488,12 @@ def build(project: str, cut: str = "", *, include_history: bool = True,
     day = _cut(cut)
     if not str(project or '').strip():
         raise ContractProblem('Выберите проект.')
+    import developaid_contract_execution_books as execution_books
     try:
-        with ownership.read_scope(project, day) as context:
+        with ownership.read_scope(project, day) as context, execution_books.read_scope(project):
             result = _build_raw(project, day, include_history=include_history, _archive_cache=_archive_cache)
             return result if ownership.is_raw_history() else ownership.apply(result, context)
-    except ownership.OwnershipProblem as exc:
+    except (ownership.OwnershipProblem, execution_books.BookProblem) as exc:
         raise ContractProblem(str(exc)) from None
 
 

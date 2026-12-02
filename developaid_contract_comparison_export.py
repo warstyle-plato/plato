@@ -18,10 +18,25 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.comments import Comment
 from openpyxl.utils import get_column_letter
 
-from developaid_contract_rds import LAYOUT, FIELDS
+from developaid_contract_rds import LAYOUT, FIELDS, SCHEDULE_REPORTING_SCHEMA, reporting_row
 from developaid_contract_fact import _money
 
-SCHEMA = "contract-rds-plan-fact-export-v8"
+SCHEMA = "contract-rds-plan-fact-export-v11"
+# One column map owns ordering, formulas and widths for all monetary components.
+EXPORT_FIELDS = FIELDS[:10] + tuple(component+'_'+field for component in ('work','material','combined')
+    for field in ('planned','fact','deviation')) + FIELDS[-3:]
+COLUMN_INDEX = {field:index+1 for index,field in enumerate(EXPORT_FIELDS)}
+MONEY_FIELDS = {component+'_'+field for component in ('work','material','combined')
+    for field in ('planned','fact','deviation')}
+COLUMN_LABELS = ('№', 'Работа из РДС', 'Ед. изм.', 'Начало ГПР', 'Конец ГПР', 'План, объём',
+    'План, % объёма РДС', 'Факт по КС, объём', 'Факт по КС, % объёма РДС', 'Отклонение, объём',
+    'План работ, ₽', 'Факт работ по КС, ₽', 'Отклонение работ, ₽',
+    'План материалов, ₽', 'Факт материалов по КС, ₽', 'Отклонение материалов, ₽',
+    'План всего, ₽', 'Факт всего по КС, ₽', 'Отклонение всего, ₽',
+    'На срез: отставание по объёму / дни после срока ГПР',
+    'Окончание: прогноз / факт / причина', 'К сроку ГПР: задержка / нижняя граница, дни')
+COLUMN_WIDTHS = (9,58,11,13,13,14,13,14,13,15) + (17,)*9 + (26,30,28)
+
 MAX_ROWS = 10_000
 MAX_XLSX_BYTES = 8 * 1024 * 1024
 FILTERS = {"all": "Все работы и поставки", "behind": "Отстают от плана", "ahead": "Опережают план",
@@ -152,10 +167,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
     sheet = book.active
     sheet.title = 'РДС — план и факт'
     book.properties.creator = 'DevelopAid'
-    labels = ('№', 'Работа из РДС', 'Ед. изм.', 'Начало ГПР', 'Конец ГПР', 'План, объём',
-              'План, % объёма РДС', 'Факт, объём', 'Факт, % объёма РДС', 'Отклонение, объём',
-              'План, ₽', 'Факт, ₽', 'Отклонение, ₽', 'Отставание на дату среза, дни',
-              'Окончание: прогноз / факт', 'Отставание к сроку ГПР, дни')
+    labels = COLUMN_LABELS
     label = meta.get('label') or {}
 
     def put(row, column, value, comment=''):
@@ -176,17 +188,20 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
             {'ks2': 'КС-2', 'ks6a': 'КС-6а'}.get(comparison.get('source'), 'источник не определён')),
         1):
         put(row, 1, text)
-        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=len(FIELDS))
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=len(EXPORT_FIELDS))
     sheet['A1'].font = Font(name='Calibri', size=15, bold=True)
     sheet.row_dimensions[2].height = 30
     sheet['A3'].comment = Comment(_text('\n'.join(filter_none([
         comparison.get('source_note'), comparison.get('confirmation', {}).get('message'),
+        (comparison.get('ks_reporting') or {}).get('notice'),
+        (comparison.get('schedule_reporting') or {}).get('notice'),
         'Пустая ячейка означает неизвестное значение; подтверждённый ноль записан числом 0.',
         'Файл содержит все позиции действующей РДС и не зависит от фильтров таблицы ГПР.',
         *comparison.get('data_gaps', [])]))), 'DevelopAid')
     for first, last, title in ((1, 3, 'Работы РДС'), (4, 5, 'Сроки из ГПР'),
-                               (6, 10, 'Физический объём работ'), (11, 13, 'Стоимость работ и поставки'),
-                               (14, 14, 'Отставание на срез'), (15, 16, 'Завершение и срок ГПР')):
+                               (6, 10, 'Физический объём работ'), (11, 13, 'Работы без материалов'),
+                               (14, 16, 'Материалы отдельно'), (17, 19, 'Работы и материалы: полный итог'),
+                               (20, 20, 'Отставание на срез'), (21, 22, 'Завершение и срок ГПР')):
         put(5, first, title)
         if first != last:
             sheet.merge_cells(start_row=5, start_column=first, end_row=5, end_column=last)
@@ -198,7 +213,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
             cell.font = Font(name='Calibri', size=10, bold=True, color='FFFFFF')
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
     sheet.row_dimensions[5].height = 26
-    sheet.row_dimensions[6].height = 42
+    sheet.row_dimensions[6].height = 60
     sheet['B6'].comment = Comment(_text('Действующая РДС: '+comparison.get('estimate_title', '')+
                                       '. Позиции и их порядок сохранены из этой редакции.'), 'DevelopAid')
     date_comment = comparison.get('date_assumption') or 'Даты взяты из отдельной принятой строки ГПР.'
@@ -212,28 +227,39 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         if comparison.get('remaining_source'):
             plan_comment += ' Источник: '+comparison['remaining_source']+'.'
     sheet['F6'].comment = Comment(_text(plan_comment), 'DevelopAid')
-    sheet['H6'].comment = Comment('Физический объём выполненной работы в единице РДС. Количество поставленного материала сюда не прибавляется и из стоимости не выводится.', 'DevelopAid')
-    sheet['K6'].comment = Comment(_text(plan_comment), 'DevelopAid')
+    sheet['H6'].comment = Comment('Объём работы, учтённый по загруженным КС, в единице РДС. Для отсутствующей позиции прочитанных КС-2 учтено 0; это не подтверждённый физический ноль на площадке. Количество поставленного материала сюда не прибавляется и из стоимости не выводится.', 'DevelopAid')
+    for component in ('work','material','combined'):
+        sheet.cell(6,COLUMN_INDEX[component+'_planned']).comment = Comment(_text(plan_comment+' План соответствующего компонента стоимости по действующей РДС.'), 'DevelopAid')
     evidence = comparison.get('act_evidence') or {}
-    fact_comment = 'Полная стоимость работ и поставки по принятому расчёту РДС. Это не оплаты. '+(comparison.get('fact_assumption') or '')
+    fact_comment = 'Стоимость соответствующего компонента по принятому расчёту РДС. Это не оплаты. '+(comparison.get('fact_assumption') or '')
     if evidence.get('total') is not None:
         fact_comment += ' Итоги загруженных актов по самим документам: '+_money(_number(evidence['total']))+'. Это отдельная сверка, а не факт каждой позиции по РДС.'
-    sheet['L6'].comment = Comment(_text(fact_comment), 'DevelopAid')
-    sheet['N6'].comment = Comment('Отставание минус опережение по принятому расчёту ГПР: плюс — отставание, минус — опережение. Это не дни юридической просрочки. Без отдельного показателя позиции ячейка пустая.', 'DevelopAid')
+    for component,label in (('work','Только работы, без материалов.'),('material','Только материалы, отдельно от монтажа.'),('combined','Полный итог: работы и материалы.')):
+        sheet.cell(6,COLUMN_INDEX[component+'_fact']).comment = Comment(_text(label+' '+fact_comment+' Неизвестный компонент не обнуляется и не скрывает известный другой.'), 'DevelopAid')
+    sheet.cell(6,COLUMN_INDEX['day_deviation']).comment = Comment('По подтверждённому физическому объёму: отставание минус опережение; плюс — отставание, минус — опережение. '
+        'Если такой показатель неизвестен, но срок ГПР прошёл, показаны дни после срока с прямой подписью о неподтверждённом завершении по КС. '
+        'Эти дни не подменяют физическое отставание и не являются юридической просрочкой договора.', 'DevelopAid')
     for column in ('G6', 'I6'):
         sheet[column].comment = Comment('100% — полное физическое количество этой позиции РДС. '
             'План и факт делятся каждый на это количество, не на рубли и не друг на друга. '
             'Перевыполнение может быть больше 100%; без положительного количества РДС процент неизвестен.', 'DevelopAid')
-    sheet['O6'].comment = Comment('Незавершённая работа: условный прогноз существующего расчёта ГПР с сохранением текущего отставания. '
+    sheet.cell(6,COLUMN_INDEX['forecast_finish']).comment = Comment('Незавершённая работа: условный прогноз существующего расчёта ГПР с сохранением текущего отставания. '
         'Завершённая: фактический конец последнего периода КС. Только отдельная физическая позиция с единственной полной связью ГПР; '
-        'без такого источника ячейка пустая. Это не обещанная дата. '+date_comment, 'DevelopAid')
-    sheet['P6'].comment = Comment('Дата в предыдущей графе минус окончание этой позиции по ГПР: плюс — задержка, минус — раньше срока. '
-        'Это отдельный показатель от опережения/отставания на дату среза и от юридической просрочки договора.', 'DevelopAid')
+        'без такого источника указана причина неизвестной даты. При нулевом объёме положительный темп и дата не выводятся из плана. '
+        'Это не обещанная дата. '+date_comment, 'DevelopAid')
+    sheet.cell(6,COLUMN_INDEX['forecast_delay_days']).comment = Comment('Дата в предыдущей графе минус окончание этой позиции по ГПР: плюс — задержка, минус — раньше срока. '
+        'Без прогноза после срока может быть показана нижняя граница. Подпись «без подтверждения по КС» означает период после срока без '
+        'подтверждённого завершения, а не доказанную физическую просрочку. Нижняя граница не задаёт дату окончания. '
+        'Это отдельный показатель от опережения/отставания по объёму и от юридической просрочки договора.', 'DevelopAid')
     headings = {}
     for heading in comparison.get('headings') or []:
         headings.setdefault(heading['before_position'], []).append(heading)
     excel_row = 6
-    for ordinal, source in enumerate(rows):
+    for ordinal, original in enumerate(rows):
+        source = reporting_row(original)
+        schedule_report = source.get('schedule_reporting') or {}
+        if schedule_report.get('schema') != SCHEDULE_REPORTING_SCHEMA:
+            schedule_report = {}
         for heading in headings.get(ordinal, []):
             excel_row += 1
             put(excel_row, 1, heading.get('number') or '')
@@ -244,19 +270,23 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
             from developaid_contract_hierarchy import style_row
             style_row(sheet, excel_row, heading.get('number'), corpus=not heading.get('number'))
         excel_row += 1
-        for column, field in enumerate(FIELDS, 1):
+        for column, field in enumerate(EXPORT_FIELDS, 1):
             value = source.get(field)
-            if field in ('start', 'finish', 'forecast_finish'):
+            measure = schedule_report.get({'day_deviation': 'current', 'forecast_finish': 'finish',
+                                           'forecast_delay_days': 'delay'}.get(field)) or {}
+            if measure:
+                value = measure.get('value') if measure.get('value') is not None else measure.get('text')
+            if field in ('start', 'finish') or (field == 'forecast_finish' and not (measure and measure.get('kind') == 'unknown')):
                 value = _date(value)
-            elif column >= 6:
+            elif column >= 6 and not (measure and measure.get('kind') == 'unknown'):
                 value = _number(value)
-            comment = (source.get('comments') or {}).get(field) or ''
+            comment = measure.get('basis') or (source.get('comments') or {}).get(field) or ''
             if column in (4, 5) and value is not None:
                 comment = (comment+' '+date_comment).strip()
             cell = put(excel_row, column, value, comment)
             if field in ('start', 'finish', 'forecast_finish'):
                 cell.number_format = 'dd.mm.yyyy'
-            elif field in ('planned', 'fact', 'deviation'):
+            elif field in MONEY_FIELDS:
                 cell.number_format = '#,##0.00;[Red]-#,##0.00;0.00'
             elif field in ('plan_quantity', 'fact_quantity', 'quantity_deviation'):
                 cell.number_format = '#,##0.###;[Red]-#,##0.###;0'
@@ -264,24 +294,40 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
                 cell.number_format = '0.0%;[Red]-0.0%;0.0%'
             elif field == 'day_deviation':
                 cell.number_format = '[Red]+0;-0;0'
+                if measure.get('kind') in ('gpr_deadline_elapsed_incomplete', 'gpr_deadline_elapsed_unconfirmed'):
+                    suffix = 'объём по КС не завершён' if measure['kind'].endswith('_incomplete') else 'завершение по КС не подтверждено'
+                    cell.number_format = '"Срок прошёл "0" дн.; '+suffix+'"'
             elif field == 'forecast_delay_days':
                 cell.number_format = '[Red]+0;-0;0'
-        for column,formula in {
-            10:f'=IF(COUNT(F{excel_row},H{excel_row})<2,"",H{excel_row}-F{excel_row})',
-            13:f'=IF(COUNT(K{excel_row},L{excel_row})<2,"",L{excel_row}-K{excel_row})',
-            16:f'=IF(OR(O{excel_row}="",E{excel_row}=""),"",O{excel_row}-E{excel_row})'
-        }.items():
-            sheet.cell(excel_row,column,formula)
-            if column in (10,13):
-                sheet.cell(excel_row,column).comment = Comment('Факт минус план, только когда оба числа подтверждены. Пустой факт не заменяется нулём; явно записанный числовой 0 сохраняется.','DevelopAid')
+                if measure.get('kind') in ('ks_quantity_lower_bound', 'ks_closure_lower_bound'):
+                    suffix = ' по незакрытому объёму КС' if measure['kind'] == 'ks_quantity_lower_bound' else ' без подтверждения завершения по КС'
+                    cell.number_format = '"не менее "0" дн.'+suffix+'"'
+            if measure.get('kind') == 'unknown':
+                cell.number_format = 'General'
+        letters = {field:get_column_letter(column) for field,column in COLUMN_INDEX.items()}
+        def difference(actual,planned):
+            a,b=letters[actual]+str(excel_row),letters[planned]+str(excel_row)
+            return f'=IF(COUNT({b},{a})<2,"",{a}-{b})'
+        formulas = {COLUMN_INDEX['quantity_deviation']:difference('fact_quantity','plan_quantity')}
+        for component in ('work','material','combined'):
+            formulas[COLUMN_INDEX[component+'_deviation']] = difference(component+'_fact',component+'_planned')
+        if not schedule_report or schedule_report['delay']['kind'] in ('actual','forecast'):
+            finish,deadline=letters['forecast_finish']+str(excel_row),letters['finish']+str(excel_row)
+            formulas[COLUMN_INDEX['forecast_delay_days']]=f'=IF(OR({finish}="",{deadline}=""),"",{finish}-{deadline})'
+        for column,formula in formulas.items():
+            cell=sheet.cell(excel_row,column,formula)
+            if column != COLUMN_INDEX['forecast_delay_days']:
+                old=cell.comment.text if cell.comment else ''
+                cell.comment=Comment('Учтённый факт минус план того же показателя, когда оба числа известны. '+old,'DevelopAid')
         from developaid_contract_hierarchy import style_row
         style_row(sheet, excel_row, source.get('number'))
-        sheet.row_dimensions[excel_row].height = min(78, max(30, 14*(len(str(source.get('name') or ''))//48+1)))
-    widths = (9, 58, 11, 13, 13, 14, 13, 14, 13, 15, 17, 17, 17, 14, 18, 16)
+        sheet.row_dimensions[excel_row].height = min(90, max(60 if schedule_report else 30,
+            14*(len(str(source.get('name') or ''))//48+1)))
+    widths = COLUMN_WIDTHS
     for column, width in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
     sheet.freeze_panes = None
-    sheet.auto_filter.ref = f'A6:P{excel_row}'
+    sheet.auto_filter.ref = f'A6:{get_column_letter(len(EXPORT_FIELDS))}{excel_row}'
     sheet.print_title_rows = '5:6'
     sheet.print_options.horizontalCentered = True
     sheet.page_setup.orientation = 'landscape'
@@ -295,24 +341,24 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         put(excel_row,2,'Сверка исходной КС-6а — денежное закрытие, не оплата')
         for key,label in (('work','Работы по исходной КС-6а'),('material','Материалы по исходной КС-6а'),('total','Всего по исходной КС-6а')):
             excel_row+=1;put(excel_row,2,label)
-            put(excel_row,12,_number(raw.get(key)),statement.get('date_basis') or '').number_format='#,##0.00'
+            put(excel_row,COLUMN_INDEX[{'work':'work_fact','material':'material_fact','total':'combined_fact'}[key]],_number(raw.get(key)),statement.get('date_basis') or '').number_format='#,##0.00'
         excel_row+=1;put(excel_row,2,'База той же ведомости')
-        put(excel_row,12,_number(statement.get('planned')),statement.get('ratio_basis') or '').number_format='#,##0.00'
-        put(excel_row,13,_number(statement.get('ratio')),statement.get('ratio_unknown_reason') or statement.get('ratio_basis') or '').number_format='0.00%'
+        put(excel_row,COLUMN_INDEX['combined_fact'],_number(statement.get('planned')),statement.get('ratio_basis') or '').number_format='#,##0.00'
+        put(excel_row,COLUMN_INDEX['combined_deviation'],_number(statement.get('ratio')),statement.get('ratio_unknown_reason') or statement.get('ratio_basis') or '').number_format='0.00%'
         historical=statement.get('historical') or {};current=statement.get('current') or {}
         for label,value,reason in [('Оценка по редакциям периодов',historical.get('total'),historical.get('basis')),
             ('Известная часть исторической оценки',historical.get('known_total'),historical.get('basis')),
             ('Вклад текущей РДС в сопоставленной части',current.get('counted'),current.get('basis'))]:
-            excel_row+=1;put(excel_row,2,label);put(excel_row,12,_number(value),reason or '').number_format='#,##0.00'
+            excel_row+=1;put(excel_row,2,label);put(excel_row,COLUMN_INDEX['combined_fact'],_number(value),reason or '').number_format='#,##0.00'
         excel_row+=1;put(excel_row,2,'База сопоставленной текущей РДС')
-        put(excel_row,12,_number(current.get('amount')),current.get('basis') or '').number_format='#,##0.00'
-        put(excel_row,13,_number(current.get('readiness')),'Готовность только сопоставленной части; не доля полной цены договора.').number_format='0.00%'
+        put(excel_row,COLUMN_INDEX['combined_fact'],_number(current.get('amount')),current.get('basis') or '').number_format='#,##0.00'
+        put(excel_row,COLUMN_INDEX['combined_deviation'],_number(current.get('readiness')),'Готовность только сопоставленной части; не доля полной цены договора.').number_format='0.00%'
         excel_row+=1
         note='Данные ведомости: '+', '.join(statement.get('source_dates') or [])+'. '+(statement.get('notice') or '')
         if statement.get('preliminary'):note+=' Даты части актов предварительные, получены из подписания.'
-        put(excel_row,2,note);sheet.merge_cells(start_row=excel_row,start_column=2,end_row=excel_row,end_column=16)
+        put(excel_row,2,note);sheet.merge_cells(start_row=excel_row,start_column=2,end_row=excel_row,end_column=len(EXPORT_FIELDS))
         sheet.row_dimensions[excel_row].height=32
-    sheet.print_area = f'A1:P{excel_row}'
+    sheet.print_area = f'A1:{get_column_letter(len(EXPORT_FIELDS))}{excel_row}'
     sheet.oddFooter.center.text = 'Страница &P из &N'
     output = io.BytesIO()
     book.save(output)

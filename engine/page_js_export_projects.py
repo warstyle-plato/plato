@@ -1425,13 +1425,15 @@ function tariffsHtml(data){
   html+='<p class="cab-muted">Открытых участков пока нет.</p>';
  }
  if(data.payments_available||data.demo){
-  html+='<div class="cab-row cab-pay">'+
+  html+='<fieldset class="cab-pay-options"><legend>Что оплатить</legend>'+
+   '<label class="cab-pay-option"><input id="payKindPlot" name="payKind" type="radio" value="plot" checked onchange="payCountChanged()"><span><b>Участки — '+accessRub(terms.plot_price_rub)+' за каждый</b><small>Доступ на '+demoDaysWord(Number(terms.plot_days||30))+' к каждому участку.</small></span></label>'+
+   '<label class="cab-pay-option"><input id="payKindSubscription" name="payKind" type="radio" value="subscription" onchange="payCountChanged()"><span><b>Подписка на месяц — '+accessRub(terms.subscription_price_rub)+'</b><small>Любые участки без ограничений, доступ на '+demoDaysWord(Number(terms.subscription_days||30))+'. Продлевается повторной оплатой.</small></span></label></fieldset>'+
+   '<div class="cab-row cab-pay">'+
    '<input id="payEmail" type="email" placeholder="Почта для чека">'+
-   '<label for="payCount">Сколько участков</label>'+
-   '<input id="payCount" class="cab-short" type="number" min="1" max="'+Number(data.package_max_plots||10)+'" value="1" oninput="payCountChanged()" onchange="payCountChanged()">'+
-   '<button class="btn dark" id="payPlotButton" onclick="payForAccess(\'plot\')">Оплатить текущий участок</button>'+
-   '<button class="btn" onclick="payForAccess(\'subscription\')">Оформить подписку</button></div>'+
-   '<div id="payTotal" data-unit="'+Number(terms.plot_price_rub||0)+'" data-vat="'+escapeHtml(plotOffer.vat_note||'')+'" class="cab-status"></div>'+
+   '<div id="payCountRow" class="cab-pay-count"><label for="payCount">Сколько участков</label>'+
+   '<input id="payCount" class="cab-short" type="number" min="1" max="'+Number(data.package_max_plots||10)+'" value="1" oninput="payCountChanged()" onchange="payCountChanged()"></div>'+
+   '<button class="btn dark" id="payButton" onclick="payForAccess(payPurchaseKind())">Оплатить текущий участок</button></div>'+
+   '<div id="payTotal" data-unit="'+Number(terms.plot_price_rub||0)+'" data-vat="'+escapeHtml(plotOffer.vat_note||'')+'" data-subscription="'+Number(terms.subscription_price_rub||0)+'" data-subscription-vat="'+escapeHtml(subOffer.vat_note||'')+'" data-subscription-days="'+Number(terms.subscription_days||30)+'" class="cab-status" role="status" aria-live="polite"></div>'+
    '<div id="payStatus" class="cab-status"></div>'+
    '<p class="cab-note">Оплачивая, вы принимаете <a href="/offer" target="_blank" rel="noopener">лицензионный договор</a>'+
    ' и <a href="/refund" target="_blank" rel="noopener">условия возврата</a>. Чек придёт на указанную почту.</p>';
@@ -1460,7 +1462,6 @@ async function renderTariffsBox(){
 async function openTariffs(){
  cabinetTab('tariffs');
  await openProjects();
- await renderTariffsBox();
  const box=document.getElementById('tariffsBox');
  if(box&&box.scrollIntoView)box.scrollIntoView({block:'start'});
 }
@@ -1477,11 +1478,23 @@ function payCount(){
  const count=Math.floor(Number(field.value)||1);
  return Math.min(max,Math.max(1,count));
 }
+function payPurchaseKind(){
+ return document.querySelector('input[name="payKind"]:checked')?.value==='subscription'?'subscription':'plot';
+}
 // Строка «К оплате»: сумма пакета — число участков, умноженное на цену
 // участка; сам платёж и чек считает сервер (`payment_offer_item`).
 function payCountChanged(){
- const total=document.getElementById('payTotal'),button=document.getElementById('payPlotButton');
+ const total=document.getElementById('payTotal'),button=document.getElementById('payButton');
  if(!total)return;
+ const subscription=payPurchaseKind()==='subscription',countRow=document.getElementById('payCountRow'),field=document.getElementById('payCount');
+ if(countRow)countRow.hidden=subscription;
+ if(field)field.disabled=subscription;
+ if(subscription){
+  const vat=total.dataset.subscriptionVat?' ('+total.dataset.subscriptionVat+')':'';
+  total.textContent='К оплате: '+accessRub(total.dataset.subscription)+' за подписку на месяц'+vat+'. Любые участки без ограничений, доступ на '+demoDaysWord(Number(total.dataset.subscriptionDays))+'. Продлевается повторной оплатой.';
+  if(button)button.textContent='Оформить подписку на месяц';
+  return;
+ }
  const count=payCount(),unit=Number(total.dataset.unit||0),vat=total.dataset.vat?' ('+total.dataset.vat+')':'';
  if(count>1){
   total.textContent='К оплате: '+accessRub(unit*count)+' за '+count+' '+plotsWord(count)+vat+'. Текущий участок откроется сразу, '+
