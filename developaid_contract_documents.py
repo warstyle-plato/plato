@@ -42,7 +42,7 @@ READER_VERSION = 18
 # contract/price/terms reader or its historical provenance witness.
 GPR_READER_VERSION = 1
 RELATIVE_GPR_READER_VERSION = 2
-ESTIMATE_READER_VERSION = 2
+ESTIMATE_READER_VERSION = 3
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -342,10 +342,87 @@ def _total_kind(label):
     return 'subsection' if 'подраздел' in low else 'section' if 'раздел' in low else 'overall'
 
 
+def estimate_hierarchy_needs_read(estimate):
+    """An old orphan/foreign parent requests a source reread, never a guessed parent."""
+    for position in estimate.get('positions') or []:
+        number = str(position.get('number') or '').rstrip('.')
+        if not _CODE.fullmatch(number) or '.' not in number:
+            continue
+        group = position.get('group')
+        if not group:
+            return True
+        parent = str(group.get('number') or '').rstrip('.')
+        # An unnumbered source caption may legitimately head numbered works.
+        if parent and (not _CODE.fullmatch(parent) or not number.startswith(parent+'.')):
+            return True
+    return False
+
+
+def _zero_heading(row):
+    """A possible coded caption with blank scope and explicit zero cost cells."""
+    number, name = row[0].strip().rstrip('.'), _space(row[1])
+    printed = [c for c in row[4:10] if c.strip()]
+    return bool(_CODE.fullmatch(number) and name and not row[2].strip() and not row[3].strip()
+                and printed and all(_amount(c) == 0 for c in printed))
+
+
+def _zero_heading_rejected(state, warnings, candidate):
+    number = candidate['number']
+    state.setdefault('_zero_heading_blocked', set()).add(number)
+    state['group'] = None
+    warnings.append(f'Стр. {candidate["page"]}: заголовок {number} «{candidate["name"][:80]}» '
+                    'с нулевой ценой не подтверждён следующей строкой с подчинённым номером; '
+                    'родитель работ не определён.')
+
+
+def _zero_heading_conflict(state, number, page_number, warnings):
+    state.setdefault('_zero_heading_conflicts', set()).add(number)
+    state.setdefault('_zero_heading_blocked', set()).add(number)
+    state['headings'].pop(number, None)
+    state['group'] = None
+    for position in state['positions']:
+        if (position.get('group') or {}).get('number') == number:
+            position['group'] = None
+    warnings.append(f'Стр. {page_number}: у заголовка {number} разные названия; '
+                    'родитель работ не определён.')
+
+
+def _resolve_zero_heading(state, row, page_number, row_number, warnings):
+    candidate = state.pop('_zero_heading_pending', None)
+    if not candidate:
+        return
+    number = row[0].strip().rstrip('.')
+    # The same caption can be repeated at a page break before its first child.
+    if _zero_heading(row) and number == candidate['number'] and _space(row[1]) == candidate['name']:
+        state['_zero_heading_pending'] = candidate
+        return
+    if number == candidate['number'] and _space(row[1]) != candidate['name']:
+        _zero_heading_conflict(state, number, page_number, warnings)
+    if (not _CODE.fullmatch(number) or not number.startswith(candidate['number']+'.')
+            or not _space(row[1]) or not row[2].strip() or _amount(row[3]) is None
+            or _amount(row[9]) is None):
+        _zero_heading_rejected(state, warnings, candidate)
+        return
+    group = {'number': candidate['number'], 'name': candidate['name']}
+    state.get('_zero_heading_blocked', set()).discard(group['number'])
+    state['group'] = group
+    state['headings'][group['number']] = group
+    state.setdefault('structure', []).append({
+        'before_position': candidate['before_position'], **group, 'page': candidate['page'],
+        'unit': None, 'quantity': None,
+        'zero_heading_evidence': {'cells': candidate['cells'], 'row': candidate['row'],
+                                  'child': {'number': number, 'page': page_number, 'row': row_number}}})
+
+
 def _estimate_rows(cells, page_number, state, warnings):
     numbers = [str(n) for n in range(1, _ESTIMATE_COLUMNS+1)]
-    for row in cells:
-        if len(row) < _ESTIMATE_COLUMNS or not any(c.strip() for c in row):
+    for row_number, row in enumerate(cells, 1):
+        if not any(c.strip() for c in row):
+            continue
+        if len(row) < _ESTIMATE_COLUMNS:
+            pending = state.pop('_zero_heading_pending', None)
+            if pending:
+                _zero_heading_rejected(state, warnings, pending)
             continue
         number, name, unit = row[0].strip().rstrip('.'), _space(row[1]), _space(row[2])
         quantity = _amount(row[3])
@@ -362,6 +439,23 @@ def _estimate_rows(cells, page_number, state, warnings):
         # in words or as the row of column numbers.
         if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()) or _labels(row) or \
                 [_space(c) for c in row[:_ESTIMATE_COLUMNS]] == numbers:
+            continue
+        _resolve_zero_heading(state, row, page_number, row_number, warnings)
+        if _zero_heading(row):
+            old = state['headings'].get(number)
+            conflicts = state.setdefault('_zero_heading_conflicts', set())
+            if old and old['name'] != name:
+                _zero_heading_conflict(state, number, page_number, warnings)
+            candidate = {'number': number, 'name': name, 'page': page_number, 'row': row_number,
+                         'cells': list(row[:10]), 'before_position': len(state['positions'])}
+            state['group'] = None
+            if state['untitled']:
+                state['section'], state['headings'] = state['untitled'], {}
+            state['untitled'] = None
+            if number in conflicts:
+                _zero_heading_rejected(state, warnings, candidate)
+            else:
+                state.setdefault('_zero_heading_pending', candidate)
             continue
         if label.lower().startswith(_TOTALS) or name.lower().startswith(_TOTALS):
             kind = _total_kind(label)
@@ -383,22 +477,34 @@ def _estimate_rows(cells, page_number, state, warnings):
             prefixes = [number.rsplit('.', n)[0] for n in range(1, number.count('.')+1)]
             untitled = state['group'] and not state['group']['number']
             group = state['group'] if untitled else next(
-                (state['headings'][p] for p in prefixes if p in state['headings']), state['group'])
+                (state['headings'][p] for p in prefixes if p in state['headings']),
+                None if '.' in number else state['group'])
+            if any(number.startswith(p+'.') for p in state.get('_zero_heading_blocked', ())):
+                group = None
             state['untitled'] = None
             state['positions'].append({'number': number, 'name': name, 'unit': unit, 'quantity': quantity,
                                        'unit_price': {'material': price[0], 'work': price[1], 'total': price[2]},
                                        'amount': {'material': money[0], 'work': money[1], 'total': money[2]},
                                        'section': state['section'], 'group': group, 'page': page_number})
             continue
-        if all(v is None for v in price+money) and (not unit and quantity is None or _CODE.match(number)):
+        if (all(v is None for v in price+money) and (not unit and quantity is None or _CODE.match(number))
+                and (not _CODE.fullmatch(number) or not any(c.strip() for c in row[4:10]))):
             # A numbered heading may give the volume of its works and leave the cost to them.
             title = _space(' '.join(row[1:7]) if not unit else row[1])
+            old = state['headings'].get(number)
+            zero_parent = any(s.get('number') == number and 'zero_heading_evidence' in s
+                              for s in state.get('structure', ()))
+            if number in state.get('_zero_heading_conflicts', ()) or (old and zero_parent and old['name'] != title):
+                _zero_heading_conflict(state, number, page_number, warnings)
+                continue
             if title:
                 state.setdefault('structure', []).append({'before_position': len(state['positions']),
                     'number': number if _CODE.match(number) else '', 'name': title,
                     'page': page_number, 'unit': unit or None, 'quantity': quantity})
             if title.lower().startswith('раздел'):
                 state['section'], state['group'], state['headings'] = title, None, {}
+                state.pop('_zero_heading_conflicts', None)
+                state.pop('_zero_heading_blocked', None)
             elif title:
                 # A title without a number heads the positions under it, unless numbered groups follow:
                 # then it names their section («Корпус 1 …»).
@@ -414,6 +520,12 @@ def _estimate_rows(cells, page_number, state, warnings):
                 if state['group']['number']:
                     state['headings'][number] = state['group']
             continue
+        if _CODE.fullmatch(number):
+            # An unread coded row cannot silently reuse an earlier caption
+            # with this code for the children that follow it.
+            state.setdefault('_zero_heading_blocked', set()).add(number)
+            state['headings'].pop(number, None)
+            state['group'] = None
         warnings.append(f'Стр. {page_number}: строка «{label[:100]}» не распознана как позиция: '
                         'не хватает единицы, количества или стоимости.')
 
@@ -1769,6 +1881,11 @@ def _read(document, data: bytes = b'') -> dict:
                 continue
             estimate = None
     for item in out['estimates']:
+        pending = item.pop('_zero_heading_pending', None)
+        if pending:
+            _zero_heading_rejected(item, item['warnings'], pending)
+        item.pop('_zero_heading_conflicts', None)
+        item.pop('_zero_heading_blocked', None)
         item.pop('section'), item.pop('group'), item.pop('headings'), item.pop('untitled')
         _check_estimate(item)
         item['reader_version'] = ESTIMATE_READER_VERSION

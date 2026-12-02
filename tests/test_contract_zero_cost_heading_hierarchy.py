@@ -1,0 +1,227 @@
+"""A printed zero in a source caption is not a zero-valued work position."""
+import copy
+import hashlib
+
+import pytest
+
+import developaid_contract_documents as documents
+import developaid_contract_files as files
+from tests.test_contract_documents_are_read_from_their_tables import estimate_pdf
+
+
+def heading(number='8', name='Монтаж учебного оборудования', **columns):
+    row=[number,name,'','','','0','','','','']
+    for key,value in columns.items():
+        row[int(key)]=value
+    return tuple(row)
+
+
+def work(number='8.1', name='Учебная деталь', *, amount='300'):
+    return (number,name,'шт','2','100','50','150','200','100',amount)
+
+
+def parsed(first,second=()):
+    return documents.read(estimate_pdf(first=first,second=second,stamp=False))['estimates'][0]
+
+
+def test_source_zero_heading_is_confirmed_by_exact_child_without_changing_leaf_values():
+    row=work()
+    estimate=parsed([heading(),row])
+    (position,)=estimate['positions']
+    assert position['group']=={'number':'8','name':'Монтаж учебного оборудования'}
+    assert (position['number'],position['name'],position['quantity'],position['unit'])==row[:2]+(2,'шт')
+    assert position['unit_price']=={'material':100,'work':50,'total':150}
+    assert position['amount']=={'material':200,'work':100,'total':300}
+    (parent,)=estimate['structure']
+    evidence=parent['zero_heading_evidence']
+    assert evidence['cells']==list(heading())
+    assert evidence['child']['number']=='8.1' and evidence['child']['page']==1
+    assert parent['name']=='Монтаж учебного оборудования' and not parent['name'].endswith('0')
+    assert not any('не распознана как позиция' in w for w in estimate['warnings'])
+    assert estimate['reader_version']==3
+
+
+def test_zero_heading_can_end_a_page_and_identical_caption_can_repeat_on_the_next():
+    estimate=parsed([heading()],[heading(),work()])
+    assert estimate['positions'][0]['group']['number']=='8'
+    (parent,)=estimate['structure']
+    assert parent['page']==1 and parent['zero_heading_evidence']['child']['page']==2
+
+
+@pytest.mark.parametrize('bad',[heading('9'),('','Раздел 2')+('',)*8,
+    ('','ВСЕГО','','','','','','','','0'),work('8.А'),work('9.1'),work('8.1')[:-1]+('',)])
+def test_nearest_peer_section_total_or_malformed_child_cannot_qualify_the_heading(bad):
+    estimate=parsed([('7','Прежний заголовок')+('',)*8,heading(),bad,work()])
+    actual=estimate['positions'][-1]
+    assert actual['group']is None
+    assert not any(s.get('number')=='8' and 'zero_heading_evidence'in s for s in estimate['structure'])
+    assert any('не подтверждён' in w for w in estimate['warnings'])
+
+
+@pytest.mark.parametrize('columns',[{'2':'шт'},{'3':'0'},{'5':'1'},{'5':'-1'},{'5':'O'},
+    {'5':'—'},{'4':'не прочитано'},{'4':'1','5':'0'}])
+def test_scope_nonzero_or_unread_cells_cannot_be_zero_heading(columns):
+    estimate=parsed([('7','Прежний заголовок')+('',)*8,heading(**columns),work()])
+    assert estimate['positions'][-1]['group']is None
+    assert not any('zero_heading_evidence'in s for s in estimate['structure'])
+
+
+def test_explicit_zero_valued_work_with_unit_and_quantity_remains_a_leaf():
+    row=('8','Бесплатная учебная операция','шт','2','0','0','0','0','0','0')
+    estimate=parsed([row,work()])
+    assert len(estimate['positions'])==2
+    assert estimate['positions'][0]['amount']['total']==0
+    assert not estimate['structure']
+    assert estimate['positions'][1]['group']is None
+
+
+@pytest.mark.parametrize('child_first',[False,True])
+def test_conflicting_same_code_captions_fail_closed(child_first):
+    rows=[heading()]+([work()]if child_first else[])+[heading(name='Другое оборудование'),work('8.2')]
+    estimate=parsed(rows)
+    assert all(p['group']is None for p in estimate['positions'])
+    assert any('не определён' in w for w in estimate['warnings'])
+
+
+def test_deepest_source_parent_is_used_and_orphan_never_inherits_a_foreign_number():
+    estimate=parsed([heading('8'),work('8.1'),heading('8.2',name='Подгруппа'),work('8.2.1'),work('9.1')])
+    assert [(p['number'],(p['group']or{}).get('number'))for p in estimate['positions']]==[
+        ('8.1','8'),('8.2.1','8.2'),('9.1',None)]
+
+
+def test_unconfirmed_heading_at_end_has_source_warning_without_internal_state_leaks():
+    estimate=parsed([heading()])
+    assert not estimate['positions']
+    assert any('не подтверждён' in w for w in estimate['warnings'])
+    assert not any(key.startswith('_zero_heading')for key in estimate)
+
+
+@pytest.mark.parametrize('group',[None,{'number':'7.4','name':'Чужой заголовок'}])
+@pytest.mark.parametrize('version',[None,1,2])
+def test_legacy_orphan_or_foreign_parent_refreshes_even_with_checked_overall_total(group,version):
+    estimate=parsed([heading(),work()])
+    estimate['positions'][0]['group']=group
+    estimate['reader_version']=version
+    estimate['totals']=[{'kind':'overall','checked':True,'amount':300}]
+    record={'reader':18,'estimates':[estimate]}
+    assert files._component_refresh_fields(record)=={'estimates'}
+    assert files._requires_refresh(record)
+    estimate['reader_version']=3
+    assert not files._requires_refresh(record)
+
+
+def test_current_consistent_or_unnumbered_parents_are_not_hierarchy_refresh_targets():
+    estimate=parsed([heading(),work()]);estimate['reader_version']=2
+    estimate['totals']=[{'kind':'overall','checked':True,'amount':300}]
+    assert not files._requires_refresh({'reader':18,'estimates':[estimate]})
+    estimate['positions'][0]['group']={'number':'','name':'Учебный корпус'}
+    assert not files._requires_refresh({'reader':18,'estimates':[estimate]})
+
+
+def test_future_estimate_epoch_is_refused_even_when_no_refresh_would_be_required():
+    estimate=parsed([heading(),work()]);estimate['reader_version']=4
+    estimate['totals']=[{'kind':'overall','checked':True,'amount':300}]
+    with pytest.raises(files.ContractFilesProblem,match='новее установленной'):
+        files._requires_refresh({'reader':18,'estimates':[estimate]})
+
+
+def test_scoped_refresh_is_idempotent_and_preserves_every_non_estimate_field(tmp_path,monkeypatch):
+    raw=estimate_pdf(first=[heading(),work()],second=[],stamp=False)
+    sha=hashlib.sha256(raw).hexdigest();record=files._record(sha,'synthetic.pdf',raw,'2026-01-01')
+    record.update(price={'evidence':{'keep':'exact'}},terms={'manual':'untouched'},
+                  price_reader_provenance={'do_not_migrate':[17,18]},custom_witness={'sha':'p'*64})
+    old=record['estimates'][0];old['reader_version']=2;old['positions'][0]['group']={'number':'7','name':'Wrong'}
+    old['totals']=[{'kind':'overall','checked':True,'amount':300}]
+    folder=tmp_path/('c'*64);folder.mkdir();path=folder/(sha+'.json')
+    (folder/(sha+'.pdf')).write_bytes(raw);files._json(path,record)
+    calls=[];native=documents.read
+    def read(data):
+        calls.append(data)
+        return native(data)
+    monkeypatch.setattr(documents,'read',read)
+    fresh=files._current(folder,sha);after=path.read_bytes()
+    assert files._current(folder,sha)==fresh and path.read_bytes()==after
+    assert len(calls)==1 and calls[0]==raw
+    assert fresh['estimates'][0]['positions'][0]['group']['number']=='8'
+    assert {k:v for k,v in fresh.items()if k!='estimates'}=={k:v for k,v in record.items()if k!='estimates'}
+    assert documents.READER_VERSION==18
+
+
+def test_a_new_explicit_caption_can_resolve_a_previous_unconfirmed_parent():
+    estimate=parsed([heading(),work('9.1'),heading(),work()])
+    assert estimate['positions'][0]['group']is None
+    assert estimate['positions'][1]['group']['number']=='8'
+
+
+from tests.test_contract_logical_ownership import pair, PROJECT, CUT  # noqa:E402,F401
+
+
+@pytest.mark.parametrize('origin',[17,18])
+def test_hierarchy_only_refresh_keeps_native_price_approval_and_reader_witness(pair,monkeypatch,origin):
+    import developaid_contract_identity as identity
+    import developaid_contract_identity_store as journal
+    import developaid_contract_price_provenance as provenance
+    import developaid_monitor_contracts as contracts
+    from tests.test_contract_source_correction import confirm
+    from tests.test_contract_price_follows_its_agreements import _pdf
+    from tests.test_contract_documents_are_read_from_their_tables import pymupdf
+
+    price=pymupdf.open(stream=_pdf('Договор подряда № SOURCE-B от 01.01.2026',
+        '3.1. Цена Договора составляет 2 000 рублей с НДС.'),filetype='pdf')
+    estimate=pymupdf.open(stream=estimate_pdf(first=[heading(),work()],second=[
+        ('','ВСЕГО','','','','','','','300','300')],stamp=False,title=(
+        'к Договору подряда № SOURCE-B от 01.01.2026','Расчёт договорной стоимости')),filetype='pdf')
+    price.insert_pdf(estimate);raw=price.tobytes()
+    monkeypatch.setattr(documents,'READER_VERSION',origin)
+    row=next(row for row in pair['before']['rows']if row['id']==pair['new'])
+    sha=files.store(PROJECT,row,'synthetic-hierarchy.pdf',raw)['sha256']
+    confirm(pair)
+    monkeypatch.setattr(documents,'READER_VERSION',18)
+    first,=contracts.build(PROJECT,CUT,include_history=False)['rows']
+    assert first['source_correction']['fresh']and first['amount']==2000
+    folder=pair['root']/'contract_documents'/pair['new'];path=folder/(sha+'.json')
+    old=files._stored(path)
+    if origin==17:
+        assert old[provenance.FIELD]['from_reader']==17 and old[provenance.FIELD]['to_reader']==18
+    else:
+        assert provenance.FIELD not in old
+    for item in old['estimates']:
+        item['reader_version']=2
+        item['positions'][0]['group']={'number':'7','name':'Foreign old parent'}
+        assert any(t['kind']=='overall'and t['checked']for t in item['totals'])
+    files._json(path,old)
+    before=copy.deepcopy(journal.load(PROJECT));evidence=identity.document_evidence(old,sha)
+    calls=[];native=documents.read
+    def observed(data):
+        calls.append(data)
+        return native(data)
+    monkeypatch.setattr(documents,'read',observed)
+    for _ in range(2):
+        current,=contracts.build(PROJECT,CUT,include_history=False)['rows']
+        assert current['source_correction']['fresh']and current['amount']==2000
+    fresh=files._stored(path)
+    assert calls==[raw] and fresh['estimates'][0]['positions'][0]['group']['number']=='8'
+    assert identity.document_evidence(fresh,sha)==evidence
+    assert {k:v for k,v in fresh.items()if k!='estimates'}=={k:v for k,v in old.items()if k!='estimates'}
+    assert journal.load(PROJECT)==before
+
+
+def test_a_short_unread_row_is_a_meaningful_barrier_for_pending_source_heading():
+    state={'section':'Учебный раздел','group':None,'headings':{},'untitled':None,
+           'positions':[],'totals':[]};warnings=[]
+    documents._estimate_rows([heading(),['8.1','Неполная строка'],work('8.2')],2,state,warnings)
+    assert state['positions'][0]['group']is None and any('не подтверждён' in w for w in warnings)
+
+
+@pytest.mark.parametrize('child_first',[False,True])
+def test_a_blank_cost_continuation_cannot_replace_a_conflicting_zero_caption(child_first):
+    blank=('8','Противоречащий заголовок')+('',)*8
+    estimate=parsed([heading()]+([work()]if child_first else[])+[blank,work('8.2')])
+    assert all(p['group']is None for p in estimate['positions'])
+    assert any('разные названия' in w for w in estimate['warnings'])
+
+
+@pytest.mark.parametrize('bad',[heading(**{'5':'O'}),heading(**{'5':'1'}),heading(**{'3':'—'})])
+def test_unread_coded_parent_never_borrows_a_prior_caption_with_the_same_number(bad):
+    estimate=parsed([('8','Предыдущий заголовок')+('',)*8,bad,work()])
+    assert estimate['positions'][0]['group']is None

@@ -338,7 +338,9 @@ def _component_refresh_fields(record: dict) -> set[str]:
         if type(version) is int and version > documents.ESTIMATE_READER_VERSION:
             raise ContractFilesProblem('Версия разбора РДС новее установленной. '
                                        'Документ не изменён; требуется проверка версии приложения.')
-        if estimate.get('positions') and not any(t.get('kind') == 'overall' for t in estimate.get('totals') or []):
+        if estimate.get('positions') and (
+                not any(t.get('kind') == 'overall' for t in estimate.get('totals') or [])
+                or documents.estimate_hierarchy_needs_read(estimate)):
             if not (type(version) is int and version == documents.ESTIMATE_READER_VERSION):
                 fields.add('estimates')
     return fields
