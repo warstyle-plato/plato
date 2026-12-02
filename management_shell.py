@@ -52,7 +52,7 @@ def header_markup(current: str, *, version: str = '', compact: bool = False,
                   print_title: bool = False) -> str:
     title, note = _PAGES[current]
     if version:
-        note += (' · ' if note else '') + 'версия ' + str(version)
+        note = note.rstrip('. ') + (' · ' if note else '') + 'версия ' + str(version)
     identity = lambda value: f' id="{escape(value, quote=True)}"' if value else ''
     target = ' target="_top"' if compact else ''
     sub = f'<div class="management-sub"{identity(note_id)}>{escape(note)}</div>' if note or note_id else ''
