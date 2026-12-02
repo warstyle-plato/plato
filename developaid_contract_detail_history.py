@@ -50,7 +50,9 @@ def normalize_unit(value):
     text = re.sub(r'\s*-\s*', '-', text)
     return {'м^2': 'м2', 'м^3': 'м3', 'м.кв.': 'м2', 'кв.м': 'м2',
             'м.куб.': 'м3', 'куб.м': 'м3', 'пог.м': 'м', 'п.м': 'м',
-            'штук': 'шт', 'смен': 'смена', 'чел-час': 'человеко-час'}.get(text, text)
+            # Only the complete count-unit spelling is an alias. Factors,
+            # compounds and punctuation in unknown units remain unchanged.
+            'шт.': 'шт', 'штук': 'шт', 'смен': 'смена', 'чел-час': 'человеко-час'}.get(text, text)
 
 
 def _number(value):
