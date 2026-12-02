@@ -135,6 +135,7 @@ jobs:
           push: true
           build-args: |
             APP_COMMIT=${{ github.sha }}
+            DEVELOPAID_DISK_WEEKLY_WORKER=1
           tags: |
             cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE }}:${{ github.sha }}
             cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE }}:prod
