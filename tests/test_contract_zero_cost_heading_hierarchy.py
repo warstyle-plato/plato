@@ -245,3 +245,56 @@ def test_implicit_source_section_resets_earlier_conflict_before_new_numbered_hea
     assert estimate['positions'][0]['group']is None
     assert estimate['positions'][1]['section']=='Корпус 2'
     assert estimate['positions'][1]['group']=={'number':'8','name':'Новый монтаж'}
+
+
+@pytest.mark.parametrize('label',['ВСЕГО','Итого по разделу','Итого по подразделу'])
+def test_a_numbered_zero_total_is_a_total_instead_of_a_parent(label):
+    row=('8',label,'','','','0','','','','0')
+    estimate=parsed([row,work()])
+    assert estimate['positions'][0]['group']is None
+    assert len(estimate['totals'])==1 and estimate['totals'][0]['amount']==0
+    assert not any('zero_heading_evidence'in s for s in estimate['structure'])
+
+
+@pytest.mark.parametrize('label',['ВСЕГО','Итого по разделу','Итого по подразделу'])
+def test_a_shaped_coded_subtotal_is_not_a_qualifying_first_child(label):
+    estimate=parsed([heading(),work(name=label,amount='0'),work('8.2')])
+    assert len(estimate['positions'])==1 and estimate['positions'][0]['group']is None
+    assert len(estimate['totals'])==1 and estimate['totals'][0]['amount']==0
+    assert not any('zero_heading_evidence'in s for s in estimate['structure'])
+
+
+@pytest.mark.parametrize('costs',[('-',)*6,('','-','-','-','-','-'),('','—','—','—','—','—')])
+def test_known_scope_with_unpriced_cost_cells_is_preserved_as_source_only_not_parent(costs):
+    row=('8','Учебное оборудование','шт','1')+costs
+    estimate=parsed([row,work()])
+    assert len(estimate['positions'])==1 and estimate['positions'][0]['group']is None
+    (source,)=estimate['structure']
+    assert {k:source[k]for k in('before_position','number','name','page','unit','quantity')}=={
+        'before_position':0,'number':'8','name':'Учебное оборудование','page':1,'unit':'шт','quantity':1}
+    assert source['source_only_unknown']is True and source['source_cost_cells']==list(costs)
+    assert 'нулевая стоимость не присвоена'in source['unknown_reason']
+
+
+def test_source_only_unknown_entry_does_not_replace_a_real_source_parent_of_other_children():
+    row=('8.2','Отдельное оборудование','шт','1')+('-',)*6
+    estimate=parsed([heading(),work(),row,work('8.3'),work('8.2.1')])
+    assert estimate['positions'][1]['group']['number']=='8'
+    assert estimate['positions'][2]['group']is None
+
+
+def test_source_only_scope_reaches_excel_without_becoming_a_parent_volume():
+    import io
+    from openpyxl import load_workbook
+    import developaid_contract_comparison_export as export
+    from tests.test_contract_rds_projection import card,edition
+    native=card([edition()]);view=native['rds_comparison']
+    source=parsed([('8','Учебное оборудование','шт','1')+('-',)*6])['structure'][0]
+    view['headings'].insert(0,source)
+    meta=export.bind_snapshot('Учебный',view['cut'],'c'*64,
+        {**native,'contract_id':'c'*64}, {'contract':'Учебный'})
+    book=load_workbook(io.BytesIO(export.workbook(meta,view,view['rows'])))
+    found=next(row[1]for row in book.active if row[0].value=='8'and row[1].value=='Учебное оборудование')
+    assert 'Исходная позиция РДС: 1 шт' in found.comment.text
+    assert 'не принято за объём родительской работы' in found.comment.text
+    assert 'Объём по заголовку РДС'not in found.comment.text

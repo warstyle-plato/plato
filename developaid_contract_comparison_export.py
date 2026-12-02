@@ -264,7 +264,13 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
             excel_row += 1
             put(excel_row, 1, heading.get('number') or '')
             heading_comment = ''
-            if heading.get('quantity') is not None and heading.get('unit'):
+            if heading.get('source_only_unknown') is True:
+                scope = (format(_number(heading['quantity']), 'g').replace('.', ',')+' '+heading['unit']) \
+                    if heading.get('quantity') is not None and heading.get('unit') else 'количество не определено'
+                heading_comment = ('Исходная позиция РДС: '+scope+'. '+(heading.get('unknown_reason') or
+                    'Отдельная стоимость в источнике не указана.')+
+                    ' Количество этой записи не принято за объём родительской работы.')
+            elif heading.get('quantity') is not None and heading.get('unit'):
                 heading_comment = 'Объём по заголовку РДС: '+format(_number(heading['quantity']), 'g').replace('.', ',')+' '+heading['unit']+'. Объёмы отдельных операций в него не складываются.'
             put(excel_row, 2, heading.get('name') or '', heading_comment)
             from developaid_contract_hierarchy import style_row

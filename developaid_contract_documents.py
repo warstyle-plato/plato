@@ -362,7 +362,8 @@ def _zero_heading(row):
     """A possible coded caption with blank scope and explicit zero cost cells."""
     number, name = row[0].strip().rstrip('.'), _space(row[1])
     printed = [c for c in row[4:10] if c.strip()]
-    return bool(_CODE.fullmatch(number) and name and not row[2].strip() and not row[3].strip()
+    return bool(_CODE.fullmatch(number) and name and not name.lower().startswith(_TOTALS)
+                and not row[2].strip() and not row[3].strip()
                 and printed and all(_amount(c) == 0 for c in printed))
 
 
@@ -406,7 +407,8 @@ def _resolve_zero_heading(state, row, page_number, row_number, warnings):
     if number == candidate['number'] and _space(row[1]) != candidate['name']:
         _zero_heading_conflict(state, number, page_number, warnings)
     if (not _CODE.fullmatch(number) or not number.startswith(candidate['number']+'.')
-            or not _space(row[1]) or not row[2].strip() or _amount(row[3]) is None
+            or not _space(row[1]) or _space(row[1]).lower().startswith(_TOTALS)
+            or not row[2].strip() or _amount(row[3]) is None
             or _amount(row[9]) is None):
         _zero_heading_rejected(state, warnings, candidate)
         return
@@ -494,6 +496,21 @@ def _estimate_rows(cells, page_number, state, warnings):
                                        'unit_price': {'material': price[0], 'work': price[1], 'total': price[2]},
                                        'amount': {'material': money[0], 'work': money[1], 'total': money[2]},
                                        'section': state['section'], 'group': group, 'page': page_number})
+            continue
+        if (unit and quantity is not None and name and _CODE.fullmatch(number)
+                and all(v is None for v in price+money) and any(c.strip() for c in row[4:10])):
+            # Keep the source's known physical scope without treating its
+            # dashes/unread costs as zero money or as a parent declaration.
+            reason = ('Цена и стоимость в источнике не указаны числом. '
+                      'Исходная запись сохранена для сверки; нулевая стоимость не присвоена.')
+            state.setdefault('structure', []).append({
+                'before_position': len(state['positions']), 'number': number, 'name': name,
+                'page': page_number, 'unit': unit, 'quantity': quantity,
+                'source_only_unknown': True, 'source_cost_cells': list(row[4:10]), 'unknown_reason': reason})
+            state.setdefault('_zero_heading_blocked', set()).add(number)
+            state['headings'].pop(number, None)
+            state['group'] = None
+            warnings.append(f'Стр. {page_number}: позиция {number} «{name[:80]}»: '+reason)
             continue
         if (all(v is None for v in price+money) and (not unit and quantity is None or _CODE.match(number))
                 and (not _CODE.fullmatch(number) or not any(c.strip() for c in row[4:10]))):
