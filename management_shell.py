@@ -16,7 +16,7 @@ _PAGES = {
     **_DESTINATIONS,
     '/cabinet': ('Кабинет DevelopAid', 'Внутренний раздел. Числа лицензионные — наружу не публикуются.'),
     '/monitor': (_DESTINATIONS['/monitor'][0], 'Работы по ГПР, сроки и деньги проекта.'),
-    '/report': (_DESTINATIONS['/report'][0], 'Стройка, продажи, финансирование и бюджет за неделю или за месяц — для решений и рассылки'),
+    '/report': (_DESTINATIONS['/report'][0], 'Сводка показывает состояние стройки, продаж, финансирования и бюджета за выбранную неделю или месяц.'),
     '/auctions': ('Торги · Москва', 'Официальные ЭТП → проверка лота → документы КРТ → DevelopAid'),
     '/statistics': ('Себестоимость: свод источников', _DESTINATIONS['/statistics'][1]),
     '/cabinet/price-hint': ('Как посчитана рекомендация цены', ''),
@@ -52,7 +52,7 @@ def header_markup(current: str, *, version: str = '', compact: bool = False,
                   print_title: bool = False) -> str:
     title, note = _PAGES[current]
     if version:
-        note = note.rstrip('. ') + (' · ' if note else '') + 'версия ' + str(version)
+        note = note.rstrip('. ') + ('. ' if note else '') + 'Версия ' + str(version)
     identity = lambda value: f' id="{escape(value, quote=True)}"' if value else ''
     target = ' target="_top"' if compact else ''
     sub = f'<div class="management-sub"{identity(note_id)}>{escape(note)}</div>' if note or note_id else ''
