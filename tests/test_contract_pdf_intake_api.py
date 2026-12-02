@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import time
 
 from fastapi.testclient import TestClient
@@ -82,9 +83,16 @@ def test_native_preview_commit_poll_and_replay_with_current_owner(client, projec
                          'expected_revision': checked['revision'], 'preview_token': checked['preview_token']})
     saved = finish(client, posted).json()['pdf_intake']
     assert saved['contract_id'] == checked['contract_id'] and saved['revision'] == 1
+    assert checked['financial_acceptance'] is False and saved['financial_acceptance'] is False
     again = finish(client, client.post(PREFIX+'commit', json={**values, 'filename': 'copy.pdf',
                    'expected_revision': 0, 'preview_token': checked['preview_token']})).json()['pdf_intake']
     assert again['already']
+    # These are source-admission receipts, not dated financial calculations.
+    # The strict PDF request has no cut field; native receipt contexts retain
+    # namespace/activity/owner/TTL guards without an execution-read seal.
+    metadata = [json.loads(p.read_bytes()) for p in
+                (monitor._SNAPSHOT_DIR/'.cumulative_jobs').glob('*.json')]
+    assert metadata and all(set(m['context']) == {'namespace', 'generation'} for m in metadata)
     private = b''.join(p.read_bytes() for p in (monitor._SNAPSHOT_DIR/'.cumulative_jobs').iterdir() if p.is_file())
     assert KEY.encode() not in private and values['session'].encode() not in private
     assert KEY.encode() not in (project/'contract_pdf_sources.json').read_bytes()
@@ -99,3 +107,12 @@ def test_post_only_and_oversized_body_are_private(client):
     response = client.post(PREFIX+'preview', content=b'{}', headers={'content-length': str(29*1024*1024),
                                                                   'content-type': 'application/json'})
     assert response.status_code == 413 and response.headers['cache-control'] == 'private, no-store'
+
+
+@pytest.mark.parametrize('extra,value', [('cut', '2026-11-25'), ('execution_cut', None),
+    ('execution_book_read', {}), ('source_receipt', True)])
+def test_pdf_client_cannot_choose_an_execution_context(client, monkeypatch, extra, value):
+    monkeypatch.setattr(core, '_monitor_cumulative_execute', lambda *_: pytest.fail('worker before closed request'))
+    response = client.post(PREFIX+'preview', json={**body(), extra: value})
+    assert response.status_code == 422 and response.headers['cache-control'] == 'private, no-store'
+    assert not (monitor._SNAPSHOT_DIR/'.cumulative_jobs').exists()

@@ -1111,12 +1111,14 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             else:
                 result = store.poll(req.ticket, owner, profile)
         else:
-            # These native writers return receipts, never a financial DTO.
+            # These native source operations return receipts, never a financial DTO.
             # Their own source-decision/header write must not invalidate its
             # acknowledgement. All readonly and full-card calculations keep
             # the ownership inputs captured before business execution.
+            # Initial PDF intake has no dated execution input or cut field.
             source_receipt = operation in {'identity-confirm', 'identity-revoke',
-                'identity-correct-sources', 'header-date', 'upload', 'disk-source-apply'}
+                'identity-correct-sources', 'header-date', 'upload', 'disk-source-apply',
+                'pdf-initial-preview', 'pdf-initial-commit'}
             source_context = _job_ledgers.snapshot_job_context(req.project.strip(),
                 execution_book_mutation=operation == 'identity-execution-book-confirm',
                 execution_cut=None if source_receipt else _monitor_cumulative_day(req.cut),
