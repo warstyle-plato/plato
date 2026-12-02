@@ -977,17 +977,19 @@ async function sendTelegramResult(){
   await sendTelegramResult.completion;
   if(!telegramResultContextMatches(context))return;
  }
- if(sendTelegramResult.waiting)return;
+ const previousWait=sendTelegramResult.waiting;
+ if(previousWait&&(!previousWait.context||telegramResultContextsEqual(context,previousWait.context)))return;
  // A timed-out request may already have delivered its message. Only the
  // explicit user recalculation/edit action may try again after that outcome.
  const unknownHere=!!sendTelegramResult.uncertain&&(!sendTelegramResult.uncertainContext
   ||telegramResultContextsEqual(context,sendTelegramResult.uncertainContext));
  if(unknownHere&&(typeof telegramEditSubmitting==='undefined'||!telegramEditSubmitting))return;
  let completed;
+ const wait={context};
  try{
-  sendTelegramResult.waiting=true;
+  sendTelegramResult.waiting=wait;
   completed=await currentCalculationResult();
- }finally{sendTelegramResult.waiting=false}
+ }finally{if(sendTelegramResult.waiting===wait)sendTelegramResult.waiting=null}
  if(!telegramResultContextMatches(context))return;
  if(!completed.result||completed.result!==lastResult||completed.error
    ||(suppliedContext&&completed.ticket<=context.calculation)){

@@ -213,3 +213,87 @@ def test_a_new_launch_waits_for_the_old_delivery_without_losing_its_own_send():
           sent:telegramResultSent,latest:delivered[1]?.summary?.project_name}));
     """)
     assert state == {'before': 1, 'calls': 2, 'finished': 1, 'sent': True, 'latest': 'Replacement'}
+
+
+@pytest.mark.parametrize('newest_first', [False, True])
+def test_distinct_launch_replaces_the_waiting_owner_without_losing_delivery(newest_first):
+    state = run("""
+        const oldOwner=telegramResultContext();
+        const oldCalc=calculate(),oldSend=sendTelegramResult(oldOwner);
+        await flush();
+        resetRun++;inputs._manual_tep_import={project_name:'Replacement'};
+        const newOwner=telegramResultContext();
+        const latestCalc=calculate(),latestSend=sendTelegramResult(newOwner);
+        await flush();
+        const before={calls:delivered.length,waiting:!!sendTelegramResult.waiting};
+        await sendTelegramResult(newOwner);await flush();
+    """ + ("""
+        requests[1].resolve(response(2));await latestCalc;await oldSend;await latestSend;
+        requests[0].resolve(response(1));await oldCalc;
+    """ if newest_first else """
+        requests[0].resolve(response(1));await oldCalc;await flush();
+        const oldSettledCalls=delivered.length;
+        requests[1].resolve(response(2));await latestCalc;await oldSend;await latestSend;
+        if(oldSettledCalls!==0)throw new Error('Obsolete calculation sent a result');
+    """) + """
+        console.log(JSON.stringify({before,calls:delivered.length,finished:finished.length,
+          sent:telegramResultSent,latest:delivered[0]?.summary?.project_name,
+          profit:delivered[0]?.summary?.net_profit_mln,waiting:!!sendTelegramResult.waiting}));
+    """)
+    assert state == {'before': {'calls': 0, 'waiting': True}, 'calls': 1,
+                     'finished': 1, 'sent': True, 'latest': 'Replacement',
+                     'profit': 2, 'waiting': False}
+
+
+def test_obsolete_calculation_cannot_clear_the_new_delivery_capsule():
+    state = run("""
+        const oldOwner=telegramResultContext();
+        const oldCalc=calculate(),oldSend=sendTelegramResult(oldOwner);await flush();
+        resetRun++;inputs._manual_tep_import={project_name:'Replacement'};
+        const newOwner=telegramResultContext();
+        const latestCalc=calculate(),latestSend=sendTelegramResult(newOwner);await flush();
+        let reply;
+        const nativeFetch=fetch;
+        fetch=(url,options)=>url==='/telegram/result'
+          ?new Promise(resolve=>{delivered.push(JSON.parse(options.body));reply=resolve})
+          :nativeFetch(url,options);
+        requests[1].resolve(response(2));await latestCalc;await oldSend;await flush();
+        const completion=sendTelegramResult.completion;
+        const owner=sendTelegramResult.pendingContext;
+        requests[0].resolve(response(1));await oldCalc;await flush();
+        const retained={pending:sendTelegramResult.pending,
+          sameCompletion:completion===sendTelegramResult.completion,
+          sameOwner:owner===sendTelegramResult.pendingContext,calls:delivered.length};
+        const duplicate=sendTelegramResult(newOwner);await flush();
+        if(reply)reply({ok:true,json:async()=>({ok:true})});
+        await latestSend;await duplicate;
+        console.log(JSON.stringify({retained,calls:delivered.length,finished:finished.length,
+          sent:telegramResultSent,pending:sendTelegramResult.pending}));
+    """)
+    assert state == {'retained': {'pending': True, 'sameCompletion': True,
+                                 'sameOwner': True, 'calls': 1},
+                     'calls': 1, 'finished': 1, 'sent': True, 'pending': False}
+
+
+def test_new_launch_keeps_its_calculation_wait_after_the_old_post_finishes():
+    state = run("""
+        const oldCalc=calculate();requests[0].resolve(response(1));await oldCalc;
+        const nativeFetch=fetch,replies=[];
+        fetch=(url,options)=>url==='/telegram/result'
+          ?new Promise(resolve=>{delivered.push(JSON.parse(options.body));replies.push(resolve)})
+          :nativeFetch(url,options);
+        const oldSend=sendTelegramResult();await flush();
+        resetRun++;inputs._manual_tep_import={project_name:'Replacement'};
+        const owner=telegramResultContext();
+        const latestCalc=calculate(),latestSend=sendTelegramResult(owner);await flush();
+        replies[0]({ok:true,json:async()=>({ok:true})});await oldSend;await flush();
+        const between={calls:delivered.length,pending:sendTelegramResult.pending,
+                       waiting:!!sendTelegramResult.waiting};
+        await sendTelegramResult(owner);await flush();
+        requests[1].resolve(response(2));await latestCalc;await flush();
+        replies[1]({ok:true,json:async()=>({ok:true})});await latestSend;
+        console.log(JSON.stringify({between,calls:delivered.length,finished:finished.length,
+          sent:telegramResultSent,latest:delivered[1].summary.project_name}));
+    """)
+    assert state == {'between': {'calls': 1, 'pending': False, 'waiting': True},
+                     'calls': 2, 'finished': 1, 'sent': True, 'latest': 'Replacement'}
