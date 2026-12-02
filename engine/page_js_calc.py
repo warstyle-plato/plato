@@ -331,6 +331,18 @@ let calcRun=0,calcSettled=0;
 // всего, что ждёт итог: пауза «на глаз» на медленной машине заканчивается
 // раньше ответа, а `lastResult` после загрузки проекта ещё меняется.
 function calcIdle(){return calcSettled===calcRun}
+// Ожидание результата не запускает расчёт повторно. Если ответ прежнего
+// запроса вытеснен новым, потребитель ждёт завершения текущего запроса.
+function calculationCompletion(){
+ if(!calculationCompletion.state)calculationCompletion.state={outcome:null,waiters:new Set()};
+ return calculationCompletion.state;
+}
+function currentCalculationResult(){
+ const state=calculationCompletion();
+ if(calcIdle())return Promise.resolve(state.outcome&&state.outcome.ticket===calcRun
+  ?state.outcome:{ticket:calcRun,result:lastResult,error:null});
+ return new Promise(resolve=>state.waiters.add(resolve));
+}
 async function calculate(){
  if(typeof telegramOverridesReviewRequired!=='undefined'&&telegramOverridesReviewRequired){lastResult=null;phaseBundle=null;blankResultSurfaces();telegramOverridesReviewNotice();return null}
  if(partialTepMode()&&partialTepMissing().length){lastResult=null;phaseBundle=null;blankResultSurfaces();partialTepNotice();return null}
@@ -374,6 +386,7 @@ async function calculate(){
  // поверх свежего: подставили рекомендацию 951, вписали 1300 — ушло 1300, а
  // в отчёте осталась выручка по 951. Показывается только последний запущенный.
  const calcTicket=++calcRun;
+ let completedResult=null,completedError=null;
  try{
  if(phasing&&phasing.enabled&&Number(phasing.phase_count||1)>1){
    const response=await fetch('/calculate-phased',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({inputs:calcRequestInputs(),tep,rates,phasing,session:activeSession(),access_key:projectsAdminKey,use_free:accessUseFree})});
@@ -420,8 +433,19 @@ async function calculate(){
  // вводные молча возвращались к умолчаниям (ВРИ 2 864,29, покупка 0), и
  // выглядело это как «предустановка не проедается в расчёт».
  persistLocalSilently();
+ completedResult=lastResult;
  return lastResult;
- }finally{if(calcTicket>calcSettled)calcSettled=calcTicket;if(typeof partialTepGuardSurfaces==='function')partialTepGuardSurfaces()}
+ }catch(error){completedError=error;throw error}
+ finally{
+  if(calcTicket>calcSettled)calcSettled=calcTicket;
+  if(calcTicket===calcRun){
+   const state=calculationCompletion();
+   state.outcome={ticket:calcTicket,result:completedResult,error:completedError};
+   const waiters=Array.from(state.waiters);state.waiters.clear();
+   waiters.forEach(resolve=>resolve(state.outcome));
+  }
+  if(typeof partialTepGuardSurfaces==='function')partialTepGuardSurfaces();
+ }
 }
 
 // Что принёс загруженный снимок в производных полях — до первого ответа

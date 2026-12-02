@@ -138,5 +138,5 @@ def test_the_progress_line_is_cleared_on_a_failed_send():
     send = source[source.index("async function sendTelegramResult()"):]
     send = send[:send.index("\n}\n")]
     assert "telegramProgress('Готов" in send
-    assert re.search(r"catch\(e\)\{\s*telegramProgress\(''\)", send), \
+    assert re.search(r"catch\(e\)\{\s*if\(!telegramResultContextMatches\(context\)\)return;\s*telegramProgress\(''\)", send), \
         "при ошибке отправки строка состояния не убирается"

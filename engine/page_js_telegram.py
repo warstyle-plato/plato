@@ -99,10 +99,11 @@ async function applyTelegramManualTep(manual,options){
  openTab('tep');
  const status=document.getElementById('glavapuStatus');
  if(status)status.innerHTML='<span class="import-ok">Ручной ТЭП из Telegram загружен в модель. Проверьте таблицу; финансовые вводные сохранены отдельно.</span>';
+ const telegramContext=telegramResultContext();
  await calculate();
  // В режиме правки отправлять нечего: пользователь ещё ничего не менял, и
  // карточка в чате уже есть — та самая, по которой он и нажал «изменить».
- if(!silent)await sendTelegramResult();
+ if(!silent)await sendTelegramResult(telegramContext);
  return true;
 }
 
@@ -113,15 +114,19 @@ async function submitTelegramEditedResult(){
  if(telegramEditSubmitting)return;
  telegramEditSubmitting=true;
  const tg=window.Telegram&&window.Telegram.WebApp;
+ const telegramContext=telegramResultContext();
  try{
   if(tg&&tg.MainButton){tg.MainButton.disable();tg.MainButton.setText('Обновляю расчёт…')}
   await calculate();
+  if(!telegramResultContextMatches(telegramContext))return;
   persistLocalSilently();
   telegramResultSent=false;
-  await sendTelegramResult();
+  await sendTelegramResult(telegramContext);
+  if(!telegramResultContextMatches(telegramContext))return;
   if(!telegramResultSent)throw new Error(sendTelegramResult.failure||'Не удалось отправить обновлённый расчёт в Telegram');
   finishTelegramSession('Обновлённый расчёт отправлен в чат.');
  }catch(e){
+  if(!telegramResultContextMatches(telegramContext))return;
   const status=document.getElementById('glavapuStatus');
   if(status)status.innerHTML='<span class="import-error">'+escapeHtml(String(e.message||e))+'</span>';
   if(tg&&tg.MainButton){tg.MainButton.enable();tg.MainButton.setText('Обновить расчёт в Telegram')}
@@ -193,9 +198,11 @@ function setupTelegramEditSubmit(){
 // окно замирает навсегда. Обёртка снимает полосу при любом исходе и называет
 // причину: замершее окно не говорит человеку ничего, а ошибка говорит.
 async function initializeTelegramLaunch(){
+ const generation=Number(runTelegramLaunch.generation||0)+1;
  try{
   return await runTelegramLaunch();
  }catch(e){
+  if(runTelegramLaunch.generation!==generation)return;
   telegramProgress('');
   const status=document.getElementById('glavapuStatus');
   const why=escapeHtml(String((e&&e.message)||e||'причина не названа'));
@@ -203,11 +210,14 @@ async function initializeTelegramLaunch(){
   const tg=window.Telegram&&window.Telegram.WebApp;
   if(tg&&tg.MainButton){try{tg.MainButton.enable();tg.MainButton.setText('Обновить расчёт в Telegram')}catch(err){}}
  }finally{
-  applyTelegramCalcOverrides.restoreParcel=false;
+  if(runTelegramLaunch.generation===generation)applyTelegramCalcOverrides.restoreParcel=false;
  }
 }
 
 async function runTelegramLaunch(){
+ const generation=Number(runTelegramLaunch.generation||0)+1;
+ runTelegramLaunch.generation=generation;
+ const launchCurrent=()=>runTelegramLaunch.generation===generation;
  if(window.Telegram&&window.Telegram.WebApp){
   window.Telegram.WebApp.ready();
   window.Telegram.WebApp.expand();
@@ -216,6 +226,7 @@ async function runTelegramLaunch(){
  if(telegramSession){
   try{
    sessionData=await loadTelegramSessionData();
+   if(!launchCurrent())return;
    const suppliedOverrides=sessionData.calc_overrides;
    const overrideRecord=suppliedOverrides!==null&&typeof suppliedOverrides==='object'&&!Array.isArray(suppliedOverrides);
    const legacyEmpty=suppliedOverrides==null||(overrideRecord&&Object.keys(suppliedOverrides).length===0);
@@ -232,6 +243,7 @@ async function runTelegramLaunch(){
      _tep_source_packet:{version:1,kind:'teaser_card',intake_id:sessionData.calculation_qualification.intake_id}};
    }
   }catch(e){
+   if(!launchCurrent())return;
    const status=document.getElementById('glavapuStatus');
    if(status)status.innerHTML='<span class="import-error">'+escapeHtml(String(e.message||e))+'</span>';
    return;
@@ -256,6 +268,7 @@ async function runTelegramLaunch(){
   // ТЭП приходит в самой сессии готовым.
   if(sessionData.manual_tep&&!(supplied&&current)&&!telegramStateMatches(sessionData.manual_tep)){
    await applyTelegramManualTep(sessionData.manual_tep,{silent:true});
+   if(!launchCurrent())return;
   }
   // Keep ordinary edits of this exact signed document. Its old numeric
   // confirmation remains a proof of the source snapshot, not these edits.
@@ -267,6 +280,7 @@ async function runTelegramLaunch(){
   openTab('inputs');
   telegramProgress('Считаю…');
   await calculate();
+  if(!launchCurrent())return;
   telegramProgress('');
   setupTelegramEditSubmit();
   return;
@@ -291,14 +305,18 @@ async function runTelegramLaunch(){
    if(numbers.length&&numbers.every(outsideMoscowRegion)){
     // Другой регион: госреестр и наши умолчания (решение владельца 19.10.2026).
     const found=await obtainOtherRegionTep('');
+    if(!launchCurrent())return;
     if(!found){telegramProgress('');finishTelegramSession('Участок не посчитан: '+((status&&status.textContent)||'госреестр не ответил')+' Повторите из чата.');return}
     await applyOtherRegion();
+    if(!launchCurrent())return;
     parcelNote=' '+otherRegionNormsText();
    }else{
     // Московская область: нормы области, как «Получить ТЭП» на сайте.
     await calculateMo(parcel);
+    if(!launchCurrent())return;
     if(!moResult){telegramProgress('');finishTelegramSession('Участок не посчитан: '+((status&&status.textContent)||'расчёт по нормам области не ответил')+' Повторите из чата.');return}
     await applyMo({silent:true});
+    if(!launchCurrent())return;
     parcelNote=' Участок посчитан по нормам Московской области.';
    }
   }
@@ -308,6 +326,7 @@ async function runTelegramLaunch(){
   openTab('inputs');
   telegramProgress('Считаю…');
   await calculate();
+  if(!launchCurrent())return;
   telegramProgress('');
   // Итог — своим блоком в начале «Вводных», где человек и стоит: строки
   // состояния участка и ГлавАПУ перерисовывает сам расчёт, и сказанное в них
@@ -341,6 +360,7 @@ async function runTelegramLaunch(){
   // мини-приложение показывало ошибку — а затем «Готов. Отправляю в чат…»
   // со старым ТЭП, как будто расчёт удался.
   const payload=await obtainCadastralTep();
+  if(!launchCurrent())return;
   const usable=payload&&payload.mappings&&(
    Object.keys(payload.mappings.inputs||{}).length||Object.keys(payload.mappings.tep||{}).length)
    &&Number((payload.normalized||{}).site_area_ha||0)>0;
