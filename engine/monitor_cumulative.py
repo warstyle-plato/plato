@@ -62,6 +62,7 @@ class MonitorContractDiskApply(MonitorContractsBuild):
 
 
 class MonitorContractRegisterBuild(MonitorContractsBuild):
+    wire_format: str = _CumulativeField(default='', pattern=r'^(contract-dictionary-v1)?$')
     chunked: bool = _CumulativeField(default=False, strict=True)
     profile_stages: bool = _CumulativeField(default=False, strict=True)
     profile_matching_cache_off: bool = _CumulativeField(default=False, strict=True)
@@ -311,6 +312,7 @@ class MonitorCumulativeResult(MonitorCumulativeAuth):
 
 
 class MonitorContractResultPart(MonitorCumulativeResult):
+    wire_format: str = _CumulativeField(default='', pattern=r'^(contract-dictionary-v1)?$')
     offset: int = _CumulativeField(default=0, ge=0, le=64 * 1024 * 1024, strict=True)
     accept_gzip: bool = _CumulativeField(default=False, strict=True)
 
@@ -1048,6 +1050,14 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
         if matching_cache_off and not getattr(req, 'profile_stages', False):
             raise HTTPException(400, 'Режим сравнения требует включённой диагностики этапов.')
         profile = "monitor-cumulative-v1:" + family
+        compact_register = bool(getattr(req,'wire_format',''))
+        if compact_register:
+            import developaid_contract_wire as wire
+            if (family != 'contracts' or operation not in ('','view')
+                    or operation == 'view' and not req.chunked
+                    or not operation and getattr(req,'offset',None) is None):
+                raise HTTPException(400,'Эта версия доставки предназначена только для реестра договоров.')
+            profile = wire.PROFILE
         owner = jobs.owner_binding(_env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.session, profile)
         import developaid_monitor_ledgers as _job_ledgers
         store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / ".cumulative_jobs",
@@ -1063,7 +1073,9 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
                 # intermediate pieces keep the native bounded-read path.
                 # Do not decode a multi-megabyte register for every 256KB part.
                 if req.offset == 0 or (part and req.offset+jobs.RESULT_PART_BYTES >= part['total_bytes']):
-                    _monitor_contract_gpr_current(store.poll(req.ticket, owner, profile))
+                    readback_policy = ({'required_result_sha256':part['wire_sha256']}
+                        if compact_register and part else {})
+                    _monitor_contract_gpr_current(store.poll(req.ticket, owner, profile, **readback_policy))
             else:
                 result = store.poll(req.ticket, owner, profile)
         else:
@@ -1174,6 +1186,8 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             if family == 'contracts' and operation == 'view':
                 import developaid_contract_register_display as register_display
                 fingerprint['contract_register_display_schema'] = register_display.SCHEMA
+                if compact_register:
+                    fingerprint['wire_format'] = wire.FORMAT
             if archive:
                 fingerprint["archive_sha256"] = _hashlib.sha256(archive).hexdigest()
             profile_stages = operation == "view" and getattr(req, "profile_stages", False)
@@ -1232,6 +1246,8 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             if operation == "view" and getattr(req, "chunked", False):
                 result_policy["include_result"] = False
                 result_policy["compress_result"] = True
+            if compact_register:
+                result_policy['result_codec'] = wire.FORMAT
             result = store.start(owner, profile, fingerprint, build, req.ticket, context=source_context, **result_policy)
         if family == 'contracts':
             _monitor_contract_gpr_current(result)
