@@ -11,11 +11,37 @@ def numeric(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def position_audit(position, identity, current, fact, observed, binding, cut):
-    sources, rejected = [], []
+def _matched_sources(current, fact):
     for item in fact.get('physical_source_rows') or []:
         evidence = {'number':item.get('position') or '', 'name':item.get('name') or '', 'unit':item.get('unit') or ''}
-        linked = match(evidence, current.get('estimates') or [])
+        yield item, evidence, match(evidence, current.get('estimates') or [])
+
+
+def prepare(current, fact, cut):
+    """One audit callable for one immutable RDS build; never a shared cache.
+
+    Only native ``match`` produces the retained outcomes. The caller supplies
+    no precomputed identities, and every new build binds a fresh full catalog
+    and source snapshot. Keep preparation lazy for a table with no leaf rows.
+    """
+    matched = None
+    def audit(position, identity, observed, binding):
+        nonlocal matched
+        if matched is None:
+            matched = tuple(_matched_sources(current, fact))
+        return _position_audit(position, identity, current, fact, observed, binding, cut, matched)
+    return audit
+
+
+def position_audit(position, identity, current, fact, observed, binding, cut):
+    """Standalone audit retains the original uncached native matching path."""
+    return _position_audit(position, identity, current, fact, observed, binding, cut,
+                           _matched_sources(current, fact))
+
+
+def _position_audit(position, identity, current, fact, observed, binding, cut, matched):
+    sources, rejected = [], []
+    for item, evidence, linked in matched:
         if isinstance(linked, str):
             if evidence['number'] != position.get('number'):
                 continue
