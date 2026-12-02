@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import inspect
 import json
 from urllib.parse import urlparse
 
@@ -39,6 +40,17 @@ class CardProtocolFixture:
         assert isinstance(body,dict),'Unsupported fixture request root.'
         return body
 
+    @staticmethod
+    def invoke(handler, route):
+        """Match Playwright's one/two-argument boundary without replay on error."""
+        signature = inspect.signature(handler)
+        try:
+            signature.bind(route, route.request)
+        except TypeError:
+            signature.bind(route)
+            return handler(route)
+        return handler(route, route.request)
+
     def route(self, pattern, handler, **kwargs):
         self.original_route(pattern,handler,**kwargs)
         if pattern == OLD_PREFIX+'document*':
@@ -47,14 +59,14 @@ class CardProtocolFixture:
             names=[name for name in ADMISSIONS+EXPORTS if pattern == OLD_PREFIX+name]
         for name in names:
             if name in EXPORTS:
-                def exported(route, handler=handler):
+                def exported(route, request=None, *, handler=handler):
                     self.record(route)
-                    return handler(route)
+                    return self.invoke(handler, route)
                 wrapped=exported
             else:
-                def admitted(route,handler=handler):
+                def admitted(route, request=None, *, handler=handler):
                     body=self.record(route)
-                    return handler(_Reply(route,self,body))
+                    return self.invoke(handler, _Reply(route,self,body))
                 wrapped=admitted
             self.original_route(NEW_PREFIX+name,wrapped,**kwargs)
 

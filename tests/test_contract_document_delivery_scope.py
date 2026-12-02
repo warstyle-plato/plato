@@ -143,3 +143,72 @@ def test_operational_root_document_owner_must_match_private_native_resolution(re
     with pytest.raises(jobs.JobProblem):
         with main.core._monitor_contract_card_current(value, seal):
             pytest.fail('mismatched raw owner body')
+
+
+from tests.test_contract_document_delivery_native import native, decoded, card, KEY as RAW_KEY, ROW
+from tests.test_contract_documents_are_read_from_their_tables import estimate_pdf
+import base64
+
+
+@pytest.fixture
+def raw_retained(native, monkeypatch):
+    client, base, _ = native
+    monkeypatch.setitem(ROW, 'contract_date', '2025-09-01')
+    value = decoded(client, client.post('/monitor/contracts/card-v1/document-upload', json={**base,
+        'filename': 'Synthetic estimate.pdf',
+        'content_base64': base64.b64encode(estimate_pdf()).decode()}))
+    assert value['ok'] and value['gpr_export']['available'] and value['comparison_export']['available']
+    store = jobs.Store(monitor._SNAPSHOT_DIR / '.cumulative_jobs',
+                       context_validator=ledgers.validate_snapshot_job_context)
+    cached, seal = store.poll_document(value['ticket'],
+        jobs.owner_binding(RAW_KEY, 'synthetic-owner', delivery.PROFILE))
+    assert seal['view'] == 'raw'
+    return client, base, value, cached, seal
+
+
+def _raw_consumer(retained, kind):
+    client, base, value, cached, seal = retained
+    if kind == 'read':
+        with main.core._monitor_contract_card_current(cached, seal):
+            assert journal._NAMESPACE.get()['project'] == seal['project']
+        return None
+    meta = value['gpr_export' if kind == 'gpr' else 'comparison_export']
+    body = {**base, 'ticket': value['ticket'], 'revision': meta['revision']}
+    if kind == 'comparison':
+        body['selected_tokens'] = meta['row_tokens']
+    return client.post('/monitor/contracts/card-v1/' + kind + '.xlsx', json=body)
+
+
+@pytest.mark.parametrize('kind', ['read', 'gpr', 'comparison'])
+def test_raw_native_namespace_encloses_valid_current_card_and_both_exports(raw_retained, kind):
+    response = _raw_consumer(raw_retained, kind)
+    if response is not None:
+        assert response.status_code == 200, response.text
+    assert journal._NAMESPACE.get() is None and ownership._CONTEXT.get() is None
+
+
+@pytest.mark.parametrize('kind', ['read', 'gpr', 'comparison'])
+@pytest.mark.parametrize('stage', ['first', 'last'])
+def test_raw_alias_race_in_first_or_last_full_book_check_never_releases_card_or_exports(
+        raw_retained, monkeypatch, kind, stage):
+    native_check, calls = books.require_read_seal, []
+    last = 2 if kind == 'read' else 4
+    target = 1 if stage == 'first' else last
+    def race(book_seal):
+        native_check(book_seal)
+        calls.append(book_seal)
+        if len(calls) == target:
+            path = monitor._SNAPSHOT_DIR / monitor._ALIASES_FILE
+            old = path.read_bytes() if path.exists() else None
+            path.write_bytes(b'{}\n' if old != b'{}\n' else b'{}\n\n')
+    monkeypatch.setattr(books, 'require_read_seal', race)
+    if kind == 'read':
+        with pytest.raises(jobs.JobProblem) as failure:
+            _raw_consumer(raw_retained, kind)
+        assert failure.value.code == 'source_changed'
+    else:
+        response = _raw_consumer(raw_retained, kind)
+        assert response.status_code == 409, response.text
+        assert not response.headers.get('content-type', '').startswith('application/vnd.openxmlformats')
+    assert len(calls) == target
+    assert journal._NAMESPACE.get() is None and ownership._CONTEXT.get() is None

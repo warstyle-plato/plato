@@ -205,27 +205,31 @@ def _check_binding(seal, result):
 def current_scope(seal, result):
     """Use native namespace/source and operational ownership guards, twice."""
     import developaid_contract_ownership as ownership
+    import developaid_contract_identity_store as identity_store
     check_seal(seal)
     check_result(result)
     if not result['ok']:
         yield
         return
-    _check_binding(seal, result)
-    if not result.get('gpr'):
-        _require_absent(seal)
-    if seal['view'] == 'operational':
-        with ownership.read_scope(seal['project'], seal['cut']) as scope:
-            scope.adopt({'logical_ownership': {'read_guard': result['source_correction']['input_guard']}})
-            scope.check()
+    # Keep the native final namespace pin after all card/export work and the
+    # last full book/source check, for raw and operational results alike.
+    with identity_store.namespace(seal['project']):
+        _check_binding(seal, result)
+        if not result.get('gpr'):
+            _require_absent(seal)
+        if seal['view'] == 'operational':
+            with ownership.read_scope(seal['project'], seal['cut']) as scope:
+                scope.adopt({'logical_ownership': {'read_guard': result['source_correction']['input_guard']}})
+                scope.check()
+                yield
+                _check_binding(seal, result)
+                if not result.get('gpr'):
+                    _require_absent(seal)
+        else:
             yield
             _check_binding(seal, result)
             if not result.get('gpr'):
                 _require_absent(seal)
-    else:
-        yield
-        _check_binding(seal, result)
-        if not result.get('gpr'):
-            _require_absent(seal)
 
 
 def check_metadata_result(seal, result):

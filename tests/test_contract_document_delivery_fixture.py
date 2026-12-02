@@ -114,3 +114,41 @@ def test_direct_malformed_response_bypasses_no_constructor_and_is_refused():
     page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json={'ok':True,'contract_id':ID,'documents':[]}))
     with pytest.raises(ValueError):
         page.routes[-1][1](Route('/monitor/contracts/card-v1/documents',{'ticket':TICKET,'contract_id':ID}))
+
+
+def test_handler_internal_typeerror_is_not_caught_and_replayed():
+    page = Page(); adapter = CardProtocolFixture(page); calls = []
+    def handler(route, request):
+        calls.append((route, request))
+        raise TypeError('Synthetic original handler failure')
+    page.route('**/monitor/contracts/document-remove', handler)
+    route = Route('/monitor/contracts/card-v1/document-remove', {'ticket': TICKET})
+    with pytest.raises(TypeError, match='original handler failure'):
+        page.routes[-1][1](route, route.request)
+    assert len(calls) == len(adapter.records) == 1
+    assert calls[0][1] is route.request
+
+
+def test_real_playwright_request_argument_cannot_replace_the_captured_handler():
+    from tests.test_monitor_cumulative_controls import browser_page
+    with browser_page(390) as (page, _, errors):
+        seen, baseline = [], []
+        def original(route, request):
+            seen.append((request.url, request.post_data_json))
+            route.fulfill(json=native())
+        # Negative control is the actual old callback shape. Playwright supplies
+        # Request into its second positional default, replacing the function.
+        def broken(route, handler=original):
+            baseline.append(type(handler).__name__)
+            route.fulfill(json={'overwritten': not callable(handler)})
+        page.route('**/fixture-old-callback', broken)
+        old = page.evaluate("async()=> (await fetch('/fixture-old-callback')).json()")
+        assert old == {'overwritten': True} and baseline == ['Request']
+        adapter = CardProtocolFixture(page)
+        page.route('**/monitor/contracts/documents', original)
+        body = {'ticket': TICKET, 'contract_id': ID}
+        response = page.evaluate("async body => (await fetch('/monitor/contracts/card-v1/documents', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()", body)
+        assert response == {'pending': False, 'result_ready': True, 'ticket': TICKET}
+        assert len(seen) == 1 and seen[0][1] == body
+        assert adapter.records[-1] == ('/monitor/contracts/card-v1/documents', body)
+        assert not errors
