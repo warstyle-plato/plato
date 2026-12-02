@@ -1192,7 +1192,7 @@ def test_the_hint_reads_a_cadastral_number_the_same_way_the_report_does(tmp_path
     assert "Гродненская" in hint["location"]["display_name"]
 
 
-def test_the_report_geocodes_the_object_with_the_engine_chain(tmp_path) -> None:
+def test_the_report_geocodes_the_object_with_the_engine_chain(tmp_path, offline_krt_catalogue) -> None:
     """«Москва, Саввинская наб, д 25» — Nominatim такого адреса не знает.
 
     Свой геокодер модуля рынка умеет Яндекс и Nominatim, а ключа Яндекса на
