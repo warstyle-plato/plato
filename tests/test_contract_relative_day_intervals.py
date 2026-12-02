@@ -152,6 +152,27 @@ def test_future_relative_reader_refuses_instead_of_downgrading():
         files._requires_refresh(record)
 
 
+def test_epoch1_cache_refresh_does_not_depend_on_the_old_display_text(monkeypatch,tmp_path):
+    monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
+    row={'id':'b'*64,'contract':'12-ТСТ','contract_date':'2026-02-01'}
+    stored=files.store('Учебный',row,'Учебный.pdf',pdf())
+    folder=files._directory('Учебный',row['id']);path=folder/(stored['sha256']+'.json')
+    old=files._stored(path)
+    old['schedule']['assumption']=('В исходном ГПР указаны интервалы календарных дней от начала работ. '
+        'Границы прочитаны из шапки и закрашенных ячеек; календарные даты появляются только после указания '
+        'подтверждающего документа для соответствующего начала. Условия договора и переносы сроков проверяются отдельно.')
+    old['schedule']['relative_interval_reader_version']=1
+    old['schedule'].pop('relative_origin_required',None)
+    old['schedule'].pop('relative_origin_note',None)
+    files._json(path,old)
+    assert files._requires_refresh(old)
+    fresh=files._current(folder,stored['sha256'])
+    assert fresh['schedule']['relative_interval_reader_version']==documents.RELATIVE_GPR_READER_VERSION
+    assert fresh['schedule']['relative_origin_required'] is True
+    assert {k:v for k,v in fresh.items()if k!='schedule'}=={k:v for k,v in old.items()if k!='schedule'}
+    assert not files._requires_refresh(fresh)
+
+
 @pytest.mark.parametrize('width',[390,1440])
 def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatch,tmp_path,width):
     from playwright.sync_api import expect

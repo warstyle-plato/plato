@@ -659,7 +659,8 @@ RELATIVE_ORIGIN_NOTE = ('В ГПР указаны разные основани�
 
 def relative_interval_cache(schedule):
     """Only this new interval format or a wholly unread legacy weekly chart."""
-    return isinstance(schedule,dict) and (schedule.get('assumption') == RELATIVE_INTERVAL_ASSUMPTION or
+    return isinstance(schedule,dict) and ('relative_interval_reader_version' in schedule or
+        schedule.get('assumption') == RELATIVE_INTERVAL_ASSUMPTION or
         schedule.get('assumption') == WEEKS_ASSUMPTION and bool(schedule.get('lines')) and
         all(not line.get('start') and not line.get('finish') and not line.get('bar')
             for line in schedule['lines']))
