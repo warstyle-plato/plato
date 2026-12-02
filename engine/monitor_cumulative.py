@@ -27,6 +27,19 @@ class MonitorCumulativeSnapshotState(MonitorCumulativeProject):
     restore: bool = False
 
 
+class MonitorCumulativeOriginal(MonitorCumulativeProject):
+    model_config = {'extra': 'forbid', 'strict': True}
+    snapshot_id: str = _CumulativeField(min_length=75, max_length=75,
+        pattern=r'^\d{4}-\d{2}-\d{2}-[0-9a-f]{64}$')
+
+    @_CumulativeValidator('snapshot_id')
+    @classmethod
+    def real_snapshot_day(cls, value):
+        import datetime as calendar
+        calendar.date.fromisoformat(value[:10])
+        return value
+
+
 class MonitorCumulativeUpload(MonitorCumulativeProject):
     taken_at: str
     filename: str = _CumulativeField(default="", max_length=240)
@@ -449,10 +462,11 @@ _IDENTITY_PATHS = frozenset('/monitor/contracts/identity/'+name for name in
 _CONTRACT_DISK_PATHS = frozenset('/monitor/contracts/disk/'+name for name in
                                  ('scan','stage','apply','result','weekly','weekly/settings','weekly/reviewed'))
 _SNAPSHOT_ACTIVITY_PATHS = frozenset({'/monitor/cumulative/remove'})
+_ORIGINAL_ARCHIVE_PATHS = frozenset({'/monitor/cumulative/original'})
 _PDF_INTAKE_PATHS = frozenset('/monitor/contracts/pdf-intake/'+name for name in ('preview', 'commit', 'result'))
 import developaid_contract_document_delivery as _contract_card_delivery
 _CARD_DELIVERY_PATHS = _contract_card_delivery.PATHS
-_CUMULATIVE_PATHS = _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _CONTRACT_DISK_PATHS | frozenset({
+_CUMULATIVE_PATHS = _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _ORIGINAL_ARCHIVE_PATHS | _CONTRACT_DISK_PATHS | frozenset({
     '/monitor/schedule/version-preview', '/monitor/schedule/version-approve',
     "/monitor/cumulative/upload", "/monitor/cumulative/result",
     "/monitor/cumulative/list", "/monitor/contracts/build", "/monitor/contracts/parse-refresh",
@@ -481,8 +495,14 @@ _CUMULATIVE_PATHS = _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS |
 
 @app.middleware("http")
 async def monitor_cumulative_private_headers(request: Request, call_next):
-    if (request.url.path in _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _CONTRACT_DISK_PATHS or request.url.path in {"/monitor/contracts/comparison.xlsx", "/monitor/contracts/gpr.xlsx", "/monitor/contracts/gpr-change", "/monitor/contracts/parse-refresh"}) and request.method == 'POST':
+    original = request.url.path.rstrip('/') in _ORIGINAL_ARCHIVE_PATHS
+    original_private = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
+    if original and request.url.path not in _ORIGINAL_ARCHIVE_PATHS:
+        return JSONResponse(status_code=404, content={'detail': 'Способ получения оригинала не найден.'}, headers=original_private)
+    if (request.url.path in _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _ORIGINAL_ARCHIVE_PATHS | _CONTRACT_DISK_PATHS or request.url.path in {"/monitor/contracts/comparison.xlsx", "/monitor/contracts/gpr.xlsx", "/monitor/contracts/gpr-change", "/monitor/contracts/parse-refresh"}) and request.method == 'POST':
         private = {"Cache-Control": "private, no-store"}
+        if original:
+            private.update(original_private)
         cap = 1024*1024 if request.url.path in {"/monitor/contracts/comparison.xlsx",
             "/monitor/contracts/card-v1/comparison.xlsx", "/monitor/contracts/card-v1/document-links"} else 64*1024
         if request.url.path == '/monitor/contracts/card-v1/document-upload':
@@ -498,6 +518,8 @@ async def monitor_cumulative_private_headers(request: Request, call_next):
             async for chunk in request.stream():
                 if request.url.path in _CARD_DELIVERY_PATHS and len(chunk) > cap-len(raw):
                     return JSONResponse(status_code=413, content={"detail": "Запрос уточнения слишком большой."}, headers=private)
+                if original and len(chunk) > cap - len(raw):
+                    return JSONResponse(status_code=413, content={"detail": "Запрос оригинала слишком большой."}, headers=private)
                 raw.extend(chunk)
                 if len(raw) > cap:
                     return JSONResponse(status_code=413, content={"detail": "Запрос уточнения слишком большой."}, headers=private)
@@ -508,7 +530,18 @@ async def monitor_cumulative_private_headers(request: Request, call_next):
             request._body = bytes(raw)
         except (ValueError, UnicodeError):
             return JSONResponse(status_code=422, content={"detail": "Нужен однозначный JSON-запрос уточнения."}, headers=private)
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        if not original:
+            raise
+        logging.getLogger('developaid.monitor').error('Original archive response unavailable (%s)', type(exc).__name__)
+        return JSONResponse(status_code=503, content={'detail': 'Оригинал архива сейчас недоступен.'}, headers=original_private)
+    if original:
+        if response.status_code == 422:
+            # Pydantic's default details echo submitted values, including keys.
+            return JSONResponse(status_code=422, content={'detail': 'Неверный запрос оригинала архива.'}, headers=original_private)
+        response.headers.update(original_private)
     if request.url.path in _CUMULATIVE_PATHS:
         response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -1514,6 +1547,31 @@ def monitor_cumulative_list(req: MonitorCumulativeProject) -> Response:
     except Exception as exc:
         logging.getLogger("developaid.monitor").error("Cumulative snapshot list unavailable (%s)", type(exc).__name__)
         raise HTTPException(503, "История накопительных сейчас недоступна.") from None
+
+
+@app.post('/monitor/cumulative/original', include_in_schema=False)
+def monitor_cumulative_original(req: MonitorCumulativeOriginal, request: Request) -> Response:
+    """One bounded original ZIP; this does not change or admit any source."""
+    private = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
+    _require_admin_key(req.key, 'Монитор проекта', req.session)
+    if request.query_params:
+        raise HTTPException(422, 'Неверный запрос оригинала архива.', headers=private)
+    if 'range' in request.headers:
+        raise HTTPException(416, 'Частичная выгрузка оригинала не поддерживается.', headers=private)
+    import developaid_monitor_original_archive as original
+    try:
+        raw = original.capture_original(req.project, req.snapshot_id)
+        # A current key is checked again after the locator's final validation.
+        _require_admin_key(req.key, 'Монитор проекта', req.session)
+        return Response(raw, media_type='application/zip', headers={**private,
+            'Content-Disposition': 'attachment; filename="'+req.snapshot_id+'.zip"'})
+    except HTTPException:
+        raise
+    except original.OriginalArchiveProblem as exc:
+        raise HTTPException(exc.status, str(exc), headers=private) from None
+    except Exception as exc:
+        logging.getLogger('developaid.monitor').error('Original archive unavailable (%s)', type(exc).__name__)
+        raise HTTPException(503, 'Оригинал архива сейчас недоступен.', headers=private) from None
 
 
 @app.post("/monitor/cumulative/remove", include_in_schema=False)
