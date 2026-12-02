@@ -59,7 +59,7 @@ def test_nearest_peer_section_total_or_malformed_child_cannot_qualify_the_headin
 
 
 @pytest.mark.parametrize('columns',[{'2':'шт'},{'3':'0'},{'5':'1'},{'5':'-1'},{'5':'O'},
-    {'5':'—'},{'4':'не прочитано'},{'4':'1','5':'0'}])
+    {'4':'не прочитано'},{'4':'1','5':'0'}])
 def test_scope_nonzero_or_unread_cells_cannot_be_zero_heading(columns):
     estimate=parsed([('7','Прежний заголовок')+('',)*8,heading(**columns),work()])
     assert estimate['positions'][-1]['group']is None
@@ -267,7 +267,7 @@ def test_a_shaped_coded_subtotal_is_not_a_qualifying_first_child(label):
 @pytest.mark.parametrize('costs',[('-',)*6,('','-','-','-','-','-'),('','—','—','—','—','—')])
 def test_known_scope_with_unpriced_cost_cells_is_preserved_as_source_only_not_parent(costs):
     row=('8','Учебное оборудование','шт','1')+costs
-    estimate=parsed([row,work()])
+    estimate=parsed([row,work('9.1')])
     assert len(estimate['positions'])==1 and estimate['positions'][0]['group']is None
     (source,)=estimate['structure']
     assert {k:source[k]for k in('before_position','number','name','page','unit','quantity')}=={
@@ -324,7 +324,7 @@ def test_cable_preparation_is_a_work_caption_instead_of_the_word_section():
     assert estimate['positions'][0]['section']is None
 
 
-@pytest.mark.parametrize('cost',['1','-1','O','—'])
+@pytest.mark.parametrize('cost',['1','-1','O'])
 @pytest.mark.parametrize('number',['8',''])
 def test_unqualified_literal_section_is_a_scope_barrier_not_an_accepted_new_title(cost,number):
     first=('','Раздел 1. Корпус 1')+('',)*8
@@ -369,3 +369,71 @@ def test_a_preserved_unread_section_has_an_unknown_scope_comment_in_excel():
     assert 'Исходный заголовок РДС'in found.comment.text
     assert 'Граница раздела не подтверждена'in found.comment.text
     assert 'Объём по заголовку РДС'not in found.comment.text
+
+
+@pytest.mark.parametrize('placeholder',['-','–','—'])
+@pytest.mark.parametrize('section',[False,True])
+def test_exact_legacy_dash_placeholders_retain_source_headers_and_contexts(placeholder,section):
+    name='Раздел 8. Учебный корпус'if section else'Учебное оборудование'
+    row=('8',name,'','')+(placeholder,)*6
+    estimate=parsed([row,work()])
+    expected=name+' '+ ' '.join((placeholder,)*3)
+    assert estimate['structure']==[{'before_position':0,'number':'8','name':expected,
+        'page':1,'unit':None,'quantity':None}]
+    actual=estimate['positions'][0]
+    assert actual['section']==(expected if section else None)
+    assert actual['group']==(None if section else{'number':'8','name':expected})
+    assert not any('Граница раздела не подтверждена'in w for w in estimate['warnings'])
+
+
+@pytest.mark.parametrize('change',['zero','ocr','number','dashword'])
+def test_mixed_cost_tokens_cannot_qualify_as_a_legacy_placeholder_heading(change):
+    row=list(('8','Учебное оборудование','','')+('-',)*6)
+    row[5]={'zero':'0','ocr':'O','number':'1','dashword':'- неизвестно'}[change]
+    estimate=parsed([tuple(row),work()])
+    assert estimate['positions'][0]['group']is None
+    assert not estimate['structure']
+
+
+def physical_parent(quantity='100',name='Учебная конструкция'):
+    return ('8',name,'м2',quantity)+('-',)*6
+
+
+def operation(number='8.1'):
+    return (number,'Монтаж учебной операции','м','3','0','10','10','0','30','30')
+
+
+@pytest.mark.parametrize('crosspage',[False,True])
+def test_dash_priced_declared_parent_volume_needs_explicit_child_and_is_not_summed(crosspage):
+    estimate=parsed([physical_parent()],[operation()])if crosspage else parsed([physical_parent(),operation()])
+    group=estimate['positions'][0]['group']
+    assert group=={'number':'8','name':'Учебная конструкция','unit':'м2','quantity':100,'page':1}
+    source=estimate['structure'][0]
+    assert 'source_only_unknown'not in source and source['quantity']==100
+    assert source['declared_parent_evidence']['child']['number']=='8.1'
+    assert source['declared_parent_evidence']['child']['page']==(2 if crosspage else 1)
+    assert not any(p['number']=='8'for p in estimate['positions'])
+
+
+@pytest.mark.parametrize('barrier',[heading('9'),('','Раздел 2')+('',)*8,
+    ('','ВСЕГО','','','','','','','','0'),operation('8.А'),operation('9.1')])
+def test_unconfirmed_dash_scope_remains_source_only_and_never_a_ghost_parent(barrier):
+    estimate=parsed([physical_parent(),barrier,operation('8.2')])
+    assert estimate['positions'][-1]['group']is None
+    assert estimate['structure'][0]['source_only_unknown']is True
+    assert 'declared_parent_evidence'not in estimate['structure'][0]
+
+
+@pytest.mark.parametrize('quantity,name',[('50','Учебная конструкция'),('100','Другая конструкция')])
+def test_conflicting_declared_scope_never_assigns_ambiguous_parent_volume(quantity,name):
+    estimate=parsed([physical_parent(),operation(),physical_parent(quantity,name),operation('8.2')])
+    assert all(p['group']is None for p in estimate['positions'])
+    assert any('разные названия'in w for w in estimate['warnings'])
+
+
+def test_identical_declared_parent_continuation_keeps_all_source_entries():
+    estimate=parsed([physical_parent()],[physical_parent(),operation()])
+    assert len(estimate['structure'])==2
+    assert all('declared_parent_evidence'in s and 'source_only_unknown'not in s for s in estimate['structure'])
+    assert estimate['positions'][0]['group']['quantity']==100
+    assert estimate['positions'][0]['group']['page']==2

@@ -364,6 +364,17 @@ def _zero_cost_caption(row):
                 and all(_amount(c) == 0 for c in printed))
 
 
+def _placeholder_costs(row):
+    return all(not c.strip() or c.strip() in ('-', '–', '—') for c in row[4:10])
+
+
+def _scope_placeholder_parent(row):
+    return bool(_CODE.fullmatch(row[0].strip().rstrip('.')) and _space(row[1]) and row[2].strip()
+                and _amount(row[3]) is not None and _placeholder_costs(row)
+                and any(c.strip() for c in row[4:10])
+                and not _space(row[1]).lower().startswith(_TOTALS) and not _section_caption(_space(row[1])))
+
+
 def _section_caption(name):
     return bool(re.match(r'^раздел(?:\s|№|\d|\.|$)', name, re.I))
 
@@ -389,6 +400,8 @@ def _zero_heading_rejected(state, warnings, candidate):
     number = candidate['number']
     state.setdefault('_zero_heading_blocked', set()).add(number)
     state['group'] = None
+    if candidate.get('kind') == 'scope_placeholder':
+        return  # Its original source-only unknown entry and reason remain visible.
     warnings.append(f'Стр. {candidate["page"]}: заголовок {number} «{candidate["name"][:80]}» '
                     'с нулевой ценой не подтверждён следующей строкой с подчинённым номером; '
                     'родитель работ не определён.')
@@ -409,7 +422,7 @@ def _zero_heading_conflict(state, number, page_number, warnings):
     for position in state['positions'][state.get('_zero_heading_section_start', 0):]:
         if (position.get('group') or {}).get('number') == number:
             position['group'] = None
-    warnings.append(f'Стр. {page_number}: у заголовка {number} разные названия; '
+    warnings.append(f'Стр. {page_number}: у заголовка {number} разные названия или данные об объёме; '
                     'родитель работ не определён.')
 
 
@@ -419,10 +432,15 @@ def _resolve_zero_heading(state, row, page_number, row_number, warnings):
         return
     number = row[0].strip().rstrip('.')
     # The same caption can be repeated at a page break before its first child.
-    if _zero_heading(row) and number == candidate['number'] and _space(row[1]) == candidate['name']:
+    scoped = candidate.get('kind') == 'scope_placeholder'
+    same = (_scope_placeholder_parent(row) and _space(row[2]) == candidate['unit']
+            and _amount(row[3]) == candidate['quantity']) if scoped else _zero_heading(row)
+    if same and number == candidate['number'] and _space(row[1]) == candidate['name']:
+        if scoped:
+            candidate.update(page=page_number, row=row_number, cells=list(row[:10]))
         state['_zero_heading_pending'] = candidate
         return
-    if number == candidate['number'] and _space(row[1]) != candidate['name']:
+    if number == candidate['number'] and (_space(row[1]) != candidate['name'] or (scoped and not same)):
         _zero_heading_conflict(state, number, page_number, warnings)
     if (not _CODE.fullmatch(number) or not number.startswith(candidate['number']+'.')
             or not _space(row[1]) or _space(row[1]).lower().startswith(_TOTALS)
@@ -432,9 +450,19 @@ def _resolve_zero_heading(state, row, page_number, row_number, warnings):
         _zero_heading_rejected(state, warnings, candidate)
         return
     group = {'number': candidate['number'], 'name': candidate['name']}
+    if scoped:
+        group.update(unit=candidate['unit'], quantity=candidate['quantity'], page=candidate['page'])
     state.get('_zero_heading_blocked', set()).discard(group['number'])
     state['group'] = group
     state['headings'][group['number']] = group
+    if scoped:
+        for source in candidate['entries']:
+            entry = state['structure'][source['index']]
+            entry.pop('source_only_unknown')
+            entry['declared_parent_evidence'] = {
+                'cells': source['cells'], 'row': source['row'],
+                'child': {'number': number, 'page': page_number, 'row': row_number}}
+        return
     state.setdefault('structure', []).append({
         'before_position': candidate['before_position'], **group, 'page': candidate['page'],
         'unit': None, 'quantity': None,
@@ -457,7 +485,7 @@ def _estimate_rows(cells, page_number, state, warnings):
         price = [_amount(c) for c in row[4:7]]
         money = [_amount(c) for c in row[7:10]]
         section_barrier = (_section_caption(name) and not row[2].strip() and not row[3].strip()
-            and any(c.strip() for c in row[4:10]) and not _zero_cost_caption(row))
+            and any(c.strip() for c in row[4:10]) and not _zero_cost_caption(row) and not _placeholder_costs(row))
         label = _space(' '.join(row[:7]))
         # A total caption may be right aligned in a cost column. It belongs
         # to this ruled footer when metadata/price columns are empty. Keep
@@ -536,13 +564,28 @@ def _estimate_rows(cells, page_number, state, warnings):
                 'before_position': len(state['positions']), 'number': number, 'name': name,
                 'page': page_number, 'unit': unit, 'quantity': quantity,
                 'source_only_unknown': True, 'source_cost_cells': list(row[4:10]), 'unknown_reason': reason})
+            entry_index = len(state['structure'])-1
+            old = state['headings'].get(number)
+            if _scope_placeholder_parent(row) and old and (
+                    old['name'] != name or (old.get('unit') is not None and
+                    (old['unit'] != unit or old.get('quantity') != quantity))):
+                _zero_heading_conflict(state, number, page_number, warnings)
             state.setdefault('_zero_heading_blocked', set()).add(number)
             state['headings'].pop(number, None)
             state['group'] = None
             warnings.append(f'Стр. {page_number}: позиция {number} «{name[:80]}»: '+reason)
+            if _scope_placeholder_parent(row) and number not in state.get('_zero_heading_conflicts', ()):
+                pending = state.get('_zero_heading_pending')
+                source = {'index': entry_index, 'cells': list(row[:10]), 'row': row_number}
+                if pending and pending.get('kind') == 'scope_placeholder':
+                    pending['entries'].append(source)
+                else:
+                    state['_zero_heading_pending'] = {'kind': 'scope_placeholder', 'number': number,
+                        'name': name, 'unit': unit, 'quantity': quantity, 'page': page_number,
+                        'row': row_number, 'cells': list(row[:10]), 'entries': [source]}
             continue
         if (all(v is None for v in price+money) and (not unit and quantity is None or _CODE.match(number))
-                and (not _CODE.fullmatch(number) or not any(c.strip() for c in row[4:10]))):
+                and (not _CODE.fullmatch(number) or _placeholder_costs(row))):
             # A numbered heading may give the volume of its works and leave the cost to them.
             title = _space(' '.join(row[1:7]) if not unit else row[1])
             if _CODE.match(number) and state['untitled']:
