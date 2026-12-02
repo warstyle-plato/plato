@@ -32,6 +32,21 @@ def test_cost_column_text_cannot_supply_a_false_checked_overall_total(change):
     assert not any(t['kind']=='overall' and t['checked']is True for t in estimate['totals'])
 
 
+@pytest.mark.parametrize('printed',['3OO,00',''])
+def test_unread_or_empty_right_total_retains_the_caption_and_unknown_reason(printed):
+    estimate,=documents.read(estimate_pdf(second=[footer(amount=printed)]))['estimates']
+    total,=estimate['totals']
+    assert total['label']=='ВСЕГО' and total['amount']is None and total['checked']is False
+    assert total['reason'] and (not printed or printed in total['reason'])
+
+
+def test_explicit_numeric_zero_total_is_not_confused_with_unknown():
+    position=('1.1','Учебная операция','шт','2','0,00','0,00','0,00','0,00','0,00','0,00')
+    estimate,=documents.read(estimate_pdf(first=[position],second=[footer(amount='0,00')]))['estimates']
+    total,=estimate['totals']
+    assert total['amount']==0 and total['checked']is True and not total['reason']
+
+
 from tests.test_contract_logical_ownership import pair, PROJECT, CUT  # noqa:E402,F401
 
 
