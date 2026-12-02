@@ -334,11 +334,11 @@ def _component_refresh_fields(record: dict) -> set[str]:
         if not (type(version) is int and version == composition.READER_VERSION):
             fields.add('estimate_composition')
     for estimate in record.get('estimates') or []:
+        version = estimate.get('reader_version')
+        if type(version) is int and version > documents.ESTIMATE_READER_VERSION:
+            raise ContractFilesProblem('Версия разбора РДС новее установленной. '
+                                       'Документ не изменён; требуется проверка версии приложения.')
         if estimate.get('positions') and not any(t.get('kind') == 'overall' for t in estimate.get('totals') or []):
-            version = estimate.get('reader_version')
-            if type(version) is int and version > documents.ESTIMATE_READER_VERSION:
-                raise ContractFilesProblem('Версия разбора РДС новее установленной. '
-                                           'Документ не изменён; требуется проверка версии приложения.')
             if not (type(version) is int and version == documents.ESTIMATE_READER_VERSION):
                 fields.add('estimates')
     return fields

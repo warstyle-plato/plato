@@ -47,6 +47,21 @@ def test_explicit_numeric_zero_total_is_not_confused_with_unknown():
     assert total['amount']==0 and total['checked']is True and not total['reason']
 
 
+@pytest.mark.parametrize('checked',[False,True])
+def test_future_estimate_reader_is_refused_before_using_or_rewriting_metadata(tmp_path,checked):
+    import hashlib
+    raw=estimate_pdf(second=[footer()]);sha=hashlib.sha256(raw).hexdigest()
+    record=files._record(sha,'synthetic-rds.pdf',raw,'2026-01-01T00:00:00Z')
+    for estimate in record['estimates']:
+        estimate['reader_version']=documents.ESTIMATE_READER_VERSION+1
+        if not checked:estimate['totals']=[]
+    folder=tmp_path/('c'*64);folder.mkdir();path=folder/(sha+'.json')
+    files._json(path,record);(folder/(sha+'.pdf')).write_bytes(raw);before=path.read_bytes()
+    with pytest.raises(files.ContractFilesProblem,match='новее установленной'):
+        files._current(folder,sha)
+    assert path.read_bytes()==before
+
+
 from tests.test_contract_logical_ownership import pair, PROJECT, CUT  # noqa:E402,F401
 
 
