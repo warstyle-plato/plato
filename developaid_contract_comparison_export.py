@@ -281,6 +281,14 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
             elif column >= 6 and not (measure and measure.get('kind') == 'unknown'):
                 value = _number(value)
             comment = measure.get('basis') or (source.get('comments') or {}).get(field) or ''
+            lineage = source.get('source_document') or {}
+            if (field == 'name' and (comparison.get('estimate_composition') or {}).get('state') == 'known'
+                    and lineage.get('sha256') == source.get('source_sha256') and lineage.get('sha256')):
+                comment = (comment+' Источник позиции РДС: '+str(lineage.get('filename') or lineage.get('title') or '')+
+                    '; SHA256: '+lineage['sha256']+'; приложение № '+str(lineage.get('annex') or 'не прочитано')+
+                    '; страница '+str(lineage['page'] if lineage.get('page') is not None else 'не прочитана')+
+                    '; индекс расчёта в PDF '+str(lineage['estimate_index'])+
+                    '; исходный номер позиции '+str(lineage.get('position_number') or 'не прочитан')+'.').strip()
             if column in (4, 5) and value is not None:
                 comment = (comment+' '+date_comment).strip()
             cell = put(excel_row, column, value, comment)

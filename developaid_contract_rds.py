@@ -565,6 +565,8 @@ def build(listed: dict) -> dict:
                        contract_quantity=position.get('quantity'))
             if estimate.get('source_document'):
                 row['source_estimate_index'] = estimate['source_document']['estimate_index']
+                row['source_document'] = {**estimate['source_document'],
+                    'page':position.get('page'), 'position_number':position.get('number')}
             targets = binding.get('lines') or [] if binding and binding.get('status') in ('confirmed', 'proposed') else []
             money_share = None
             if targets and all(target['code'] in scheduled and scheduled[target['code']].get('start') and
