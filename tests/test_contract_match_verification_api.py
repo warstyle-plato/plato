@@ -37,7 +37,8 @@ def test_verify_only_admits_admin_stage_profile_with_normal_cache(api,monkeypatc
     assert not (root/'monitor'/'.cumulative_jobs').exists()
 
 
-def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_stay_local(api,monkeypatch):
+@pytest.mark.parametrize('unidentified_amount', [0, 5])
+def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_stay_local(api,monkeypatch,unidentified_amount):
     client,root=api
     ledgers.store_archive(PROJECT,header_archive([('A.xlsx',ks()),('B.xlsx',ks(number='B-24'))]),'2026-10-01','first.zip')
     ledgers.store_archive(PROJECT,header_archive([('A.xlsx',grown())]),'2026-11-01','second.zip')
@@ -49,7 +50,7 @@ def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_
         for col,value in ((2,'ООО «Подрядчик»'),(3,number),(4,dt.date(2026,1,1)),(8,1000),(12,900)):sheet.cell(row,col,value)
     payments=workbook.create_sheet('Реестр платежей')
     for row,(number,day,amount) in enumerate((('A-12',dt.date(2026,1,1),100),('A-12',dt.date(2026,1,1),-25),
-                                            ('A-12',None,0),('B-24',dt.date(2026,1,1),0)),10):
+                                            ('A-12',None,unidentified_amount),('B-24',dt.date(2026,1,1),0)),10):
         for col,value in ((2,'Подрядчик ООО'),(3,number),(4,day),(6,'Аванс'),(9,dt.date(2026,10,5)),(10,amount)):payments.cell(row,col,value)
     workbook.save(folder/'2026-11-01.xlsx');workbook.close()
     reports=monitor._project_dir(PROJECT)/'daily';reports.mkdir()
@@ -73,9 +74,11 @@ def test_full_native_register_and_key_order_are_equal_and_original_cache_scopes_
     assert output['register']==expected['register']
     assert json.dumps(output['register'],ensure_ascii=False)==json.dumps(expected['register'],ensure_ascii=False)
     rows={row['contract']:row for row in output['register']['rows']}
-    assert rows['A-12']['advance']['paid'] is None
+    # Keep both the owner's zero-neutral rule and the nonzero unknown case
+    # through the full native verification endpoint and cache comparison.
+    assert rows['A-12']['advance']['paid'] == (None if unidentified_amount else 75)
     assert rows['A-12']['advance']['confirmed_paid']==75
-    assert rows['A-12']['advance']['unmatched_candidates']==1
+    assert rows['A-12']['advance']['unmatched_candidates']==int(bool(unidentified_amount))
     assert rows['B-24']['advance']['paid']==0
     assert len(rows['A-12']['progress']['series'])==2
     proof=output['diagnostics']['matching_cache_verification']

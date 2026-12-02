@@ -1157,6 +1157,8 @@ def _paid_in_chapters(rss: Path, estimate: dict[str, Any],
     keep = payment_in_chapters(estimate, chapters)
     selected, incomplete = [], []
     for row in actuals.read_payments(rss, include_incomplete=True, include_cell_metadata=True).get("rows") or []:
+        if actuals.payment_is_zero(row):
+            continue
         day = row.get("date")
         if day is not None and ((cut is not None and day > cut)
                                 or (since is not None and day < since)):

@@ -44,7 +44,7 @@ def source_case(tmp_path, monkeypatch, payments=(), limits=None, model_rows=None
     return rss, dashboard._funding_risk('demo', rss, CUT, {})
 
 
-@pytest.mark.parametrize('value', [None, 'неизвестно', True, 'NaN', 'inf'])
+@pytest.mark.parametrize('value', ['=SUM(3,4)', 'неизвестно', True, 'NaN', 'inf'])
 def test_invalid_payment_amount_survives_xlsx_as_unknown(tmp_path, monkeypatch, value):
     rss, funding = source_case(tmp_path, monkeypatch, [(CUT, value, '2.6')])
     rows = actuals.read_payments(rss, include_incomplete=True)['rows']
