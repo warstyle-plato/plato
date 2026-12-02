@@ -32,7 +32,7 @@ import developaid_monitor_archive_cache as archive_cache
 import developaid_contract_stage_profile as stage_profile
 
 MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
-PARSER_SCHEMA = 6
+PARSER_SCHEMA = 7
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES = 100
@@ -55,7 +55,8 @@ _PARSE_CACHE_LOCK = threading.Lock()
 _PARSE_CACHE_ENTRIES = 16
 _PARSE_CACHE_BYTES = 4 * 1024 * 1024
 _PARSE_CACHE_TOTAL_BYTES = 8 * 1024 * 1024
-_PARSER_FINGERPRINT = archive_cache.fingerprint(Path(__file__))
+_PARSER_FINGERPRINT = hashlib.sha256((archive_cache.fingerprint(Path(__file__))
+    + archive_cache.fingerprint(Path(__file__).with_name('developaid_monitor_ledger_lifetime.py'))).encode()).hexdigest()
 
 
 class _SheetRows(list):
@@ -300,7 +301,21 @@ def _read_workbook(filename: str, data: bytes, budget: dict | None = None, *,
                     cells += sheet.nrows * sheet.ncols
                     if cells > MAX_CELLS:
                         raise LedgerProblem('В книге слишком большая таблица для загрузки накопительных.')
-                    out.append((sheet.name, [_bounded_row([sheet.cell_value(r, c) for c in range(sheet.ncols)], budget)
+                    def saved_value(r, c):
+                        cell = sheet.cell(r, c)
+                        # BIFF explicitly types dates; never reinterpret an
+                        # ordinary numeric quantity or amount as a date.
+                        if cell.ctype == xlrd.XL_CELL_ERROR:
+                            return xlrd.error_text_from_code.get(cell.value, '#VALUE!')
+                        if cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                            return bool(cell.value)
+                        if cell.ctype == xlrd.XL_CELL_DATE:
+                            try:
+                                return xlrd.xldate.xldate_as_datetime(cell.value, wb.datemode)
+                            except (ValueError, OverflowError):
+                                return None
+                        return cell.value
+                    out.append((sheet.name, [_bounded_row([saved_value(r, c) for c in range(sheet.ncols)], budget)
                                              for r in range(sheet.nrows)]))
                     wb.unload_sheet(index)
                 return out
@@ -340,6 +355,8 @@ def _read_workbook(filename: str, data: bytes, budget: dict | None = None, *,
                                           for column, raw in enumerate(source) if raw.data_type == 'f'})
                     rows.bold_text_cells.update((row_number, column) for column, cell in enumerate(cached)
                                                 if isinstance(cell.value, str) and cell.font.bold)
+                    from developaid_monitor_ledger_lifetime import observe_formats
+                    observe_formats(rows, cached, row_number)
                     rows.append(_bounded_row(values, budget))
                 out.append((sheet.title, rows))
             return out
@@ -393,7 +410,9 @@ def _metadata(rows: list[list[Any]], filename: str = "", sheet: str = "") -> dic
     refs, dates = [], []
     for i, row in enumerate(rows[:40]):
         for j, value in enumerate(row):
-            label = _norm(value)
+            # A terminal colon belongs to the field label, not its identity.
+            # Keep the original label and exact value/label cells as evidence.
+            label = _norm(value).rstrip(' :')
             right = next(((k, v) for k, v in enumerate(row[j+1:], j+1)
                           if v is not None and _text(v)), None)
             if label in {'подрядчик', 'субподрядчик', 'генподрядчик', 'заказчик'} and right:
@@ -949,6 +968,12 @@ def _merged_cost_column(rows, hi: int, qi: int, plan_col: int, first_period: int
 
 
 def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
+    from developaid_monitor_ledger_lifetime import parse
+    lifetime = parse(filename, sheet, rows)
+    return lifetime if lifetime is not None else _annual_ledger(filename, sheet, rows)
+
+
+def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
     # Recognize a labelled table, not the file's name or a particular contractor.
     top = rows[:45]
     main_headers = [(i, r) for i, r in enumerate(top)
@@ -1548,6 +1573,8 @@ def parse_archive(data: bytes, filename: str = '') -> dict:
                 ledger = _ledger(name, title, rows)
                 if ledger is not None:
                     ledger['file_sha256'] = hashlib.sha256(payload).hexdigest()
+                    if ledger.get('period_scope') == 'construction_lifetime':
+                        ledger['scope_proof']['file_sha256'] = ledger['file_sha256']
                     result['ledgers'].append(ledger)
                     if (sum(len(l['items']) for l in result['ledgers']) > MAX_ITEMS
                             or sum(len(i['periods']) for l in result['ledgers'] for i in l['items']) > MAX_PERIOD_VALUES):

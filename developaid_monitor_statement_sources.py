@@ -29,6 +29,10 @@ def _content(value):
 
 def _qualified_source(reference, ledger):
     source = reference.get('source') or {}
+    if ledger is not None and ledger.get('period_year') is None:
+        from developaid_monitor_ledger_lifetime import valid_scope
+        if not valid_scope(ledger):
+            return False
     return bool(ledger is not None and source.get('filename') and source.get('sheet')
         and source.get('snapshot_id') and _day(reference.get('source_date'))
         and re.fullmatch(r'[0-9a-f]{64}', str(source.get('file_sha256') or '')))

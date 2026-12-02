@@ -135,14 +135,20 @@ def _ks6_reporting(row, fact, identity, sources, *, group, unread, observed):
     reference = references[0]
     snapshot, source_day, cut = _day(item.get('snapshot_date')), _day(source.get('source_date')), _day(fact.get('cut'))
     year = reference.get('period_year')
+    annual = (type(year) is int and cut is not None and 2000 <= year <= cut.year
+        and type(item.get('period_year')) is int and item['period_year'] == year)
+    lifetime = (year is None and item.get('period_year') is None
+        and reference.get('period_scope') == item.get('period_scope') == 'construction_lifetime'
+        and reference.get('native_lifetime_scope') is True
+        and reference.get('monetary_cut_proven') is True
+        and reference.get('quantity_cut') == fact.get('cut'))
     reported = item.get('reported_completed_quantity')
     quantity = reported if reported is not None else item.get('completed_quantity')
     if (item.get('is_group') is True or item.get('is_duplicate') is True
             or not snapshot or snapshot != source_day or not cut or snapshot > cut
             or item.get('quantity_cut') != fact.get('cut')
             or item.get('future_periods_excluded') is not False
-            or type(year) is not int or not 2000 <= year <= cut.year
-            or type(item.get('period_year')) is not int or item['period_year'] != year
+            or not (annual or lifetime)
             or reference.get('source_date') != item.get('snapshot_date')
             or not _numeric(quantity) or quantity != 0
             or _unit(item.get('unit')) != _unit(row['unit'])

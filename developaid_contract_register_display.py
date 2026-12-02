@@ -90,6 +90,32 @@ def qualified_statements(row, cut):
             for key, g in groups.items()]
 
 
+def qualified_lifetime_statements(row, cut):
+    """One qualified dated lifetime source; never add it to annual observations."""
+    if (row.get('logical_ownership') and not row.get('source_correction')
+            or (row.get('source_correction') or {}).get('warning') and not _prior_choice_proven(row)):
+        return []
+    found = {}
+    for value in row.get('reported_performance_sources') or []:
+        source = value.get('source') or {}
+        sha, sheet = source.get('file_sha256'), source.get('sheet')
+        if (value.get('period_scope') != 'construction_lifetime' or value.get('period_year') is not None
+                or value.get('native_lifetime_scope') is not True or value.get('monetary_cut_proven') is not True
+                or value.get('quantity_cut') != cut or value.get('financial_complete') is not True
+                or value.get('monetary_comparable') is not True or value.get('amount_scope') != 'statement'
+                or not _compatible(_basis(value.get('planned_amount_basis')), _basis(value.get('completed_amount_basis')))
+                or not _ratio(value.get('completion_ratio'),value.get('completed'),value.get('planned'))
+                or not isinstance(sha,str) or not re.fullmatch('[a-f0-9]{64}',sha)
+                or not isinstance(sheet,str) or not sheet or not _day(value.get('source_date'))
+                or value['source_date'] > cut or source.get('source_date') != value.get('source_date') or not source.get('snapshot_id')):
+            continue
+        key=(sha,sheet)
+        fingerprint=(value['planned'],value['completed'],value['completion_ratio'])
+        record=found.setdefault(key,{'value':value,'fingerprint':fingerprint,'conflict':False})
+        record['conflict'] |= record['fingerprint'] != fingerprint
+    return [entry['value'] for entry in found.values() if not entry['conflict']]
+
+
 def _reported_summary_reference(row, cut):
     """Retain the source's qualified printed ratio without rebinding its price."""
     summary = row.get('summary_progress') or {}
@@ -173,6 +199,14 @@ def completion(row, cut):
     stale = bool((row.get('source_correction') or {}).get('warning'))
     if stale and not _prior_choice_proven(row):
         return {**empty, 'why': 'Выбранные источники изменились. Подтвердите актуальный выбор источников.'}
+    references = row.get('reported_performance_sources') or []
+    lifetime_present = any(v.get('period_scope') == 'construction_lifetime' and v.get('native_lifetime_scope') is True for v in references)
+    if lifetime_present and any(type(v.get('period_year')) is int for v in references):
+        return {**empty, 'why': 'Годовые и накопительные источники пересекаются. Общий процент не выбран автоматически; сверьте состав архивов накопительных. Выбор роли выполнения не выбирает отдельную книгу.'}
+    if lifetime_present and row.get('lifetime_financial_sources_valid') is False:
+        return {**empty, 'why': 'Общий денежный итог накопительной требует сверки. Исходные значения строк сохранены отдельно; общий процент не рассчитан.'}
+    if lifetime_present and (row.get('detail_history') or {}).get('state') == 'unknown':
+        return {**empty, 'why': 'История накопительных требует сверки. Исходные наблюдения сохранены отдельно.'}
     first, second = _basis(row.get('amount_basis')), _basis(row.get('completed_basis'))
     direct = row.get('completion_ratio')
     if not stale and row.get('monetary_comparable') is True and _compatible(first, second) and _ratio(direct, row.get('completed'), row.get('amount'), nonnegative=False):
@@ -236,6 +270,16 @@ def completion(row, cut):
         reported = _reported_summary_reference(row, cut)
         if reported:
             return reported
+    lifetime_values = qualified_lifetime_statements(row, cut)
+    if len(lifetime_values) == 1:
+        value = lifetime_values[0]
+        return {'state': 'reference' if stale else 'known', 'ratio': value['completion_ratio'], 'scope': 'statement',
+                'planned': value['planned'], 'completed': value['completed'], 'source_count': 1, 'source_years': [],
+                'basis_label': 'денежное закрытие с начала строительства по датированным периодам',
+                'reference_label': 'Справочно по выбранному источнику.' if stale else '',
+                'caveat': 'База — стоимость позиций этой ведомости. Это не годовой итог и не физическая готовность.', 'why': ''}
+    if len(lifetime_values) > 1:
+        return {**empty, 'why': 'Несколько накопительных источников не сопоставлены; общий процент не сложен.'}
     groups = qualified_statements(row, cut)
     values = [g['value'] for g in groups if not g['conflict']]
     if values:
