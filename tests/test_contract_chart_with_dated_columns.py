@@ -27,10 +27,11 @@ def _body(page, top, rows):
         page.draw_line((BOUNDS[0], y), (BOUNDS[-1], y), width=.5)
 
 
-def pdf(marks=('10.05.26', '20.05.26', '30.05.26', '10.06.26'),segmented=False):
+def pdf(marks=('10.05.26', '20.05.26', '30.05.26', '10.06.26'),segmented=False,
+        contract_number='8-ТСТ', contract_date='01.05.2026'):
     document = pymupdf.open()
     page = _page(document)
-    _text(page, 30, 25, 'Приложение № 2 к Договору подряда № 8-ТСТ от 01.05.2026')
+    _text(page, 30, 25, f'Приложение № 2 к Договору подряда № {contract_number} от {contract_date}')
     _text(page, 30, 40, 'График производства работ')
     top, bottom = 60, 135
     for x in BOUNDS:

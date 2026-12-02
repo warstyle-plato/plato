@@ -147,7 +147,7 @@ def _legal_group(source):
 
 def _source_schedule(record):
     value = copy.deepcopy(record.get('schedule') or {})
-    for key in ('source_identity', 'anchor', 'calendar_state', 'unfit'):
+    for key in ('source_identity', 'anchor', 'calendar_state', 'unfit', 'reader_version'):
         value.pop(key, None)
     if value.get('calendar_basis') == 'relative':
         for line in value.get('lines') or []:

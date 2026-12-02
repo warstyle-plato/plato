@@ -308,13 +308,23 @@ def _stored(path: Path) -> dict:
 
 
 def _requires_refresh(record: dict) -> bool:
-    if record.get('reader') == documents.READER_VERSION or record.get('scan') is not None:
+    if record.get('scan') is not None:
         return False
     reader = record.get('reader')
     if isinstance(reader, int) and not isinstance(reader, bool) and reader > documents.READER_VERSION:
         raise ContractFilesProblem('Версия сохранённого разбора новее установленной. '
                                    'Документ не изменён; требуется проверка версии приложения.')
-    return True
+    if reader != documents.READER_VERSION:
+        return True
+    schedule = record.get('schedule')
+    if not isinstance(schedule, dict) or schedule.get('assumption') not in (
+            documents.CHART_DATES_ASSUMPTION, documents.CHART_INTERVALS_ASSUMPTION):
+        return False
+    version = schedule.get('reader_version')
+    if type(version) is int and version > documents.GPR_READER_VERSION:
+        raise ContractFilesProblem('Версия разбора ГПР новее установленной. '
+                                   'Документ не изменён; требуется проверка версии приложения.')
+    return not (type(version) is int and version == documents.GPR_READER_VERSION)
 
 
 def _current(folder: Path, sha: str) -> dict:
@@ -341,6 +351,7 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
     import developaid_contract_ownership as ownership
     ownership.require_unpinned_refresh(folder.name)
     path, pdf = folder / f"{sha}.json", folder / f"{sha}.pdf"
+    schedule_only = record.get('reader') == documents.READER_VERSION
     if not pdf.exists():
         record.setdefault("warnings", []).insert(
             0, "Файл документа не сохранился: показан прежний разбор, перечитать его нечем.")
@@ -351,6 +362,10 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
         if raw is None or hashlib.sha256(raw).hexdigest() != sha:
             raise ContractFilesProblem('Исходный PDF не соответствует сохранённому SHA256; разбор не использован.')
         fresh = _record(sha, record.get("filename", ""), raw, record.get("uploaded_at", ""))
+        if schedule_only:
+            # Only derived geometry changes. In particular, keep the exact
+            # approved price/terms evidence and any reader-continuity witness.
+            fresh = {**record, 'schedule': fresh.get('schedule')}
         if record.get("removed_at"):
             fresh["removed_at"] = record["removed_at"]
         if record.get('gpr_pending'):
@@ -368,13 +383,15 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
                 'from_reader': record.get('reader'), 'to_reader': documents.READER_VERSION,
                 'source_pdf_sha256': sha, 'previous_schedule_sha256': namespace.digest(record.get('schedule')),
                 'previous_metadata_sha256': hashlib.sha256(namespace.canonical(record)).hexdigest()})
-        if price_provenance:
+        if price_provenance and not schedule_only:
             import developaid_contract_price_provenance as provenance
             marker = provenance.build(record, fresh, sha, folder.name, raw,
                 price_provenance['metadata_sha256'], price_provenance['event'], price_provenance['before'])
             if marker is not None:
                 fresh[provenance.FIELD] = marker
     except ContractFilesProblem as exc:
+        if schedule_only:
+            raise
         fresh = {**record, "reader": documents.READER_VERSION, "estimates": [], "schedule": None,
                  "warnings": [str(exc)]}
     if _stage:

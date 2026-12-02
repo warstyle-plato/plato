@@ -38,6 +38,9 @@ from math import ceil, floor, fsum
 
 # Raise when reading changes: stored documents are then read again from their PDF.
 READER_VERSION = 18
+# Schedule geometry has its own cache epoch; it cannot change the approved
+# contract/price/terms reader or its historical provenance witness.
+GPR_READER_VERSION = 1
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -771,7 +774,26 @@ def _dated_bar_page(page, page_number, schedule):
     the name and the signature's right border are not extra data columns.
     Dates are source labels: either point bounds or explicitly printed ranges.
     """
+    across, down = _rules(page)
     grid = _Grid(page)
+    # Find the header's lower edge over its printed name column first. A
+    # footer frame can otherwise split even the metadata labels or move the
+    # page-wide grid's left edge before we recognise the header at all.
+    for word in _words(page):
+        if not word[4].lower().startswith('наименован'):
+            continue
+        x, y = (word[0]+word[2])/2, (word[1]+word[3])/2
+        below = [edge for edge, left, right in across if edge > y and left <= x <= right]
+        if not below:
+            continue
+        edge = min(below)
+        columns = _merge([x for x,y0,y1 in down if y0 < edge-1 <= y1])
+        candidate = _Grid(page, columns) if len(columns) >= 3 else None
+        if candidate and any(len(row) > 1 and _space(row[0]).startswith('№')
+                             and _space(row[1]).lower().startswith('наименован')
+                             for row in candidate.cells):
+            grid = candidate
+            break
     for header, row in enumerate(grid.cells):
         filled = [(i, _space(cell)) for i, cell in enumerate(row) if _space(cell)]
         if (len(filled) < 3 or not filled[0][1].startswith('№')
@@ -786,7 +808,6 @@ def _dated_bar_page(page, page_number, schedule):
         # Keep every physical calendar column, including one without a label.
         # Only the labelled metadata columns may merge stray rules through text.
         # The table's horizontal border excludes a separate signature border.
-        across, down = _rules(page)
         first_calendar = filled[first-1][0]+1
         top, bottom = grid.band(header)
         segments = sorted((x0, x1) for y, x0, x1 in across
@@ -799,28 +820,32 @@ def _dated_bar_page(page, page_number, schedule):
             # With no usable border keep the physical grid; an unread label
             # then makes dates unknown rather than removing calendar columns.
             right = grid.columns[-1]
-        calendar = [i for i in range(first_calendar, len(grid.columns)-1)
-                    if grid.columns[i] < right-1]
-        bounds = [grid.columns[i] for i, _ in filled[:first]] + [grid.columns[first_calendar]] + [
-            grid.columns[i+1] for i in calendar]
+        # A footer/signature frame can cross the calendar horizontally but
+        # does not divide its header. Only rules reaching the header's lower
+        # edge can bound calendar columns, including a column with no label.
+        physical = _merge([x for x,y0,y1 in down if y0 < bottom-1 <= y1
+                           and grid.columns[0]-1 <= x <= right+1] + [right])
+        if len(physical) < first+2:
+            continue
+        header_grid = _Grid(page, physical)
+        labelled = [(i, _space(cell)) for i, cell in enumerate(header_grid.cells[header])
+                    if _space(cell)]
+        if len(labelled) < first+1:
+            continue
+        calendar_left = physical[labelled[first-1][0]+1]
         if first == 2:
             # A signature frame below the body can cross both the name and
             # calendar in the page-wide grid. Only rules reaching the header
             # edge belong to this header. Printed column ordinals locate the
             # end of a merged name even when an early date label is missing.
-            physical = _merge([x for x,y0,y1 in down if y0 < bottom-1 <= y1
-                               and grid.columns[0]-1 <= x <= right+1] + [right])
-            if len(physical) < 4:
-                continue
-            header_grid = _Grid(page, physical)
             ordinal = [(i,_space(cell)) for i,cell in enumerate(header_grid.cells[header+1])
                        if _space(cell)] if header+1 < len(header_grid.cells) else []
             numbered = len(ordinal) >= 3 and [v for _,v in ordinal] == [str(i+1) for i in range(len(ordinal))]
             calendar_left = physical[ordinal[2][0]] if numbered else physical[2]
-            bounds = [grid.columns[i] for i,_ in filled[:first]] + [x for x in physical if x >= calendar_left]
-            grid = _Grid(page, bounds)
-            row = grid.cells[header]
-            calendar = list(range(first,len(bounds)-1))
+        bounds = [physical[i] for i,_ in labelled[:first]] + [x for x in physical if x >= calendar_left]
+        grid = _Grid(page, bounds)
+        row = grid.cells[header]
+        calendar = list(range(first,len(bounds)-1))
         assumption = CHART_DATES_ASSUMPTION if dated else CHART_INTERVALS_ASSUMPTION
         if dated:
             marks = [_CHART_DATE.findall(_space(row[i])) for i in calendar]
@@ -1615,6 +1640,8 @@ def _read(document, data: bytes = b'') -> dict:
     if out['schedule']:
         out['schedule'].pop('section', None)
         _check_schedule(out['schedule'])
+        if out['schedule'].get('assumption') in (CHART_DATES_ASSUMPTION, CHART_INTERVALS_ASSUMPTION):
+            out['schedule']['reader_version'] = GPR_READER_VERSION
         source_sha = hashlib.sha256(data).hexdigest()
         for annotation in out['schedule'].get('personnel_annotations') or []:
             annotation['source']['sha256'] = source_sha
