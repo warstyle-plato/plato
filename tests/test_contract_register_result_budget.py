@@ -269,7 +269,7 @@ def route_helper(monkeypatch, store_type):
         def __init__(self, status, detail, headers=None):
             self.status, self.detail, self.headers = status, detail, headers
 
-    monkeypatch.setattr(ledgers, "snapshot_job_context", lambda project: SOURCE_CONTEXT)
+    monkeypatch.setattr(ledgers, "snapshot_job_context", lambda project, **kwargs: SOURCE_CONTEXT)
     monkeypatch.setattr(ledgers, "validate_snapshot_job_context", lambda context: None)
     monkeypatch.setattr(jobs, "Store", store_type)
     monkeypatch.setattr(jobs, "owner_binding", lambda *args: OWNER)
@@ -317,7 +317,7 @@ def test_only_trusted_normal_view_receives_extended_budget(monkeypatch, route, f
     expected = {"result_limit_bytes": jobs.MAX_EXTENDED_RESULT_BYTES} if operation == "view" else {}
     if family == 'contracts':
         import developaid_contract_control as control
-        expected['result_revision'] = control.CALCULATION_REVISION
+        expected['result_revision'] = control.BOOK_READ_ADMISSION_REVISION
     assert captured == [expected]
     if operation == "view":
         assert (route, family) == ("monitor_contracts_build", "contracts")

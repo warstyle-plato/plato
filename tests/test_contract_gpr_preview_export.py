@@ -239,6 +239,7 @@ def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_v8_nonce_bu
     # while lacking the source-backed KS-6a reporting-zero projection; v7 still mixed monetary components.
     with monkeypatch.context() as legacy:
         legacy.setattr(control, 'CALCULATION_REVISION', legacy_revision)
+        legacy.setattr(control, 'BOOK_READ_ADMISSION_REVISION', legacy_revision)
         legacy.setattr(export, 'SCHEMA', 'contract-gpr-performance-xlsx-v13')
         if legacy_revision.endswith('-v5'):
             legacy.setattr(export, 'bind_snapshot', lambda *args, **kwargs: {
@@ -272,7 +273,7 @@ def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_v8_nonce_bu
     fresh = finished(client, client.post('/monitor/contracts/documents', json={**base, 'ticket': new_ticket}))
     assert calls == ['documents']
     assert fresh['contract_calculation_revision'] == current_revision
-    assert store._meta(new_ticket)['result_revision'] == current_revision
+    assert store._meta(new_ticket)['result_revision'] == control.BOOK_READ_ADMISSION_REVISION
     assert fresh['gpr_export']['schema'] == export.SCHEMA
     assert fresh['gpr_export']['available'] and fresh['gpr_export']['mode'] == 'preview'
     assert fresh['gpr_export']['draft'] is True

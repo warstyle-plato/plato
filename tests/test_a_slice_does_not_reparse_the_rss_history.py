@@ -95,7 +95,7 @@ def test_payment_modes_share_saved_rows_and_preserve_unknowns_and_refunds(tmp_pa
     raw = _rss_book(payments=[(WEEKS[-1], 1_000_000), (WEEKS[-1], 0),
                               (WEEKS[-1], -250_000)])
     book = openpyxl.load_workbook(io.BytesIO(raw))
-    book["Реестр платежей"]["J11"] = None
+    book["Реестр платежей"]["J11"] = "=SUM(3,4)"
     output = io.BytesIO(); book.save(output); book.close()
     monitor.store_estimate("Тест", output.getvalue(), WEEKS[-1])
     path = monitor._project_dir("Тест") / "estimate" / f"{WEEKS[-1]}.xlsx"

@@ -6,6 +6,7 @@ selected execution, qualified price and existing legal-document owners.
 from __future__ import annotations
 
 import datetime as dt
+import copy
 
 import developaid_contract_identity as identity
 import developaid_contract_identity_store as store
@@ -112,6 +113,40 @@ def _raw_register(project, cut):
         return contracts.build(project, cut, include_history=False)
 
 
+def _active_source_correction(state, ids):
+    event = next((event for event in state['active'] if event['action'] == 'correct_sources'
+                  and {m['raw_id'] for m in event['payload']['members']} == set(ids)), None)
+    if event is None:
+        return None
+    payload = event['payload']
+    canonical = next(m for m in payload['members'] if m['source_token'] == payload['canonical_source_token'])
+    return {'decision_id': event['event_id'], 'recorded_at': event['recorded_at'],
+            'raw_ids': sorted(ids), 'canonical_source_token': payload['canonical_source_token'],
+            'canonical_identity': copy.deepcopy(canonical['identity']),
+            'roles': copy.deepcopy(payload['roles']),
+            # Display only bounded operands and source labels. The complete
+            # native evidence remains in the unchanged journal payload.
+            'selected_values': {
+                'price': {key: copy.deepcopy(payload['selected_values']['price'].get(key)) for key in
+                          ('amount', 'amount_basis', 'amount_source', 'amount_source_label')},
+                'execution': {key: copy.deepcopy(payload['selected_values']['execution'].get(key)) for key in
+                              ('completed', 'completed_basis', 'completed_works', 'completed_materials',
+                               'works_materials_split', 'source_date', 'source_snapshot_id', 'source_kind')}},
+            'history_note': ('Совпадение показанных значений не подтверждает неизменность всех оснований прежнего решения. '
+                             'Новое подтверждение относится к текущим выбранным источникам.')}
+
+
+def _replacement(checked, supersedes_decision_id):
+    if supersedes_decision_id is None:
+        return None
+    if not _hash(supersedes_decision_id):
+        raise store.IdentityProblem('Выберите действующее подтверждение этой группы.', 400)
+    active = checked['active_source_correction']
+    if active is None or active['decision_id'] != supersedes_decision_id:
+        raise store.IdentityProblem('Прежнее подтверждение группы изменилось. Обновите проверку источников.', 409)
+    return active
+
+
 def _inventory(project, raw_ids, cut):
     import developaid_monitor_contracts as contracts
     ids = identity.correction_ids(raw_ids)
@@ -143,7 +178,8 @@ def _inventory(project, raw_ids, cut):
               'raw_ids': ids, 'revision': state['revision'], 'decision_head': state['head'],
               'source_versions': versions, 'reviewed_archives': archives,
               'bindings': identity.metadata_inventory(project, ids, correction=True),
-              'candidates': candidates, 'financial_acceptance_required': False}
+              'candidates': candidates, 'financial_acceptance_required': False,
+              'active_source_correction': _active_source_correction(state, ids)}
     result['inventory_sha256'] = store.digest(result)
     if len(store.canonical(result)) > identity.MAX_OUTPUT_BYTES:
         raise store.IdentityProblem('Проверка источников превышает ограниченный размер.', 413)
@@ -169,31 +205,48 @@ def _selection(checked, rows, canonical_source_token, execution_token_value, pri
 
 
 @store.in_namespace
-def preview(project, raw_ids, cut, *, canonical_source_token, execution_token, price_token, documents_raw_id):
+def preview(project, raw_ids, cut, *, canonical_source_token, execution_token, price_token, documents_raw_id,
+            supersedes_decision_id=None):
     checked, rows = _inventory(project, raw_ids, cut)
+    _replacement(checked, supersedes_decision_id)
     canonical, roles = _selection(checked, rows, canonical_source_token, execution_token, price_token, documents_raw_id)
+    execution = rows[roles['execution_raw_id']]
+    price = rows.get(roles['price_raw_id']) or {}
     checked['preview'] = {'canonical_identity': canonical['identity'], 'logical_id': canonical['raw_id'],
         'roles': roles, 'old_identities': [candidate['identity'] for candidate in checked['candidates']],
+        'supersedes_decision_id': supersedes_decision_id,
+        'selected_summary': {
+            'price': {'raw_id': roles['price_raw_id'], **{key: price.get(key) for key in
+                      ('amount', 'amount_basis', 'amount_source', 'amount_source_label')}},
+            'execution': {'raw_id': roles['execution_raw_id'], **{key: execution.get(key) for key in
+                          ('completed', 'completed_basis', 'completed_works', 'completed_materials', 'source_date')}},
+            'documents': {'raw_id': roles['documents_raw_id']}},
         'consequences': ['Исходные карточки и документы сохраняются по прежним адресам.',
                          'Выполнение и цена берутся из выбранных источников без сложения копий.',
                          'Срок, ГПР и выборы позиций читаются из выбранной карточки документов.',
                          'Новые КС с точными исправленными реквизитами и проверенные ДС этой карточки читаются штатно.',
                          'Процент и остаток требуют совместимых оснований; оплаты и связи работ не переносятся.']}
+    if supersedes_decision_id is not None:
+        checked['preview']['consequences'].append(
+            'Прежнее решение останется в истории. Текущее решение будет заменено целиком после явного подтверждения.')
     checked['preview_sha256'] = store.digest(checked)
+    if len(store.canonical(checked)) > identity.MAX_OUTPUT_BYTES:
+        raise store.IdentityProblem('Предварительный просмотр источников превышает ограниченный размер.', 413)
     return checked
 
 
 @store.in_namespace
 def confirm(project, raw_ids, cut, *, expected_revision, expected_decision_head, inventory_sha256,
             preview_sha256, source_tokens, canonical_source_token, execution_token, price_token,
-            documents_raw_id, note, actor):
+            documents_raw_id, note, actor, supersedes_decision_id=None):
     if (not isinstance(note, str) or not note.strip() or len(note) > 500
             or not isinstance(source_tokens, list) or any(not _hash(token) for token in source_tokens)
             or len(source_tokens) != len(set(source_tokens))):
         raise store.IdentityProblem('Укажите все проверенные версии и основание исправления.', 400)
     with store.locked(project), identity._binding_locks(project, raw_ids, correction=True):
         selection = dict(canonical_source_token=canonical_source_token, execution_token=execution_token,
-                         price_token=price_token, documents_raw_id=documents_raw_id)
+                         price_token=price_token, documents_raw_id=documents_raw_id,
+                         supersedes_decision_id=supersedes_decision_id)
         checked = preview(project, raw_ids, cut, **selection)
         if (type(expected_revision) is not int or checked['revision'] != expected_revision
                 or checked['decision_head'] != expected_decision_head
@@ -220,6 +273,10 @@ def confirm(project, raw_ids, cut, *, expected_revision, expected_decision_head,
         validate_payload(payload)
         if preview(project, raw_ids, cut, **selection)['preview_sha256'] != preview_sha256:
             raise store.IdentityProblem('Данные изменились во время проверки. Решение не сохранено.', 409)
+        if supersedes_decision_id is not None:
+            return store.supersede_sources_locked(project, expected_revision=expected_revision,
+                expected_head=expected_decision_head, actor=actor, decision_id=supersedes_decision_id,
+                payload=payload)
         return store.append_locked(project, expected_revision=expected_revision, actor=actor,
                                    action='correct_sources', payload=payload)
 
@@ -271,6 +328,13 @@ def resolve(project, event, cut, *, register=None, cache=None, active=True):
     new_execution = [m for m in new_versions if m['raw_id'] == roles['execution_raw_id']]
     execution_fresh = bool(originals_intact and execution is not None and
         (not new_execution or extra_archives_safe and all(lawful_execution(m) for m in new_execution)))
+    book_choice = (execution or {}).get('execution_book_choice')
+    if book_choice is not None:
+        # A separate human decision selects execution only. It cannot certify
+        # identity membership, the full price, a signature or a GPR source.
+        execution_fresh = bool(originals_intact and book_choice.get('state') == 'selected'
+            and book_choice.get('raw_id') == roles['execution_raw_id']
+            and book_choice.get('family_ids') == ids)
     evidence = payload['price_document_evidence']
     document_evidence_intact = True
     if evidence is not None:
@@ -330,6 +394,13 @@ def project_row(register, resolution):
     row = {key: value for key, value in execution.items() if key not in HEAVY_FIELDS}
     if not resolution['role_freshness']['execution']:
         row.update(resolution['selected_values']['execution'])
+        if (execution.get('execution_book_choice') or {}).get('state') == 'stale':
+            # The prior role decision is history, not a fallback execution
+            # value after a newer explicit book choice has become stale.
+            row.update(completed=None, completed_basis='unspecified', completed_works=None,
+                completed_materials=None, works_materials_split=False,
+                reported_performance_sources=[], statement_progress={'state': 'unknown', 'ratio': None,
+                    'why': execution['execution_book_choice']['reason']})
     row.update(resolution['canonical_identity'])
     if not row.get('subject'):
         names = [item.get('name') for item in execution.get('physical_items') or []

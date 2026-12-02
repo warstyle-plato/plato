@@ -276,6 +276,11 @@ def metadata_inventory(project, raw_ids, *, correction=False, _read=None):
     result = {'terms_file': terms_pin, 'work_links_file': links_pin, 'header_dates_file': header_pin, 'cards': out,
             'metadata_files_read': read.files, 'metadata_bytes_read': read.bytes,
             'old_choice_files_modified': False}
+    import developaid_contract_execution_books as execution_books
+    book_pin = execution_books.journal_pin(project, read.read)
+    if book_pin is not None:
+        result['execution_book_choices'] = book_pin
+        result.update(metadata_files_read=read.files, metadata_bytes_read=read.bytes)
     if read.price_pdf_files:
         result.update(price_source_bytes_read=read.price_pdf_bytes, price_source_files_read=read.price_pdf_files)
     return result

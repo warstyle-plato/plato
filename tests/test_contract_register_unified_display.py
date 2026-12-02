@@ -442,9 +442,15 @@ def _completed(store, ticket, owner, purpose):
 
 
 @pytest.mark.parametrize('old_schema', ['contract-register-display-v1', 'contract-register-display-v2'])
-def test_retained_display_snapshot_is_not_relabelled_and_fresh_admission_builds_once(tmp_path, old_schema):
+def test_retained_display_snapshot_is_not_relabelled_and_fresh_admission_builds_once(tmp_path, old_schema, monkeypatch):
     import developaid_management_report_jobs as jobs
     import developaid_contract_control as control
+    import developaid_monitor as monitor
+    import developaid_monitor_ledgers as ledgers
+    import developaid_contract_execution_books as execution_books
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'native-source-context')
+    admitted = execution_books.read_seal(ledgers.snapshot_job_context(
+        'Current display fixture', execution_cut=CUT, force_execution_roster=True))
     assert display.SCHEMA == 'contract-register-display-v3'
     old = {'ok': True, 'register': {'rows': [], 'display_schema': old_schema},
            'contract_calculation_revision': control.CALCULATION_REVISION}
@@ -456,12 +462,13 @@ def test_retained_display_snapshot_is_not_relabelled_and_fresh_admission_builds_
     frozen = copy.deepcopy(store._meta(first)); calls = []
     def produce():
         calls.append(True)
-        return {**old, 'register': display.attach({'rows': [row()]}, CUT)}
+        return {**old, 'register': display.attach({'rows': [row()]}, CUT),
+                'contract_execution_book_seal': copy.deepcopy(admitted)}
     resumed = store.start(owner, purpose, params, produce, first)
     assert not calls and resumed['register'] == retained['register']
     with pytest.raises(jobs.JobProblem) as error:
         _current_guard()(resumed)
-    assert error.value.status == 409 and error.value.code == 'source_changed'
+    assert error.value.status == 409 and error.value.code == 'calculation_changed'
     with pytest.raises(jobs.JobProblem):
         store.start(owner, purpose, {**params, 'contract_register_display_schema': display.SCHEMA}, produce, first)
     assert store._meta(first) == frozen

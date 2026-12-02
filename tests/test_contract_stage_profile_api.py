@@ -73,8 +73,8 @@ def test_full_ordinary_register_is_identical_and_chunks_keep_their_policies(api)
     assert set(meta) <= {'ticket','owner','profile','request','created','state',
                          'result_limit_bytes','compress_result','gzip_result','result_bytes','context','result_revision'}
     import developaid_contract_control as control
-    assert meta['result_revision'] == control.CALCULATION_REVISION
-    assert meta['context'] == ledgers.snapshot_job_context(PROJECT)
+    assert meta['result_revision'] == control.BOOK_READ_ADMISSION_REVISION
+    assert meta['context'] == ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
     for accept_gzip in (False, True):
         parts = []; offset = 0
         while True:
@@ -125,17 +125,20 @@ def test_current_calculation_fingerprint_accepts_omitted_and_false_flag_unchange
     owner = jobs.owner_binding(KEY, '', purpose)
     import developaid_contract_control as control
     import developaid_contract_register_display as display
-    context = ledgers.snapshot_job_context(PROJECT)
+    context = ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
     legacy_payload = {'operation': 'view', 'click': 'a'*32, 'project': PROJECT, 'cut': CUT,
                       'contract_calculation_revision':control.CALCULATION_REVISION,'source_context':context,
                       'contract_register_display_schema':display.SCHEMA}
-    # The calculation is current; only omitted/false diagnostic flags are old.
+    # This producer-admitted calculation is current; only the diagnostic flags
+    # are omitted. An unsealed historical financial DTO is a separate negative.
+    import developaid_contract_execution_books as execution_books
     legacy_result = {'ok': True, 'register': {'rows': [], 'unknown': None, 'zero': 0,
                                           'display_schema':display.SCHEMA},
-                     'contract_calculation_revision':control.CALCULATION_REVISION}
+                     'contract_calculation_revision':control.CALCULATION_REVISION,
+                     'contract_execution_book_seal':execution_books.read_seal(context)}
     store.start(owner, purpose, legacy_payload, lambda: legacy_result, 'a'*32,
                 result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES, context=context,
-                result_revision=control.CALCULATION_REVISION)
+                result_revision=control.BOOK_READ_ADMISSION_REVISION)
     response = poll(client,'a'*32)
     assert response.status_code == 200 and 'diagnostics' not in response.json()
     before = store._meta('a'*32)

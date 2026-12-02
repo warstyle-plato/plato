@@ -210,7 +210,54 @@ def _normalized(text: Any) -> str:
     return re.sub(r"\s+", " ", str(text or "").replace("ё", "е")).strip().lower()
 
 
-def _sheet(path: Any, name: str, *, max_col: int | None = None) -> Any:
+def _payment_formula_metadata(workbook, sheet) -> dict:
+    """Bounded native J provenance, including declared shared/array ranges.
+
+    data_only cannot distinguish a literal blank from a formula with no saved
+    result. Failure to inspect the source is unknown, never permission to zero.
+    No formula is evaluated and no source bytes are changed.
+    """
+    import xml.etree.ElementTree as ET
+    from openpyxl.utils.cell import coordinate_from_string, column_index_from_string, range_boundaries
+
+    namespace = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    ranges = []
+    try:
+        archive, part = workbook._archive, sheet._worksheet_path
+        if archive.getinfo(part).file_size > 32 * 1024 * 1024:
+            return {'known': False, 'reason': 'formula_source_size_limit'}
+        with archive.open(part) as stream:
+            first, count = True, 0
+            for event, element in ET.iterparse(stream, events=('start', 'end')):
+                if first:
+                    first = False
+                    if element.tag != namespace+'worksheet':
+                        return {'known': False, 'reason': 'unsupported_worksheet_namespace'}
+                if event != 'end':
+                    continue
+                if element.tag == namespace+'c':
+                    count += 1
+                    if count > 1_000_000:
+                        return {'known': False, 'reason': 'formula_source_cell_limit'}
+                    formula = element.find(namespace+'f')
+                    if formula is not None:
+                        column, row = coordinate_from_string(element.attrib['r'])
+                        if column_index_from_string(column) == 10:
+                            ranges.append((row, row))
+                        if formula.get('ref'):
+                            left, top, right, bottom = range_boundaries(formula.get('ref'))
+                            if left <= 10 <= right:
+                                ranges.append((top or 1, bottom or 1_048_576))
+                    element.clear()
+                elif element.tag == namespace+'row':
+                    element.clear()
+        return {'known': True, 'ranges': ranges}
+    except Exception:
+        return {'known': False, 'reason': 'formula_source_unavailable'}
+
+
+def _sheet(path: Any, name: str, *, max_col: int | None = None,
+           payment_formula_metadata: dict | None = None) -> Any:
     """Строки листа. Источником может быть путь или уже прочитанные байты.
 
     Веб-сервис принимает файл телом запроса и на диск его кладёт сам; заставлять
@@ -223,6 +270,8 @@ def _sheet(path: Any, name: str, *, max_col: int | None = None) -> Any:
     try:
         if name not in workbook.sheetnames:
             raise KeyError(f"в книге нет листа «{name}»: {workbook.sheetnames}")
+        if payment_formula_metadata is not None:
+            payment_formula_metadata.update(_payment_formula_metadata(workbook, workbook[name]))
         # Native callers opt into their fixed schema. Generic proposals may
         # reuse these sheet names and retain every month/column by default.
         for row in workbook[name].iter_rows(values_only=True, max_col=max_col):
@@ -319,7 +368,7 @@ def _cached_read(fn, *, cache_name: str | None = None):
             stat = os.stat(path)
         except (TypeError, OSError):
             return fn(path, *args, **kwargs)
-        key = (name, str(path), stat.st_mtime_ns, stat.st_size,
+        key = (name, _SOURCE_PRINT, str(path), stat.st_mtime_ns, stat.st_size,
                args, tuple(sorted(kwargs.items())))
         blob = _READ_CACHE.get(key)
         if blob is not None:
@@ -1486,6 +1535,11 @@ def borrowed(source: Any) -> bool:
     return "заем" in str(source or "").lower().replace("ё", "е")
 
 
+def payment_is_zero(row: dict[str, Any]) -> bool:
+    """A known zero has no date, scope or monetary completeness effect."""
+    return money_value(row.get('amount')) == 0
+
+
 def _payment_amount_cell(value: Any, source_row: int) -> dict[str, Any]:
     """Describe only the saved value already read with data_only=True."""
     state, raw, truncated = "saved_value", value, False
@@ -1582,7 +1636,9 @@ def _read_payment_rows(path: str | Path) -> list[dict[str, Any]]:
     """
     rows: list[dict[str, Any]] = []
     headers = []
-    for index, row in enumerate(_sheet(path, _PAYMENTS_SHEET, max_col=max(_PAYMENTS_COLUMNS.values()) + 1), 1):
+    formulas = {}
+    for index, row in enumerate(_sheet(path, _PAYMENTS_SHEET,
+            max_col=max(_PAYMENTS_COLUMNS.values()) + 1, payment_formula_metadata=formulas), 1):
         if index < _PAYMENTS_FIRST_ROW:
             headers.append(row)
             continue
@@ -1599,6 +1655,17 @@ def _read_payment_rows(path: str | Path) -> list[dict[str, Any]]:
         if unused_payment_lookup(row):
             continue
         source = str(cell("source") or "").strip()
+        raw_amount = cell('amount')
+        blank = raw_amount is None or isinstance(raw_amount, str) and not raw_amount.strip()
+        formula = (any(first <= index <= last for first, last in formulas.get('ranges', []))
+                   if formulas.get('known') else None)
+        amount_cell = _payment_amount_cell(raw_amount, index)
+        if blank:
+            amount_cell.update(formula_present=formula, blank_amount_as_zero=formula is False)
+            if formula is True:
+                amount_cell['state'] = 'missing_formula_result'
+            elif formula is None:
+                amount_cell['state'] = 'formula_provenance_unavailable'
         item = {
             "contractor": str(cell("contractor") or "").strip(),
             "contract": str(cell("contract") or "").strip(),
@@ -1608,8 +1675,9 @@ def _read_payment_rows(path: str | Path) -> list[dict[str, Any]]:
             "estimate_code": _code(cell("estimate_code")),
             "article_name": str(cell("article_name") or "").strip(),
             "date": _date(cell("date")),
-            "amount": cell("amount"),
-            "_amount_cell": _payment_amount_cell(cell("amount"), index),
+            "amount": raw_amount,
+            "_blank_amount_as_zero": blank and formula is False,
+            "_amount_cell": amount_cell,
             "source": source,
             "own_funds": _OWN_FUNDS_MARKER in _normalized(source),
             "source_row": index,
@@ -1632,20 +1700,21 @@ def read_payments(path: str | Path, *, include_incomplete: bool = False,
     """
     rows: list[dict[str, Any]] = []
     for item in _read_payment_rows(path):
+        blank_as_zero = item.pop('_blank_amount_as_zero', False)
         allocation = item.pop('_contract_allocation', None)
         if include_contract_allocation and allocation is not None:
             item['contract_allocation'] = allocation
         observed = item.pop("_amount_cell", None)
         if include_cell_metadata and observed is not None:
             item["amount_cell"] = observed
-        amount = money_value(item["amount"]) if include_incomplete else _money(item["amount"])
+        amount = (0.0 if blank_as_zero else money_value(item["amount"])) if include_incomplete else _money(item["amount"])
         if not include_incomplete:
             if not amount:
                 continue
             item.pop("source_row")
         item["amount"] = amount
         rows.append(item)
-    dated = [item for item in rows if item["date"]]
+    dated = [item for item in rows if item["date"] and not payment_is_zero(item)]
     def total(items):
         return (sum(item["amount"] for item in items)
                 if all(item["amount"] is not None for item in items) else None)
@@ -1809,6 +1878,8 @@ def payments_by_article(
         return True
 
     for item in payments["rows"]:
+        if payment_is_zero(item):
+            continue
         current_item.update(value=item, pair=None, party=None, candidates=None)
         amount, month = item["amount"], item["date"]
         if amount is None:

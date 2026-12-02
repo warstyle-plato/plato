@@ -344,7 +344,13 @@ def _completed(store, ticket, owner, purpose):
     raise AssertionError('Native local job did not complete')
 
 
-def test_retained_v8_ticket_is_rejected_immutable_and_fresh_click_executes_current_producer(tmp_path):
+def test_retained_v8_ticket_is_rejected_immutable_and_fresh_click_executes_current_producer(tmp_path, monkeypatch):
+    import developaid_monitor as monitor
+    import developaid_monitor_ledgers as ledgers
+    import developaid_contract_execution_books as execution_books
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'native-source-context')
+    admitted = execution_books.read_seal(ledgers.snapshot_job_context(
+        'Current reporting fixture', execution_cut=CUT, force_execution_roster=True))
     current = card()
     current['contract_calculation_revision'] = control.CALCULATION_REVISION
     old = copy.deepcopy(current)
@@ -362,12 +368,13 @@ def test_retained_v8_ticket_is_rejected_immutable_and_fresh_click_executes_curre
     calls = []
     def produce():
         calls.append(True)
-        return card() | {'contract_calculation_revision': control.CALCULATION_REVISION}
+        return card() | {'contract_calculation_revision': control.CALCULATION_REVISION,
+                         'contract_execution_book_seal': copy.deepcopy(admitted)}
     resumed = store.start(owner, purpose, old_params, produce, old_ticket)
     assert not calls and resumed['rds_comparison'] == retained['rds_comparison']
     with pytest.raises(jobs.JobProblem) as error:
         _current_guard()(resumed)
-    assert error.value.status == 409 and error.value.code == 'source_changed'
+    assert error.value.status == 409 and error.value.code == 'calculation_changed'
     assert store._meta(old_ticket) == frozen
     fresh_params = {**old_params, 'click': fresh_ticket}
     store.start(owner, purpose, fresh_params, produce, fresh_ticket)
