@@ -20,9 +20,11 @@ import urllib.request
 import zipfile
 import developaid_contract_identity_store as ns
 
-SCHEMA = 'contract-disk-intake-v5'
+SCHEMA = 'contract-disk-intake-v6'
 API = 'https://cloud-api.yandex.net/v1/disk/public/resources'
-ROLES = {'Юрист', 'Сметчик'}
+ACT_ROLES = {'Экономист', 'Сметчик'}
+ROLES = {'Юрист'} | ACT_ROLES
+EXCLUDED_ROOTS = {'Сметчик (архив)', 'Строитель', 'Бухгалтер', 'Служебные'}
 KINDS = {'Договор', 'Дополнительные соглашения', 'РДС', 'ГПР', 'КС-2', 'КС-6а', 'Акты передачи площадки'}
 LEGAL_DOCUMENTS = 'Документы договора'
 COMMON = 'Сводная по закрытию'
@@ -63,11 +65,12 @@ def location(path):
     if len(parts) != 5:
         return None
     role, party, contract, kind, _ = parts
-    layout = 'current' if role == 'Сметчик' and kind in {'КС-2', 'КС-6'} else 'legacy'
+    layout = 'current' if (role == 'Сметчик' and kind in {'КС-2', 'КС-6'}
+                           or role == 'Экономист' and kind in {'КС-2', 'КС-2, КС-3', 'КС-6', 'КС-6а'}) else 'legacy'
     if party in KINDS | {'КС-6'}:
         role, kind, party, contract, _ = parts
         layout = 'legacy'
-    kind = 'КС-6а' if kind == 'КС-6' else kind
+    kind = {'КС-6': 'КС-6а', 'КС-2, КС-3': 'КС-2'}.get(kind, kind)
     if kind not in KINDS or not party.strip() or not contract.strip():
         return None
     return dict(role=role, party=party, contract=contract, kind=kind, layout=layout)
@@ -79,7 +82,7 @@ def location_purpose(loc):
         return 'summary_book'
     if loc.get('role') == 'Юрист' and loc.get('kind') not in {'КС-2', 'КС-6а'}:
         return 'legal_pdf'
-    if loc.get('role') == 'Сметчик':
+    if loc.get('role') in ACT_ROLES:
         return {'КС-2': 'ks2_pdf', 'КС-6а': 'ks6_book'}.get(loc.get('kind'), '')
     return ''
 
@@ -102,9 +105,9 @@ def pdf_role_reason(entry, record):
     purposes = {location_purpose(loc) for loc in entry.get('locations') or []}
     wanted = 'ks2_pdf' if record.get('act') else 'legal_pdf'
     if purposes != {wanted}:
-        return ('По содержимому это акт КС-2: он должен находиться в Сметчик / Контрагент / Договор / КС-2.'
+        return ('По содержимому это акт КС-2: он должен находиться в папке КС-2 у Экономиста или Сметчика.'
                 if wanted == 'ks2_pdf' else
-                'По содержимому это документ договора или приложение, а не акт КС-2. Такие PDF должны находиться в Юрист / Контрагент / Договор.')
+                'В PDF не подтверждён акт КС-2. Сверьте тип документа. Договор, допники и приложения принимаются из раздела Юриста.')
     return ''
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -169,11 +172,26 @@ def catalog(client, url, *, coverage=None):
     coverage = {} if coverage is None else coverage
     coverage.update(allowed_roots=sorted(ROLES | {'Общие по проекту'}), scanned_roots=[], not_scanned_roots=[])
     found, queue, seen = [], ['/'], set()
+    root_name, root_role = None, None
     while queue:
         path, offset = queue.pop(0), 0
         while True:
             value = client.metadata(url, path, offset)
-            need(value.get('type') == 'dir', 'Ссылка должна вести на папку проекта.')
+            need(value.get('type') == 'dir', 'Ссылка должна вести на папку проекта или раздел роли.')
+            if path == '/':
+                if offset == 0:
+                    root_name = value.get('name')
+                    need(root_name is None or isinstance(root_name, str) and len(root_name) <= 240
+                         and not any(c in root_name for c in '/\\\x00'), 'Название корневой папки не подтверждено.')
+                    need(root_name not in EXCLUDED_ROOTS,
+                         'Этот раздел не просматривается. Укажите папку проекта, Юриста, Экономиста или Сметчика.')
+                    root_role = root_name if root_name in ROLES | {'Общие по проекту'} else None
+                    coverage.update(source_kind='role' if root_role else 'project', root_role=root_role)
+                    if root_role:
+                        coverage['scanned_roots'].append(root_role)
+                else:
+                    need(value.get('name') == root_name,
+                         'Корневая папка изменилась во время чтения. Повторите проверку.')
             embedded = value.get('_embedded') or {}
             items, total = embedded.get('items'), embedded.get('total')
             need(isinstance(items, list) and type(total) is int and 0 <= total <= 2000, 'Состав папки не подтверждён.')
@@ -184,18 +202,22 @@ def catalog(client, url, *, coverage=None):
                 child = path.rstrip('/')+'/'+name
                 need(child not in seen, 'Каталог изменился во время чтения. Повторите проверку.')
                 seen.add(child)
-                if path == '/':
+                if path == '/' and not root_role:
                     if name not in ROLES | {'Общие по проекту'}:
                         coverage['not_scanned_roots'].append(name)
                         continue
                     if item.get('type')=='dir':
                         coverage['scanned_roots'].append(name)
                 if item.get('type') == 'dir':
-                    need(len(PurePosixPath(child).parts) <= 6, 'Вложенность слишком велика. Используйте Роль / Контрагент / Договор / Тип.')
+                    classified = '/'+root_role+child if root_role else child
+                    need(len(PurePosixPath(classified).parts) <= 6, 'Вложенность слишком велика. Используйте Роль / Контрагент / Договор / Тип.')
                     queue.append(child)
                 elif item.get('type') == 'file':
                     need(len(found) < 500, 'В папке слишком много файлов для одной проверки.')
-                    found.append(dict(path=child, filename=name, sha256=item.get('sha256'), bytes=item.get('size'), modified=item.get('modified')))
+                    # The provider path stays public-root-relative. Only classification
+                    # gains the role observed in metadata for a direct-role share.
+                    found.append(dict(path=child, classification_path='/'+root_role+child if root_role else child,
+                        filename=name, sha256=item.get('sha256'), bytes=item.get('size'), modified=item.get('modified')))
                 else:
                     raise DiskSourceProblem('Тип элемента каталога не подтверждён.')
             offset += len(items)
@@ -393,6 +415,8 @@ def known(entry, hashes):
 def scope_notice(scope):
     scanned = ', '.join(scope.get('scanned_roots') or []) or 'не найдены'
     text = 'Проверены только найденные разделы: '+scanned+'.'
+    if scope.get('source_kind') == 'role':
+        text += ' По этой ссылке открыт отдельный раздел. Остальные разделы проекта не проверялись.'
     omitted = scope.get('not_scanned_roots') or []
     if omitted:
         text += ' Не просмотрены: '+', '.join(omitted)+'. Содержимое этих разделов, включая прежние папки ГПР, не проверялось; число файлов в них неизвестно.'
@@ -410,8 +434,8 @@ def scan(project, source, cut, *, client=None, row_provider=None):
         old = {x['path']: x['sha256'] for x in previous.get('locations') or [] if previous.get('source') == source}
         grouped, issues = {}, []
         for item in files:
-            loc = location(item['path'])
-            reason = ('Нужен путь Юрист / Контрагент / Договор / Файл либо Сметчик / Контрагент / Договор / КС-2 или КС-6 / Файл.' if not loc else
+            loc = location(item.get('classification_path', item['path']))
+            reason = ('Нужен путь Юрист / Контрагент / Договор / Файл либо Экономист или Сметчик / Контрагент / Договор / КС-2 или КС-6а / Файл.' if not loc else
                       'Контрольная сумма или допустимый размер файла не подтверждены.' if not isinstance(item['sha256'], str) or not HASH.fullmatch(item['sha256']) or type(item['bytes']) is not int or not 0 < item['bytes'] <= MAX_FILE else '')
             if reason:
                 issues.append({**item, 'status': 'review', 'reason': reason})
@@ -419,7 +443,7 @@ def scan(project, source, cut, *, client=None, row_provider=None):
             purpose = location_purpose(loc)
             if not purpose:
                 issues.append({**item, 'status':'review', 'reason':
-                    'Договор, допники, РДС, ГПР и приложения хранятся у Юриста; КС-2 и КС-6 — только у Сметчика. Файл не принят из папки другого назначения.'})
+                    'Договор, допники, РДС, ГПР и приложения хранятся у Юриста; КС-2 и КС-6 — у Экономиста или Сметчика. Файл не принят из папки другого назначения.'})
                 continue
             common = loc['kind'] == COMMON
             matches = [] if common else match_rows(loc, candidates)
