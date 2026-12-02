@@ -76,7 +76,8 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
                 and numeric(event.get('work_quantity')) and event['work_quantity'] >= 0
                 and isinstance(event.get('source'), dict) and event['source']):
             accepted_events.append(copy.deepcopy(event))
-    derived_zero = quantity == 0 and any('нулевой суммой' in basis.lower() for x in sources for basis in x['quantity_bases'])
+    linked_sources = [source for source in sources if source['match_status'] == 'linked']
+    derived_zero = quantity == 0 and any('нулевой суммой' in basis.lower() for x in linked_sources for basis in x['quantity_bases'])
     if known and derived_zero:
         state = 'accounted_zero_physical_unknown'
         reason = ('По КС учтено 0 работ: ноль выведен из нулевой стоимости компонента, а ячейка объёма пуста. '
@@ -86,15 +87,15 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
     elif known:
         state = 'confirmed_zero' if quantity == 0 else 'confirmed_quantity'
         reason = 'Объём подтверждён принятыми физическими записями КС; единица совпадает с РДС.'
-    elif rejected:
+    elif rejected and not linked_sources:
         reason = '; '.join(dict.fromkeys(rejected))
         state = 'unit_conflict' if 'измеряется' in reason else 'known_value_unlinked'
-    elif sources and any(numeric(x['reported_work_quantity']) for x in sources):
+    elif linked_sources and any(numeric(x['reported_work_quantity']) for x in linked_sources):
         state = 'known_source_value_unaccepted'
         reason = ('В исходном накопительном итоге есть число, но нет принятой датированной записи объёма работ. '
                   'Нулевой итог при пустых периодах не подтверждает нулевое выполнение. '
                   'Исходное число и координаты сохранены в аудите; факт на срез неизвестен.')
-    elif sources:
+    elif linked_sources:
         state, reason = 'source_quantity_missing', 'Строка КС найдена, но физический объём работ не подтверждён. Поставка не означает монтаж.'
     elif fact.get('source') == 'ks2' and known is False:
         state, reason = 'source_missing', 'Позиция не найдена в принятых КС-2; отсутствие не доказывает ноль.'
