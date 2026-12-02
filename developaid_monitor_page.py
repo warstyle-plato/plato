@@ -1920,7 +1920,8 @@ async function loadContractDocuments(id,upload){return contractDocumentsCall(id,
 function contractDocumentView(id){const active=contractById(id);return JSON.stringify([contractRawMode,String(id),active?.source_correction?.decision_id||'',active?.source_correction?.read_guard||'',active?.source_correction?.roles?.documents_raw_id||''])}
 function contractDocumentOperationCurrent(operation){return !!(operation&&operation.host.isConnected&&operation.authEpoch===authEpoch&&sameCumulativeContext(operation.context)&&operation.view===contractDocumentView(operation.id))}
 function contractDocumentRecoveryTarget(operation){
- if(operation!==contractDocumentTransfer||operation.busy||!contractDocumentOperationCurrent(operation)||!$('contractDialog')?.open||contractDocumentsState.id!==operation.id)return null;
+ if(operation!==contractDocumentTransfer||operation.busy||!contractDocumentOperationCurrent(operation)||operation.host!==$('contractDocuments')||!$('contractDialog')?.open)return null;
+ if(contractDocumentsState.id!==operation.id&&!(operation.path==='/monitor/contracts/documents'&&operation.mutation===false&&contractDocumentsState.id===''))return null;
  if(operation.path!=='/monitor/contracts/gpr-change')return $('contractDocumentsMsg');
  const state=contractGprState,body=operation.body;if(!state||state.guard!==body.expected_guard)return null;
  if(body.action==='anchor')return state.source?.sha256===body.source_sha256?$('contractGprMsg'):null;

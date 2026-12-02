@@ -158,6 +158,33 @@ def _percent(value) -> str:
     return "" if value is None else f"{_number(value) * 100:.1f}%"
 
 
+def _single_source_position_comment(meta, comparison, source, comment):
+    """Cite only an exact single native source when no composition was supplied."""
+    if 'estimate_composition' in comparison or 'source_document' in source:
+        return comment
+    sha = source.get('source_sha256')
+    if type(sha) is not str or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
+        return comment
+    if any(type(source.get(key)) is not int or source[key] < 0 for key in ('estimate', 'index')):
+        return comment
+    documents = meta.get('source_documents')
+    if not isinstance(documents, list):
+        return comment
+    matches = [item for item in documents if isinstance(item, dict) and item.get('sha256') == sha]
+    if len(matches) != 1:
+        return comment
+    title = matches[0].get('title')
+    number = source.get('number')
+    if type(title) is not str or not title.strip() or type(number) is not str or not number.strip():
+        return comment
+    if 'source_title' in source and source['source_title'] != title:
+        return comment
+    return (comment+' Источник позиции РДС: '+title+'; SHA256: '+sha+
+            '; индекс расчёта в PDF '+str(source['estimate'])+
+            '; индекс позиции '+str(source['index'])+'; исходный номер позиции '+number+
+            '. Номер страницы не передан в данные выгрузки.').strip()
+
+
 def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "", filter: str = "all") -> bytes:
     """One original RDS position per row; qualifications remain in cell comments."""
     if filter != 'all' or query.strip() or len(rows) > MAX_ROWS or rows != comparison.get('rows') or \
@@ -298,6 +325,8 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
                     '; страница '+str(lineage['page'] if lineage.get('page') is not None else 'не прочитана')+
                     '; индекс расчёта в PDF '+str(lineage['estimate_index'])+
                     '; исходный номер позиции '+str(lineage.get('position_number') or 'не прочитан')+'.').strip()
+            elif field == 'name':
+                comment = _single_source_position_comment(meta, comparison, source, comment)
             if column in (4, 5) and value is not None:
                 comment = (comment+' '+date_comment).strip()
             cell = put(excel_row, column, value, comment)

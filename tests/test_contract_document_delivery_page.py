@@ -464,3 +464,47 @@ def test_context_change_discards_late_bytes_without_render_or_replay(change):
         page.wait_for_function('contractDocumentTransfer===null')
         assert page.evaluate('window.cardRenders') == 0
         assert len(delivery.admissions) == 1 and not errors
+
+
+@pytest.mark.parametrize('change', ['owner', 'host', 'mutation', 'newer', 'auth', 'key', 'session',
+                                    'project', 'cut', 'view', 'correction', 'close'])
+def test_failed_initial_read_recovery_remains_bound_to_current_read_host_owner_and_context(change):
+    delivery = Delivery()
+    delivery.mutate_part = lambda envelope, body: envelope['result_part'].update(purpose='wrong-purpose')
+    with browser_page() as (page, _, errors):
+        opened(page, delivery)
+        expect(page.locator('[data-card-recovery="result"]')).to_be_visible()
+        assert page.evaluate("contractDocumentsState.id===''&&contractDocumentTransfer.mutation===false")
+        page.evaluate("""()=>{window.initialRead=contractDocumentTransfer;
+          window.oldReadGroup=document.querySelector('[data-contract-recovery-group]');
+          window.oldReadCallbacks=[...document.querySelectorAll('[data-card-recovery]')].map(b=>b.onclick);
+          window.readRecoveryRequests=[];const native=fetch;window.fetch=(...args)=>{readRecoveryRequests.push(args[0]);return native(...args)}}""")
+        script = {
+            'owner': "contractDocumentsState={...contractDocumentsState,id:'b'.repeat(64)}",
+            'host': "{const host=initialRead.host,foreign=host.cloneNode(true);foreign.removeAttribute('id');host.after(foreign);initialRead.host=foreign}",
+            'mutation': 'initialRead.mutation=true',
+            'newer': "contractDocumentTransfer={...initialRead,ticket:'9'.repeat(32)}",
+            'auth': 'authEpoch++',
+            'key': "localStorage.setItem(ADMIN_KEY,'synthetic-replacement-read-key')",
+            'session': "localStorage.setItem(WEB_SESSION_KEY,'synthetic-replacement-read-session')",
+            'correction': "contractRegister.rows[0].source_correction={decision_id:'e'.repeat(32),read_guard:'f'.repeat(64),roles:{documents_raw_id:'c'.repeat(64)}}",
+            'project': "$('project').value='Synthetic different read project'",
+            'cut': "$('cut').value='2026-03-06'",
+            'view': 'contractRawMode=!contractRawMode',
+            'close': 'closeContractDialog(false)',
+        }[change]
+        # Do not let removal alone conceal a missing affinity check: call saved
+        # handlers once while their original group is still attached too.
+        page.evaluate('()=>{'+script+';for(const fn of oldReadCallbacks)fn()}')
+        assert page.evaluate('readRecoveryRequests') == []
+        page.evaluate('()=>{syncContractDocumentRecovery();for(const fn of oldReadCallbacks)fn()}')
+        assert page.evaluate('!oldReadGroup.isConnected')
+        if change != 'newer':
+            expect(page.locator('[data-card-recovery]')).to_have_count(0)
+        else:
+            expect(page.locator('[data-contract-recovery-group]')).to_have_count(1)
+            assert page.evaluate("contractDocumentTransfer.ticket==='9'.repeat(32)")
+        assert page.evaluate('readRecoveryRequests') == []
+        assert page.evaluate("""()=>{const newer={...initialRead,ticket:'8'.repeat(32)};contractDocumentTransfer=newer;
+          for(const fn of oldReadCallbacks)fn();return contractDocumentTransfer===newer&&readRecoveryRequests.length===0}""")
+        assert len(delivery.admissions) == 1 and not errors
