@@ -560,6 +560,12 @@ def workbook(meta, cached):
                          ' позиций РДС. Сначала показаны операции с ненулевым выполнением; исходный ГПР — ниже.')
     if schedule.get('assumption'):
         text_rows.append('Основа календарных дат ГПР: '+schedule['assumption'])
+    if schedule.get('relative_origin_note'):
+        text_rows.append(schedule['relative_origin_note'])
+    for condition in schedule.get('start_conditions') or []:
+        value=(schedule.get('anchor') or {}).get(condition['field'])
+        text_rows.append('Основание начала: '+condition['quote']+' · ГПР, стр. '+str(condition['source']['page'])+
+                         '. Указанная дата: '+(value or 'не подтверждена')+'.')
     text_rows.append('Последний известный объём сохраняется до следующего подтверждения и среза; сравнение с планом — на каждый день. Это не даты производства работ.')
     text_rows.append('Сегодня — оранжевая линия; дата среза — чёрная. При совпадении показана одна линия.')
     end_column = max(7, len(ticks)+6)
@@ -745,7 +751,9 @@ def workbook(meta, cached):
         if line.get('relative_anchor_source'):
             condition=line['relative_anchor_source']
             sheet.cell(row,2).comment.text += '\nОснование начала: '+condition['quote']+'; ГПР, стр. '+str(condition['source']['page'])
-            if not line.get('start'):
+            if schedule.get('relative_origin_note'):
+                sheet.cell(row,2).comment.text += '\n'+schedule['relative_origin_note']
+            elif not line.get('start'):
                 sheet.cell(row,2).comment.text += '\nСоответствующая дата начала не подтверждена; календарные даты не рассчитаны.'
         status_note(row,views[line['code']].get('deadline_status'))
         write_reporting(row,line)

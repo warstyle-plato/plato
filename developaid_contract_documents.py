@@ -41,7 +41,7 @@ READER_VERSION = 18
 # Schedule geometry has its own cache epoch; it cannot change the approved
 # contract/price/terms reader or its historical provenance witness.
 GPR_READER_VERSION = 1
-RELATIVE_GPR_READER_VERSION = 1
+RELATIVE_GPR_READER_VERSION = 2
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -644,8 +644,10 @@ RELATIVE_ASSUMPTION = ('В исходном ГПР указаны относит
                        'полосам, а юридический срок и условия начала работ проверяются отдельно.')
 
 RELATIVE_INTERVAL_ASSUMPTION = ('В исходном ГПР указаны интервалы календарных дней от начала работ. '
-    'Границы прочитаны из шапки и закрашенных ячеек; календарные даты появляются только после указания '
-    'подтверждающего документа для соответствующего начала. Условия договора и переносы сроков проверяются отдельно.')
+    'Границы прочитаны из шапки и закрашенных ячеек. Календарные даты требуют подтверждённых оснований '
+    'начала и установленного дня отсчёта шкалы. Условия договора и переносы сроков проверяются отдельно.')
+RELATIVE_ORIGIN_NOTE = ('В ГПР указаны разные основания начала закупки и СМР; общий день отсчёта календарной '
+    'шкалы не установлен. Показаны относительные дни. Для календарных сроков нужно уточнить базу шкалы.')
 
 
 def relative_interval_cache(schedule):
@@ -867,6 +869,8 @@ def _relative_page(page, page_number, schedule):
                     break
         schedule.update(assumption=RELATIVE_INTERVAL_ASSUMPTION,start_conditions=start_conditions,
                         relative_interval_reader_version=RELATIVE_GPR_READER_VERSION)
+        if len(conditions)>1:
+            schedule.update(relative_origin_required=True,relative_origin_note=RELATIVE_ORIGIN_NOTE)
     schedule['lines'].extend(lines)
     schedule['warnings'].append(schedule['assumption'])
     # Resource values are read in their own printed row, not inferred from bars.

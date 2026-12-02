@@ -304,16 +304,22 @@ def project_records(records, history):
         anchor = schedule['anchor']
         begin = day((anchor or {}).get('handover_date'))
         explicit = schedule.get('start_conditions') is not None
+        origin_unknown = bool(schedule.get('relative_origin_required'))
         starts = {'signed_site_handover':begin,'paid_advance':day((anchor or {}).get('advance_date'))}
         needed = {line.get('relative_anchor_kind') for line in schedule.get('lines') or []
                   if line.get('relative_segments')} if explicit else {'signed_site_handover'}
         known = [starts.get(kind) for kind in needed]
-        schedule['calendar_state'] = 'anchored' if known and all(known) else 'partial' if any(known) else 'relative'
+        schedule['calendar_state'] = ('origin_unknown' if origin_unknown else
+            'anchored' if known and all(known) else 'partial' if any(known) else 'relative')
+        if origin_unknown:
+            begin = None
         for column in schedule.get('columns') or []:
             column['start'] = (begin+dt.timedelta(days=column['start_day']-1)).isoformat() if begin else None
             column['finish'] = (begin+dt.timedelta(days=column['finish_day']-1)).isoformat() if begin else None
         for line in schedule.get('lines') or []:
             line_begin = starts.get(line.get('relative_anchor_kind')) if explicit else begin
+            if origin_unknown:
+                line_begin = None
             projected = []
             for segment in line.get('relative_segments') or []:
                 projected.append({**segment,

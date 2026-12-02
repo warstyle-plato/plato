@@ -101,25 +101,21 @@ def test_two_candidate_captions_cannot_choose_one_silently():
     assert schedule(doc.tobytes()).get('calendar_basis')!='relative'
 
 
-@pytest.mark.parametrize('handover,advance,state',[
-    ('','','relative'),('2026-02-02','','partial'),('','2026-02-06','partial'),
-    ('2026-02-02','2026-02-06','anchored'),
+@pytest.mark.parametrize('handover,advance',[
+    ('',''),('2026-02-02',''),('','2026-02-06'),('2026-02-02','2026-02-06'),
 ])
-def test_each_operation_requires_its_own_documented_start(handover,advance,state):
+def test_different_start_triggers_do_not_establish_the_axis_origin(handover,advance):
     s=projected(schedule(),handover,advance)
-    assert s['calendar_state']==state
+    assert s['calendar_state']=='origin_unknown'
     procurement,construction,insulation=s['lines']
-    assert procurement['start']==('2026-02-06' if advance else None)
-    assert procurement['finish']==('2026-02-26' if advance else None)
-    assert construction['start']==('2026-02-09' if handover else None)
-    assert insulation['finish']==('2026-02-26' if handover else None)
+    assert all(l['start'] is None and l['finish'] is None for l in s['lines'])
+    assert all(c['start'] is None and c['finish'] is None for c in s['columns'])
+    assert all(v.get('start') is None for r in s['resources']for v in r['values'])
+    assert s['anchor']['handover_date']==handover and s['anchor']['advance_date']==advance
+    assert 'общий день отсчёта' in s['relative_origin_note']
     view=export.presentation(s,{},'2026-02-12')
-    assert bool(view['start'])==(state=='anchored'), 'Partial starts keep an explicit relative axis.'
-    assert view['rows'][0]['start']==procurement['start']
+    assert view['start'] is None and view['rows'][0]['start'] is None
     assert view['rows'][0]['relative_anchor_source']['kind']=='paid_advance'
-    if state=='anchored':
-        first=gpr.day(view['start'])
-        assert view['rows'][0]['bars'][0]['start']==(gpr.day(advance)-first).days
 
 
 def test_absent_start_declarations_cannot_be_filled_from_a_signature_date():
@@ -182,7 +178,7 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
     assert len(source_rows)==3
     assert all(row[2].value is None and row[3].value is None for row in source_rows)
     assert 'дата оплаты аванса' in source_rows[0][1].comment.text
-    assert 'не подтверждена' in source_rows[0][1].comment.text
+    assert 'общий день отсчёта' in source_rows[0][1].comment.text
     with browser_page(width) as (page,responses,errors):
         responses.data['rows']=[copy.deepcopy(ROW)]
         page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json={'ok':True,'pending':False,'ticket':'d'*32,**snapshot()}))
@@ -193,9 +189,22 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
         expect(page.locator('#contractGprBody')).to_contain_text('1-7')
         expect(page.locator('#contractGprBody')).to_contain_text('22-25')
         expect(page.locator('.contract-gpr-start-condition')).to_have_count(2)
-        expect(page.locator('#contractGprBody')).to_contain_text('дата оплаты аванса не указана')
+        expect(page.locator('#contractGprBody')).to_contain_text('общий день отсчёта')
         assert page.locator('.contract-gpr-track svg > rect').count()==4
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.screenshot(path=str(tmp_path/f'relative-days-{width}.png'),full_page=True)
+        current=snapshot()
+        gpr.save(PROJECT,ROW,CUT,stored['sha256'],current['gpr']['guard'],'anchor',
+                 'Учебные документы передачи и оплаты','synthetic-owner','2026-02-02','2026-02-06')
+        anchored=snapshot()
+        page.evaluate('(s)=>renderContractGpr(s)',anchored['gpr'])
+        expect(page.locator('#contractGprHandover')).to_have_value('2026-02-02')
+        expect(page.locator('#contractGprAdvance')).to_have_value('2026-02-06')
+        expect(page.locator('#contractGprBody')).to_contain_text('общий день отсчёта')
+        assert all(r['start'] is None for r in anchored['gpr']['presentation']['rows'])
+        known_starts_book=load_workbook(io.BytesIO(export.workbook(anchored['gpr_export'],anchored)))
+        assert any('Указанная дата: 2026-02-06' in str(row[0].value) for row in known_starts_book['ГПР'].iter_rows())
+        assert all(row[2].value is None and row[3].value is None for row in known_starts_book['ГПР'].iter_rows()
+                   if row[0].value in ('1','2','2.1'))
         assert errors==[]
 
