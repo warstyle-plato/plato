@@ -61,6 +61,29 @@ class MonitorContractDiskApply(MonitorContractsBuild):
     taken_at: str = _CumulativeField(default='', max_length=10)
 
 
+class MonitorContractDiskWeekly(MonitorCumulativeProject):
+    model_config = {'extra': 'forbid', 'strict': True}
+
+
+class MonitorContractDiskWeeklySettings(MonitorContractDiskWeekly):
+    source: str = _CumulativeField(min_length=1, max_length=512)
+    enabled: bool
+    expected_revision: str = _CumulativeField(pattern=r'^([0-9a-f]{64})?$')
+
+
+class MonitorContractDiskWeeklyReviewed(MonitorContractDiskWeekly):
+    expected_revision: str = _CumulativeField(pattern=r'^[0-9a-f]{64}$')
+    pending_revision: str = _CumulativeField(pattern=r'^[0-9a-f]{64}$')
+    observation_ids: list[str] = _CumulativeField(min_length=1, max_length=2000)
+
+    @_CumulativeValidator('observation_ids')
+    @classmethod
+    def checked_observations(cls, value):
+        if len(set(value)) != len(value) or any(not re.fullmatch(r'[0-9a-f]{64}', x) for x in value):
+            raise ValueError('Выберите наблюдения из текущего списка.')
+        return value
+
+
 class MonitorContractRegisterBuild(MonitorContractsBuild):
     wire_format: str = _CumulativeField(default='', pattern=r'^(contract-dictionary-v1)?$')
     chunked: bool = _CumulativeField(default=False, strict=True)
@@ -392,10 +415,11 @@ _IDENTITY_PATHS = frozenset('/monitor/contracts/identity/'+name for name in
                             ('inventory', 'confirm', 'revoke', 'resolve', 'result',
                              'correction-inventory', 'correction-preview', 'correct-sources',
                              'execution-books', 'execution-book-preview', 'execution-book-confirm'))
-_CONTRACT_DISK_PATHS = frozenset('/monitor/contracts/disk/'+name for name in ('scan','stage','apply','result'))
+_CONTRACT_DISK_PATHS = frozenset('/monitor/contracts/disk/'+name for name in
+                                 ('scan','stage','apply','result','weekly','weekly/settings','weekly/reviewed'))
 _SNAPSHOT_ACTIVITY_PATHS = frozenset({'/monitor/cumulative/remove'})
 _PDF_INTAKE_PATHS = frozenset('/monitor/contracts/pdf-intake/'+name for name in ('preview', 'commit', 'result'))
-_CUMULATIVE_PATHS = _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | frozenset({
+_CUMULATIVE_PATHS = _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _CONTRACT_DISK_PATHS | frozenset({
     '/monitor/schedule/version-preview', '/monitor/schedule/version-approve',
     "/monitor/cumulative/upload", "/monitor/cumulative/result",
     "/monitor/cumulative/list", "/monitor/contracts/build", "/monitor/contracts/parse-refresh",
@@ -1409,6 +1433,74 @@ def monitor_contract_disk_apply(req: MonitorContractDiskApply) -> Response:
 @app.post('/monitor/contracts/disk/result', include_in_schema=False)
 def monitor_contract_disk_result(req: MonitorCumulativeResult) -> Response:
     return _monitor_cumulative_job(req, family='contract-disk')
+
+
+def _monitor_disk_weekly_ready():
+    return (_env_str('DEVELOPAID_DISK_WEEKLY_WORKER', '').strip() == '1'
+            and not _projects_remote_url('/internal/report/outbox'))
+
+
+def _monitor_disk_weekly_epoch(binding):
+    import developaid_contract_disk_weekly as weekly
+    return weekly.authorization_epoch(_env_str('DEVELOPAID_ADMIN_KEY', ''), binding)
+
+
+def _monitor_disk_weekly_call(req, operation):
+    import developaid_contract_disk_weekly as weekly
+    import developaid_contract_disk_source as disk
+    private = {'Cache-Control': 'private, no-store'}
+    try:
+        _require_admin_key(req.key, 'Монитор проекта', req.session)
+        project = req.project.strip()
+        if not project:
+            raise HTTPException(400, 'Выберите проект.')
+        common = {'epoch': _monitor_disk_weekly_epoch, 'service_ready': _monitor_disk_weekly_ready()}
+        if operation == 'settings':
+            result = weekly.configure(project, req.source, req.enabled, req.expected_revision, **common)
+        elif operation == 'reviewed':
+            result = weekly.acknowledge(project, req.expected_revision, req.pending_revision, req.observation_ids, **common)
+        else:
+            result = weekly.view(project, **common)
+        return JSONResponse({'ok': True, 'disk_weekly': result}, headers=private)
+    except HTTPException as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=private) from None
+    except weekly.WeeklyProblem as exc:
+        raise HTTPException(exc.status, str(exc), headers=private) from None
+    except disk.DiskSourceProblem as exc:
+        raise HTTPException(400, str(exc), headers=private) from None
+    except Exception:
+        raise HTTPException(503, 'Сведения об автоматической проверке недоступны. Прежние данные сохранены.', headers=private) from None
+
+
+@app.post('/monitor/contracts/disk/weekly', include_in_schema=False)
+def monitor_contract_disk_weekly(req: MonitorContractDiskWeekly) -> Response:
+    return _monitor_disk_weekly_call(req, 'view')
+
+
+@app.post('/monitor/contracts/disk/weekly/settings', include_in_schema=False)
+def monitor_contract_disk_weekly_settings(req: MonitorContractDiskWeeklySettings) -> Response:
+    return _monitor_disk_weekly_call(req, 'settings')
+
+
+@app.post('/monitor/contracts/disk/weekly/reviewed', include_in_schema=False)
+def monitor_contract_disk_weekly_reviewed(req: MonitorContractDiskWeeklyReviewed) -> Response:
+    return _monitor_disk_weekly_call(req, 'reviewed')
+
+
+@app.on_event('startup')
+def _start_monitor_disk_weekly():
+    import sys as _sys
+    if 'pytest' in _sys.modules or not _monitor_disk_weekly_ready():
+        return
+    import developaid_contract_disk_weekly as weekly
+    weekly.start_worker(epoch=_monitor_disk_weekly_epoch, ready=_monitor_disk_weekly_ready)
+
+
+@app.on_event('shutdown')
+def _stop_monitor_disk_weekly():
+    import developaid_contract_disk_weekly as weekly
+    if not weekly.stop_worker():
+        logging.getLogger('developaid.monitor').error('Weekly Disk metadata worker did not stop within its bounded timeout')
 
 
 @app.post("/monitor/contracts/build", include_in_schema=False)

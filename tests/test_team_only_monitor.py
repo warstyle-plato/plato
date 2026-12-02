@@ -95,6 +95,12 @@ _ENDPOINT_PAYLOADS = {
         "cut": "2036-08-19", "revision": "a" * 64, "item_ids": ["b" * 64]},
     ("POST", "/monitor/contracts/disk/apply"): {
         "cut": "2036-08-19", "stage_token": "c" * 64, "taken_at": "2036-08-19"},
+    ("POST", "/monitor/contracts/disk/weekly/settings"): {
+        "source": "https://disk.yandex.ru/d/synthetic-auth-fixture", "enabled": False,
+        "expected_revision": "a" * 64},
+    ("POST", "/monitor/contracts/disk/weekly/reviewed"): {
+        "expected_revision": "a" * 64, "pending_revision": "b" * 64,
+        "observation_ids": ["c" * 64]},
     ("POST", "/monitor/contracts/document-upload"): {"contract_id": "a" * 64},
     ("POST", "/monitor/contracts/pdf-intake/preview"): _PDF_INTAKE_PAYLOAD,
     ("POST", "/monitor/contracts/pdf-intake/commit"): {
