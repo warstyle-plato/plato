@@ -18,7 +18,7 @@ def cover(monkeypatch):
     # Execute the exact pure presentation functions without importing the app,
     # starting background services or loading any saved project sources.
     source = Path(__file__).resolve().parents[1] / "developaid_management_report.py"
-    names = {"tiles", "_rub", "_payment_total_gap_note", "_payment_observation_note",
+    names = {"tiles", "_rub", "_payment_total_gap_note", "_payment_observation_note", "_budget_missing_plan_note",
              "_report_uses_owner", "_escrow_total_tile", "_date", "_day", "_months_label"}
     nodes = [node for node in ast.parse(source.read_text()).body
              if (isinstance(node, ast.FunctionDef) and node.name in names)
@@ -104,8 +104,10 @@ def test_incomplete_payment_readings_keep_their_reason_and_separate_loan_part(co
     for label in ("Оплачено с начала проекта", "Осталось по смете после всех оплат"):
         tile = tiles[label]
         assert tile["value"] == "нет данных" and tile["tone"] == "missing"
-        assert "строк с непрочитанными реквизитами — 2" in tile["note"]
-        assert "дата, сумма, привязка к главе РСС" in tile["note"]
+        assert 'Полный итог оплат не определён.' in tile['note']
+        assert 'Сумма 1 платежа не определена.' in tile['note']
+        assert 'Дата 1 платежа не определена.' in tile['note']
+        assert 'Для 1 платежа не определён вид расходов.' in tile['note']
         assert "123" not in tile["note"]
     assert tiles["Выбрано у банка"]["value"] == "учтено 123 ₽"
     assert "не полный итог" in tiles["Выбрано у банка"]["note"]
@@ -128,7 +130,7 @@ def test_canonical_payment_gaps_are_visible_and_counted_once_per_source_row(cove
     tiles = {tile["label"]: tile for tile in cover["tiles"](report)}
     for label in ("Оплачено с начала проекта", "Доступный остаток лимита банка"):
         assert tiles[label]["value"] == "нет данных" and tiles[label]["tone"] == "missing"
-        assert "строк с непрочитанными реквизитами — 1" in tiles[label]["note"]
-        assert "привязка к главе РСС" in tiles[label]["note"]
+        assert 'Для 1 платежа не определён вид расходов' in tiles[label]['note']
+        assert tiles[label]['note'].count('Для 1 платежа') == 1
     assert tiles["Потребность в допфинансировании"]["value"] == "нет данных"
     assert report == before

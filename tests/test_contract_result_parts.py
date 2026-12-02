@@ -101,8 +101,12 @@ def test_authenticated_part_route_and_pinned_admission(api, monkeypatch):
         if len(result) == part['total_bytes']:
             break
     import developaid_contract_control as control
-    assert json.loads(result) == {**payload,'contract_calculation_revision':control.CALCULATION_REVISION}
+    import developaid_contract_execution_books as execution_books
+    decoded = json.loads(result)
+    execution_books.require_read_seal(decoded.pop('contract_execution_book_seal'))
+    assert decoded == {**payload,'contract_calculation_revision':control.CALCULATION_REVISION}
     assert 'contract_calculation_revision' not in payload, 'Fresh stamping must not change producer inputs.'
+    assert 'contract_execution_book_seal' not in payload
     assert post(client, 'contracts/build', **params).json() == {
         'pending': False, 'ticket': ticket, 'result_ready': True}
     assert len(calls) == 1

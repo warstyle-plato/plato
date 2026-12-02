@@ -35,6 +35,7 @@ _MESSAGES = {
     'overlap': 'Сохранённые периоды пересекаются или имеют разные подписи при одинаковых датах; их суммы не сложены.',
     'duplicate': 'Повтор исходной строки не подтверждён присутствующей канонической строкой.',
     'basis': 'Основания сумм выбранных периодов различаются или противоречивы; суммы не сложены.',
+    'period_scope_overlap': 'Годовой и накопительный итоги относятся к одному договору; независимость их областей не подтверждена, суммы не сложены и источник не выбран автоматически.',
     'scope': 'Область работ в одной версии не указана, а в другой заполнена; независимость работ не подтверждена, суммы не сложены.',
 }
 
@@ -120,8 +121,11 @@ def _identity(ledger, view):
             valid = False
         scopes.append(header or local)
     year = ledger.get('period_year')
-    if type(year) is not int or not 2000 <= year <= 2099:
+    from developaid_monitor_ledger_lifetime import valid_scope, SCOPE
+    lifetime = valid_scope(ledger) and view.get('period_scope') == SCOPE
+    if not lifetime and (type(year) is not int or not 2000 <= year <= 2099):
         valid = False
+    year_key = SCOPE if lifetime else year
     if view.get('period_year') not in (None, year):
         valid = False
     position, name = (_norm(view.get(field)) for field in ('position', 'name'))
@@ -141,7 +145,7 @@ def _identity(ledger, view):
     if context and context[-1] not in active:
         active += (context[-1],)
     valid = valid and section_valid and context_valid
-    return (tuple(scopes), position, name, unit, year, _norm(view.get('scope')),
+    return (tuple(scopes), position, name, unit, year_key, _norm(view.get('scope')),
             section, active, view.get('is_group') is True), valid
 
 
@@ -154,7 +158,12 @@ def work_identity(view):
     """The same semantic identity for projected and single-archive views."""
     ledger = {field: view.get('ledger_'+field) or '' for field in _SCOPES}
     ledger['period_year'] = view.get('period_year')
-    return _identity(ledger, view)[0]
+    identity = _identity(ledger, view)[0]
+    # This function builds a semantic key only. Financial qualification still
+    # requires valid_scope on the complete native ledger in _identity above.
+    if view.get('period_scope') == 'construction_lifetime' and view.get('period_year') is None:
+        identity = (*identity[:4], 'construction_lifetime', *identity[5:])
+    return identity
 
 
 def _provenance(ledger, view):
@@ -620,6 +629,13 @@ def compose(sources, cut, *, statement_families=None):
                     for record in [*left_records, *right_records]:
                         if 'scope' not in record['problems']:
                             record['problems'].append('scope')
+    # Different work names/positions cannot prove that temporal domains are
+    # disjoint. Withhold the contract projection while preserving each source.
+    domains = [identity[4] for identity, valid, _ in buckets.values() if valid]
+    if 'construction_lifetime' in domains and any(type(scope) is int for scope in domains):
+        for _, _, records in buckets.values():
+            for record in records:
+                record['problems'].append('period_scope_overlap')
     items = []
     for identity, valid, records in buckets.values():
         item, messages = _project(records, day, identity, valid)

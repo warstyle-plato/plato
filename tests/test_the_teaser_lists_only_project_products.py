@@ -37,7 +37,7 @@ core = _wrapper.core
 
 TEP_HEADER = ["Продукт", "ГНС / подземная, м²", "Продаваемая, м²", "Единиц"]
 TOTAL_LABEL = f"Итого — {TOTAL_AREA.lower()}"
-ABSENT = ("Кладовые", "Офисы / МФОЦ", "Офисы 2", "Офисы 5", "Коммерция ОСЗ",
+ABSENT = ("Кладовые", "Офисы", "Офисы 2", "Офисы 5", "Отдельное торговое здание",
           "Наземный паркинг", "ФОК / медцентр")
 
 
@@ -112,7 +112,7 @@ def test_the_counterfeit_that_lists_everything_is_caught(monkeypatch) -> None:
 def test_project_objects_keep_their_rows(monkeypatch) -> None:
     rows, _text = _drawn_tep(_objects_project, monkeypatch)
     labels = [row[0] for row in rows]
-    for label in ("Квартиры", "Офисы / МФОЦ", "Коммерция ОСЗ", "Наземный паркинг 2", TOTAL_LABEL):
+    for label in ("Квартиры", "Офисы", "Отдельное торговое здание", "Наземный паркинг 2", TOTAL_LABEL):
         assert label in labels, (label, labels)
     for label in ("Кладовые", "Офисы 2", "Наземный паркинг", "ФОК / медцентр"):
         assert label not in labels, (label, labels)

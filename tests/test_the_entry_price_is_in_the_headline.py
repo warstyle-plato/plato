@@ -50,7 +50,7 @@ def test_the_entry_price_has_a_tile():
 def test_it_stands_before_the_llcr():
     """Вход и то, как обслуживается взятый под него долг, читаются вместе."""
     block = kpi_block()
-    assert block.index("Цена приобретения") < block.index("LLCR (расчётный)")
+    assert block.index("Цена приобретения") < block.index("Покрытие кредита за весь срок")
 
 
 def test_it_stands_after_the_result_figures():
@@ -66,7 +66,7 @@ def test_the_headline_shows_one_bridge_not_two():
     расхождение, а не как лимит банка и фактическая потребность. Остался один
     — фактический пик, он отвечает на вопрос «сколько денег нужно»."""
     block = kpi_block()
-    assert "Пиковый БРИДЖ" in block
+    assert "Пиковая потребность в краткосрочном кредите" in block
     for gone in ("Расчётный БРИДЖ", "Пиковая (непокрытая эскроу) задолженность ПФ"):
         assert gone not in block, f"«{gone}» вернулась в шапку"
 
@@ -75,9 +75,9 @@ def test_the_entry_is_shown_with_what_pays_for_it():
     """Цена входа без источников оплаты — половина картины: на Вест Гарден
     3,20 млрд из 4,35 внесены своими деньгами."""
     block = kpi_block()
-    assert "Собственные средства до ПФ" in block
-    assert block.index("Цена приобретения") < block.index("Собственные средства до ПФ")
-    assert block.index("Собственные средства до ПФ") < block.index("Пиковый БРИДЖ")
+    assert "Собственные средства до банковского финансирования" in block
+    assert block.index("Цена приобретения") < block.index("Собственные средства до банковского финансирования")
+    assert block.index("Собственные средства до банковского финансирования") < block.index("Пиковая потребность в краткосрочном кредите")
 
 
 def test_the_headline_stays_short():
@@ -105,8 +105,8 @@ def test_nothing_was_lost_only_moved():
     body = render_source()
     finance = body[body.index("reportFinanceTable.innerHTML="):]
     finance = finance[:finance.index("const sb=")]
-    for moved in ("Расчётный БРИДЖ", "Фактический / пиковый БРИДЖ",
-                  "Пиковая (непокрытая эскроу) задолженность ПФ"):
+    for moved in ("Расчётный лимит краткосрочного кредита", "Пиковая потребность в краткосрочном кредите",
+                  "Пиковый долг по проектному кредиту, не покрытый эскроу"):
         assert moved in finance, f"«{moved}» пропала и из таблицы финансирования"
 
 

@@ -204,9 +204,12 @@ def route(tmp_path, monkeypatch):
     import developaid_monitor as monitor
     import developaid_monitor_ledgers as ledgers
     monkeypatch.setattr(monitor, "_SNAPSHOT_DIR", tmp_path)
+    context = ledgers.snapshot_job_context(PROJECT, execution_cut=CUT, force_execution_roster=True)
+    import developaid_contract_execution_books as execution_books
+    cached['contract_execution_book_seal'] = execution_books.read_seal(context)
     metadata = dict(ticket=TICKET, owner=jobs.owner_binding(KEY, SESSION, profile), profile=profile,
                     request="synthetic", created=time.time(), state="done",
-                    context=ledgers.snapshot_job_context(PROJECT))
+                    context=context)
     (root / (TICKET + ".json")).write_text(json.dumps(metadata))
     (root / (TICKET + ".result")).write_text(json.dumps(cached))
     values = dict(key=KEY, session=SESSION, project=PROJECT, cut=CUT, contract_id=CONTRACT,

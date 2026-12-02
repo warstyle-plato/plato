@@ -69,7 +69,7 @@ def test_unused_lookup_rows_do_not_invent_incomplete_payments(tmp_path):
     assert legacy["total"] == strict["total"]
 
 
-def test_any_other_payment_evidence_keeps_the_incomplete_row(tmp_path):
+def test_other_payment_evidence_keeps_raw_rows_with_literal_blank_amounts_as_zero(tmp_path):
     path = payment_book(tmp_path / "rss.xlsx", {
         10: {"H": 0},
         11: {"H": 0, "I": DAY, "G": "2.6", "K": "Заемные средства"},
@@ -81,8 +81,9 @@ def test_any_other_payment_evidence_keeps_the_incomplete_row(tmp_path):
     })
     strict = actuals.read_payments(path, include_incomplete=True)
     assert [row["source_row"] for row in strict["rows"]] == list(range(11, 17))
-    assert [row["amount"] for row in strict["rows"]] == [None, None, 0, None, None, None]
-    assert strict["total"] is None
+    assert [row["amount"] for row in strict["rows"]] == [0, 0, 0, 0, 0, 0]
+    assert strict["total"] == 0
+    assert strict["first"] is strict["last"] is None
 
 
 def test_unused_template_does_not_make_a_complete_contract_payment_unknown(tmp_path):

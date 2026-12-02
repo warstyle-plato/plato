@@ -189,7 +189,7 @@ def test_the_page_shows_the_debt_rows_and_the_reason(healthy):
                   "Осталось непогашенным на очереди"):
         assert label in labels, (label, labels)
     page = core.PAGE
-    for label in ("Долг передан в ПФ следующей очереди", "phaseDebtCarryNote"):
+    for label in ("Долг передан в проектный кредит следующей очереди", "phaseDebtCarryNote"):
         assert label in page, label
 
 

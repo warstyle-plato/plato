@@ -67,13 +67,13 @@ def test_the_page_shows_the_limit_per_queue() -> None:
     """На своде очередей — блок на очередь, без итоговой суммы."""
     body = _function("renderResult")
     assert "bridgeLimitPhases" in body, "лимит по-прежнему рисуется одной таблицей"
-    assert "Расчётный лимит БРИДЖа — по очередям" in body
-    assert "Лимит БРИДЖа ${name}" in body
+    assert "Расчётный лимит краткосрочного кредита по очередям" in body
+    assert "Лимит краткосрочного кредита ${name}" in body
     head = body[body.index("bridgeLimitPhases"):body.index("bridgeActual=")]
-    assert "Итого БРИДЖ" in head, "у одиночного проекта итог остаётся на месте"
+    assert "Итого краткосрочный кредит" in head, "у одиночного проекта итог остаётся на месте"
     # Свод по очередям не печатается: суммировать лимиты договоров нечем.
     phased = head[head.index("if(bridgeLimitPhases)"):head.index("}else{")]
-    assert "Итого БРИДЖ" not in phased
+    assert "Итого краткосрочный кредит" not in phased
 
 
 def test_the_report_says_the_same() -> None:

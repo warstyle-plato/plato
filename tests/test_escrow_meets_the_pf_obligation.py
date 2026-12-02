@@ -88,7 +88,7 @@ def test_the_summary_does_not_answer_for_a_phase():
 def test_the_page_draws_the_obligation_and_not_only_the_body():
     page = core.PAGE
     assert "function escrowCoverSvg(" in page
-    assert "Эскроу против обязательств по ПФ" in page
+    assert "Эскроу и обязательства по проектному кредиту" in page
     assert "escrowCoverNote" in page
     assert "renderPhaseEscrowCharts()" in page, \
         "график по очередям не зовётся — методика, до которой не дойти"

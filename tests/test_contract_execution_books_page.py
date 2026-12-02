@@ -1,0 +1,200 @@
+"""The actual page chooses native books through the actual private API."""
+from urllib.parse import urlparse
+import io
+
+import openpyxl
+import pytest
+from fastapi.testclient import TestClient
+from playwright.sync_api import expect
+
+import main
+import developaid_contract_execution_books as books
+import developaid_monitor_ledgers as ledgers
+from test_contract_execution_books import mixed, PROJECT, CUT
+from test_ks6_construction_lifetime import workbook as lifetime_book
+from test_monitor_cumulative_ledgers import archive
+from test_monitor_cumulative_controls import browser_page, KEY
+
+
+def native_routes(page, monkeypatch, behavior=None):
+    monkeypatch.setenv('DEVELOPAID_ADMIN_KEY', KEY)
+    monkeypatch.setenv('TELEGRAM_BOT_TOKEN', '')
+    api, calls = TestClient(main.core.app), []
+    behavior = behavior or {}
+    def native(route):
+        path, body = urlparse(route.request.url).path, route.request.post_data_json
+        calls.append((path, body))
+        response = api.post(path, json=body)
+        value = response.json()
+        receipt = value.get('execution_books') or {}
+        if receipt.get('event_id') and receipt.get('journal_pin'):
+            if behavior.pop('lose_receipt', False):
+                route.abort('connectionfailed')
+                return
+            if behavior.pop('source_after_receipt', False):
+                ledgers.store_archive(PROJECT, archive([('new-version.xlsx', lifetime_book(changes={'B8':'9.9'}))]), '2026-02-02')
+        route.fulfill(status=response.status_code, body=response.content,
+            headers={'content-type': 'application/json', 'cache-control': 'private, no-store'})
+    page.route('**/monitor/contracts/identity/**', native)
+    for path in ('build', 'result-part', 'result'):
+        page.route('**/monitor/contracts/'+path, native)
+    return calls
+
+
+def open_review(page, mixed, cut=CUT):
+    page.locator('#project').fill(PROJECT)
+    page.locator('#cut').fill(cut)
+    page.locator('#contractsTab').click()
+    page.locator('[data-execution-books="'+mixed['id']+'"]').click()
+    expect(page.locator('#executionBookToken')).to_be_visible()
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_native_book_choice_is_explicit_and_visible_after_readback(mixed, monkeypatch, width):
+    with browser_page(width) as (page, responses, errors):
+        calls = native_routes(page, monkeypatch)
+        open_review(page, mixed)
+        expect(page.locator('#contractExecutionBooks')).to_contain_text('Прежние книги сохраняются')
+        expect(page.locator('#contractExecutionBooks')).to_contain_text('с начала строительства')
+        assert books.load(PROJECT)['revision'] == 0
+        options = page.locator('#executionBookToken option').all()
+        token = next(x.get_attribute('value') for x in options if 'с начала строительства' in x.inner_text())
+        page.locator('#executionBookToken').select_option(token)
+        page.locator('#executionBooksPreview').click()
+        expect(page.locator('#executionBooksSave')).to_be_disabled()
+        assert books.load(PROJECT)['revision'] == 0
+        page.locator('#executionBooksNote').fill('Проверена накопительная с начала строительства.')
+        page.locator('#executionBooksChecked').check()
+        page.locator('#executionBooksSave').click()
+        expect(page.locator('#contractsMsg')).to_have_attribute('data-source-review-saved', 'true', timeout=15000)
+        expect(page.locator('#contractsMsg')).to_be_visible()
+        expect(page.locator('#contractsMsg')).to_contain_text('Выбор накопительной сохранён')
+        assert books.load(PROJECT)['revision'] == 1
+        assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 1
+        assert sum(path.endswith('/execution-books') for path, _ in calls) == 2
+        row = page.evaluate('id=>contractRegister.rows.find(x=>x.id===id)', mixed['id'])
+        assert row['completed'] == 500 and row['execution_book_choice']['state'] == 'selected'
+        assert not errors and page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+
+def test_cancel_and_change_do_not_write_or_reuse_previous_confirmation(mixed, monkeypatch):
+    with browser_page() as (page, responses, errors):
+        calls = native_routes(page, monkeypatch)
+        open_review(page, mixed)
+        options = page.locator('#executionBookToken option').all()
+        values = [x.get_attribute('value') for x in options if x.get_attribute('value')]
+        page.locator('#executionBookToken').select_option(values[0])
+        page.locator('#executionBooksPreview').click()
+        expect(page.locator('#executionBooksSave')).to_be_disabled()
+        page.locator('#executionBooksNote').fill('Первый источник проверен.')
+        page.locator('#executionBooksChecked').check()
+        page.locator('#executionBookToken').select_option(values[1])
+        expect(page.locator('#executionBooksSave')).to_have_count(0)
+        page.locator('#contractDialogClose').click()
+        expect(page.locator('#contractDialog')).not_to_be_visible()
+        assert books.load(PROJECT)['revision'] == 0
+        assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 0
+        assert not errors
+
+
+def test_changed_owner_requires_explicit_register_refresh_not_silent_adoption(mixed, monkeypatch):
+    original = books.inventory
+    def changed(*args, **kwargs):
+        value = original(*args, **kwargs)
+        value['raw_id'] = 'f'*64
+        return value
+    monkeypatch.setattr(books, 'inventory', changed)
+    with browser_page() as (page, responses, errors):
+        calls = native_routes(page, monkeypatch)
+        page.locator('#project').fill(PROJECT)
+        page.locator('#cut').fill(CUT)
+        page.locator('#contractsTab').click()
+        page.locator('[data-execution-books="'+mixed['id']+'"]').click()
+        expect(page.locator('#executionBooksMsg')).to_contain_text('Обновите реестр')
+        expect(page.locator('#executionBooksPreview')).to_have_count(0)
+        page.locator('[data-books-register]').click()
+        expect(page.locator('#contractDialog')).not_to_be_visible()
+        monkeypatch.setattr(books, 'inventory', original)
+        page.locator('[data-execution-books="'+mixed['id']+'"]').click()
+        expect(page.locator('#executionBookToken')).to_be_visible()
+        assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 0
+        assert books.load(PROJECT)['revision'] == 0 and not errors
+
+
+def prepare_choice(page):
+    options = page.locator('#executionBookToken option').all()
+    token = next(x.get_attribute('value') for x in options if 'с начала строительства' in x.inner_text())
+    page.locator('#executionBookToken').select_option(token)
+    page.locator('#executionBooksPreview').click()
+    page.locator('#executionBooksNote').fill('Накопительная и область выполнения проверены.')
+    page.locator('#executionBooksChecked').check()
+
+
+def test_native_double_click_writes_only_once(mixed, monkeypatch):
+    with browser_page() as (page, responses, errors):
+        calls = native_routes(page, monkeypatch)
+        open_review(page, mixed)
+        prepare_choice(page)
+        page.locator('#executionBooksSave').dblclick()
+        expect(page.locator('#contractsMsg')).to_have_attribute('data-source-review-saved', 'true', timeout=15000)
+        assert books.load(PROJECT)['revision'] == 1
+        assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 1
+        assert not errors
+
+
+def test_lost_committed_reply_requires_reload_and_never_automatically_repeats_write(mixed, monkeypatch):
+    with browser_page() as (page, responses, errors):
+        calls = native_routes(page, monkeypatch, {'lose_receipt': True})
+        open_review(page, mixed)
+        prepare_choice(page)
+        page.locator('#executionBooksSave').click()
+        expect(page.locator('#executionBooksMsg')).to_contain_text('мог сохраниться')
+        expect(page.locator('#executionBooksSave')).to_have_count(0)
+        assert books.load(PROJECT)['revision'] == 1
+        page.locator('[data-books-reload]').click()
+        expect(page.locator('#contractExecutionBooks')).to_contain_text('Сейчас выбрана')
+        page.locator('#executionBooksPreview').click()
+        expect(page.locator('#executionBooksSave')).to_be_disabled()
+        assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 1
+        assert not errors
+
+
+def test_new_source_after_receipt_prevents_green_readback(mixed, monkeypatch):
+    with browser_page() as (page, responses, errors):
+        calls = native_routes(page, monkeypatch, {'source_after_receipt': True})
+        open_review(page, mixed, '2026-02-02')
+        prepare_choice(page)
+        page.locator('#executionBooksSave').click()
+        expect(page.locator('#executionBooksMsg')).to_contain_text('источники или подтверждения уже изменились', timeout=15000)
+        expect(page.locator('#executionBooksSave')).to_have_count(0)
+        assert page.locator('#contractsMsg').get_attribute('data-source-review-saved') is None
+        assert books.load(PROJECT)['revision'] == 1
+        assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 1
+        assert not errors
+
+
+def test_bulk_import_keeps_other_contract_and_allows_separate_explicit_book_choices(mixed, monkeypatch):
+    w = openpyxl.load_workbook(io.BytesIO(lifetime_book()))
+    w.active['B3'] = 'OTHER'
+    out = io.BytesIO(); w.save(out)
+    ledgers.store_archive(PROJECT, archive([('other-lifetime.xlsx', out.getvalue())]), '2026-02-02')
+    with browser_page() as (page, responses, errors):
+        calls = native_routes(page, monkeypatch)
+        page.locator('#project').fill(PROJECT)
+        page.locator('#cut').fill('2026-02-02')
+        page.locator('#contractsTab').click()
+        expect(page.locator('#contractsRows tr[data-contract-id]')).to_have_count(2)
+        ids = page.evaluate('contractRegister.rows.map(x=>x.id)')
+        for index, identifier in enumerate(ids, 1):
+            page.locator('[data-execution-books="'+identifier+'"]').click()
+            expect(page.locator('#executionBookToken')).to_be_visible()
+            prepare_choice(page)
+            page.locator('#executionBooksSave').click()
+            expect(page.locator('#contractDialog')).not_to_be_visible(timeout=15000)
+            expect(page.locator('#contractsMsg')).to_have_attribute('data-source-review-saved', 'true', timeout=15000)
+            expect(page.locator('#contractsRows tr[data-contract-id]')).to_have_count(2)
+            assert books.load(PROJECT)['revision'] == index
+        rows = page.evaluate('contractRegister.rows')
+        assert all(row['execution_book_choice']['state']=='selected' and row['completed']==500 for row in rows)
+        assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 2
+        assert not errors

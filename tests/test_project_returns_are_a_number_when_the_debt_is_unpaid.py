@@ -240,12 +240,16 @@ const before=irrLead(s);
 s.equity_returns={{status:'ok',label:null,reason:'',ending_pf:s.equity_returns.ending_pf}};
 s.equity_irr=Object.assign({{}},s.equity_irr,{{status:'ok',meaningful:true,label:null}});
 s.irr_equity=0.4321;
-console.log(JSON.stringify({{before, after: irrLead(s)}}));
+console.log(JSON.stringify({{before, after: irrLead(s), projectPct: pct(s.irr_project), equityPct: pct(s.irr_equity)}}));
 """
     out, _taken = page_blocks.run(prelude, tail, page=OVERLAY)
     got = json.loads(out.strip().splitlines()[-1])
     before, after = got["before"], got["after"]
     assert re.search(r"^IRR проекта -?\d", before), before
     assert before.endswith("IRR капитала " + LABEL), before
-    assert after.startswith(before.split(" · ")[0]), (before, after)
+    project = r"^IRR проекта (-?\d+(?:[ ,]\d+)*%)\. IRR капитала "
+    before_project, after_project = re.match(project, before), re.match(project, after)
+    assert before_project and after_project, (before, after)
+    assert before_project.group(1) == after_project.group(1) == got["projectPct"], (before, after)
+    assert after == f"IRR проекта {got['projectPct']}. IRR капитала {got['equityPct']}"
     assert re.search(r"IRR капитала 43", after), after

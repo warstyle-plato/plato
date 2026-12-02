@@ -268,6 +268,26 @@ def test_the_itog_with_each_row_on_its_own_base_is_green():
     assert check.status == smoke.OK, check.detail
 
 
+@pytest.mark.parametrize("decimal", [",", "."])
+def test_sentence_pairs_keep_both_area_bases(decimal):
+    value = f"711{decimal}4 тыс. ₽/м² продаваемой площади. 327{decimal}2 тыс. ₽/м² {TOTAL}"
+    check = smoke.judge_itog(_itog(**{"Полная себестоимость": value}), REF)
+    assert check.status == smoke.OK, check.detail
+
+
+@pytest.mark.parametrize("tail", [
+    "327,2 тыс. ₽",  # Missing second divisor.
+    "327,2 тыс. ₽/м² продаваемой площади",  # Known, but wrong divisor.
+    "327,2 тыс. ₽/м² соседнего здания",  # Unknown divisor.
+    f"327,2 тыс. ₽/м² {TOTAL}. 12 тыс. ₽",  # Extra amount without divisor.
+])
+def test_sentence_pairs_reject_missing_wrong_or_extra_divisors(tail):
+    check = smoke.judge_itog(_itog(**{
+        "Полная себестоимость": "711,4 тыс. ₽/м² продаваемой площади. " + tail,
+    }), REF)
+    assert check.status == smoke.FAIL, check.detail
+
+
 def test_a_per_metre_number_without_its_divider_is_red():
     check = smoke.judge_itog(_itog(**{"EBITDA на метр": "38,8 тыс. ₽"}), REF)
     assert check.status == smoke.FAIL and "EBITDA на метр" in check.detail

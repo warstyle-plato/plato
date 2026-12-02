@@ -399,7 +399,7 @@ def test_one_payment_is_not_allocated_to_two_legacy_contract_ids(project, differ
 
 @pytest.mark.parametrize('field,value', [
     ('contractor', None), ('contract', None), ('contract_date', None), ('date', None),
-    ('amount', None), ('amount', 'не рассчитано'), ('amount', 'nan'), ('amount', False),
+    ('amount', '=SUM(3,4)'), ('amount', 'не рассчитано'), ('amount', 'nan'), ('amount', False),
 ])
 def test_incomplete_payment_source_is_unknown_instead_of_a_zero_fact(project, field, value):
     book(project, [alias_contract()], payments=[payment(**{field: value})],
@@ -413,8 +413,20 @@ def test_incomplete_payment_source_is_unknown_instead_of_a_zero_fact(project, fi
     assert view['risk_summary']['unworked_at_risk_unknown_count'] == 1
 
 
+@pytest.mark.parametrize('day', [None, dt.datetime(2026, 10, 31)])
+def test_literal_blank_payment_is_known_zero_without_inventing_a_date(project, day):
+    book(project, [alias_contract()], payments=[payment(amount=None, date=day)],
+         acts={'C-12/7': acts(('2026-10-31', 300))})
+    view = contracts.build(project, CUT)
+    row, = view['rows']
+    assert row['advance']['paid'] == row['advance']['unworked'] == 0
+    assert row['advance']['unmatched_candidates'] == 0
+    assert not row['advance']['sources']
+    assert view['risk_summary']['unworked_at_risk_unknown_count'] == 0
+
+
 def test_future_incomplete_payment_is_excluded_before_it_can_obscure_the_cut(project):
-    book(project, [alias_contract()], payments=[payment(date=dt.datetime(2026, 12, 1), amount=None)],
+    book(project, [alias_contract()], payments=[payment(date=dt.datetime(2026, 12, 1), amount='=SUM(3,4)')],
          acts={'C-12/7': acts(('2026-10-31', 300))})
     row, = contracts.build(project, CUT)['rows']
     assert row['advance']['paid'] == 0 and row['advance']['unworked'] == 0
@@ -448,7 +460,7 @@ def test_missing_payment_register_stays_unknown_in_tile_and_management_summary(p
 def test_partial_payment_coverage_has_a_known_part_without_a_false_complete_total(project):
     import developaid_management_report as report
     book(project, [alias_contract('KNOWN'), alias_contract('UNKNOWN')],
-         payments=[payment('KNOWN'), payment('UNKNOWN', amount=None)],
+         payments=[payment('KNOWN'), payment('UNKNOWN', amount='=SUM(3,4)')],
          acts={'KNOWN': acts(('2026-10-31', 300)), 'UNKNOWN': acts(('2026-10-31', 300))})
     view = contracts.build(project, CUT)
     rows = by_number(view)

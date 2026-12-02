@@ -306,11 +306,14 @@ def _base_words(cfg: dict[str, Any]) -> dict[str, str]:
 
 
 def per_metre_bases(value: str, words: dict[str, str]) -> list[str]:
-    """«310,2 тыс. ₽/м² прод. · 250,1 тыс. ₽/м² <база из словаря>» →
-    ["saleable_area", "total_area"]. Число без делителя — «?», делитель не из
+    """«310,2 тыс. ₽/м² продаваемой площади. 250,1 тыс. ₽/м² <база>» →
+    ["saleable_area", "total_area"]. Прежний разделитель «·» тоже допустим.
+    Число без делителя — «?», делитель не из
     словаря — «?слова»."""
     out = []
-    for part in value.split("·"):
+    # A full stop between amounts ends a sentence. Do not split decimal dots
+    # or the abbreviation «тыс.»; each half still needs its own unit and base.
+    for part in re.split(r"\s*·\s*|\.\s+(?=[+\-−]?\d)", value):
         match = _UNIT_RE.search(part.strip())
         if not match:
             out.append("?")
