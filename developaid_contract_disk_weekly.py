@@ -417,6 +417,8 @@ class _MetadataOnly:
             raise WeeklyProblem('invalid')
         value = self.client.metadata(source, path, offset)
         self.current()
+        if time.monotonic() >= self.deadline:
+            raise WeeklyProblem('invalid')
         if not isinstance(value, dict):
             raise WeeklyProblem('invalid')
         embedded = value.get('_embedded') or {}
@@ -628,6 +630,8 @@ def run_due(*, epoch, now=None, clock=time.time, client_factory=None, stop=None,
                 with ns.namespace(project):
                     manifest = _manifest(project, config, raw, coverage)
                 check()
+                if time.monotonic() >= client.deadline:
+                    raise WeeklyProblem('invalid')
                 published = _complete(project, revision, run_id, epoch=epoch, storage=storage, manifest=manifest,
                                       now=clock(), stop=stop, ready=ready)
                 return {'checked': int(bool(published))}

@@ -369,3 +369,28 @@ def test_global_worker_error_is_visible_without_replacing_saved_catalog(setup,mo
     after=status(setup)
     assert after['error']==weekly.ERRORS['capacity']
     assert after['files']==before['files']and after['last_success_at']==before['last_success_at']
+
+
+def test_a_late_last_metadata_response_cannot_publish_after_time_budget(setup,monkeypatch):
+    configured(setup);clock=[0.0]
+    monkeypatch.setattr(weekly.time,'monotonic',lambda:clock[0])
+    class LateEmpty:
+        def metadata(self,*args,**kwargs):
+            clock[0]=weekly.MAX_SECONDS+1
+            return dict(type='dir',_embedded=dict(total=0,items=[]))
+    result=weekly.run_due(epoch=setup[0],now=START+weekly.INTERVAL,client_factory=LateEmpty)
+    assert result=={'checked':0,'error':'invalid'}
+    assert status(setup)['last_success_at']is None and status(setup)['files']==[]
+
+
+def test_metadata_call_budget_stops_before_request_which_exceeds_cap(monkeypatch):
+    calls=[]
+    class Empty:
+        def metadata(self,*args,**kwargs):
+            calls.append(args)
+            return dict(type='dir',_embedded=dict(total=0,items=[]))
+    monkeypatch.setattr(weekly,'MAX_CALLS',1)
+    client=weekly._MetadataOnly(Empty(),lambda:None)
+    client.metadata(URL)
+    with pytest.raises(weekly.WeeklyProblem):client.metadata(URL)
+    assert len(calls)==1
