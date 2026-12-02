@@ -298,3 +298,74 @@ def test_source_only_scope_reaches_excel_without_becoming_a_parent_volume():
     assert 'Исходная позиция РДС: 1 шт' in found.comment.text
     assert 'не принято за объём родительской работы' in found.comment.text
     assert 'Объём по заголовку РДС'not in found.comment.text
+
+
+@pytest.mark.parametrize('title',['Раздел 2. Корпус 2','Раздел2. Корпус2','Раздел №2','Раздел. Корпус2'])
+@pytest.mark.parametrize('with_child',[False,True])
+def test_explicit_zero_section_has_source_boundary_priority_without_becoming_a_work_parent(title,with_child):
+    first=('','Раздел 1. Корпус 1')+('',)*8
+    estimate=parsed([first,heading(name=title)]+([work()]if with_child else[]))
+    section=estimate['structure'][-1]
+    assert section['name']==title and 'source_section_evidence'in section
+    assert 'zero_heading_evidence'not in section
+    if with_child:
+        assert estimate['positions'][0]['section']==title and estimate['positions'][0]['group']is None
+
+
+def test_an_explicit_section_caption_is_not_a_qualifying_first_work_child():
+    estimate=parsed([heading(),work(name='Раздел2',amount='0'),work('8.2')])
+    assert all(p['group']is None for p in estimate['positions'])
+    assert not any('zero_heading_evidence'in s for s in estimate['structure'])
+
+
+def test_cable_preparation_is_a_work_caption_instead_of_the_word_section():
+    estimate=parsed([heading(name='Разделка кабеля'),work()])
+    assert estimate['positions'][0]['group']['name']=='Разделка кабеля'
+    assert estimate['positions'][0]['section']is None
+
+
+@pytest.mark.parametrize('cost',['1','-1','O','—'])
+@pytest.mark.parametrize('number',['8',''])
+def test_unqualified_literal_section_is_a_scope_barrier_not_an_accepted_new_title(cost,number):
+    first=('','Раздел 1. Корпус 1')+('',)*8
+    row=list(heading(number=number,name='Раздел 2. Корпус 2'));row[5]=cost
+    estimate=parsed([first,tuple(row),work()])
+    assert estimate['positions'][0]['section']is None and estimate['positions'][0]['group']is None
+    assert any('Граница раздела не подтверждена'in w for w in estimate['warnings'])
+    if not number and cost in ('O','—'):
+        entry=estimate['structure'][-1]
+        assert entry['name']=='Раздел 2. Корпус 2 '+cost
+        assert entry['source_section_unknown']is True and entry['source_cost_cells'][1]==cost
+
+
+def test_a_genuine_zero_work_with_scope_keeps_its_original_position_classification():
+    first=('','Раздел 1. Корпус 1')+('',)*8
+    row=('8','Раздел 2. Учебная работа','шт','2','0','0','0','0','0','0')
+    estimate=parsed([first,row,work()])
+    assert len(estimate['positions'])==2
+    assert estimate['positions'][0]['quantity']==2 and estimate['positions'][0]['amount']['total']==0
+    assert all(p['section']=='Раздел 1. Корпус 1'for p in estimate['positions'])
+
+
+def test_legacy_blank_section_entries_have_no_new_metadata_or_changed_fields():
+    row=('8','Раздел 2. Корпус 2')+('',)*8
+    estimate=parsed([row,work()])
+    assert estimate['structure']==[{'before_position':0,'number':'8','name':'Раздел 2. Корпус 2',
+        'page':1,'unit':None,'quantity':None}]
+    assert estimate['positions'][0]['section']=='Раздел 2. Корпус 2'
+
+
+def test_a_preserved_unread_section_has_an_unknown_scope_comment_in_excel():
+    import io
+    from openpyxl import load_workbook
+    import developaid_contract_comparison_export as export
+    from tests.test_contract_rds_projection import card,edition
+    native=card([edition()]);view=native['rds_comparison']
+    source=parsed([('','Раздел 2. Корпус 2','','','','O','','','','')])['structure'][0]
+    view['headings'].insert(0,source)
+    meta=export.bind_snapshot('Учебный',view['cut'],'c'*64,{**native,'contract_id':'c'*64},{'contract':'Учебный'})
+    sheet=load_workbook(io.BytesIO(export.workbook(meta,view,view['rows']))).active
+    found=next(row[1]for row in sheet if row[1].value==source['name'])
+    assert 'Исходный заголовок РДС'in found.comment.text
+    assert 'Граница раздела не подтверждена'in found.comment.text
+    assert 'Объём по заголовку РДС'not in found.comment.text

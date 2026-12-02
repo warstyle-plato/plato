@@ -358,13 +358,31 @@ def estimate_hierarchy_needs_read(estimate):
     return False
 
 
-def _zero_heading(row):
-    """A possible coded caption with blank scope and explicit zero cost cells."""
-    number, name = row[0].strip().rstrip('.'), _space(row[1])
+def _zero_cost_caption(row):
     printed = [c for c in row[4:10] if c.strip()]
+    return bool(not row[2].strip() and not row[3].strip() and printed
+                and all(_amount(c) == 0 for c in printed))
+
+
+def _section_caption(name):
+    return bool(re.match(r'^раздел(?:\s|№|\d|\.|$)', name, re.I))
+
+
+_UNKNOWN_SECTION = ('Граница раздела не подтверждена: графы цены или стоимости не пусты '
+                    'и не содержат только числовые нули. Последующие работы не отнесены к прежнему разделу.')
+
+
+def _unknown_section_barrier(state, page_number, name, warnings):
+    state['section'], state['group'], state['headings'], state['untitled'] = None, None, {}, None
+    _zero_heading_section(state)
+    warnings.append(f'Стр. {page_number}: «{name[:80]}». '+_UNKNOWN_SECTION)
+
+
+def _zero_heading(row):
+    """A possible coded work caption, after total/section priority is settled."""
+    number, name = row[0].strip().rstrip('.'), _space(row[1])
     return bool(_CODE.fullmatch(number) and name and not name.lower().startswith(_TOTALS)
-                and not row[2].strip() and not row[3].strip()
-                and printed and all(_amount(c) == 0 for c in printed))
+                and not _section_caption(name) and _zero_cost_caption(row))
 
 
 def _zero_heading_rejected(state, warnings, candidate):
@@ -408,6 +426,7 @@ def _resolve_zero_heading(state, row, page_number, row_number, warnings):
         _zero_heading_conflict(state, number, page_number, warnings)
     if (not _CODE.fullmatch(number) or not number.startswith(candidate['number']+'.')
             or not _space(row[1]) or _space(row[1]).lower().startswith(_TOTALS)
+            or _section_caption(_space(row[1]))
             or not row[2].strip() or _amount(row[3]) is None
             or _amount(row[9]) is None):
         _zero_heading_rejected(state, warnings, candidate)
@@ -437,6 +456,8 @@ def _estimate_rows(cells, page_number, state, warnings):
         quantity = _amount(row[3])
         price = [_amount(c) for c in row[4:7]]
         money = [_amount(c) for c in row[7:10]]
+        section_barrier = (_section_caption(name) and not row[2].strip() and not row[3].strip()
+            and any(c.strip() for c in row[4:10]) and not _zero_cost_caption(row))
         label = _space(' '.join(row[:7]))
         # A total caption may be right aligned in a cost column. It belongs
         # to this ruled footer when metadata/price columns are empty. Keep
@@ -450,6 +471,14 @@ def _estimate_rows(cells, page_number, state, warnings):
                 [_space(c) for c in row[:_ESTIMATE_COLUMNS]] == numbers:
             continue
         _resolve_zero_heading(state, row, page_number, row_number, warnings)
+        if _section_caption(name) and _zero_cost_caption(row):
+            state.setdefault('structure', []).append({
+                'before_position': len(state['positions']), 'number': number if _CODE.fullmatch(number) else '',
+                'name': name, 'page': page_number, 'unit': None, 'quantity': None,
+                'source_section_evidence': {'cells': list(row[:10]), 'row': row_number}})
+            state['section'], state['group'], state['headings'], state['untitled'] = name, None, {}, None
+            _zero_heading_section(state)
+            continue
         if _zero_heading(row):
             if state['untitled']:
                 state['section'], state['headings'] = state['untitled'], {}
@@ -526,9 +555,13 @@ def _estimate_rows(cells, page_number, state, warnings):
                 _zero_heading_conflict(state, number, page_number, warnings)
                 continue
             if title:
-                state.setdefault('structure', []).append({'before_position': len(state['positions']),
+                entry = {'before_position': len(state['positions']),
                     'number': number if _CODE.match(number) else '', 'name': title,
-                    'page': page_number, 'unit': unit or None, 'quantity': quantity})
+                    'page': page_number, 'unit': unit or None, 'quantity': quantity}
+                if section_barrier:
+                    entry.update(source_section_unknown=True, source_cost_cells=list(row[4:10]),
+                                 unknown_reason=_UNKNOWN_SECTION)
+                state.setdefault('structure', []).append(entry)
             if title.lower().startswith('раздел'):
                 state['section'], state['group'], state['headings'] = title, None, {}
                 _zero_heading_section(state)
@@ -544,6 +577,8 @@ def _estimate_rows(cells, page_number, state, warnings):
                     state['group'].update(unit=unit, quantity=quantity, page=page_number)
                 if state['group']['number']:
                     state['headings'][number] = state['group']
+            if section_barrier:
+                _unknown_section_barrier(state, page_number, name, warnings)
             continue
         if _CODE.fullmatch(number):
             # An unread coded row cannot silently reuse an earlier caption
@@ -553,6 +588,8 @@ def _estimate_rows(cells, page_number, state, warnings):
             state['group'] = None
         warnings.append(f'Стр. {page_number}: строка «{label[:100]}» не распознана как позиция: '
                         'не хватает единицы, количества или стоимости.')
+        if section_barrier:
+            _unknown_section_barrier(state, page_number, name, warnings)
 
 
 def _check_estimate(estimate):
