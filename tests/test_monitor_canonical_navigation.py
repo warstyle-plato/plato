@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 import pytest
 
 import management_contour as contour
+import management_shell
 import plato_question
 from developaid_monitor_page import MONITOR_PAGE
 from developaid_report_page import REPORT_PAGE
@@ -70,11 +71,12 @@ def cabinet_reference():
     # This is the real native Cabinet template; no business renderer/provider.
     tree=ast.parse((ROOT/'market_search/cabinet.py').read_bytes())
     template=next(ast.literal_eval(n.value)for n in tree.body if isinstance(n,ast.Assign)and any(isinstance(t,ast.Name)and t.id=='CABINET_PAGE'for t in n.targets))
-    template=template.replace('__DEVELOPAID_CONTOUR_STYLE__',contour.STYLE).replace(contour.PLACEHOLDER,contour.markup('/cabinet/market'))
+    template=management_shell.apply(template.replace('__DEVELOPAID_CONTOUR_STYLE__',contour.STYLE),
+                                    '/cabinet/market', version='0.29.71')
     return without_scripts(template)
 
 
-@pytest.mark.parametrize('width',[390,1440])
+@pytest.mark.parametrize('width',[390,1440,1920])
 def test_native_header_and_canonical_nav_match_cabinet_with_global_visible_on_every_view(width):
     from playwright.sync_api import sync_playwright,expect
     from browser import chromium_or_skip
@@ -92,6 +94,8 @@ def test_native_header_and_canonical_nav_match_cabinet_with_global_visible_on_ev
             page.route('**/*',route)
             page.goto('https://developaid.ru/cabinet/market')
             reference=page.locator('nav.contour').evaluate(measure)
+            gutter=14 if width<=640 else 22
+            assert reference['x']==gutter and reference['width']==width-2*gutter
             reference_notes=page.locator('nav.contour i,nav.contour a span').all_text_contents()
             for path in ['/monitor','/report']:
                 page.goto('https://developaid.ru'+path)
@@ -101,7 +105,11 @@ def test_native_header_and_canonical_nav_match_cabinet_with_global_visible_on_ev
                 assert nav.locator('[data-monitor-view]').count()==0
                 assert page.locator('.monitor-tabs [data-monitor-view]').count()==4
                 assert page.locator('.monitor-tabs').bounding_box()['y']>=page.locator('.top').bounding_box()['y']+page.locator('.top').bounding_box()['height']
-                assert page.locator('.monitor-page-header .brand img').get_attribute('src')=='/guide/assets/logo.webp'
+                header=page.locator('.management-page-header')
+                assert header.bounding_box()['x']==0 and header.bounding_box()['width']==width
+                assert header.locator('.management-brand img').get_attribute('src')=='/guide/assets/logo.webp'
+                assert header.locator('img').bounding_box()['height']==26
+                assert header.locator('h1').evaluate('(e)=>getComputedStyle(e).fontSize')=='17px'
                 if path=='/monitor':
                     for name in ['contracts','money','data','monitor']:
                         page.locator('#'+name+'Tab').click()

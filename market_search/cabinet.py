@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+import management_shell
+
 import hmac
 import os
 import sys
@@ -203,14 +205,12 @@ __ERROR__
 
 
 CABINET_PAGE = r"""<!doctype html><meta charset="utf-8">
-<title>Кабинет DevelopAid</title>
+<title>__DEVELOPAID_MANAGEMENT_TITLE__</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{--ink:#16202b;--dim:#5b6b7d;--line:#dde5ed;--blue:#1367AE;--rust:#C4581B;--bg:#f4f6f9}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-header{background:#fff;border-bottom:1px solid var(--line);padding:14px 22px}
-h1{font-size:17px;margin:0}
 .sub{color:var(--dim);font-size:13px;margin-top:2px}
 main{max-width:1080px;margin:0 auto;padding:22px}
 .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:18px}
@@ -306,7 +306,7 @@ __DEVELOPAID_PLATO_DRAWER_CSS__
 /* Баннер — в подвале и во всю ширину: он широкий, ему нужна ширина. Реплика
    в нём нарисована, поэтому текстом её рядом нет: одна и та же фраза дважды
    на экране читается как недосмотр, каковым и была. */
-.brand{display:block;margin-bottom:10px;line-height:0}.brand img{height:26px;width:auto;display:block;mix-blend-mode:multiply}.legal-footer{display:flex;gap:18px;flex-wrap:wrap;padding:14px 0 6px;font-size:11px;color:#8b8b8b}.legal-footer a{color:#8b8b8b}.plato-footer{margin:26px 0 8px;line-height:0}
+.legal-footer{display:flex;gap:18px;flex-wrap:wrap;padding:14px 0 6px;font-size:11px;color:#8b8b8b}.legal-footer a{color:#8b8b8b}.plato-footer{margin:26px 0 8px;line-height:0}
 .plato-footer img{width:100%;height:auto;border-radius:14px;display:block}
 td.link{color:var(--blue);cursor:pointer;text-decoration:underline dotted}
 .cardwrap{position:fixed;inset:0;background:rgba(20,35,60,.45);display:flex;align-items:flex-start;
@@ -552,17 +552,11 @@ __DEVELOPAID_CONTOUR_STYLE__
    на тексте. Нижнее шире прочих ровно под него. */
 @page{margin:14mm 12mm 20mm}
 </style>
-<header>
-  <a class="brand" href="/" title="DevelopAid"><img src="/guide/assets/logo.webp" alt="ПЛАТО" height="26"></a>
-  <h1>Кабинет DevelopAid</h1>
-  <div class="sub">Внутренний раздел. Числа лицензионные — наружу не публикуются.
-    · версия __DEVELOPAID_VERSION__</div>
-</header>
+__DEVELOPAID_MANAGEMENT_HEADER__
+__DEVELOPAID_MANAGEMENT_NAVIGATION__
 <main>
-__DEVELOPAID_CONTOUR__
 <!--HOME-->
   <div class="hello">
-    <h2>Кабинет DevelopAid</h2>
     <div class="muted">Выберите, с чем работаете</div>
   </div>
   <div class="rooms">__DEVELOPAID_ROOMS__</div>
@@ -5269,9 +5263,9 @@ def legal_footer() -> str:
 # зачем внизу отчёты — они должны быть ссылками в меню коммерции, и всё»
 # (владелец, 30.08.2026).
 VIEWS = {
-    "home": ("/cabinet", "Кабинет DevelopAid"),
-    "sales": ("/cabinet/sales", "Отчёт о продажах"),
-    "market": ("/cabinet/market", "Отчёт о рынке"),
+    "home": ("/cabinet", management_shell.page_title("/cabinet")),
+    "sales": ("/cabinet/sales", management_shell.page_title("/cabinet/sales")),
+    "market": ("/cabinet/market", management_shell.page_title("/cabinet/market")),
 }
 _REGIONS = {
     "HOME": ("<!--HOME-->", "<!--/HOME-->"),
@@ -5317,9 +5311,9 @@ def cabinet_page(view: str = "home") -> str:
     here = VIEWS[view][0]
     # На титуле полоски контура нет: её работу делают карточки, а два меню
     # подряд — это одно и то же дважды.
-    contour = "" if view == "home" else management_contour.markup(here)
     _drawer_css, _drawer_markup = plato_drawer()
-    return (
+    version = app_version()
+    page = (
         _cut(CABINET_PAGE, _KEEP[view])
         .replace("__SECTIONS__", _sections_markup())
         .replace("__DEVELOPAID_ROOMS__", management_contour.rooms())
@@ -5329,9 +5323,8 @@ def cabinet_page(view: str = "home") -> str:
         # Кнопка живёт вместе с ящиком: нет движка — нет ящика, и звать нечего.
         .replace(plato_question.LAUNCHER_PLACEHOLDER,
                  plato_question.floating_launcher() if _drawer_markup else "")
-        .replace(VERSION_PLACEHOLDER, app_version())
+        .replace(VERSION_PLACEHOLDER, version)
         .replace("__DEVELOPAID_CONTOUR_STYLE__", management_contour.STYLE)
-        .replace(management_contour.PLACEHOLDER, contour)
         .replace(LEGAL_FOOTER_PLACEHOLDER, legal_footer())
         # Второй источник стоит РЯДОМ с отчётом и подписан тестовым:
         # пока «Пульс» и bnMAP не сверены на живых числах, в сборке
@@ -5341,6 +5334,7 @@ def cabinet_page(view: str = "home") -> str:
         .replace(land_map.PLACEHOLDER, land_map.script(_engine_core()))
         .replace(land_map.MARKUP_PLACEHOLDER, land_map.markup(_engine_core()))
     )
+    return management_shell.apply(page, here, version=version, show_navigation=view != "home")
 
 
 def _engine_core():

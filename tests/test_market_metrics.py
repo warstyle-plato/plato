@@ -956,14 +956,14 @@ def test_the_cabinet_says_which_build_it_is(tmp_path, monkeypatch) -> None:
 
     page = cabinet_page()
     assert VERSION_PLACEHOLDER not in page, "плейсхолдер обязан подмениться"
-    assert f"версия {main_legacy.VERSION}" in page
+    assert f"версия {main_legacy.VERSION}".casefold() in page.casefold()
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MARKET_CABINET_KEY", "stand-key-2026")
     app = FastAPI()
     install(app)
     opened = TestClient(app, headers={"X-Market-Key": "stand-key-2026"})
-    assert f"версия {main_legacy.VERSION}" in opened.get("/cabinet").text
+    assert f"версия {main_legacy.VERSION}".casefold() in opened.get("/cabinet").text.casefold()
 
 
 def test_the_report_can_be_dropped_whole() -> None:
