@@ -63,3 +63,25 @@ def test_existing_known_composition_name_comment_bytes_and_other_cells_stay_unch
     sheet = load_workbook(io.BytesIO(export.workbook(card['comparison_export'], comparison, comparison['rows']))).active
     found = [c for row in sheet for c in row if c.column == 2 and c.value == source['name']]
     assert len(found) == 1 and found[0].comment.text == expected
+
+
+@pytest.mark.parametrize('bad', [None, 'project', 'cut', 'contract_id', 'schema', 'unavailable', 'missing'])
+def test_unified_formatter_passes_only_native_same_context_comparison_citations(bad):
+    from tests.test_contract_comparison_export_ui import _full_card
+    import developaid_contract_gpr_export as gpr_export
+    cached = native_card()
+    cached = _full_card(cached, cached['contract_id'])
+    meta = cached['comparison_export']
+    assert all(meta[key] == cached['gpr_export'][key] for key in ('project', 'cut', 'contract_id'))
+    if bad == 'missing': cached.pop('comparison_export')
+    elif bad == 'unavailable': meta['available'] = False
+    elif bad == 'schema': meta['schema'] = 'future'
+    elif bad is not None: meta[bad] = 'foreign-context'
+    before = copy.deepcopy(cached)
+    book = load_workbook(io.BytesIO(gpr_export.workbook(cached['gpr_export'], cached)))
+    names = [cell for row in book['Выполнение'] for cell in row if cell.column == 2
+             and cell.value in {r['name'] for r in cached['rds_comparison']['rows']}]
+    assert len(names) == len(cached['rds_comparison']['rows'])
+    assert all(bool(c.comment and 'Номер страницы не передан в данные выгрузки.' in c.comment.text)
+               is (bad is None) for c in names)
+    assert cached == before

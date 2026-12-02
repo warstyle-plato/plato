@@ -554,7 +554,15 @@ def workbook(meta, cached):
         state = {**state, 'source': source, 'schedule': schedule, 'overlays': {}}
     comparison = cached.get('rds_comparison') or {}
     rows = comparison.get('rows') or [] if comparison.get('available') else []
-    base = rds_export.workbook({**meta, 'layout': LAYOUT}, {**comparison, 'layout': LAYOUT, 'rows': rows}, rows)
+    source_meta = cached.get('comparison_export')
+    source_documents = None
+    if (isinstance(source_meta, dict) and source_meta.get('schema') == rds_export.SCHEMA
+            and source_meta.get('available') is True
+            and all(source_meta.get(key) == meta.get(key) for key in ('project', 'cut', 'contract_id'))):
+        source_documents = source_meta.get('source_documents')
+    # Local formatter context only; the captured DTO and its bindings stay intact.
+    base = rds_export.workbook({**meta, 'layout': LAYOUT, 'source_documents': source_documents},
+                              {**comparison, 'layout': LAYOUT, 'rows': rows}, rows)
     book = load_workbook(io.BytesIO(base))
     book.active.title = 'Выполнение'
     if not comparison.get('available'):

@@ -496,6 +496,8 @@ async def monitor_cumulative_private_headers(request: Request, call_next):
                 return JSONResponse(status_code=413, content={"detail": "Запрос уточнения слишком большой."}, headers=private)
             raw = bytearray()
             async for chunk in request.stream():
+                if request.url.path in _CARD_DELIVERY_PATHS and len(chunk) > cap-len(raw):
+                    return JSONResponse(status_code=413, content={"detail": "Запрос уточнения слишком большой."}, headers=private)
                 raw.extend(chunk)
                 if len(raw) > cap:
                     return JSONResponse(status_code=413, content={"detail": "Запрос уточнения слишком большой."}, headers=private)
