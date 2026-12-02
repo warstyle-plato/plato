@@ -17,7 +17,7 @@ import developaid_monitor as monitor
 import developaid_monitor_contracts as contracts
 import developaid_monitor_ledgers as ledgers
 import developaid_monitor_original_archive as original
-from test_monitor_cumulative_api import api, post, KEY  # noqa: F401
+from test_monitor_cumulative_api import api, post, KEY, core  # noqa: F401
 from test_monitor_cumulative_ledgers import archive, book
 
 PROJECT = 'Учебные оригиналы'
@@ -144,6 +144,20 @@ def test_exact_request_cap_is_accepted(saved):
     raw += b' ' * (64 * 1024 - len(raw))
     result = private(saved['client'].post(PATH, content=raw, headers={'Content-Type': 'application/json'}))
     assert result.status_code == 200 and result.content == saved['raw']
+
+
+def test_undeclared_large_chunk_is_rejected_before_copying_into_capped_buffer(saved, monkeypatch):
+    copied = []
+    class ObservedBuffer(bytearray):
+        def extend(self, chunk):
+            copied.append(len(chunk))
+            return super().extend(chunk)
+    monkeypatch.setattr(core, 'bytearray', ObservedBuffer, raising=False)
+    monkeypatch.setattr(original, 'capture_original', lambda *a: pytest.fail('oversize source lookup'))
+    answer = private(saved['client'].post(PATH, content=iter([b'x' * (1024 * 1024)]),
+                     headers={'Content-Type': 'application/json'}))
+    assert answer.status_code == 413
+    assert copied == []
 
 
 def test_query_range_and_trailing_slash_do_not_create_other_read_modes(saved):
