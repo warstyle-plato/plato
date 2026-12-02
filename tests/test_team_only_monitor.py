@@ -118,6 +118,14 @@ _ENDPOINT_PAYLOADS = {
         "effective_from": "2026-10-22", "gpr_base64": "eA==",
         "expected_previous_sha256": "a" * 64, "expected_source_sha256": "b" * 64},
 }
+# Dedicated card routes retain identical business bodies and strict validation.
+for _card_name in ('documents', 'document-upload', 'document-links', 'document-confirm',
+                   'document-remove', 'gpr-change', 'gpr.xlsx', 'comparison.xlsx'):
+    _ENDPOINT_PAYLOADS[('POST', '/monitor/contracts/card-v1/'+_card_name)] = dict(
+        _ENDPOINT_PAYLOADS[('POST', '/monitor/contracts/'+_card_name)])
+_ENDPOINT_PAYLOADS[('POST', '/monitor/contracts/card-v1/result-part')] = {
+    'ticket': '1'*32, 'offset': 0, 'accept_gzip': False}
+
 _CORRECTION_PREVIEW = {"raw_ids": ["a" * 64, "b" * 64], "canonical_source_token": "c" * 64,
                        "execution_token": "d" * 64, "price_token": None, "documents_raw_id": "a" * 64}
 _EXECUTION_BOOK = {"cut": "2036-08-19", "contract_id": "a" * 64}

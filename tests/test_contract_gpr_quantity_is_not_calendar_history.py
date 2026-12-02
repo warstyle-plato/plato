@@ -1,5 +1,7 @@
 """A cumulative observation has a quantity and a cut, not production dates."""
 import copy
+
+from tests.contract_card_transport_fixture import partial_display_card
 import datetime as dt
 import io
 
@@ -123,7 +125,7 @@ def test_native_page_today_uses_local_calendar_without_changing_data_cut(card, m
     with browser_page(390) as (page,responses,errors):
         page.clock.install(time=dt.datetime.fromisoformat(instant))
         responses.data['rows'] = [copy.deepcopy(ROW)]
-        page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json={'ok':True,'pending':False,'gpr':state}))
+        page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json=partial_display_card({'ok':True,'pending':False,'gpr':state},expected_contract_id=ROW['id'])))
         page.locator('#contractsTab').click()
         page.locator('tr[data-contract-id="'+ROW['id']+'"] .contract-open').click()
         page.locator('#contractGpr > summary').click()

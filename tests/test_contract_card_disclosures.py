@@ -1,5 +1,7 @@
 """The actual Monitor card opens short and keeps independent native disclosures."""
 import copy
+
+from tests.contract_card_transport_fixture import partial_display_card
 import datetime as dt
 
 import pytest
@@ -21,12 +23,12 @@ def card(preview=True):
     state['workforce'] = {'available': True, 'contractor': 'Учебный подрядчик',
                           'company_rows': [{'date': '2026-11-27', 'workers': 4,
                                             'itr': 1, 'candidates': []}]}
-    return {'ok': True, 'pending': False, 'documents': [], 'gpr': state,
+    return partial_display_card({'ok': True, 'pending': False, 'documents': [], 'gpr': state,
             'gpr_export': {'schema': 'contract-gpr-performance-xlsx-v14',
                            'available': True, 'mode': 'preview' if preview else 'active',
                            'draft': preview, 'revision': 'd' * 64,
                            'filename': 'synthetic-draft.xlsx',
-                           'detail': 'Черновик ГПР. Источник для расчёта ещё не выбран.'}}
+                           'detail': 'Черновик ГПР. Источник для расчёта ещё не выбран.'}}, expected_contract_id=CONTRACT)
 
 
 def serve_card(page, value, calls):

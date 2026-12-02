@@ -162,6 +162,15 @@ class Store:
         if self.context_validator is not None:
             self.context_validator(meta.get("context"))
         ticket = meta["ticket"]
+        import developaid_contract_document_delivery as delivery
+        docs = meta.get('profile') == delivery.PROFILE
+        if docs and meta.get('result_revision') != delivery.current_revision():
+            raise JobProblem(409, CALCULATION_CHANGED_DETAIL, code='calculation_changed')
+        if docs or 'delivery_purpose' in meta or 'document_delivery' in meta:
+            try:
+                delivery.check_policy(meta, done=meta.get('state') == 'done')
+            except (ValueError, TypeError):
+                raise JobProblem(500, FAILED, code='storage_failed') from None
         import developaid_contract_wire as wire
         if (meta.get('profile') == wire.PROFILE or meta.get('result_codec')) and (
                 meta.get('profile') != wire.PROFILE or meta.get('result_codec') != wire.FORMAT):
@@ -173,8 +182,9 @@ class Store:
             if not include_result:
                 return {"pending": False, "ticket": ticket, "result_ready": True}
             try:
-                if meta.get('result_codec'):
-                    if type(compact_bytes) is not bytes or not 0 < len(compact_bytes) <= wire.MAX_PACKED_BYTES:
+                if meta.get('result_codec') or docs:
+                    bound = delivery.MAX_JSON_BYTES if docs else wire.MAX_PACKED_BYTES
+                    if type(compact_bytes) is not bytes or not 0 < len(compact_bytes) <= bound:
                         raise ValueError('unbound compact result bytes')
                     result = json.loads(compact_bytes)
                 else:
@@ -191,6 +201,11 @@ class Store:
                     result = wire.check_result(wire.unpack(result))
                 except (ValueError, TypeError, RecursionError, OverflowError):
                     raise JobProblem(500, FAILED, code="storage_failed") from None
+            if docs:
+                try:
+                    delivery.check_metadata_result(meta['document_delivery'], result)
+                except (ValueError, TypeError):
+                    raise JobProblem(500, FAILED, code='storage_failed') from None
             if self.context_validator is not None:
                 self.context_validator(meta.get("context"))
             return {"pending": False, "ticket": ticket, **result}
@@ -200,28 +215,36 @@ class Store:
         return {"pending": True, "ticket": ticket,
                 "detail": "Собираю сводку. Можно оставить страницу открытой."}
 
-    def poll(self, ticket: str, owner: str, profile: str, *, required_result_sha256: str = "") -> dict:
+    def poll(self, ticket: str, owner: str, profile: str, *, required_result_sha256: str = "",
+             _document_metadata: bool = False) -> dict:
         if type(required_result_sha256) is not str or (required_result_sha256 and not re.fullmatch('[a-f0-9]{64}',required_result_sha256)):
             raise ValueError('invalid required result digest')
+        import developaid_contract_document_delivery as delivery
+        if _document_metadata and profile != delivery.PROFILE:
+            raise ValueError('document metadata requires reserved profile')
         with self._locked():
             meta = self._meta(ticket)
             if meta is None or not hmac.compare_digest(meta["owner"], owner) or meta["profile"] != profile:
                 raise JobProblem(404, MISSING)
             if required_result_sha256 and meta.get('result_sha256') != required_result_sha256:
                 raise JobProblem(409, CALCULATION_CHANGED_DETAIL, code='calculation_changed')
-            if not meta.get('result_codec') or meta.get('state') != 'done':
-                return self._state(meta)
+            docs = profile == delivery.PROFILE
+            if (not meta.get('result_codec') and not docs) or meta.get('state') != 'done':
+                state = self._state(meta)
+                return (state, None) if _document_metadata else state
             # Capture the artifact under the SAME owner/profile lock. Retention
             # may unlink a completed ticket and another owner may reuse its id;
             # reopening by path after unlocking would read the wrong artifact.
             import developaid_contract_wire as wire
             self._state(meta, include_result=False)
+            bound = delivery.MAX_JSON_BYTES if docs else wire.MAX_PACKED_BYTES
             try:
                 with self._path(ticket, "result").open('rb') as handle:
-                    if not 0 < os.fstat(handle.fileno()).st_size <= wire.MAX_PACKED_BYTES:
+                    size = os.fstat(handle.fileno()).st_size
+                    if not 0 < size <= bound or docs and size != meta['result_bytes']:
                         raise ValueError('invalid compact result size')
-                    captured = handle.read(wire.MAX_PACKED_BYTES+1)
-                if (not 0 < len(captured) <= wire.MAX_PACKED_BYTES or
+                    captured = handle.read(bound+1)
+                if (not 0 < len(captured) <= bound or
                         not re.fullmatch('[a-f0-9]{64}',str(meta.get('result_sha256')or'')) or
                         not hmac.compare_digest(hashlib.sha256(captured).hexdigest(),meta['result_sha256'])):
                     raise ValueError('invalid compact result artifact')
@@ -230,7 +253,14 @@ class Store:
             completed = dict(meta)
         # Only decoding is outside the lock. _state validates current source
         # context before and after restoring these owner-bound captured bytes.
-        return self._state(completed, compact_bytes=captured)
+        state = self._state(completed, compact_bytes=captured)
+        return (state, completed['document_delivery']) if _document_metadata else state
+
+    def poll_document(self, ticket: str, owner: str, *, required_result_sha256: str = ""):
+        """Capture the native card and its producer seal under one ownership lock."""
+        import developaid_contract_document_delivery as delivery
+        return self.poll(ticket, owner, delivery.PROFILE,
+                         required_result_sha256=required_result_sha256, _document_metadata=True)
 
     def poll_part(self, ticket: str, owner: str, profile: str, offset: int = 0, *,
                   accept_gzip: bool = False, required_result_revision: str = "") -> dict:
@@ -261,17 +291,23 @@ class Store:
                 return state
             if meta.get('result_codec') and not re.fullmatch('[a-f0-9]{64}',str(meta.get('result_sha256')or'')):
                 raise JobProblem(500, FAILED, code='storage_failed')
+            import developaid_contract_document_delivery as delivery
+            docs = profile == delivery.PROFILE
+            if docs and (type(accept_gzip) is not bool or offset >= delivery.MAX_JSON_BYTES):
+                raise JobProblem(400, "Неверная часть результата.")
+            part_bytes = delivery.PART_BYTES if docs else RESULT_PART_BYTES
             compressed = accept_gzip and meta.get("gzip_result") is True
             try:
                 with self._path(ticket, "gzip" if compressed else "result").open("rb") as handle:
                     size = os.fstat(handle.fileno()).st_size
-                    if not 0 < size <= meta.get("result_limit_bytes", MAX_RESULT_BYTES):
+                    if (not 0 < size <= meta.get("result_limit_bytes", MAX_RESULT_BYTES)
+                            or docs and not compressed and size != meta["result_bytes"]):
                         raise OSError("invalid result size")
                     if offset >= size:
                         raise JobProblem(400, "Неверная часть результата.")
                     handle.seek(offset)
-                    data = handle.read(RESULT_PART_BYTES)
-                    if len(data) != min(RESULT_PART_BYTES, size - offset):
+                    data = handle.read(part_bytes)
+                    if len(data) != min(part_bytes, size - offset):
                         raise OSError("incomplete result")
             except OSError:
                 raise JobProblem(500, FAILED, code="storage_failed") from None
@@ -284,15 +320,27 @@ class Store:
                 "offset": offset, "total_bytes": size,
                 "encoding": "gzip" if compressed else "identity", "json_bytes": json_bytes,
                 "content_base64": base64.b64encode(data).decode("ascii"),
+                **({'purpose': delivery.PURPOSE, 'json_sha256': meta['result_sha256']} if docs else {}),
                 **({'wire_format': meta['result_codec'], 'wire_sha256': meta['result_sha256']} if meta.get('result_codec') else {})}}
 
     def start(self, owner: str, profile: str, params: dict,
               builder: Callable[[], dict], ticket: str = "", *,
               result_limit_bytes: int = MAX_RESULT_BYTES,
               include_result: bool = True, compress_result: bool = False,
-              context: dict | None = None, result_revision: str = "", result_codec: str = "") -> dict:
+              context: dict | None = None, result_revision: str = "", result_codec: str = "",
+              result_metadata: Callable[[], dict] | None = None) -> dict:
         # Server policy only: request payloads never select this budget. An
         # existing ticket retains its admitted metadata, including legacy 16 MiB.
+        import developaid_contract_document_delivery as delivery
+        docs = profile == delivery.PROFILE
+        if docs:
+            if (params.get('operation') not in delivery.OPERATIONS
+                    or result_limit_bytes != delivery.MAX_JSON_BYTES or include_result is not False
+                    or compress_result is not True or result_codec or context is None
+                    or result_revision != delivery.current_revision() or not callable(result_metadata)):
+                raise ValueError('invalid document delivery admission')
+        elif result_metadata is not None:
+            raise ValueError('metadata provider requires reserved document profile')
         if type(result_limit_bytes) is not int or not 1 <= result_limit_bytes <= MAX_EXTENDED_RESULT_BYTES:
             raise ValueError("invalid job result limit")
         if type(result_codec) is not str:
@@ -348,6 +396,9 @@ class Store:
             _claim(run_lock, wait=False)
             meta = {"ticket": ticket, "owner": owner, "profile": profile,
                     "request": fingerprint, "created": now, "state": "pending"}
+            if docs:
+                meta.update(delivery_purpose=delivery.PURPOSE, delivery_operation=params['operation'],
+                            delivery_include_result=False)
             if result_codec:
                 meta['result_codec'] = result_codec
             if context is not None:
@@ -362,7 +413,7 @@ class Store:
             try:
                 self._save(meta)
                 failure_code = "interrupted"
-                threading.Thread(target=self._build, args=(meta, builder, run_lock),
+                threading.Thread(target=self._build, args=(meta, builder, run_lock, result_metadata),
                                  name="management-report", daemon=True).start()
             except Exception:
                 run_lock.close()
@@ -380,12 +431,17 @@ class Store:
             return {"pending": True, "ticket": ticket,
                     "detail": "Собираю сводку. Можно оставить страницу открытой."}
 
-    def _build(self, meta: dict, builder: Callable[[], dict], run_lock):
+    def _build(self, meta: dict, builder: Callable[[], dict], run_lock, result_metadata=None):
         limit = meta.get("result_limit_bytes", MAX_RESULT_BYTES)
         extended = limit > MAX_RESULT_BYTES
         failure_code = "builder_failed"
         try:
             result = builder()
+            import developaid_contract_document_delivery as delivery
+            docs = meta.get('profile') == delivery.PROFILE
+            if docs:
+                delivery.check_result(result)
+                meta['document_delivery'] = delivery.check_metadata_result(result_metadata(), result)
             failure_code = "serialization_failed"
             if meta.get('result_codec'):
                 import developaid_contract_wire as wire
@@ -405,7 +461,9 @@ class Store:
             failure_code = "storage_failed"
             with self._locked():
                 self._write(self._path(meta["ticket"], "result"), data)
-                if meta.get('result_codec'):
+                if docs:
+                    meta['result_bytes'] = len(data)
+                if meta.get('result_codec') or docs:
                     meta['result_sha256'] = hashlib.sha256(data).hexdigest()
                 if compressed is not None:
                     self._write(self._path(meta["ticket"], "gzip"), compressed)

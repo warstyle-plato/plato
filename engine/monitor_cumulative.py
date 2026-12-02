@@ -6,6 +6,8 @@ closures never retain the request's authentication credentials.
 """
 # ruff: noqa
 
+import contextlib
+
 from pydantic import Field as _CumulativeField, field_validator as _CumulativeValidator
 
 
@@ -143,6 +145,12 @@ class MonitorContractGprExport(MonitorContractDocuments):
     cut: str = _CumulativeField(min_length=10, max_length=10)
     ticket: str = _CumulativeField(pattern=r'^[0-9a-f]{32}$')
     revision: str = _CumulativeField(pattern=r'^[0-9a-f]{64}$')
+
+
+# Dedicated routes are the mixed-version boundary: an old core returns 404
+# before any native mutation, rather than silently ignoring a delivery flag.
+class MonitorContractCardDocuments(MonitorContractDocuments):
+    model_config = {'extra': 'forbid', 'strict': True}
 
 
 class MonitorContractSourceReview(MonitorContractDocuments):
@@ -349,6 +357,29 @@ class MonitorFinanceAllocationRow(BaseModel):
 
 
 
+class MonitorContractCardUpload(MonitorContractDocumentUpload):
+    model_config = {'extra': 'forbid', 'strict': True}
+
+
+class MonitorContractCardLinks(MonitorContractDocumentLinks):
+    model_config = {'extra': 'forbid', 'strict': True}
+
+
+class MonitorContractCardRemove(MonitorContractDocumentRemove):
+    model_config = {'extra': 'forbid', 'strict': True}
+
+
+class MonitorContractCardConfirm(MonitorContractDocumentConfirm):
+    model_config = {'extra': 'forbid', 'strict': True}
+
+
+class MonitorContractCardPart(MonitorCumulativeAuth):
+    model_config = {'extra': 'forbid', 'strict': True}
+    ticket: str = _CumulativeField(pattern=r'^[0-9a-f]{32}$')
+    offset: int = _CumulativeField(default=0, ge=0, le=32*1024*1024, strict=True)
+    accept_gzip: bool = _CumulativeField(default=False, strict=True)
+
+
 class MonitorFinanceAllocationApply(MonitorContractsBuild):
     model_config = {"extra": "forbid"}
     source_sha256: str = _CumulativeField(pattern=r"^[0-9a-f]{64}$")
@@ -395,7 +426,9 @@ _IDENTITY_PATHS = frozenset('/monitor/contracts/identity/'+name for name in
 _CONTRACT_DISK_PATHS = frozenset('/monitor/contracts/disk/'+name for name in ('scan','stage','apply','result'))
 _SNAPSHOT_ACTIVITY_PATHS = frozenset({'/monitor/cumulative/remove'})
 _PDF_INTAKE_PATHS = frozenset('/monitor/contracts/pdf-intake/'+name for name in ('preview', 'commit', 'result'))
-_CUMULATIVE_PATHS = _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | frozenset({
+import developaid_contract_document_delivery as _contract_card_delivery
+_CARD_DELIVERY_PATHS = _contract_card_delivery.PATHS
+_CUMULATIVE_PATHS = _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | frozenset({
     '/monitor/schedule/version-preview', '/monitor/schedule/version-approve',
     "/monitor/cumulative/upload", "/monitor/cumulative/result",
     "/monitor/cumulative/list", "/monitor/contracts/build", "/monitor/contracts/parse-refresh",
@@ -424,9 +457,12 @@ _CUMULATIVE_PATHS = _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PAT
 
 @app.middleware("http")
 async def monitor_cumulative_private_headers(request: Request, call_next):
-    if (request.url.path in _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _CONTRACT_DISK_PATHS or request.url.path in {"/monitor/contracts/comparison.xlsx", "/monitor/contracts/gpr.xlsx", "/monitor/contracts/gpr-change", "/monitor/contracts/parse-refresh"}) and request.method == 'POST':
+    if (request.url.path in _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _CONTRACT_DISK_PATHS or request.url.path in {"/monitor/contracts/comparison.xlsx", "/monitor/contracts/gpr.xlsx", "/monitor/contracts/gpr-change", "/monitor/contracts/parse-refresh"}) and request.method == 'POST':
         private = {"Cache-Control": "private, no-store"}
-        cap = 1024*1024 if request.url.path == "/monitor/contracts/comparison.xlsx" else 64*1024
+        cap = 1024*1024 if request.url.path in {"/monitor/contracts/comparison.xlsx",
+            "/monitor/contracts/card-v1/comparison.xlsx", "/monitor/contracts/card-v1/document-links"} else 64*1024
+        if request.url.path == '/monitor/contracts/card-v1/document-upload':
+            cap = 28*1024*1024 + 64*1024
         if request.url.path in _PDF_INTAKE_PATHS - {'/monitor/contracts/pdf-intake/result'}:
             cap = 28 * 1024 * 1024 + 64 * 1024
         # Bound the stream before FastAPI parses JSON, including chunked input.
@@ -873,6 +909,9 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
             row, owner_row, documents_owner, correction_state = _monitor_contract_document_context(register, payload, operation)
             logical_id = payload.get('logical_contract_id') or payload['contract_id']
             acts = contract_fact.unavailable(problem) if problem else contract_fact.acts(row)
+            # Transport-only collector sees the native authoritative resolution;
+            # legacy calls are a no-op and business DTOs gain no new fields.
+            _contract_card_delivery.capture_resolution(documents_owner, acts, correction_state)
             if operation == "documents":
                 ownership_state = register.get('logical_ownership',{}).get('states') or {}
                 related = {member for state in ownership_state.values() for member in state.get('member_ids') or []}
@@ -1030,10 +1069,8 @@ def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = 
         return {'ok': False, 'detail': str(exc)}
 
 
-def _monitor_contract_gpr_current(value):
-    """A retained ticket must not resurrect dates or a replaced graph."""
-    import developaid_contract_gpr as gpr
-    import developaid_contract_files as files
+def _monitor_contract_book_current(value):
+    """The native calculation/book validator shared by both delivery modes."""
     import developaid_management_report_jobs as jobs
     import developaid_contract_control as contract_control
     if value.get('pending') or value.get('ok') is not True:
@@ -1043,6 +1080,15 @@ def _monitor_contract_gpr_current(value):
             raise jobs.JobProblem(409, jobs.CALCULATION_CHANGED_DETAIL, code='calculation_changed')
         import developaid_contract_execution_books as execution_books
         execution_books.require_read_seal(value.get('contract_execution_book_seal'))
+
+
+def _monitor_contract_gpr_sources_current(value):
+    """The unchanged native graph/presentation/export source checks."""
+    import developaid_contract_gpr as gpr
+    import developaid_contract_files as files
+    import developaid_management_report_jobs as jobs
+    if value.get('pending') or value.get('ok') is not True:
+        return
     if value.get('gpr'):
         import developaid_contract_gpr_export as gpr_export
         if (value['gpr'].get('presentation') or {}).get('schema') != gpr_export.PRESENTATION_SCHEMA:
@@ -1067,7 +1113,58 @@ def _monitor_contract_gpr_current(value):
         raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed') from None
 
 
-def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Response:
+def _monitor_contract_gpr_current(value):
+    """A retained legacy ticket keeps both native checks in their original order."""
+    _monitor_contract_book_current(value)
+    _monitor_contract_gpr_sources_current(value)
+
+
+def _monitor_contract_card_result_current(value, seal):
+    """Only the reserved card mode isolates the native book namespace spelling."""
+    import contextvars
+    import developaid_contract_control as contract_control
+    import developaid_contract_identity_store as namespace
+    import developaid_management_report_jobs as jobs
+    if value.get('pending') or value.get('ok') is not True:
+        return
+    if contract_control.is_calculation_result(value):
+        native = value.get('contract_execution_book_seal')
+        context = native.get('context') if isinstance(native, dict) else None
+        book_read = context.get('execution_book_read') if isinstance(context, dict) else None
+        roster = book_read.get('roster') if isinstance(book_read, dict) else None
+        if (not isinstance(context, dict)
+                or context.get('namespace') != namespace.project_root(seal['project']).name
+                or not isinstance(roster, dict) or roster.get('cut') != seal['cut']):
+            raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+    # The unmodified book validator uses its retained canonical namespace. Its
+    # independent invocation cannot replace the original human-project pin:
+    # graph/metadata reads and the FINAL ownership seal remain in that scope.
+    contextvars.Context().run(_monitor_contract_book_current, value)
+    _monitor_contract_gpr_sources_current(value)
+
+
+def _monitor_contract_export_current(value, seal):
+    # The routes supply this private producer seal; no request chooses a guard.
+    if seal is None:
+        _monitor_contract_gpr_current(value)
+    else:
+        _monitor_contract_card_result_current(value, seal)
+
+
+@contextlib.contextmanager
+def _monitor_contract_card_current(value, seal):
+    import developaid_management_report_jobs as jobs
+    import developaid_contract_ownership as ownership
+    try:
+        with _contract_card_delivery.current_scope(seal, value):
+            _monitor_contract_card_result_current(value, seal)
+            yield
+            _monitor_contract_card_result_current(value, seal)
+    except (ValueError, KeyError, TypeError, ownership.OwnershipProblem):
+        raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed') from None
+
+
+def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_delivery: bool = False) -> Response:
     import hashlib as _hashlib
     import binascii as _binascii
     import secrets as _secrets
@@ -1083,6 +1180,10 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
             raise HTTPException(400, 'Режим сравнения требует включённой диагностики этапов.')
         profile = "monitor-cumulative-v1:" + family
         compact_register = bool(getattr(req,'wire_format',''))
+        if card_delivery:
+            if family != 'contracts' or operation not in _contract_card_delivery.OPERATIONS | {''} or compact_register:
+                raise HTTPException(400, 'Неверный способ доставки карточки договора.')
+            profile = _contract_card_delivery.PROFILE
         if compact_register:
             import developaid_contract_wire as wire
             if (family != 'contracts' or operation not in ('','view')
@@ -1104,10 +1205,19 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
                 # the first piece and again before the final assembly piece;
                 # intermediate pieces keep the native bounded-read path.
                 # Do not decode a multi-megabyte register for every 256KB part.
-                if req.offset == 0 or (part and req.offset+jobs.RESULT_PART_BYTES >= part['total_bytes']):
-                    readback_policy = ({'required_result_sha256':part['wire_sha256']}
-                        if compact_register and part else {})
-                    _monitor_contract_gpr_current(store.poll(req.ticket, owner, profile, **readback_policy))
+                part_bytes = _contract_card_delivery.PART_BYTES if card_delivery else jobs.RESULT_PART_BYTES
+                if req.offset == 0 or (part and req.offset+part_bytes >= part['total_bytes']):
+                    if card_delivery and not result.get('pending'):
+                        cached, seal = store.poll_document(req.ticket, owner,
+                            required_result_sha256=part['json_sha256'])
+                        with _monitor_contract_card_current(cached, seal):
+                            # The closed context checks the complete native card
+                            # before and after this first/final piece admission.
+                            pass
+                    elif not card_delivery:
+                        readback_policy = ({'required_result_sha256':part['wire_sha256']}
+                            if compact_register and part else {})
+                        _monitor_contract_gpr_current(store.poll(req.ticket, owner, profile, **readback_policy))
             else:
                 result = store.poll(req.ticket, owner, profile)
         else:
@@ -1271,9 +1381,15 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
                                                     operation, payload, archive)
                     return {**result, 'diagnostics': diagnostics.export()}
                 return _monitor_cumulative_execute(operation, payload, archive)
+            delivery_metadata = {}
             def build():
                 _job_ledgers.validate_snapshot_job_context(source_context)
-                value = build_raw()
+                if card_delivery:
+                    with _contract_card_delivery.collect(payload) as capture:
+                        value = capture.finish(build_raw())
+                        delivery_metadata['seal'] = capture.metadata()
+                else:
+                    value = build_raw()
                 if operation == 'identity-execution-book-confirm':
                     # The receipt is bound to this exact native write. An
                     # external later change cannot satisfy its expected pin.
@@ -1315,6 +1431,10 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "") -> Respons
                 result_policy["compress_result"] = True
             if compact_register:
                 result_policy['result_codec'] = wire.FORMAT
+            if card_delivery:
+                result_policy.update(result_limit_bytes=_contract_card_delivery.MAX_JSON_BYTES,
+                    include_result=False, compress_result=True,
+                    result_metadata=lambda: delivery_metadata['seal'])
             result = store.start(owner, profile, fingerprint, build, req.ticket, context=source_context, **result_policy)
         if family == 'contracts':
             _monitor_contract_gpr_current(result)
@@ -1549,6 +1669,10 @@ def monitor_contract_gpr_change(req: MonitorContractGprChange) -> Response:
 
 @app.post('/monitor/contracts/gpr.xlsx', include_in_schema=False)
 def monitor_contract_gpr_xlsx(req: MonitorContractGprExport) -> Response:
+    return _monitor_contract_gpr_xlsx(req)
+
+
+def _monitor_contract_gpr_xlsx(req, *, card_delivery=False):
     private = {'Cache-Control': 'private, no-store'}
     _require_admin_key(req.key, 'Монитор проекта', req.session)
     import developaid_management_report_jobs as jobs
@@ -1556,33 +1680,39 @@ def monitor_contract_gpr_xlsx(req: MonitorContractGprExport) -> Response:
     import developaid_contract_comparison_export as comparison_export
     import developaid_monitor_ledgers as ledgers
     try:
-        profile = 'monitor-cumulative-v1:contracts'
+        profile = _contract_card_delivery.PROFILE if card_delivery else 'monitor-cumulative-v1:contracts'
         owner = jobs.owner_binding(_env_str('DEVELOPAID_ADMIN_KEY', '').strip(), req.session, profile)
         store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / '.cumulative_jobs',
                            context_validator=ledgers.validate_snapshot_job_context)
-        cached = store.poll(req.ticket, owner, profile)
-        _monitor_contract_gpr_current(cached)
-        meta = gpr_export.select_snapshot(cached, req.project.strip(), _monitor_cumulative_day(req.cut),
-                                          req.contract_id, req.revision)
-        raw = gpr_export.workbook(meta, cached)
-        # Check after generation as well: an anchor/source change in another
-        # worker cannot return an Excel of an obsolete card.
-        comparison_export.require_current_sources(meta)
-        gpr_export.require_current_workforce(cached, req.project.strip())
-        _monitor_contract_gpr_current(cached)
-        return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                        headers={**private, 'Content-Disposition':
-                            gpr_export.disposition(meta)})
+        cached, seal = store.poll_document(req.ticket, owner) if card_delivery else (store.poll(req.ticket, owner, profile), None)
+        with _monitor_contract_card_current(cached, seal) if card_delivery else contextlib.nullcontext():
+            return _monitor_contract_gpr_workbook(req, cached, private, card_seal=seal)
     except comparison_export.ExportProblem as exc:
         raise HTTPException(exc.status, str(exc), headers=private) from None
     except jobs.JobProblem as exc:
-        raise HTTPException(409 if exc.status in (400, 404, 409) else 503,
-                            jobs.CALCULATION_CHANGED_DETAIL if exc.code == 'calculation_changed' else
-                            'Сохранённая карточка изменилась. Откройте её заново перед выгрузкой.', headers=private) from None
+        raise HTTPException(exc.status if card_delivery and exc.status == 404 else 409 if exc.status in (400, 404, 409) else 503,
+            jobs.CALCULATION_CHANGED_DETAIL if exc.code == 'calculation_changed' else
+            'Сохранённая карточка изменилась. Откройте её заново перед выгрузкой.', headers=private) from None
     except Exception as exc:
         logging.getLogger('developaid.monitor').error('Contract GPR export unavailable (%s)', type(exc).__name__)
-        raise HTTPException(503, 'Не удалось подготовить Excel ГПР. Повторите выгрузку из открытой карточки.',
-                            headers=private) from None
+        raise HTTPException(503, 'Не удалось подготовить Excel ГПР. Повторите выгрузку из открытой карточки.', headers=private) from None
+
+
+def _monitor_contract_gpr_workbook(req, cached, private, *, card_seal=None):
+    import developaid_contract_gpr_export as gpr_export
+    import developaid_contract_comparison_export as comparison_export
+    _monitor_contract_export_current(cached, card_seal)
+    meta = gpr_export.select_snapshot(cached, req.project.strip(), _monitor_cumulative_day(req.cut),
+                                      req.contract_id, req.revision)
+    raw = gpr_export.workbook(meta, cached)
+    # Check after generation as well: an anchor/source change in another
+    # worker cannot return an Excel of an obsolete card.
+    comparison_export.require_current_sources(meta)
+    gpr_export.require_current_workforce(cached, req.project.strip())
+    _monitor_contract_export_current(cached, card_seal)
+    return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={**private, 'Content-Disposition':
+                        gpr_export.disposition(meta)})
 
 
 @app.post('/monitor/contracts/pdf-intake/preview', include_in_schema=False)
@@ -1602,31 +1732,38 @@ def monitor_contract_pdf_result(req: MonitorCumulativeResult) -> Response:
 
 @app.post("/monitor/contracts/comparison.xlsx", include_in_schema=False)
 def monitor_contract_comparison_xlsx(req: MonitorContractComparisonExport) -> Response:
+    return _monitor_contract_comparison_xlsx(req)
+
+
+def _monitor_contract_comparison_xlsx(req, *, card_delivery=False):
     private = {"Cache-Control": "private, no-store"}
     _require_admin_key(req.key, "Монитор проекта", req.session)
     import developaid_management_report_jobs as jobs
     import developaid_contract_comparison_export as comparison_export
     project, cut = req.project.strip(), _monitor_cumulative_day(req.cut)
     try:
-        profile = "monitor-cumulative-v1:contracts"
+        profile = _contract_card_delivery.PROFILE if card_delivery else "monitor-cumulative-v1:contracts"
         owner = jobs.owner_binding(_env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.session, profile)
         import developaid_monitor_ledgers as _job_ledgers
         store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / ".cumulative_jobs",
                            context_validator=_job_ledgers.validate_snapshot_job_context)
-        cached = store.poll(req.ticket, owner, profile)
-        _monitor_contract_gpr_current(cached)
-        meta, comparison, rows = comparison_export.select_snapshot(
-            cached, project, cut, req.contract_id, req.revision, req.selected_tokens)
-        comparison_export.require_current_sources(meta)
-        raw = comparison_export.workbook(meta, comparison, rows, query=req.query, filter=req.filter)
-        _monitor_contract_gpr_current(cached)
-        return Response(raw, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={**private, "Content-Disposition":
-                                 f'attachment; filename="contract-plan-fact-{cut}.xlsx"'})
+        cached, seal = store.poll_document(req.ticket, owner) if card_delivery else (store.poll(req.ticket, owner, profile), None)
+        with _monitor_contract_card_current(cached, seal) if card_delivery else contextlib.nullcontext():
+            _monitor_contract_export_current(cached, seal)
+            meta, comparison, rows = comparison_export.select_snapshot(
+                cached, project, cut, req.contract_id, req.revision, req.selected_tokens)
+            comparison_export.require_current_sources(meta)
+            raw = comparison_export.workbook(meta, comparison, rows, query=req.query, filter=req.filter)
+            if card_delivery:
+                comparison_export.require_current_sources(meta)
+            _monitor_contract_export_current(cached, seal)
+            return Response(raw, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            headers={**private, "Content-Disposition":
+                                     f'attachment; filename="contract-plan-fact-{cut}.xlsx"'})
     except comparison_export.ExportProblem as exc:
         raise HTTPException(exc.status, str(exc), headers=private) from None
     except jobs.JobProblem as exc:
-        status = 409 if exc.status in (400, 404, 409) else 503
+        status = 404 if card_delivery and exc.status == 404 else 409 if exc.status in (400, 404, 409) else 503
         raise HTTPException(status, jobs.CALCULATION_CHANGED_DETAIL if exc.code == 'calculation_changed' else
                             "Сохранённая карточка недоступна. Откройте её заново перед выгрузкой.",
                             headers=private) from None
@@ -1679,3 +1816,49 @@ def monitor_project_duplicate_proof(req: MonitorProjectDuplicateProof) -> Respon
 @app.post("/monitor/contracts/source-prepared-index", include_in_schema=False)
 def monitor_project_prepared_index(req: MonitorProjectPreparedIndex) -> Response:
     return _monitor_cumulative_job(req, family="contracts", operation="source-prepared-index")
+
+
+# Closed native-card transport routes. There is deliberately no legacy fallback.
+@app.post('/monitor/contracts/card-v1/documents', include_in_schema=False)
+def monitor_contract_card_documents(req: MonitorContractCardDocuments) -> Response:
+    return _monitor_cumulative_job(req, family='contracts', operation='documents', card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/document-upload', include_in_schema=False)
+def monitor_contract_card_upload(req: MonitorContractCardUpload) -> Response:
+    return _monitor_cumulative_job(req, family='contracts', operation='document-upload', card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/document-links', include_in_schema=False)
+def monitor_contract_card_links(req: MonitorContractCardLinks) -> Response:
+    return _monitor_cumulative_job(req, family='contracts', operation='document-links', card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/document-confirm', include_in_schema=False)
+def monitor_contract_card_confirm(req: MonitorContractCardConfirm) -> Response:
+    return _monitor_cumulative_job(req, family='contracts', operation='document-confirm', card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/document-remove', include_in_schema=False)
+def monitor_contract_card_remove(req: MonitorContractCardRemove) -> Response:
+    return _monitor_cumulative_job(req, family='contracts', operation='document-remove', card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/gpr-change', include_in_schema=False)
+def monitor_contract_card_gpr_change(req: MonitorContractGprChange) -> Response:
+    return _monitor_cumulative_job(req, family='contracts', operation='document-gpr', card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/result-part', include_in_schema=False)
+def monitor_contract_card_part(req: MonitorContractCardPart) -> Response:
+    return _monitor_cumulative_job(req, family='contracts', card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/gpr.xlsx', include_in_schema=False)
+def monitor_contract_card_gpr_xlsx(req: MonitorContractGprExport) -> Response:
+    return _monitor_contract_gpr_xlsx(req, card_delivery=True)
+
+
+@app.post('/monitor/contracts/card-v1/comparison.xlsx', include_in_schema=False)
+def monitor_contract_card_comparison_xlsx(req: MonitorContractComparisonExport) -> Response:
+    return _monitor_contract_comparison_xlsx(req, card_delivery=True)

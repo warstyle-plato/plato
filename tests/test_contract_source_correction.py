@@ -3,6 +3,8 @@ import json
 
 import pytest
 
+from tests.contract_card_transport_fixture import partial_display_card
+
 import developaid_contract_correction as correction
 import developaid_contract_identity as identity
 import developaid_contract_identity_store as journal
@@ -181,9 +183,9 @@ def test_browser_opens_canonical_card_and_sends_selected_owner_with_guard(pair, 
         def documents(route):
             body = route.request.post_data_json
             requests.append((route.request.url, body))
-            route.fulfill(json={'ok': True, 'documents': [], 'removed': [],
+            route.fulfill(json=partial_display_card({'ok': True, 'documents': [], 'removed': [],
                 'document': {'already': False}, 'contract_id': row['id'],
-                'source_correction': row['source_correction']})
+                'source_correction': row['source_correction']}, expected_contract_id=row['id']))
         page.route('**/monitor/contracts/documents', documents)
         page.route('**/monitor/contracts/document-upload', documents)
         page.locator('#contractsTab').click()

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import copy
 
+from tests.contract_card_transport_fixture import partial_display_card
+
 import pytest
 from playwright.sync_api import expect
 
@@ -70,7 +72,7 @@ def serve_documents(page, documents, calls):
             current.sort(key=lambda d: positions[d["sha256"]])
         else:
             assert name == "documents"
-        route.fulfill(json={"pending": False, "ok": True, "documents": current, "removed": removed})
+        route.fulfill(json=partial_display_card({"pending": False, "ok": True, "documents": current, "removed": removed}, expected_contract_id=CONTRACT))
 
     page.route("**/monitor/contracts/document*", handle)
 

@@ -220,7 +220,7 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
     assert 'общий день отсчёта' in source_rows[0][1].comment.text
     with browser_page(width) as (page,responses,errors):
         responses.data['rows']=[copy.deepcopy(ROW)]
-        page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json={'ok':True,'pending':False,'ticket':'d'*32,**snapshot()}))
+        page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json={'ok':True,'pending':False,'ticket':route.request.post_data_json['ticket'],**snapshot()}))
         page.locator('#contractsTab').click()
         page.locator(f'tr[data-contract-id="{ROW["id"]}"] .contract-open').click()
         page.locator('#contractGpr > summary').click()
