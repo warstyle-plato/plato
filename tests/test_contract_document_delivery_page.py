@@ -52,10 +52,11 @@ def card():
 
 class Delivery:
     """Strict offline server envelope; never a replacement financial parser."""
-    def __init__(self, value=None, *, encoding='identity'):
+    def __init__(self, value=None, *, encoding='identity', part_bytes=PART):
         self.value = copy.deepcopy(value if value is not None else card())
         self.raw = json.dumps(self.value, ensure_ascii=False).encode()
         self.encoding = encoding
+        self.part_bytes = part_bytes
         self.jobs, self.admissions, self.parts, self.exports = {}, [], [], []
         self.mutate_part = None
         self.lost_admission = None
@@ -108,7 +109,7 @@ class Delivery:
         envelope = {'pending': False, 'ticket': body['ticket'], 'result_part': {
             'purpose': PURPOSE, 'offset': offset, 'total_bytes': len(data), 'encoding': encoding,
             'json_bytes': len(self.raw), 'json_sha256': hashlib.sha256(self.raw).hexdigest(),
-            'content_base64': base64.b64encode(data[offset:offset+PART]).decode()}}
+            'content_base64': base64.b64encode(data[offset:offset+self.part_bytes]).decode()}}
         if self.mutate_part:
             self.mutate_part(envelope, body)
         route.fulfill(json=envelope)
@@ -122,6 +123,37 @@ def opened(page, delivery):
 
 def ready(page):
     page.wait_for_function("contractDocumentsState.deliveryMode==='card-v1'&&contractDocumentTransfer===null")
+
+
+@pytest.mark.parametrize('oversized', [False, True])
+def test_injected_part_limit_controls_length_and_rejects_base64_before_decode(monkeypatch, oversized):
+    import developaid_contract_document_delivery as delivery_policy
+    import tests.test_monitor_cumulative_controls as controls
+    policy = {**delivery_policy.client_policy(), 'partBytes': 1024}
+    monkeypatch.setattr(delivery_policy, 'client_policy', lambda: dict(policy))
+    page_data = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'developaid_monitor_page.py'))
+    monkeypatch.setattr(controls, 'MONITOR_PAGE', page_data['MONITOR_PAGE'])
+    value = card()
+    value['transport_evidence']['padding'] = 'x'*12000
+    delivery = Delivery(value, part_bytes=PART if oversized else policy['partBytes'])
+    with browser_page() as (page, _, errors):
+        page.route('**/monitor/contracts/card-v1/**', delivery)
+        result = page.evaluate("""async()=>{
+          let decoded=0;const native=atob;globalThis.atob=value=>{decoded++;return native(value)};
+          const transfer={ticket:cumulativeNonce()};
+          try{const d=await cumulativeJob(contractCardRoute('documents','card-v1'),contractCardRoute('result-part','card-v1'),
+            {project:'Synthetic',cut:'2026-03-05',contract_id:'a'.repeat(64)},()=>true,()=>{},
+            {ticket:transfer.ticket,transfer,chunked:true,card:true,cardContractId:'a'.repeat(64)});
+            return{ok:d.ok,decoded};}
+          catch(error){return{failed:true,decoded};}
+        }""")
+        assert len(delivery.admissions) == 1 and not errors
+        if oversized:
+            assert result == {'failed': True, 'decoded': 0}
+            assert len(delivery.parts) == 1
+        else:
+            assert result == {'ok': True, 'decoded': len(delivery.parts)}
+            assert [p['offset'] for p in delivery.parts] == list(range(0, len(delivery.raw), policy['partBytes']))
 
 
 def mutate(page, name):

@@ -1092,11 +1092,11 @@ async function cumulativeJob(buildPath,resultPath,payload,current,onWaiting,opti
    if(!['identity','gzip'].includes(partEncoding)||!Number.isInteger(partJsonBytes)||partJsonBytes<=0||partJsonBytes>maxBytes||partEncoding==='gzip'&&!options.acceptGzip||partEncoding==='identity'&&partJsonBytes!==part.total_bytes)throw Error(card?'Получена неверная версия карточки.':'Получена неверная версия реестра.');
    if(encoding!==null&&(encoding!==partEncoding||jsonBytes!==partJsonBytes))throw Error('Части относятся к разным версиям реестра.');
    encoding=partEncoding;jsonBytes=partJsonBytes;
-   if(!Number.isInteger(part.total_bytes)||part.total_bytes<=0||part.total_bytes>maxBytes||part.offset!==offset||typeof part.content_base64!=='string'||part.content_base64.length>349528)throw Error(card?'Получена неверная часть карточки. Откройте карточку заново.':'Получена неверная часть реестра. Обновите договоры.');
+   if(!Number.isInteger(part.total_bytes)||part.total_bytes<=0||part.total_bytes>maxBytes||part.offset!==offset||typeof part.content_base64!=='string'||part.content_base64.length>(card?4*Math.ceil(CONTRACT_CARD_DELIVERY.partBytes/3):349528))throw Error(card?'Получена неверная часть карточки. Откройте карточку заново.':'Получена неверная часть реестра. Обновите договоры.');
    if(!bytes)bytes=new Uint8Array(part.total_bytes);
    const raw=atob(part.content_base64);
    if(card&&btoa(raw)!==part.content_base64)throw Error('Получена неверная часть карточки.');
-   if(bytes.length!==part.total_bytes||!raw.length||raw.length!==Math.min(256*1024,bytes.length-offset))throw Error('Реестр получен не полностью. Обновите договоры.');
+   if(bytes.length!==part.total_bytes||!raw.length||raw.length!==Math.min(card?CONTRACT_CARD_DELIVERY.partBytes:256*1024,bytes.length-offset))throw Error('Реестр получен не полностью. Обновите договоры.');
    for(let i=0;i<raw.length;i++)bytes[offset+i]=raw.charCodeAt(i);
    offset+=raw.length;
    if(options.transfer){Object.assign(options.transfer,{offset,bytes,encoding,jsonBytes,wireFormat,wireSha256,...(card?{jsonSha256}:{})})}
