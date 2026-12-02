@@ -70,3 +70,20 @@ failure is explicit and retains evidence; no automatic evidence purge occurs.
 Tests use fake clocks and local fixtures only, including concurrent processes,
 manual priority, rotation, stop/config races, restart, failed and malformed
 metadata, private storage, strict request fields and native-image wiring.
+
+The weekly provider transport is isolated in one stdlib-only RPC child per
+traversal. The existing metadata query builder and catalog policy run in the
+parent. The child receives only bounded public-metadata URLs and response caps;
+its environment is an explicit PATH/LANG allowlist, Python runs isolated without
+site startup hooks, and it imports no application/configuration/financial modules.
+It accepts only the exact HTTPS public metadata API; downloads and redirects are
+refused. No lock descriptors or administrator/session/provider credentials are
+inherited. Requests and replies are strict bounded JSON through private pipes.
+
+The parent enforces an absolute 20-second request and 150-second traversal budget
+across DNS, connection, headers and body. It checks stop, role/configuration,
+authorization and manual activity throughout waiting, then terminates and reaps
+the child on completion or cancellation. A Linux parent-death signal and separate
+155-second alarm bound child lifetime if its parent disappears. The native manual
+Client/transport is unchanged. Socket inactivity timeouts alone are not treated
+as total-read deadlines.

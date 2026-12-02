@@ -20,6 +20,7 @@ import time
 import developaid_contract_disk_source as disk
 import developaid_contract_identity_store as ns
 import developaid_monitor as monitor
+import developaid_disk_metadata_transport as metadata_transport
 
 SCHEMA = 'contract-disk-weekly-v1'
 INTERVAL = 7 * 24 * 3600
@@ -627,10 +628,19 @@ def run_due(*, epoch, now=None, clock=time.time, client_factory=None, stop=None,
                 run_id = secrets.token_hex(16)
                 bundle['state'].update(running={'id': run_id, 'started_at': instant}, last_attempt=instant)
                 _write(folder/'connection.json', bundle)
+            rpc = None
             try:
                 check = lambda: _current(project, revision, run_id, epoch=epoch, stop=stop, storage=storage, ready=ready)
                 check()
-                client = _MetadataOnly((client_factory or disk.Client)(), check)
+                if client_factory is None:
+                    # Preserve the native metadata URL/query and catalog policy;
+                    # isolate only its network reads in a credential-free child.
+                    rpc = metadata_transport.MetadataRPC(check)
+                    provider = disk.Client()
+                    provider.read = rpc.read
+                else:
+                    provider = client_factory()
+                client = _MetadataOnly(provider, check)
                 coverage = {}
                 raw = disk.catalog(client, config['source'], coverage=coverage)
                 if any(observed != total for observed, total in client.pages.values()):
@@ -647,9 +657,12 @@ def run_due(*, epoch, now=None, clock=time.time, client_factory=None, stop=None,
                 _complete(project, revision, run_id, epoch=epoch, storage=storage, deferred=str(exc), now=clock())
                 return {'checked': 0, 'deferred': True}
             except Exception as exc:
-                code = exc.code if isinstance(exc, WeeklyProblem) else 'provider' if isinstance(exc, disk.DiskSourceProblem) else 'storage'
+                code = exc.code if isinstance(exc, WeeklyProblem) else 'provider' if isinstance(exc, (disk.DiskSourceProblem, metadata_transport.MetadataProblem)) else 'storage'
                 _complete(project, revision, run_id, epoch=epoch, storage=storage, error=code, now=clock())
                 return {'checked': 0, 'error': code}
+            finally:
+                if rpc is not None:
+                    rpc.close()
 
 
 _worker_lock = threading.Lock()
