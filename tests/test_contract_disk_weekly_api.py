@@ -91,3 +91,16 @@ def test_both_native_production_images_opt_in_while_docker_default_stays_off():
     for path in (root/'.github/workflows').glob('*.yml'):
         if path.name not in ('build-yandex.yml','guide-hotfix-yandex.yml'):
             assert 'DEVELOPAID_DISK_WEEKLY_WORKER=1'not in path.read_text()
+
+
+@pytest.mark.parametrize('path',['','/settings','/reviewed'])
+def test_invalid_oversized_and_ambiguous_json_are_bounded_and_private(api,path):
+    client,_=api
+    malformed=post(client,path,cut='forbidden')
+    assert malformed.status_code==422 and malformed.headers.get('cache-control')=='private, no-store'
+    oversized=post(client,path,unexpected='x'*(70*1024))
+    assert oversized.status_code==413 and oversized.headers.get('cache-control')=='private, no-store'
+    assert len(oversized.content)<2048
+    duplicate=client.post('/monitor/contracts/disk/weekly'+path,content=b'{"project":"Fixture","project":"Other"}',headers={'Content-Type':'application/json'})
+    assert duplicate.status_code==422 and duplicate.headers.get('cache-control')=='private, no-store'
+    assert len(duplicate.content)<2048

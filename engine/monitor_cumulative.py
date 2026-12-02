@@ -415,10 +415,11 @@ _IDENTITY_PATHS = frozenset('/monitor/contracts/identity/'+name for name in
                             ('inventory', 'confirm', 'revoke', 'resolve', 'result',
                              'correction-inventory', 'correction-preview', 'correct-sources',
                              'execution-books', 'execution-book-preview', 'execution-book-confirm'))
-_CONTRACT_DISK_PATHS = frozenset('/monitor/contracts/disk/'+name for name in ('scan','stage','apply','result'))
+_CONTRACT_DISK_PATHS = frozenset('/monitor/contracts/disk/'+name for name in
+                                 ('scan','stage','apply','result','weekly','weekly/settings','weekly/reviewed'))
 _SNAPSHOT_ACTIVITY_PATHS = frozenset({'/monitor/cumulative/remove'})
 _PDF_INTAKE_PATHS = frozenset('/monitor/contracts/pdf-intake/'+name for name in ('preview', 'commit', 'result'))
-_CUMULATIVE_PATHS = _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | frozenset({
+_CUMULATIVE_PATHS = _IDENTITY_PATHS | _PDF_INTAKE_PATHS | _SNAPSHOT_ACTIVITY_PATHS | _CONTRACT_DISK_PATHS | frozenset({
     '/monitor/schedule/version-preview', '/monitor/schedule/version-approve',
     "/monitor/cumulative/upload", "/monitor/cumulative/result",
     "/monitor/cumulative/list", "/monitor/contracts/build", "/monitor/contracts/parse-refresh",

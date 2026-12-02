@@ -506,10 +506,11 @@ def _complete(project, revision, run_id, *, epoch, storage, manifest=None, error
         if _storage(project) != storage:
             return False
         return _publish(project, revision, run_id, epoch=epoch, storage=storage,
-                        manifest=manifest, error=error, deferred=deferred, now=now)
+                        manifest=manifest, error=error, deferred=deferred, now=now, stop=stop, ready=ready)
 
 
-def _publish(project, revision, run_id, *, epoch, storage, manifest, error, deferred, now):
+def _publish(project, revision, run_id, *, epoch, storage, manifest, error, deferred, now,
+             stop=None, ready=lambda: True):
     with _locked(project, storage=storage) as folder:
         bundle = _read(folder, project)
         if bundle is None or _revision(bundle) != revision or (bundle['state'].get('running') or {}).get('id') != run_id:
@@ -517,6 +518,13 @@ def _publish(project, revision, run_id, *, epoch, storage, manifest, error, defe
         if not _auth(bundle, project, epoch):
             _write(folder/'connection.json', bundle)
             return False
+        # Recheck at the actual commit boundary, after acquiring the short
+        # config lock. The outer preflight alone does not close this race.
+        if manifest is not None:
+            if _cancelled(stop) or not ready():
+                manifest, deferred = None, 'stopped'
+            elif manual_active():
+                manifest, deferred = None, 'manual'
         state = bundle['state']
         if manifest is not None:
             # Current pending/ACK state is loaded above, NOT captured before IO.

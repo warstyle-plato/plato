@@ -394,3 +394,26 @@ def test_metadata_call_budget_stops_before_request_which_exceeds_cap(monkeypatch
     client.metadata(URL)
     with pytest.raises(weekly.WeeklyProblem):client.metadata(URL)
     assert len(calls)==1
+
+
+@pytest.mark.parametrize('action',['manual','stop','service_off'])
+def test_actual_publish_lock_boundary_rechecks_stop_role_and_manual_activity(setup,monkeypatch,action):
+    configured(setup);stop=threading.Event();ready=[True];runlock=None
+    original=weekly._publish
+    def interleaved(*args,**kwargs):
+        nonlocal runlock
+        if kwargs.get('manifest')is not None:
+            if action=='manual':
+                folder=Path(monitor._SNAPSHOT_DIR)/'.cumulative_jobs';folder.mkdir(mode=0o700)
+                runlock=(folder/('b'*32+'.run')).open('wb');fcntl.flock(runlock,fcntl.LOCK_EX)
+            elif action=='stop':stop.set()
+            else:ready[0]=False
+        return original(*args,**kwargs)
+    monkeypatch.setattr(weekly,'_publish',interleaved)
+    try:
+        assert run(setup,stop=stop,ready=lambda:ready[0])=={'checked':0}
+        view=status(setup)
+        assert view['last_success_at']is None and view['files']==[] and not view['running']
+        assert view['deferred']==('manual'if action=='manual'else'stopped')
+    finally:
+        if runlock is not None:runlock.close()
