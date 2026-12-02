@@ -414,12 +414,13 @@ def test_browser_without_gzip_uses_identity_and_without_hash_cannot_admit():
         assert not delivery.admissions and not errors
 
 
-def test_failing_sha_capability_preflight_prevents_a_mutation_admission():
+@pytest.mark.parametrize('bad_digest', ['reject', 'wrong'])
+def test_failing_sha_capability_preflight_prevents_a_mutation_admission(bad_digest):
     delivery = Delivery(encoding='gzip')
     with browser_page() as (page, _, errors):
         opened(page, delivery)
         ready(page)
-        page.evaluate("()=>{crypto.subtle.digest=async()=>{throw Error('Synthetic unsupported SHA256')}}")
+        page.evaluate("kind=>{crypto.subtle.digest=kind==='reject'?(async()=>{throw Error('Synthetic unsupported SHA256')}):(async()=>new Uint8Array(32).buffer)}", bad_digest)
         mutate(page, 'document-remove')
         expect(page.locator('#contractDocumentsMsg')).to_contain_text('Браузер не может проверить')
         assert [name for name, _ in delivery.admissions] == ['documents']
