@@ -277,8 +277,9 @@ def page_attempt(number, status=502, marker="", inside=None, cached=False, netwo
         reply = {"requested": [number], "recognized": [number], "territory": {"inside_moscow": inside}}
     saved = {"site_area_ha": 0}
     if cached:
-        saved = {"site_area_ha": 2.5, "_glavapu_import": {"calculated_at": "2026-01-01"},
-                 "_manual_tep_import": {"filename": "saved.xlsx"}, "_cadastral_analysis": {"saved": True}}
+        saved = {"site_area_ha": 2.5,
+                 "_glavapu_import": {"source": {"filename": "saved.xlsx", "export_date": "2026-01-01", "format": "серверный расчёт"}},
+                 "_manual_tep_import": {"source": {"filename": "manual.xlsx"}}, "_cadastral_analysis": {"saved": True}}
     config = json.dumps({"number": number, "status": status, "marker": marker, "reply": reply,
                          "saved": saved, "network": network}, ensure_ascii=False)
     prelude = "const c=" + config + ";" + """
@@ -295,7 +296,8 @@ async function obtainCadastralTep(data){calls.push('MSK')}
 function dropStaleLandPreview(){}
 """
     result, taken = page_blocks.run(prelude, """
-obtainTep().then(()=>console.log(JSON.stringify({calls,inputs,tep,
+const previousLabel=tepSourceLabel(false);
+obtainTep().then(()=>console.log(JSON.stringify({calls,inputs,tep,previousLabel,sourceLabel:tepSourceLabel(false),
  message:document.getElementById('cadastralStatus').innerHTML,
  glavapuImport,moResult,preview:document.getElementById('glavapuPreview').style.display,
  moPreview:document.getElementById('moPreview').style.display})))
@@ -316,6 +318,10 @@ def test_real_page_does_not_choose_a_region_or_refresh_cached_values_on_failure(
     assert got["glavapuImport"] is None and got["moResult"] is None
     assert got["preview"] == "none" and got["moPreview"] == "none"
     assert "Значения проекта не обновлены" in got["message"]
+    assert got["sourceLabel"] == got["previousLabel"]
+    if cached:
+        assert "ранее применённого файла «saved.xlsx»" in got["message"]
+        assert "по его формулам" in got["sourceLabel"]
 
 
 @pytest.mark.parametrize("status,marker,inside,expected", [

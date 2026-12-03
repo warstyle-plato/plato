@@ -146,8 +146,12 @@ async function obtainTep(){
  if(analysis)return obtainCadastralTep(analysis);
  // Тупик без выхода читается как «сервис сломан»: сведения ЕГРН по этим же
  // номерам доступны всегда, и путь дальше через них есть.
+ const appliedTep=typeof inputs==='object'&&inputs?(inputs._glavapu_import||inputs._manual_tep_import):null;
+ const appliedSource=(appliedTep||{}).source||{};
+ const appliedFile=String(appliedSource.filename||appliedSource.label||'').trim();
+ const retainedNote=appliedFile?' В проекте остались данные ранее применённого файла «'+escapeHtml(appliedFile)+'».':'';
  status.innerHTML='<span class="import-error">Не получилось определить, где находится участок. '+escapeHtml(failure)+
-  ' Значения проекта не обновлены.'+
+  ' Значения проекта не обновлены.'+retainedNote+
   '</span> <span style="font-size:11px;color:#777">Данные об участке можно посмотреть кнопкой «Только данные об участке», '+
   'а готовый ТЭП — загрузить своим файлом.</span>';
 }
@@ -251,7 +255,7 @@ function tepSourceLabel(manual){
  // шаблон, но источник у неё свой и назван: «Ручной шаблон» в шапке PDF
  // выдавал бы каталог города за то, что человек вписал сам.
  if(manual){const src=((inputs._manual_tep_import||{}).source||{});return String(src.label||'Ручной шаблон DevelopAid')}
- const fmt=String(((glavapuImport||{}).source||{}).format||'');
+ const fmt=String((((inputs._glavapu_import||glavapuImport)||{}).source||{}).format||'');
  return /серверн/i.test(fmt)?'ГлавАПУ: расчёт по его формулам на сервере DevelopAid'
                             :'ГлавАПУ: калькулятор на сайте';
 }
