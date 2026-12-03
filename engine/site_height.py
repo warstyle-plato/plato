@@ -152,7 +152,8 @@ def _site_height_service():
     global _SITE_HEIGHT_SERVICE
     with _SITE_HEIGHT_SERVICE_LOCK:
         if _SITE_HEIGHT_SERVICE is None:
-            _SITE_HEIGHT_SERVICE = site_height.Service(Path(_STATE_DIR) / 'site_height', site_height_assessment)
+            _SITE_HEIGHT_SERVICE = site_height.Service(
+                Path(os.getenv('DEVELOPAID_DATA_DIR') or 'data') / 'site-height', site_height_assessment)
     return _SITE_HEIGHT_SERVICE
 
 

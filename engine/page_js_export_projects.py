@@ -26,7 +26,9 @@ function partialTepGuardSurfaces(){
  if(!document.getElementById('partialTepGateStyle')){const style=document.createElement('style');style.id='partialTepGateStyle';style.textContent='.partial-tep-hidden > :not(.partial-tep-gate):not(#calcLocked):not(#calcAccessLine){display:none!important}';document.head.append(style)}
  for(const id of ['report','finance','calendar','sensitivity']){const panel=document.getElementById(id);if(!panel)continue;panel.classList.toggle('partial-tep-hidden',!!masked);let gate=panel.querySelector('.partial-tep-gate');if(masked){if(!gate){gate=document.createElement('div');gate.className='card partial-tep-gate';gate.setAttribute('role','status');panel.prepend(gate)}gate.textContent='Нет финансового результата для текущего черновика. Уточните обязательные поля ТЭП и запустите расчёт.'}else if(gate)gate.remove()}
 }
-function partialTepInvalidateResult(){calcRun++;lastResult=null;phaseBundle=null;sensitivityReport=null;blankResultSurfaces()}
+function clearCalculatedProjectResult(){lastResult=null;phaseBundle=null;sensitivityReport=null;blankResultSurfaces()}
+function invalidateProjectCalculation(){calcRun++;clearCalculatedProjectResult()}
+function partialTepInvalidateResult(){invalidateProjectCalculation()}
 function partialTepNotice(){partialTepGuardSurfaces();let box=document.getElementById('partialTepNotice');if(!partialTepMode()){if(box)box.remove();return}if(!box){box=document.createElement('div');box.id='partialTepNotice';box.className='card';box.setAttribute('role','status');box.style.cssText='padding:14px;border-left:4px solid #b87511;overflow-wrap:anywhere';const anchor=document.querySelector('.tabs')||document.getElementById('inputs');anchor.parentNode.insertBefore(box,anchor)}const missing=partialTepMissing();box.replaceChildren();const title=document.createElement('b');title.textContent=missing.length?'Черновик ТЭП: известные данные загружены, расчёт и документы заблокированы.':'ТЭП уточнён: обязательные поля заполнены. Расчёт доступен по вашей команде.';box.append(title);const note=document.createElement('p');note.textContent='Пустое поле означает «не указано», а не ноль. Прямые значения не достраиваются пропорциями. Прочие параметры модели — предпосылки, а не данные документа.';box.append(note);if(missing.length){const details=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('ul');summary.textContent='Не хватает полей: '+missing.length;for(const item of missing){const li=document.createElement('li');li.textContent=item.label;list.append(li)}details.append(summary,list);box.append(details)}const refs=inputs._partial_tep.references;if(refs?.rnv_quarter){const p=document.createElement('p');p.textContent='План РНВ из источника: '+String(refs.rnv_quarter)+' (квартал, не точная дата).';box.append(p)}if(refs?.actual_storeys){const p=document.createElement('p');p.textContent='Этажность из источника: '+String(refs.actual_storeys.value??refs.actual_storeys)+'; не градостроительный предел.';box.append(p)}const source=inputs._partial_tep.source;if(source?.label){const p=document.createElement('p');p.textContent='Источник: '+source.label;box.append(p)}}
 function partialTepSetOrigin(path,value){const state=inputs._partial_tep;state.origins=state.origins||{};state.origins[path]={origin:value==null?'tbd':'source',method:'manual',note:value==null?'Не указано':'Уточнено пользователем'};fieldOrigins()[path]={source:'document',text:state.origins[path].note}}
 function partialTepEditInput(id,el,type){if(!partialTepMode())return false;const raw=el.value;inputs[id]=type==='checkbox'?el.checked:type==='number'?(raw.trim()===''?null:Number(raw)):raw;partialTepSetOrigin('inputs.'+id,inputs[id]);if(id==='underground_manual_spaces'&&tep.underground_parking){tep.underground_parking.units=inputs[id];partialTepSetOrigin('tep.underground_parking.units',inputs[id])}if(id==='underground_manual_gns_sqm'&&tep.underground_parking){tep.underground_parking.gns=inputs[id];partialTepSetOrigin('tep.underground_parking.gns',inputs[id])}partialTepInvalidateResult();persistLocalSilently();partialTepNotice();return true}
@@ -868,6 +870,9 @@ function applyProjectSnapshot(data){
  // Итог переключателя населения относится к прежнему проекту.
  socialPopulationNoteText='';
  data=data||{};
+ // Снимок заменяет и владельца расчёта: старый результат и его запоздалый
+ // ответ не должны давать геометрию новому проекту при сбое его расчёта.
+ invalidateProjectCalculation();
  // Пришёл другой проект — значит открытый больше не открыт. Забывается здесь,
  // в единственной точке подмены снимка: иначе «Сохранить поверх» записало бы
  // чужие числа в тот проект, из которого их уже не достать — истории версий у
@@ -876,7 +881,6 @@ function applyProjectSnapshot(data){
  renderCalculationQualification(null);
  forgetTerritoryState();
  inputs=Object.assign(cloneValue(INPUT_DEFAULT),cloneValue(data.inputs||{}));
- if(inputs._partial_tep)partialTepInvalidateResult();
  tep=cloneValue(TEP_DEFAULT);
  Object.entries(data.tep||{}).forEach(([key,values])=>{
   if(values&&typeof values==='object')tep[key]=Object.assign(tep[key]||{},values);
@@ -1205,6 +1209,7 @@ function blankResultSurfaces(){
   panel.querySelectorAll('.kpis,.report-toc').forEach(node=>{node.innerHTML=''});
  });
  const meta=document.getElementById('pdfReportMeta');if(meta)meta.textContent='—';
+ renderSiteMassing();
 }
 
 // Кнопка «Сбросить» начинает проект заново, а не чистит его по списку.

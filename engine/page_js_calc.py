@@ -435,7 +435,10 @@ async function calculate(){
  persistLocalSilently();
  completedResult=lastResult;
  return lastResult;
- }catch(error){completedError=error;throw error}
+ }catch(error){
+  if(calcTicket===calcRun)clearCalculatedProjectResult();
+  completedError=error;throw error;
+ }
  finally{
   if(calcTicket>calcSettled)calcSettled=calcTicket;
   if(calcTicket===calcRun){

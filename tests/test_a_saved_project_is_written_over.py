@@ -65,7 +65,7 @@ def _run(body: str) -> dict:
 
 # Заглушки ровно те, без которых код не исполнится: всё, что не про наш вопрос.
 STUBS = """
-let inputs={}, tep={}, phasing=null, lastResult=null;
+let inputs={}, tep={}, phasing=null, lastResult=null, phaseBundle=null, calcRun=0;
 let aiHistory=[], aiProposals=[], aiIntake=null;
 let territoryCleared=[], tepRatioComplaint='', phaseTepEditWarning='', storageInsideParking=0;
 const tepRefillNote={};
@@ -106,6 +106,9 @@ function renderStoredCadastral(){}
 function renderStoredLand(){}
 function renderStoredMo(){}
 function renderSitePanel(){}
+// Derived figures and 3D clearing have an actual PAGE regression; this stand
+// checks storage identity and the real height/sunlight dialog lifecycle.
+function blankResultSurfaces(){}
 function persistLocalSilently(){}
 function cloneValue(value){return JSON.parse(JSON.stringify(value))}
 function makeDefaultPhasing(){return null}
