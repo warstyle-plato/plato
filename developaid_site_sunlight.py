@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-SCHEMA = "site-sunlight-v1"
+SCHEMA = "site-sunlight-v2"
 EARTH_RADIUS = 6378137.0
 MAX_MERCATOR = 20037508.35
 MAX_REQUEST_BYTES = 256 * 1024
@@ -590,6 +590,22 @@ def _local_rings(merc_rings,site):
     return [[[round((p[0]-ox)*k,3),round((p[1]-oy)*k,3)] for p in r] for r in merc_rings]
 
 
+def _in_source_scope(merc_rings,site):
+    """Use the same full-site rectangle and physical 500m buffer as the query."""
+    west,south,east,north=bounds(site['rings'])
+    requested=(west-SOURCE_BUFFER_M,south-SOURCE_BUFFER_M,
+               east+SOURCE_BUFFER_M,north+SOURCE_BUFFER_M)
+    local=_local_rings(merc_rings,site)
+    if not _bbox_overlap(bounds(local),requested):return False
+    west,south,east,north=requested
+    box=[[west,south],[east,south],[east,north],[west,north]]
+    for ring in local:
+        if any(west<=x<=east and south<=y<=north for x,y in ring):return True
+        if any(segments_intersect(a,b,c,d) for a,b in zip(ring,ring[1:]+ring[:1])
+               for c,d in zip(box,box[1:]+box[:1])):return True
+    return any(point_in_rings(point,local) for point in box)
+
+
 def _source_record(ident,label,rings,height,levels,site,url,source):
     if levels is not None and not .5<=levels<=100:
         levels=None
@@ -623,11 +639,13 @@ def normalize_nspd(records,site):
         ident=str(r.get("cadastral_number") or "").strip()
         if not re.fullmatch(r"\d{1,2}:\d{1,2}:\d{1,7}:\d{1,9}",ident):
             problems.append("В ответе НСПД есть здание без корректного кадастрового номера.");continue
-        if ident in seen:continue
-        seen.add(ident)
         try:rings=_rings(r.get("contour_merc"),total=3000,per_ring=1500)
         except SunlightProblem:
             problems.append("НСПД вернула здание без пригодного контура.");continue
+        if not _in_source_scope(rings,site):
+            problems.append("НСПД вернула здания вне запрошенного окружения; они не использованы.");continue
+        if ident in seen:continue
+        seen.add(ident)
         point_count+=sum(map(len,rings))
         if point_count>MAX_SOURCE_POINTS:
             truncated=True;break
@@ -688,8 +706,6 @@ def normalize_osm(payload,site):
             # The complete relation is the owner of outer/inner geometry.
             continue
         ident=f"osm:{typ}:{eid}"
-        if ident in seen:continue
-        seen.add(ident)
         try:
             if typ=="way":
                 g=e.get("geometry") or []
@@ -706,6 +722,10 @@ def normalize_osm(payload,site):
                 rings=outer+inner
         except (SunlightProblem,AttributeError,TypeError,KeyError):
             problems.append("У части объектов OpenStreetMap нет пригодного полного контура.");continue
+        if not _in_source_scope(rings,site):
+            problems.append("OpenStreetMap вернул здания вне запрошенного окружения; они не использованы.");continue
+        if ident in seen:continue
+        seen.add(ident)
         count+=sum(map(len,rings))
         if count>MAX_SOURCE_POINTS:truncated=True;break
         h=_height_number(tags.get("height"));lev=_height_number(tags.get("building:levels"))
@@ -767,19 +787,22 @@ def _vri_signal(vri):
 
 def normalize_neighbor_parcels(records,request):
     if not isinstance(records,list):raise SunlightProblem("НСПД вернула ответ без перечня соседних участков.",502)
-    s=request['site'];own=set(s['cadastral_numbers']);plots=[];seen=set();warnings=[];point_count=0;excluded=0
+    s=request['site'];own=set(s['cadastral_numbers']);plots=[];seen=set();warnings=[];point_count=0;excluded=0;outside=0
     truncated=len(records)>=50
     for r in records[:MAX_SOURCE_OBJECTS]:
         if not isinstance(r,dict):continue
         cad=str(r.get('cadastral_number') or '').strip()
         if not re.fullmatch(r"\d{1,2}:\d{1,2}:\d{1,7}:\d{1,9}",cad):
             warnings.append("У части участков НСПД нет корректного кадастрового номера.");continue
-        if cad in seen:continue
-        seen.add(cad)
-        if cad in own:excluded+=1;continue
         try:merc=_rings(r.get('contour_merc'),total=3000,per_ring=1500)
         except SunlightProblem:
             warnings.append("У части участков НСПД нет пригодного контура.");continue
+        if not _in_source_scope(merc,s):
+            outside+=1
+            warnings.append("НСПД вернула участки вне запрошенного окружения; они не использованы.");continue
+        if cad in seen:continue
+        seen.add(cad)
+        if cad in own:excluded+=1;continue
         point_count+=sum(map(len,merc))
         if point_count>MAX_SOURCE_POINTS:truncated=True;break
         rings=_local_rings(merc,s);pts,_=sample_points(rings,target=25)
@@ -800,10 +823,13 @@ def normalize_neighbor_parcels(records,request):
     warnings.append("Ответ карты НСПД не подтверждает полный охват соседних участков по всей границе проекта.")
     if "Полнота кадастровой выборки соседних участков не подтверждена." not in missing:
         missing.append("Полнота кадастровой выборки соседних участков не подтверждена.")
-    return {'status':'partial','complete':False,'plots':plots,
-            'candidates_count':sum(p['vri_signal']!='other_or_unclear' for p in plots),'own_parcels_excluded':excluded,
+    unavailable=bool(outside and not plots)
+    return {'status':'unavailable' if unavailable else 'partial','complete':False,'plots':plots,
+            'candidates_count':None if unavailable else sum(p['vri_signal']!='other_or_unclear' for p in plots),
+            'own_parcels_excluded':excluded,'outside_scope_count':outside,
             'warnings':list(dict.fromkeys(warnings)),'missing':missing,'source':'НСПД / ЕГРН: соседние земельные участки',
-            'fetched_at':datetime.now(timezone.utc).isoformat()}
+            'fetched_at':None if unavailable else datetime.now(timezone.utc).isoformat(),
+            **({'checked_at':datetime.now(timezone.utc).isoformat()} if unavailable else {})}
 
 
 def exterior_samples(request):
@@ -843,7 +869,9 @@ def _with_cadastral_neighbors(result,request,query_bounds,land_fetch,land_point_
                     except SunlightProblem:unmatched+=1;continue
                     if point_in_rings(sample['point'],rings):valid.append(record)
                     else:unmatched+=1
-                return {**sample,'status':'ok','records_count':len(valid),'unmatched_count':unmatched},valid
+                return {**sample,'status':'error' if unmatched and not valid else 'ok',
+                        'records_count':len(valid),'unmatched_count':unmatched,
+                        **({'detail':'НСПД вернула участки вне проверяемой точки.'} if unmatched and not valid else {})},valid
             except Exception as exc:
                 return {**sample,'status':'error','detail':str(getattr(exc,'detail',None) or exc)[:180]},[]
         with concurrent.futures.ThreadPoolExecutor(max_workers=2,thread_name_prefix='sunlight-parcel') as pool:
@@ -857,9 +885,9 @@ def _with_cadastral_neighbors(result,request,query_bounds,land_fetch,land_point_
         if any(q['status']!='ok' for q in samples):
             data['warnings'].append('Не все наружные точки удалось проверить по НСПД.')
         data['missing'].append('Полнота кадастрового окружения по точечной выборке не подтверждена.')
-        if not data['plots'] and all(q['status']!='ok' for q in samples):
+        if not data['plots'] and (data.get('outside_scope_count') or all(q['status']!='ok' for q in samples)):
             data['status']='unavailable';data['candidates_count']=None
-            data['checked_at']=data.get('fetched_at');data['fetched_at']=None
+            data['checked_at']=data.get('fetched_at') or data.get('checked_at') or datetime.now(timezone.utc).isoformat();data['fetched_at']=None
     if data is None:
         data={'status':'unavailable','complete':False,'plots':[],'candidates_count':None,
               'warnings':[],'missing':['Соседние участки и признаки ИЖС/садоводства по НСПД не проверены.'],
@@ -874,8 +902,9 @@ def source_cache_ttl(source):
     return SOURCE_TTL if source and source.get('buildings') and (source.get('cadastral_neighbors') or {}).get('status')!='unavailable' else 300
 
 
-def source_cache_fresh(source,now):
-    return bool(source) and now-source.get('_cached_at',0)<source_cache_ttl(source)
+def source_cache_fresh(source,now,scope_key=None):
+    return (bool(source) and (scope_key is None or source.get('_scope_key')==scope_key)
+            and now-source.get('_cached_at',0)<source_cache_ttl(source))
 
 
 class Service:
@@ -985,7 +1014,7 @@ class Service:
                 found=self._read(self.directory/f'job-{old["key"]}.json')
                 until=(found.get('created_at',0)+PENDING_TTL if found and found.get('status')=='pending'
                        else (found or {}).get('cache_until',0))
-                if found and found.get('status') in {'pending','ready'} and now<until:
+                if found and found.get('schema')==self.schema and found.get('status') in {'pending','ready'} and now<until:
                     return self._public(found,reused=True)
             if active>=MAX_ACTIVE:raise SunlightProblem(self.busy_detail,429)
             if not self._slots.acquire(blocking=False):
@@ -1007,7 +1036,7 @@ class Service:
             if not current or current.get('status')!='pending' or self.clock()-created>PENDING_TTL:return
             s=req['site'];source_key=hashlib.sha256(json.dumps({'rings':s['rings'],'origin':s['origin_merc'],'cadastral':s['cadastral_numbers'],'v':SCHEMA},sort_keys=True,separators=(',',':')).encode()).hexdigest()
             source_path=self.directory/f'source-{source_key}.json';source=self._read(source_path)
-            if not source_cache_fresh(source,self.clock()):
+            if not source_cache_fresh(source,self.clock(),source_key):
                 lock=source_path.with_suffix('.lock');took=False
                 try:
                     fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd);took=True
@@ -1017,7 +1046,7 @@ class Service:
                     # a minute; no second upstream sweep runs concurrently.
                     for _ in range(120):
                         candidate=self._read(source_path)
-                        if source_cache_fresh(candidate,self.clock()):
+                        if source_cache_fresh(candidate,self.clock(),source_key):
                             source=candidate;break
                         time.sleep(.5)
                     else:
@@ -1027,7 +1056,7 @@ class Service:
                         raise SunlightProblem('Другой запрос ещё получает окружение участка. Повторите анализ позже.',503)
                 if took:
                     try:
-                        source=self.collector(req);source['_cached_at']=self.clock();self._write(source_path,source)
+                        source=self.collector(req);source['_cached_at']=self.clock();source['_scope_key']=source_key;self._write(source_path,source)
                     finally:lock.unlink(missing_ok=True)
             result=calculate(req,source);result['key']=key
             current=self._read(path)
@@ -1055,7 +1084,7 @@ class Service:
         if not isinstance(key,str) or not re.fullmatch(r'[0-9a-f]{40}',key):
             raise SunlightProblem("Неверный номер анализа солнца и теней.")
         p=self.directory/f'job-{key}.json';d=self._read(p)
-        if not d or self.clock()-d.get('created_at',0)>JOB_TTL:
+        if not d or d.get('schema')!=self.schema or self.clock()-d.get('created_at',0)>JOB_TTL:
             raise SunlightProblem("Результат анализа истёк или не найден. Откройте окно заново.",404)
         if d.get('status')=='pending' and self.clock()-d.get('created_at',0)>PENDING_TTL:
             d={**d,'status':'error','detail':'Анализ не завершился за отведённое время. Откройте окно заново.'};self._write(p,d)

@@ -330,7 +330,9 @@ def test_point_reply_must_contain_the_requested_point_and_errors_are_not_zero_iz
                  'contour_merc':payload()['rings_merc'],'permitted_use':'Для ИЖС'}
     out=s.collect_neighbors(req,lambda _:[],lambda _:{'elements':[]},lambda _:[],lambda lat,lon:[wrong])
     data=out['cadastral_neighbors'];assert not data['plots'];assert all(q['unmatched_count']==1 for q in data['samples'])
-    assert not data['complete'] and data['status']=='partial'
+    assert not data['complete'] and data['status']=='unavailable'
+    assert data['candidates_count'] is None and data['fetched_at'] is None
+    assert all(q['status']=='error' for q in data['samples'])
     out=s.collect_neighbors(req,lambda _:[],lambda _:{'elements':[]},lambda _:[],
                     lambda *a:(_ for _ in ()).throw(RuntimeError('point source failed')))
     data=out['cadastral_neighbors'];assert data['status']=='unavailable' and data['candidates_count'] is None
@@ -516,10 +518,11 @@ def test_source_lock_waiter_rejects_expired_unavailable_component(tmp_path,monke
     svc=s.Service(tmp_path,lambda req:initial,executor=ex,clock=lambda:now[0])
     one=svc.build(payload());ex.run();assert svc.poll(one['key'])['result']['quality']['status']=='unavailable'
     source_path=next(tmp_path.glob('source-*.json'));lock=source_path.with_suffix('.lock');lock.touch()
+    scope_key=json.loads(source_path.read_text())['_scope_key']
     now[0]+=301;two=svc.build(payload(date='2026-04-23'));slept=[]
     def finish_other_worker(seconds):
         slept.append(seconds);fresh=neighbors();fresh['cadastral_neighbors']={'status':'ready','complete':True,'plots':[],'missing':[]}
-        fresh['_cached_at']=now[0];svc._write(source_path,fresh);lock.unlink(missing_ok=True)
+        fresh['_cached_at']=now[0];fresh['_scope_key']=scope_key;svc._write(source_path,fresh);lock.unlink(missing_ok=True)
     monkeypatch.setattr(s.time,'sleep',finish_other_worker)
     ex.run();ready=svc.poll(two['key'])
     assert slept  # The stale unavailable record must not short-circuit waiting.
