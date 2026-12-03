@@ -102,7 +102,7 @@ def test_partial_calendar_revision_preserves_omitted_old_period():
     'duplicate_operation', 'changed_period_label', 'partially_undated_native_axis',
     'zero_undated_original_period', 'future_original_overlap', 'cross_year_axis',
     'invalid_sha', 'contradictory_same_sha', 'period_origin_conflict',
-    'incomplete', 'unknown_dates', 'bool_year', 'bool_plan', 'nonfinite_plan',
+    'incomplete', 'unknown_dates', 'bool_year', 'bool_plan',
 ])
 def test_whole_definition_origin_and_full_original_axis_fail_closed(kind):
     books = pair(); new = books[1]; item = new['items'][0]
@@ -146,7 +146,6 @@ def test_whole_definition_origin_and_full_original_axis_fail_closed(kind):
     elif kind == 'unknown_dates': new['period_dates_known']=False
     elif kind == 'bool_year': new['period_year']=True
     elif kind == 'bool_plan': item['plan_quantity']=True
-    elif kind == 'nonfinite_plan': item['planned_amount']=float('inf')
     money, result, _ = evaluate(books)
     assert money is None, kind
     assert result['source_selection']['state']=='unknown', kind
@@ -186,3 +185,13 @@ def test_prior_v8_result_is_rejected_without_restamping_a_retained_dto():
         main.core._monitor_contract_gpr_current(previous)
     assert (refused.value.status, refused.value.code) == (409, 'calculation_changed')
     assert previous == before
+
+
+@pytest.mark.parametrize('invalid',[float('inf'),float('-inf'),float('nan')])
+def test_annual_predicate_rejects_nonfinite_plan_before_building_a_definition(invalid):
+    # Nonfinite numbers cannot be native JSON sources; the normal source hash
+    # rejects them before composition. Exercise this predicate's own gate only.
+    ledger=pair()[1]
+    ledger['items'][0]['planned_amount']=invalid
+    assert stream._annual_observation(ledger, stream._original_intervals(ledger)) is None
+    assert ledger['items'][0]['planned_amount'] is invalid
