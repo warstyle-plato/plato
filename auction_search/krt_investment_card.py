@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import management_shell
+
 import json
 
 from auction_search import krt_tenders
@@ -14,16 +16,16 @@ def krt_investment_card_page(slug: str, footer_html: str = "") -> str:
     that already exist in the production KRT module.
     """
     slug_js = json.dumps(str(slug or ""), ensure_ascii=False)
-    return r"""<!doctype html>
+    page = r"""<!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>КРТ — инвестиционный разбор DevelopAid</title>
+<title>__DEVELOPAID_MANAGEMENT_TITLE__</title>
 <style>
 :root{--bg:#f4f4f2;--panel:#fff;--ink:#171717;--muted:#6f706c;--line:#deded9;--soft:#f0f0ed;--orange:#db6b2b;--warn:#8d5419;--bad:#9f2923;--blue:#245b8a}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
-a{color:inherit}.shell{max-width:1480px;margin:0 auto;padding:20px}.brandbar{height:48px;display:flex;align-items:center;margin-bottom:10px}.brandbar img{height:32px;width:auto;display:block}.crumbs{font-size:12px;color:var(--muted);margin-bottom:12px}
+a{color:inherit}.shell{max-width:1480px;margin:0 auto;padding:20px}.crumbs{font-size:12px;color:var(--muted);margin-bottom:12px}
 .hero,.card{background:var(--panel);border:1px solid var(--line)}.hero{padding:20px}.hero h1{font-size:27px;line-height:1.12;margin:0 0 5px}.sub{color:var(--muted);font-size:13px}
 .flags{display:flex;gap:6px;flex-wrap:wrap;margin:13px 0 15px}.flag{border:1px solid var(--line);padding:6px 8px;font-size:11px;font-weight:750;background:#fff}
 .flag.critical{border-color:#d0a074;background:#fff4ea;color:#7d430f}.flag.bad{border-color:#d39b98;background:#fff0ef;color:#8b231e}.flag.info{border-color:#aab9c7;background:#f2f7fb;color:#244f73}
@@ -47,12 +49,9 @@ details{border:1px solid var(--line);margin-top:10px}summary{cursor:pointer;padd
 </style>
 </head>
 <body>
+__DEVELOPAID_MANAGEMENT_HEADER__
 <div class="shell">
- <header class="brandbar"><a href="/" aria-label="DevelopAid"><img src="/guide/assets/logo.webp" alt="DevelopAid"></a></header>
- <div class="crumbs">КРТ Москвы · инвестиционный разбор</div>
  <section class="hero">
-  <h1 id="title">Загружаю площадку…</h1>
-  <div class="sub" id="subtitle"></div>
   <div class="flags" id="flags"><span class="flag">Читаю статус…</span></div>
   <div class="kpis">
    <div class="kpi"><b id="totalGfa">—</b><span>м² общий объём</span></div>
@@ -486,3 +485,5 @@ boot().catch(e=>{document.querySelector('.shell').insertAdjacentHTML('afterbegin
 </body></html>""".replace("__SLUG__", slug_js).replace("__FOOTER__", footer_html).replace(
         krt_tenders.LIVE_LOT_PLACEHOLDER, krt_tenders.LIVE_LOT_SCRIPT).replace(
         krt_requirements.TERM_PLACEHOLDER, krt_requirements.TERM_SCRIPT)
+    return management_shell.apply(page, '/auctions/krt-card', show_navigation=False, compact=True,
+                                  title_id='title', note_id='subtitle', back='/auctions', print_title=True)

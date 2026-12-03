@@ -9,21 +9,15 @@ from html import escape
 import json
 
 import management_contour
+import management_shell
 
 VIEWS = (('monitor', 'ГПР: план и факт'), ('money', 'Деньги'),
          ('contracts', 'Договоры'), ('data', 'Данные и настройки'))
 
 STYLE = """
 /* shared-monitor-navigation */
-.monitor-page-header{background:#fff;border-bottom:1px solid #dde5ed;padding:14px 22px;color:#16202b;font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif}
-.monitor-page-header .brand{display:block;margin-bottom:10px;line-height:0}
-.monitor-page-header .brand img{height:26px;width:auto;display:block;mix-blend-mode:multiply}
-.monitor-page-header h1{font-size:17px;margin:0}
-.monitor-page-header .sub{color:#5b6b7d;font-size:13px;margin-top:2px}
-.monitor-global-shell{box-sizing:border-box;display:flow-root;max-width:1080px;margin:0 auto;padding:22px 22px 0;color:#16202b;font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif}
-.monitor-host>.wrap{padding-top:0}
 .monitor-tabs a{text-decoration:none;display:inline-flex;align-items:center}
-@media print{.monitor-page-header,.monitor-global-shell,.monitor-tabs{display:none!important}}
+@media print{.monitor-tabs{display:none!important}}
 """
 
 
@@ -33,14 +27,7 @@ def markup(current: str) -> str:
 
 
 def header_markup(current: str) -> str:
-    """One host header for both pages, using the existing cabinet brand asset."""
-    title, note = {
-        '/monitor': ('Монитор проекта', 'Работы по ГПР, сроки и деньги проекта.'),
-        '/report': ('Сводка руководству', 'Стройка, продажи, финансирование и бюджет за неделю или за месяц — для решений и рассылки'),
-    }[current]
-    return ('<header class="monitor-page-header">'
-            '<a class="brand" href="/" title="DevelopAid"><img src="/guide/assets/logo.webp" alt="ПЛАТО" height="26"></a>'
-            f'<h1>{escape(title)}</h1><div class="sub">{escape(note.rstrip(". "))}. Версия __VERSION__.</div></header>')
+    return management_shell.header_markup(current, version='__VERSION__')
 
 
 def view_markup(current: str) -> str:
@@ -126,8 +113,10 @@ def apply(page: str, current: str) -> str:
     """Only these hosts opt in; existing cabinet/global contour calls stay exact."""
     if '/* shared-monitor-navigation */' not in page:
         page = page.replace('</style>', STYLE + '\n</style>', 1)
-    return (page.replace('__DEVELOPAID_CONTOUR_STYLE__', management_contour.STYLE)
+    page = (page.replace('__DEVELOPAID_CONTOUR_STYLE__', management_contour.STYLE)
+            .replace('<div class="monitor-global-shell">' + management_contour.PLACEHOLDER + '</div>', management_shell.navigation(current))
             .replace(management_contour.PLACEHOLDER, markup(current))
             .replace('__MONITOR_PAGE_HEADER__', header_markup(current))
             .replace('__MONITOR_VIEW_TABS__', view_markup(current))
             .replace('__MONITOR_NAVIGATION_SCRIPT__', SCRIPT))
+    return management_shell.apply(page, current)
