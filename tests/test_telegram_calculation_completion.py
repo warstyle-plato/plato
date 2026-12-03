@@ -35,6 +35,7 @@ function irrEquityNa(){return ''} function currentPdfReportPayload(){return {}}
 function serverDetail(x){return x?.detail||''} function escapeHtml(x){return String(x)}
 function telegramProgress(x){progress.push(x)} function finishTelegramSession(x){finished.push(x)}
 function showTelegramResendButton(){}
+function openTab(){}
 function fetch(url,options){
  if(url==='/telegram/result'){delivered.push(JSON.parse(options.body));return Promise.resolve({ok:true,json:async()=>({ok:true})})}
  return new Promise(resolve=>requests.push({resolve,url,body:JSON.parse(options.body)}));

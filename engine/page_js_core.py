@@ -1264,8 +1264,8 @@ async function telegramRecalculateAndFinish(tab){
   }
   telegramProgress('Готов. Отправляю в чат…');
   telegramResultSent=false;
-  await sendTelegramResult(telegramContext);
-  if(!telegramResultContextMatches(telegramContext))return;
+  const delivery=await sendTelegramResult(telegramContext);
+  if(!telegramResultContextMatches(telegramContext)||(delivery&&delivery.current===false))return;
   if(!telegramResultSent)throw new Error(sendTelegramResult.failure||'Не удалось отправить расчёт в Telegram');
   finishTelegramSession('Результат отправлен в чат.');
  }catch(e){

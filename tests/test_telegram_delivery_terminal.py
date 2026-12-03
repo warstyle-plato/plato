@@ -15,7 +15,8 @@ def send_source():
     import page_blocks
     return '\n'.join(page_blocks.function(name,core.PAGE) for name in (
         'calcIdle','calculationCompletion','currentCalculationResult',
-        'telegramResultContext','telegramResultContextsEqual','telegramResultContextMatches','sendTelegramResult'))
+        'telegramResultContext','telegramResultContextsEqual','telegramResultContextMatches',
+        'telegramDeliveryCurrent','sendTelegramResult'))
 
 
 def probe(mode, *, repeat=False, explicit=False, caller=None, cycle=False, prior_unknown=False):

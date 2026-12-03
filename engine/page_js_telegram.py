@@ -121,8 +121,8 @@ async function submitTelegramEditedResult(){
   if(!telegramResultContextMatches(telegramContext))return;
   persistLocalSilently();
   telegramResultSent=false;
-  await sendTelegramResult(telegramContext);
-  if(!telegramResultContextMatches(telegramContext))return;
+  const delivery=await sendTelegramResult(telegramContext);
+  if(!telegramResultContextMatches(telegramContext)||(delivery&&delivery.current===false))return;
   if(!telegramResultSent)throw new Error(sendTelegramResult.failure||'Не удалось отправить обновлённый расчёт в Telegram');
   finishTelegramSession('Обновлённый расчёт отправлен в чат.');
  }catch(e){

@@ -951,6 +951,10 @@ function telegramResultContextsEqual(context,current){
 function telegramResultContextMatches(context){
  return telegramResultContextsEqual(context,telegramResultContext());
 }
+function telegramDeliveryCurrent(operation){
+ return telegramResultContextMatches(operation.context)&&calcIdle()
+  &&calcRun===operation.ticket&&lastResult===operation.result;
+}
 async function sendTelegramResult(){
  function telegramResultErrorNotice(message){
  let notice=document.getElementById('telegramResultError');
@@ -1000,6 +1004,7 @@ async function sendTelegramResult(){
   if(status)status.innerHTML='<span class="import-error">'+escapeHtml(sendTelegramResult.failure)+'</span>';
   return;
  }
+ const operation=Object.freeze({context,ticket:completed.ticket,result:completed.result});
  const n=(glavapuMeta&&glavapuMeta.normalized)||{};
  const s=lastResult.summary||{};
  const f=(lastResult.report&&lastResult.report.financing)||{};
@@ -1070,6 +1075,8 @@ async function sendTelegramResult(){
  const completion=new Promise(resolve=>{completeDelivery=resolve});
  sendTelegramResult.completion=completion;
  sendTelegramResult.pendingContext=context;
+ sendTelegramResult.pendingOperation=operation;
+ sendTelegramResult.lastDelivery=Object.freeze({operation,status:'pending',confirmed:false,current:true});
  try{
    sendTelegramResult.pending=true;
    sendTelegramResult.failure='';
@@ -1099,7 +1106,10 @@ async function sendTelegramResult(){
      return result;
    })();
    await Promise.race([request,deadline]).finally(()=>clearTimeout(slow));
-   if(!telegramResultContextMatches(context))return;
+   const outcome=Object.freeze({operation,status:'confirmed',confirmed:true,
+    current:telegramDeliveryCurrent(operation)});
+   sendTelegramResult.lastDelivery=outcome;
+   if(!outcome.current)return outcome;
    telegramResultSent=true;
    sendTelegramResult.uncertain=false;
    sendTelegramResult.uncertainContext=null;
@@ -1114,18 +1124,29 @@ async function sendTelegramResult(){
    }else{
      finishTelegramSession('Карточка в чате. PDF-отчёт и Excel-модель придут следом.');
    }
+   return outcome;
  }catch(e){
-   if(!telegramResultContextMatches(context))return;
+   const uncertain=previousUnknown||(requestStarted&&e.deliveryUnknown!==false);
+   const failure=String(e.message||e)+(uncertain?' Доставка неизвестна. Проверьте чат перед повторной отправкой.':'');
+   const outcome=Object.freeze({operation,status:uncertain?'unknown':'failed',confirmed:false,
+    current:telegramDeliveryCurrent(operation),failure});
+   sendTelegramResult.lastDelivery=outcome;
+   if(telegramResultContextMatches(context)){
+    sendTelegramResult.uncertain=uncertain;
+    sendTelegramResult.uncertainContext=uncertain?context:null;
+   }
+   if(!outcome.current)return outcome;
    telegramProgress('');
-   sendTelegramResult.uncertain=previousUnknown||(requestStarted&&e.deliveryUnknown!==false);
-   sendTelegramResult.uncertainContext=sendTelegramResult.uncertain?context:null;
-   sendTelegramResult.failure=String(e.message||e)+(sendTelegramResult.uncertain?' Доставка неизвестна. Проверьте чат перед повторной отправкой.':'');
+   sendTelegramResult.failure=failure;
    telegramResultErrorNotice('Не удалось отправить итог в Telegram: '+sendTelegramResult.failure);
    const status=document.getElementById('glavapuStatus');
    if(status)status.innerHTML+=' <span class="import-error">Не удалось отправить итог в Telegram: '+escapeHtml(sendTelegramResult.failure)+'</span>';
+   return outcome;
  }finally{
    sendTelegramResult.pending=false;
-   if(sendTelegramResult.completion===completion){sendTelegramResult.completion=null;sendTelegramResult.pendingContext=null}
+   if(sendTelegramResult.completion===completion){
+    sendTelegramResult.completion=null;sendTelegramResult.pendingContext=null;sendTelegramResult.pendingOperation=null;
+   }
    completeDelivery();
  }
 }
