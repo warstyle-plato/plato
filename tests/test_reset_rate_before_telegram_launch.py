@@ -18,7 +18,7 @@ let inputs={},telegramMode=MODE==='intake'?'intake':'calc';
 let telegramCad=MODE==='moscow'?'77:08:0010008:1049':'';
 let telegramSession='synthetic',telegramCalcOverrides={},telegramOverridesReviewRequired=false;
 let telegramQualificationSession='',calls=[],resolveRate;
-const window={},document={getElementById:()=>null,createElement:()=>({style:{}})};
+const window={},document={getElementById:id=>['cadastralNumbers','cadastralStatus'].includes(id)?{}:null,createElement:()=>({style:{}})};
 const sessionData={calc_overrides:{},overrides_review_required:false,
  manual_tep:MODE==='manual'?{tep:{}}:null};
 async function loadTelegramSessionData(){return sessionData}
@@ -42,7 +42,7 @@ async function flush(){for(let n=0;n<30;n++)await Promise.resolve()}
  inputs.rate_start_pct=17.25;resolveRate(FINISH!=='owner_lost');
  await launch;
  console.log(JSON.stringify({waiting,calls}));
-})().catch(()=>process.exit(2));
+})().catch(error=>{console.error(error.name);process.exit(2)});
 """.replace('FINISH',json.dumps(finish))
     done=subprocess.run([shutil.which('node'),'-e',script],capture_output=True,text=True,timeout=10)
     assert done.returncode==0,done.stderr
@@ -98,7 +98,7 @@ async function flush(){for(let n=0;n<30;n++)await Promise.resolve()}
  if(OUTCOME==='body_deadline')resolveBody({rate:99,date:'2099-01-01'});
  await flush();
  console.log(JSON.stringify({after,lateRate:inputs.rate_start_pct,lateStatus:status.textContent,aborted,timersBefore}));
-})().catch(()=>process.exit(2));
+})().catch(error=>{console.error(error.name);process.exit(2)});
 """.replace('OUTCOME',json.dumps(outcome))
     done=subprocess.run([shutil.which('node'),'-e',script],capture_output=True,text=True,timeout=10)
     assert done.returncode==0,done.stderr
