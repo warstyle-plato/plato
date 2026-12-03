@@ -74,7 +74,7 @@ async function applyAgentProposal(idx){
  renderInputs();syncTep(false);syncProjectClassSelector();syncProjectKindSelector();renderPhasing();await calculate();
  appendAiMessage('assistant','Изменение применено к текущим Inputs и модель пересчитана.');
 }
-function askAgentQuick(text,scenario){aiInput.value=text;sendAgentMessage(scenario)}
+function askAgentQuick(text,scenario,options){aiInput.value=text;sendAgentMessage(scenario,options)}
 function aiPollHeaders(){return {'X-Plato-Session':activeSession(),'X-Developaid-Admin-Key':projectsAdminKey||''}}
 async function refreshAgentStatus(){try{const r=await fetch('/agent/status'),s=await r.json();aiStatusDot.classList.toggle('ready',!!s.enabled);aiStatusDot.title=s.enabled?`AI готов · ${s.model||'модель выбирает сервис модели'} · думает через ${s.thinks_via||'этот сервер'}`:'AI не настроен: на сервере нет ни ключа модели, ни адреса сервиса модели (PLATO_AI_URL)'}catch(e){aiStatusDot.classList.remove('ready')}}
 async function syncInputsForAgent(){document.querySelectorAll('[id^=f_]').forEach(el=>{const id=el.id.slice(2);inputs[id]=el.type==='checkbox'?el.checked:(el.type==='number'?Number(el.value):el.value)});if(document.getElementById('rateScenario'))inputs.rate_scenario=rateScenario.value||'base';generateRateCurve();repairParkingFromGlavapu();normalizeSocialObjectDates()}
@@ -474,8 +474,10 @@ async function confirmAiCard(shown,box){
  }catch(e){status.textContent='Расчёт не запущен: '+(e.message||e)}
  finally{aiBusy=false}
 }
-async function sendAgentMessage(scenario){
+async function sendAgentMessage(scenario,options){
  if(aiBusy)return;const message=String(aiInput.value||'').trim();if(!message)return;
+ const readOnly=!!(options&&options.readOnly===true);
+ const requestMessage=message+(options&&options.contextMessage?'\n\n'+String(options.contextMessage):'');
  aiBusy=true;aiSendBtn.disabled=true;aiInput.value='';appendAiMessage('user',message);aiHistory.push({role:'user',content:message});
  const thinking=document.createElement('div');thinking.className='ai-thinking';thinking.textContent='Анализирую текущую модель…';aiMessages.appendChild(thinking);aiMessages.scrollTop=aiMessages.scrollHeight;
  // trace_id генерирует страница: он нужен ей раньше ответа, чтобы опрашивать
@@ -488,10 +490,11 @@ async function sendAgentMessage(scenario){
  // вставала бы никогда.
  let resumeTrace='';
  try{
-  await syncInputsForAgent();
+  // Объяснение уже рассчитанной геометрии читает снимок, не синхронизируя форму.
+  if(!readOnly)await syncInputsForAgent();
   let data={},response=null;
   try{
-   response=await fetch('/agent/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,scenario:scenario||'',trace_id:traceId,inputs,tep,rates,phasing,history:aiHistory.slice(-8),document:aiDocument||{},selected_view:reportView||'all',session:activeSession(),access_key:projectsAdminKey||''})});
+   response=await fetch('/agent/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:requestMessage,scenario:scenario||'',trace_id:traceId,inputs,tep,rates,phasing,history:aiHistory.slice(-8),document:aiDocument||{},selected_view:reportView||'all',session:activeSession(),access_key:projectsAdminKey||''})});
    try{data=await response.json()}catch(e){}
    if(response.ok&&data&&data.pending){
     // Сервер не держит соединение: работа принята и идёт, ответ ждёт под
@@ -528,16 +531,17 @@ async function sendAgentMessage(scenario){
   if(!response.ok)throw new Error(serverDetail(data)||AI_UNAVAILABLE);
   const answer=String(data.answer||'Ответ не получен.');
   appendAiMessage('assistant',answer+(data.cached?'\n\n*Ответ из кэша: тот же вопрос по тем же вводным за последние 10 минут.*':''));
-  if(Array.isArray(data.proposals)&&data.proposals.length)appendAiProposals(data.proposals);aiHistory.push({role:'assistant',content:answer});aiHistory=aiHistory.slice(-10);
+  if(!readOnly&&Array.isArray(data.proposals)&&data.proposals.length)appendAiProposals(data.proposals);aiHistory.push({role:'assistant',content:answer});aiHistory=aiHistory.slice(-10);
  }catch(e){thinking.remove();appendAiMessage('assistant',String(e.message||e),'error');
   // Работа принята — значит забрать её можно: кнопка стоит там, где человек
   // прочитал отказ, а не на соседнем экране.
-  if(resumeTrace)appendAiResumeButton(resumeTrace)}
+  if(resumeTrace)appendAiResumeButton(resumeTrace,{readOnly})}
  finally{clearInterval(stagePoll);aiBusy=false;aiSendBtn.disabled=false;aiInput.focus()}
 }
 const AI_UNAVAILABLE='Платон Сергеевич временно не получил ответ от AI-сервиса. Расчётная модель продолжает работать. Повторите вопрос через несколько секунд.';
 
-function appendAiResumeButton(traceId){
+function appendAiResumeButton(traceId,options){
+ const readOnly=!!(options&&options.readOnly===true);
  // «Забрать ответ» — не повтор вопроса: работа уже идёт под этим номером, и
  // второе нажатие «Отправить» заказало бы вторую работу вместо начатой.
  const wrap=document.createElement('div');
@@ -554,7 +558,7 @@ function appendAiResumeButton(traceId){
    wrap.remove();
    const answer=String(late.answer);
    appendAiMessage('assistant',answer);
-   if(Array.isArray(late.proposals)&&late.proposals.length)appendAiProposals(late.proposals);
+   if(!readOnly&&Array.isArray(late.proposals)&&late.proposals.length)appendAiProposals(late.proposals);
    aiHistory.push({role:'assistant',content:answer});aiHistory=aiHistory.slice(-10);
    return;
   }

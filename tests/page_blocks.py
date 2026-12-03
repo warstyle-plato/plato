@@ -268,10 +268,135 @@ def _page_declares(name: str, page: str) -> bool:
 _NAME = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)")
 
 
+@functools.lru_cache(maxsize=4096)
+def _javascript_code(text: str) -> str:
+    """Mask literal text/comments, retaining real template-expression code.
+
+    An onclick attribute is output data until the DOM dispatches its event;
+    a DOM id matching a function name is not a call to that function. Reading
+    those strings as code pulled the whole agent into a cabinet-row renderer.
+    Keep code unchanged, including callback references and ${expressions}.
+    The native unmodified piece still goes to Node for execution/validation.
+    """
+    out = list(text)
+
+    def mask(start: int, end: int) -> None:
+        for at in range(start, end):
+            if out[at] not in "\r\n":
+                out[at] = " "
+
+    def quoted(at: int, quote: str) -> int:
+        start = at
+        at += 1
+        while at < len(text):
+            if text[at] == "\\":
+                at += 2
+            elif text[at] == quote:
+                at += 1
+                break
+            else:
+                at += 1
+        mask(start, min(at, len(text)))
+        return at
+
+    def regex_end(at: int) -> int | None:
+        at += 1
+        bracket = False
+        while at < len(text) and text[at] not in "\r\n":
+            if text[at] == "\\":
+                at += 2
+                continue
+            if text[at] == "[":
+                bracket = True
+            elif text[at] == "]":
+                bracket = False
+            elif text[at] == "/" and not bracket:
+                at += 1
+                while at < len(text) and text[at].isalpha():
+                    at += 1
+                return at
+            at += 1
+        return None
+
+    def template(at: int) -> int:
+        mask(at, at + 1)
+        at += 1
+        while at < len(text):
+            if text[at] == "\\":
+                end = min(at + 2, len(text)); mask(at, end); at = end
+            elif text[at] == "`":
+                mask(at, at + 1)
+                return at + 1
+            elif text.startswith("${", at):
+                mask(at, at + 2)
+                at = code(at + 2, interpolation=True)
+            else:
+                mask(at, at + 1)
+                at += 1
+        return at
+
+    def code(at: int, interpolation: bool = False) -> int:
+        braces = 0
+        previous = ""
+        control_headers = {"if", "while", "for", "with", "switch", "catch"}
+        parentheses: list[bool] = []
+        regex_prefixes = {"", "(", "[", "{", "=", ":", ",", ";", "!", "?", "=>",
+                          "+", "-", "*", "%", "&", "|", "^", "~", "<", ">",
+                          "return", "throw", "case", "yield", "await", "else", "do",
+                          "control-close"}
+        while at < len(text):
+            ch = text[at]
+            if ch.isspace():
+                at += 1
+            elif text.startswith("//", at):
+                end = text.find("\n", at); end = len(text) if end < 0 else end
+                mask(at, end); at = end
+            elif text.startswith("/*", at):
+                end = text.find("*/", at + 2); end = len(text) if end < 0 else end + 2
+                mask(at, end); at = end
+            elif ch in "'\"":
+                at = quoted(at, ch); previous = "literal"
+            elif ch == "`":
+                at = template(at); previous = "literal"
+            elif ch == "/" and previous in regex_prefixes and (end := regex_end(at)) is not None:
+                mask(at, end); at = end; previous = "literal"
+            elif ch == "}" and interpolation and braces == 0:
+                mask(at, at + 1)
+                return at + 1
+            elif ch.isalpha() or ch in "_$":
+                end = at + 1
+                while end < len(text) and (text[end].isalnum() or text[end] in "_$"):
+                    end += 1
+                # A keyword after a dot is a property, not a control header or
+                # a statement such as return that can precede a regex literal.
+                previous = "literal" if previous == "." else text[at:end]; at = end
+            elif text.startswith(("++", "--"), at):
+                # Keep the update operator atomic. After postfix n++ / fn() /
+                # the slash is division; treating each + as a prefix hid fn().
+                previous = "literal"; at += 2
+            else:
+                if ch == "{": braces += 1
+                elif ch == "}": braces -= 1
+                if ch == "(":
+                    parentheses.append(previous in control_headers)
+                    previous = ch; at += 1
+                elif ch == ")":
+                    # if (...) /pattern/ starts a statement, whereas (value)
+                    # / fn() / 2 and fn() / other() / 2 remain division.
+                    previous = "control-close" if parentheses and parentheses.pop() else ch
+                    at += 1
+                elif text.startswith("=>", at): previous = "=>"; at += 2
+                else: previous = "literal" if ch.isdigit() else ch; at += 1
+        return at
+
+    code(0)
+    return "".join(out)
+
+
 def _needs(body: str, page: str) -> list[str]:
     """Имена страницы, которые читает этот кусок, в порядке первого чтения."""
     out: list[str] = []
-    for found in _NAME.findall(body):
+    for found in _NAME.findall(_javascript_code(body)):
         if found not in out and not _declared_in(body, found) \
                 and _page_declares(found, page):
             out.append(found)

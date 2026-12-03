@@ -30,6 +30,7 @@ import main as wrapper  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import page_blocks  # noqa: E402
+from node_browser import EMPTY_WINDOW  # noqa: E402
 
 core = wrapper.core
 
@@ -62,7 +63,7 @@ def apply_harness() -> str:
 def run_flow(scenario_js: str) -> dict:
     if not NODE:
         pytest.skip("node недоступен")
-    stubs = (
+    stubs = EMPTY_WINDOW + (
         "const document={getElementById:()=>({style:{},innerHTML:''})};\n"
         "const glavapuStatus={innerHTML:''};\n"
         "let phasing=null;let cadastralAnalysis=null;let moResult=null;\n"

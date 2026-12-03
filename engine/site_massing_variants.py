@@ -744,7 +744,16 @@ def massing_variants(corpora: list[dict[str, Any]], site: list[list[list[float]]
                                    pack=True, site=site)
                 if sum(1 for r in packed if r.get("ring_m")) > sum(1 for r in rows if r.get("ring_m")):
                     rows = packed
-        out[variant] = {"rows": rows, "metrics": _mv_metrics(corpora, rows, points, site, north)}
+        value = {"rows": rows, "metrics": _mv_metrics(corpora, rows, points, site, north)}
+        # A smaller empty patch cannot compensate for a known overlap or gap
+        # failure. The same check is read by the picker, Platon and comparison.
+        trial = copy.deepcopy(corpora)
+        massing_apply_variant(trial, value)
+        problem = massing_check(trial, site)
+        short = massing_min_gaps(trial).get("short")
+        value["metrics"].update(geometry_error=problem, gap_short=short,
+                                 checks_pass=not problem and not short)
+        out[variant] = value
     return out
 
 
@@ -753,7 +762,7 @@ def massing_variant_pick(variants: dict[str, dict[str, Any]]) -> str:
     ближе самая далёкая точка; затем больше домов с севера на юг."""
     def key(name):
         m = variants[name]["metrics"]
-        return (m["unplaced"], round(float(m.get("empty_share") or 0.0) / 0.03),
+        return (m.get("checks_pass") is False, m["unplaced"], round(float(m.get("empty_share") or 0.0) / 0.03),
                 round(float(m.get("reach_m") or 1e9) / 10.0),
                 -float(m.get("meridional_share") or 0.0), LAYOUT_VARIANTS.index(name))
     return min(variants, key=key)

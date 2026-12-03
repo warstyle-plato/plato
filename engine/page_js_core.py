@@ -1249,10 +1249,12 @@ async function telegramRecalculateAndFinish(tab){
  if(telegramEditSubmitting)return;
  telegramEditSubmitting=true;
  const tg=window.Telegram&&window.Telegram.WebApp;
+ const telegramContext=telegramResultContext();
  try{
   if(tg&&tg.MainButton){try{tg.MainButton.disable();tg.MainButton.setText('Считаю…')}catch(e){}}
   telegramProgress('Считаю…');
   await calculate();
+  if(!telegramResultContextMatches(telegramContext))return;
   openTab(tab);
   persistLocalSilently();
   if(!inputs._glavapu_import&&!inputs._manual_tep_import){
@@ -1262,10 +1264,12 @@ async function telegramRecalculateAndFinish(tab){
   }
   telegramProgress('Готов. Отправляю в чат…');
   telegramResultSent=false;
-  await sendTelegramResult();
+  const delivery=await sendTelegramResult(telegramContext);
+  if(!telegramResultContextMatches(telegramContext)||(delivery&&delivery.current===false))return;
   if(!telegramResultSent)throw new Error(sendTelegramResult.failure||'Не удалось отправить расчёт в Telegram');
   finishTelegramSession('Результат отправлен в чат.');
  }catch(e){
+  if(!telegramResultContextMatches(telegramContext))return;
   telegramProgress('');
   if(tg&&tg.MainButton){try{tg.MainButton.enable();tg.MainButton.setText('Обновить расчёт в Telegram')}catch(err){}}
   const status=document.getElementById('glavapuStatus');

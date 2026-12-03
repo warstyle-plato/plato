@@ -80,11 +80,10 @@ def restore(saved: dict) -> dict:
         "const scenarioSelect={value:'base'};\n"
         "function makeDefaultPhasing(){return {enabled:false}}\n"
         f"const localStorage={{getItem:()=>{json.dumps(json.dumps(saved))}}};\n"
-        + load_local_body() + "\n"
     )
-    # Куски страницы стенд добирает сам по имени из ошибки — но падение ВНУТРИ
-    # `loadLocal` глушит его `catch`, и добирать было бы нечего. Поэтому то,
-    # что `loadLocal` зовёт, зовётся здесь ДО него: там ReferenceError виден.
+    # Сам loadLocal добирается со страницы вместе с его настоящими зависимостями.
+    # Если заранее объявить его в prelude, это provided function: разрешитель
+    # обязан её сохранить, а скрытая catch зависимость останется незагруженной.
     tail = (
         "fillUndergroundFromTep();\n"
         "seedParkingByHand();\n"
