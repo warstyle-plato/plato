@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import management_shell
+
 import json
 from html import escape
 
@@ -9,14 +11,14 @@ AUCTIONS_PAGE = r'''<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DevelopAid · Торги Москвы</title>
+<title>__DEVELOPAID_MANAGEMENT_TITLE__</title>
 <style>
 /* Палитра, шрифт и формы — те же, что у DevelopAid: сервис один, и страница
    торгов не должна выглядеть чужой. Прямые углы, тонкая серая линия, чёрная
    кнопка, системный шрифт (замечание владельца, 23.08.2026). */
 :root{--bg:#f2f2ef;--panel:#fff;--text:#171717;--muted:#6b6b6b;--line:#dedede;--soft:#f7f7f5;--accent:#111;--ok:#1f6b3b;--warn:#8a5a00;--bad:#a33}
 
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}.shell{max-width:1540px;margin:0 auto;background:var(--panel);min-height:100vh}.brandbar{padding:22px 34px 0;background:var(--panel)}.brandbar img{display:block;width:min(360px,58vw);height:auto;mix-blend-mode:multiply}.brandline{height:8px;background:#050505;margin-top:12px}.head{display:flex;justify-content:space-between;gap:18px;align-items:flex-end;flex-wrap:wrap;padding:18px 34px 12px;border-bottom:1px solid var(--line)}.head h1{font-size:22px;font-weight:620;letter-spacing:.01em;line-height:1.1;margin:0}.head p{margin:5px 0 0;color:var(--muted);font-size:13px}.content{padding:24px 34px 40px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:0;padding:6px 10px;font-size:12px;background:var(--panel)}.filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.5fr) auto;gap:9px;margin-bottom:14px}.filters.wide{grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr))}select,input,button{min-width:0;max-width:100%;text-overflow:ellipsis;min-height:42px;border:1px solid var(--line);border-radius:0;background:var(--panel);color:var(--text);padding:0 11px;font:inherit}button{cursor:pointer;font-weight:700;border-color:#111}button.primary{background:var(--accent);color:#fff}button:disabled{opacity:.45;cursor:not-allowed}.filter-actions{grid-column:1/-1;display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}.shell{max-width:1540px;margin:0 auto;background:var(--panel);min-height:100vh}.content{padding:24px 34px 40px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:0;padding:6px 10px;font-size:12px;background:var(--panel)}.filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.5fr) auto;gap:9px;margin-bottom:14px}.filters.wide{grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr))}select,input,button{min-width:0;max-width:100%;text-overflow:ellipsis;min-height:42px;border:1px solid var(--line);border-radius:0;background:var(--panel);color:var(--text);padding:0 11px;font:inherit}button{cursor:pointer;font-weight:700;border-color:#111}button.primary{background:var(--accent);color:#fff}button:disabled{opacity:.45;cursor:not-allowed}.filter-actions{grid-column:1/-1;display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap}
 .krt-actions{align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}
 .krt-actions-left,.krt-actions-right{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .krt-actions button{min-height:42px;padding:0 14px}
@@ -73,15 +75,12 @@ __DEVELOPAID_CONTOUR_STYLE__
 </style>
 </head>
 <body>
+__DEVELOPAID_MANAGEMENT_HEADER__
+__DEVELOPAID_MANAGEMENT_NAVIGATION__
 <div class="shell">
-  <div class="brandbar"><a class="brand" href="/" title="DevelopAid"><img src="/guide/assets/logo.webp" alt="ПЛАТО"></a><div class="brandline"></div></div>
-  <div class="head">
-    <div class="title"><h1>Торги · Москва</h1><p>Официальные ЭТП → проверка лота → документы КРТ → DevelopAid</p></div>
-    <div class="badge">primary-source only</div>
-  </div>
   <div class="tabs"><button id="tabAuctions" class="tab active">Текущие торги</button><button id="tabKrt" class="tab">Проекты КРТ Москвы</button></div>
   <div class="content">
-__DEVELOPAID_CONTOUR__
+  <div class="badge" style="margin-bottom:12px">primary-source only</div>
   <div id="krtPanel" class="hidden">
     <div class="filters wide">
       <input id="krtSearch" placeholder="Название КРТ или район">
@@ -4975,9 +4974,10 @@ def auctions_page(core=None, access_scope: str = "") -> str:
             # вслух: молча отсутствующая кнопка неотличима от сломанной.
             .replace(land_map.PLACEHOLDER, land_map.script(core))
             .replace(land_map.MARKUP_PLACEHOLDER, land_map.markup(core))
-            .replace("__DEVELOPAID_CONTOUR_STYLE__", management_contour.STYLE)
-            .replace(management_contour.PLACEHOLDER,
-                     "" if access_scope else management_contour.markup("/auctions")))
+            .replace("__DEVELOPAID_CONTOUR_STYLE__", management_contour.STYLE))
+    page = management_shell.apply(page, '/auctions', version=str(getattr(core, 'VERSION', '') or ''),
+                                  show_navigation=not access_scope, print_title=True,
+                                  brand_href='/auctions' if access_scope else '/')
     return scoped_page(page, access_scope)
 
 

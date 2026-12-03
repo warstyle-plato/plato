@@ -8,20 +8,20 @@
 
 from __future__ import annotations
 
+import management_shell
+
 
 PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Как посчитана цена — DevelopAid</title>
+<title>__DEVELOPAID_MANAGEMENT_TITLE__</title>
 <style>
 :root{--ink:#16202b;--dim:#5b6b7d;--line:#dde5ed;--blue:#1367AE;--rust:#C4581B;--bg:#f4f6f9}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
-header{background:#fff;border-bottom:1px solid var(--line);padding:14px 22px}
-header a{color:var(--blue);text-decoration:none}
 main{max-width:1180px;margin:0 auto;padding:20px}
 .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
-h1{font-size:19px;margin:0 0 3px}h2{font-size:15px;margin:0 0 10px}
+h2{font-size:15px;margin:0 0 10px}
 .muted{color:var(--dim)}.big{font-size:25px;font-weight:700;font-variant-numeric:tabular-nums}
 .kpis{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.kpi{padding:9px 12px;background:#f6f9fc;border-radius:9px;min-width:150px}
 .kpi b{display:block;font-size:18px}.warn{background:#fff8f0;border-left:3px solid var(--rust);padding:9px 11px;border-radius:0 7px 7px 0;margin-top:10px}
@@ -52,7 +52,7 @@ dialog::backdrop{background:rgba(20,30,40,.34)}
 .err{background:#fdecea;color:#7a1d16;border-left:3px solid #B3261E;padding:10px 12px}
 @media(max-width:720px){main{padding:12px}th,td{padding:7px 6px;font-size:12px}}
 </style>
-<header><a href="/cabinet">Кабинет DevelopAid</a> · <b>Как посчитана рекомендация цены</b></header>
+__DEVELOPAID_MANAGEMENT_HEADER__
 <main>
   <div class="card" id="summary"><div class="muted">Загружаю расчёт…</div></div>
   <div class="card" id="stageCard">
@@ -334,4 +334,4 @@ dialog::backdrop{background:rgba(20,30,40,.34)}
 
 
 def page() -> str:
-    return PAGE
+    return management_shell.apply(PAGE, '/cabinet/price-hint', show_navigation=False, compact=True, back='/cabinet/market', print_title=True)
