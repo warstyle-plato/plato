@@ -346,20 +346,33 @@ def test_32_33_manifest_stems_count_without_manifest_json_decoding(saved,extra):
     else:assert capture().frame['totals']['files']==33
 
 
-@pytest.mark.parametrize('extra',[0,1])
-def test_whole256MiB_logical_cap_is_metadata_only_and_never_silent_partial(saved,extra,monkeypatch):
+@pytest.mark.parametrize('target_bytes',[256*1024*1024+1,512*1024*1024,512*1024*1024+1])
+def test_whole512MiB_logical_boundary_is_metadata_only_and_never_silent_partial(saved,target_bytes,monkeypatch):
     initial=sum(path.stat().st_size for path in (saved['root']/'cumulative').iterdir())
-    for index in range(10):
+    manifest_bytes=24*1024*1024
+    count=(target_bytes-initial)//manifest_bytes
+    assert count<bootstrap.MAX_MANIFESTS
+    for index in range(count):
       path=saved['root']/'cumulative'/('2036-08-21-'+f'{index:064x}'+'.json')
-      with path.open('wb') as source:source.truncate(24*1024*1024)
-    leftover=bootstrap.MAX_TOTAL_BYTES-initial-10*24*1024*1024
+      with path.open('wb') as source:source.truncate(manifest_bytes)
+    leftover=target_bytes-initial-count*manifest_bytes
+    assert 0<=leftover<=20*1024*1024  # Every file still fits its original cap.
     path=saved['root']/'contract_documents'/('e'*64)/('f'*64+'.pdf');path.parent.mkdir(parents=True)
-    with path.open('wb') as source:source.truncate(leftover+extra)
+    with path.open('wb') as source:source.truncate(leftover)
     monkeypatch.setattr(os,'read',lambda *a:pytest.fail('whole catalog hashed source files'))
-    if extra:
+    if target_bytes>512*1024*1024:
       with pytest.raises(bootstrap.BootstrapProblem) as failure:capture()
-      assert failure.value.status==413
-    else:assert capture().frame['totals']['logical_bytes']==bootstrap.MAX_TOTAL_BYTES
+      assert failure.value.status==413 and failure.value.code=='resource_limit'
+      measured=capture('fit').frame
+      assert measured['metadata_complete'] is True and measured['fits_current_export'] is False
+      assert {'metric':'total_bytes','kind':None,'cap':512*1024*1024,'observed':target_bytes,'lower_bound':False} in measured['violations']
+      assert sum(row['over_file_cap_count'] for row in measured['kinds'])==0
+    else:
+      observed=capture()
+      assert observed.frame['totals']['logical_bytes']==target_bytes
+      assert len(observed.frame['parts'])<=128
+      bootstrap.encode(observed)  # Catalog serializer uses the same aggregate budget.
+      assert capture('fit').frame['fits_current_export'] is True
 
 
 @pytest.mark.parametrize('encoding',['utf-16','utf-32','utf-8-sig'])
