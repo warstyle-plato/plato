@@ -1312,7 +1312,10 @@ function resetAll(){
  // Номер прогона отсекает опоздавший ответ тем же способом, что и везде.
  resetRun=(resetRun||0)+1;
  const stamp=resetRun;
- setTimeout(()=>{if(stamp!==resetRun)return;lastResult=null;blankResultSurfaces()},0);
+ // Отложенная очистка принадлежит сбросу, а не уже запущенному после него
+ // расчёту: даже подтверждённая доставка теряет свой результат при позднем таймере.
+ const calculation=calcRun;
+ setTimeout(()=>{if(stamp!==resetRun||calculation!==calcRun)return;lastResult=null;blankResultSurfaces()},0);
  return resetLeftovers();
 }
 
