@@ -63,6 +63,46 @@ class BootstrapProblem(ValueError):
         super().__init__(code)
 
 
+class _Lease:
+    def __init__(self):
+        if not _SLOT.acquire(blocking=False):
+            _deny('source_busy', 409)
+        self.active = True
+        self._lock = threading.Lock()
+        self._closing = False
+        self._operations = 0
+
+    def _release(self):
+        if self.active and self._closing and self._operations == 0:
+            self.active = False
+            _SLOT.release()
+
+    def close(self):
+        with self._lock:
+            self._closing = True
+            self._release()
+
+    @contextlib.contextmanager
+    def work(self):
+        # A cancelled ASGI waiter must not release a still-running native
+        # thread's admission. The final active worker releases deferred close.
+        with self._lock:
+            if not self.active or self._closing:
+                _deny('source_busy', 409)
+            self._operations += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._operations -= 1
+                self._release()
+
+
+def admit():
+    """Auth-first HTTP caller holds this through its complete response lifecycle."""
+    return _Lease()
+
+
 def _deny(code='unsafe_source', status=503):
     raise BootstrapProblem(status, code)
 
@@ -142,7 +182,14 @@ class _Locator:
 
     def alias_read(self):
         self.budget.reserve(original.MAX_ALIAS_BYTES + 1)
-        return original._read_at(self.base_fd, '.aliases.json', original.MAX_ALIAS_BYTES, optional=True)
+        raw, pin = original._read_at(self.base_fd, '.aliases.json', original.MAX_ALIAS_BYTES, optional=True)
+        if raw is not None:
+            # The native aliases reader reads UTF-8 text. json.loads(bytes)
+            # alone would also accept UTF-16/32 and a BOM with different roots.
+            raw.decode('utf-8')
+            if raw.startswith(b'\xef\xbb\xbf'):
+                _deny()
+        return raw, pin
 
     def __enter__(self):
         try:
@@ -461,7 +508,7 @@ def _runtime(value):
     return dict(value)
 
 
-def capture(project, operation, *, runtime, expected_generation='', part_index=None):
+def capture(project, operation, *, runtime, expected_generation='', part_index=None, _lease=None):
     """One bounded source observation; authentication belongs to its caller."""
     if (not isinstance(project, str) or not project.strip() or len(project) > 200
             or not isinstance(operation, str) or operation not in {'catalog', 'part', 'finish'}):
@@ -470,10 +517,13 @@ def capture(project, operation, *, runtime, expected_generation='', part_index=N
         _deny('invalid_request', 422)
     if operation == 'part' and (type(part_index) is not int or not 0 <= part_index < MAX_PARTS):
         _deny('invalid_request', 422)
-    if not _SLOT.acquire(blocking=False):
-        _deny('source_busy', 409)
+    own_lease = _lease is None
+    lease = admit() if own_lease else _lease
+    if not isinstance(lease, _Lease) or not lease.active:
+        _deny()
     try:
-        return _capture(project.strip(), operation, _runtime(runtime), expected_generation, part_index)
+        with lease.work():
+            return _capture(project.strip(), operation, _runtime(runtime), expected_generation, part_index)
     except BootstrapProblem:
         raise
     except original.OriginalArchiveProblem as exc:
@@ -481,7 +531,8 @@ def capture(project, operation, *, runtime, expected_generation='', part_index=N
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError, ledgers.LedgerProblem):
         _deny()
     finally:
-        _SLOT.release()
+        if own_lease:
+            lease.close()
 
 
 def _capture(project, operation, runtime, expected_generation, part_index):
@@ -538,26 +589,138 @@ def _capture(project, operation, runtime, expected_generation, part_index):
             return Capture(frame, tuple(buffers), limit, budget.reserved)
 
 
-def encode(captured):
-    """Bound frame strings/counts BEFORE JSON output buffer allocation."""
-    frame = captured.frame
-    if len(frame['project'].encode()) > 800 or len(frame['namespace'].encode()) > 255:
+def _shape(value, keys):
+    if not isinstance(value, dict) or set(value) != set(keys.split()):
         _limit()
-    if frame['operation'] == 'catalog':
-        if (len(frame['files']) > MAX_FILES or len(frame['directories']) > MAX_DIRECTORIES
-                or len(frame['parts']) > MAX_PARTS or len(frame['absent_files']) > 16):
+
+
+def _text(value, cap):
+    if not isinstance(value, str) or len(value) > cap or len(value.encode()) > cap:
+        _limit()
+
+
+def _integer(value, cap):
+    if type(value) is not int or not 0 <= value <= cap:
+        _limit()
+
+
+def _piece(value):
+    _shape(value, 'file_id offset bytes')
+    _integer(value['file_id'], MAX_FILES - 1)
+    _integer(value['offset'], 24 * 1024 * 1024)
+    _integer(value['bytes'], MAX_PART_BYTES)
+
+
+def _preflight(frame):
+    """All variable strings, collections and scalar fields have fixed bounds."""
+    common = 'schema purpose operation project namespace runtime generation financial_acceptance '
+    operation = frame.get('operation') if isinstance(frame, dict) else None
+    extra = {'catalog': 'directories absent_files files parts totals',
+             'part': 'part_index payload_bytes fragments',
+             'finish': 'source_generation_unchanged totals'}
+    if not isinstance(operation, str) or operation not in extra:
+        _limit()
+    _shape(frame, common + extra[operation])
+    if frame['schema'] != SCHEMA or frame['purpose'] != PURPOSE or frame['financial_acceptance'] is not False:
+        _limit()
+    _text(frame['project'], 800)
+    _text(frame['namespace'], 255)
+    _runtime(frame['runtime'])
+    if not isinstance(frame['generation'], str) or not _HASH.fullmatch(frame['generation']):
+        _limit()
+    if operation != 'part':
+        totals = frame['totals']
+        _shape(totals, 'files logical_bytes parts')
+        _integer(totals['files'], MAX_FILES)
+        _integer(totals['logical_bytes'], MAX_TOTAL_BYTES)
+        _integer(totals['parts'], MAX_PARTS)
+    if operation == 'catalog':
+        if any(not isinstance(frame[name], list) for name in ('files', 'directories', 'parts', 'absent_files')):
             _limit()
-        for item in [*frame['files'], *frame['directories'], *frame['absent_files']]:
-            if len(item['path'].encode()) > 200:
+        files, parts = frame['files'], frame['parts']
+        if (len(files) > MAX_FILES or len(frame['directories']) > MAX_DIRECTORIES
+                or len(parts) > MAX_PARTS or len(frame['absent_files']) > 16):
+            _limit()
+        for item in frame['directories']:
+            _shape(item, 'path present')
+            _text(item['path'], 200)
+            if type(item['present']) is not bool:
                 _limit()
-        if sum(len(part['fragments']) for part in frame['parts']) > MAX_FILES + MAX_TOTAL_BYTES // MAX_PART_BYTES:
+        for item in frame['absent_files']:
+            _shape(item, 'root path')
+            _text(item['path'], 200)
+            if item['root'] not in {'base', 'project'}:
+                _limit()
+        for index, item in enumerate(files):
+            _shape(item, 'id root path kind bytes name_sha256')
+            _text(item['path'], 200)
+            _text(item['kind'], 40)
+            _integer(item['bytes'], 24 * 1024 * 1024)
+            if item['id'] != index or type(item['id']) is not int or item['root'] not in {'base', 'project'}:
+                _limit()
+            if item['name_sha256'] is not None and (not isinstance(item['name_sha256'], str) or not _HASH.fullmatch(item['name_sha256'])):
+                _limit()
+        offsets, seen, last, count = [0] * len(files), set(), -1, 0
+        for index, part in enumerate(parts):
+            _shape(part, 'index bytes fragments')
+            _integer(part['bytes'], MAX_PART_BYTES)
+            if part['index'] != index or type(part['index']) is not int or not isinstance(part['fragments'], list) or not 1 <= len(part['fragments']) <= MAX_FRAGMENTS:
+                _limit()
+            amount = 0
+            for piece in part['fragments']:
+                _piece(piece)
+                identifier = piece['file_id']
+                if identifier >= len(files) or identifier < last or piece['offset'] != offsets[identifier]:
+                    _limit()
+                last = identifier
+                offsets[identifier] += piece['bytes']
+                if offsets[identifier] > files[identifier]['bytes'] or piece['bytes'] == 0 and identifier in seen:
+                    _limit()
+                seen.add(identifier)
+                amount += piece['bytes']
+                count += 1
+            if amount != part['bytes']:
+                _limit()
+        if (count > MAX_FILES + MAX_TOTAL_BYTES // MAX_PART_BYTES or len(seen) != len(files)
+                or offsets != [item['bytes'] for item in files]
+                or frame['totals'] != {'files': len(files), 'logical_bytes': sum(offsets), 'parts': len(parts)}):
             _limit()
-    elif frame['operation'] == 'part':
+    elif operation == 'part':
         fragments = frame['fragments']
-        if len(fragments) > MAX_FRAGMENTS or sum(item['bytes'] for item in fragments) > MAX_PART_BYTES:
+        _integer(frame['part_index'], MAX_PARTS - 1)
+        _integer(frame['payload_bytes'], MAX_PART_BYTES)
+        if not isinstance(fragments, list) or not 1 <= len(fragments) <= MAX_FRAGMENTS:
             _limit()
-        if sum(len(item['content_base64']) for item in fragments) > 4 * ((MAX_PART_BYTES + 2) // 3) + 4 * MAX_FRAGMENTS:
+        for item in fragments:
+            _shape(item, 'file_id offset bytes sha256 content_base64')
+            _piece({key: item[key] for key in ('file_id', 'offset', 'bytes')})
+            if (not isinstance(item['sha256'], str) or not _HASH.fullmatch(item['sha256'])
+                    or not isinstance(item['content_base64'], str)
+                    or len(item['content_base64']) != 4 * ((item['bytes'] + 2) // 3)
+                    or not item['content_base64'].isascii()):
+                _limit()
+        if (sum(item['bytes'] for item in fragments) != frame['payload_bytes']
+                or sum(len(item['content_base64']) for item in fragments) > 4 * ((MAX_PART_BYTES + 2) // 3) + 4 * MAX_FRAGMENTS):
             _limit()
+    elif frame['source_generation_unchanged'] is not True:
+        _limit()
+    return {'catalog': MAX_CATALOG_RESPONSE, 'part': MAX_PART_RESPONSE, 'finish': MAX_FINISH_RESPONSE}[operation]
+
+
+def encode(captured, *, _lease=None):
+    if _lease is not None:
+        if not isinstance(_lease, _Lease):
+            _deny()
+        with _lease.work():
+            return _encode(captured)
+    return _encode(captured)
+
+
+def _encode(captured):
+    """Bound every frame before materializing serialized output."""
+    frame = captured.frame
+    if _preflight(frame) != captured.response_limit:
+        _limit()
     target = bytearray()
     for piece in json.JSONEncoder(ensure_ascii=False, separators=(',', ':'), allow_nan=False).iterencode(frame):
         encoded = piece.encode()

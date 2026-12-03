@@ -174,7 +174,6 @@ _engine_part("monitor")
 
 # Накопительные и договорная сверка — тот же вход и данные Монитора.
 _engine_part("monitor_cumulative")
-_engine_part("monitor_native_bootstrap")
 
 
 # Маршруты импорта — пресет проекта, ассеты, ТЭП из Excel и анализ
@@ -436,3 +435,5 @@ _engine_part("page_build")
 # _DEVELOPAID_EDIT_MODE_FIX_V01217
 
 # _DEVELOPAID_EDIT_ROUNDTRIP_V01218
+
+_engine_part("monitor_native_bootstrap")

@@ -10,14 +10,7 @@ def _bootstrap_error(status, code):
         'detail': 'Закрытая выгрузка исходников не сформирована.', 'code': code}, headers=_BOOTSTRAP_PRIVATE)
 
 
-@app.middleware('http')
-async def monitor_native_bootstrap_private(request: Request, call_next):
-    if request.url.path.rstrip('/') != _BOOTSTRAP_PATH:
-        return await call_next(request)
-    if request.url.path != _BOOTSTRAP_PATH:
-        return _bootstrap_error(404, 'unsupported_path')
-    if request.method != 'POST':
-        return _bootstrap_error(405, 'unsupported_method')
+async def _native_bootstrap_body(request: Request):
     try:
         lengths = request.headers.getlist('content-length')
         if len(lengths) > 1 or lengths and (not lengths[0].isdecimal() or int(lengths[0]) > 65536):
@@ -52,9 +45,8 @@ async def monitor_native_bootstrap_private(request: Request, call_next):
         credentials.extend(value.encode() for value in header_keys if value)
         request.state.native_bootstrap_body = body
         request.state.native_bootstrap_credentials = tuple(credentials)
-        response = await call_next(request)
-        response.headers.update(_BOOTSTRAP_PRIVATE)
-        return response
+        request.state.native_bootstrap_raw = bytes(raw)
+        return None
     except (ValueError, UnicodeError, RecursionError):
         return _bootstrap_error(422, 'invalid_request')
     except Exception as exc:
@@ -95,10 +87,12 @@ async def monitor_native_source_export(request: Request) -> Response:
     import developaid_monitor_native_bootstrap as bootstrap
     from fastapi.concurrency import run_in_threadpool
     try:
+        lease = bootstrap.admit()
+        request.scope['_native_bootstrap_lease'] = lease
         captured = await run_in_threadpool(bootstrap.capture, project, operation,
             runtime={'version': VERSION, 'commit': COMMIT},
-            expected_generation=body.get('expected_generation', ''), part_index=body.get('part_index'))
-        encoded = await run_in_threadpool(bootstrap.encode, captured)
+            expected_generation=body.get('expected_generation', ''), part_index=body.get('part_index'), _lease=lease)
+        encoded = await run_in_threadpool(bootstrap.encode, captured, _lease=lease)
         for credential in request.state.native_bootstrap_credentials:
             if credential in encoded or any(credential in raw for raw in captured.reflection_buffers):
                 return _bootstrap_error(503, 'credential_reflection')
@@ -112,3 +106,56 @@ async def monitor_native_source_export(request: Request) -> Response:
     except Exception as exc:
         logging.getLogger('developaid.monitor').error('Native source export unavailable (%s)', type(exc).__name__)
         return _bootstrap_error(503, 'source_unavailable')
+
+
+class _BootstrapLeaseLifetime:
+    """Exact-path ASGI cap/privacy/lease; other routes have no added buffering."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get('type') != 'http' or scope.get('path', '').rstrip('/') != _BOOTSTRAP_PATH:
+            return await self.app(scope, receive, send)
+        started = False
+        try:
+            if scope['path'] != _BOOTSTRAP_PATH:
+                return await _bootstrap_error(404, 'unsupported_path')(scope, receive, send)
+            if scope.get('method') != 'POST':
+                return await _bootstrap_error(405, 'unsupported_method')(scope, receive, send)
+            request = Request(scope, receive)
+            rejected = await _native_bootstrap_body(request)
+            if rejected is not None:
+                return await rejected(scope, receive, send)
+            raw = request.state.native_bootstrap_raw
+            delivered = False
+            async def replay():
+                nonlocal delivered
+                if not delivered:
+                    delivered = True
+                    return {'type': 'http.request', 'body': raw, 'more_body': False}
+                return await receive()
+            async def private_send(message):
+                nonlocal started
+                if message['type'] == 'http.response.start':
+                    started = True
+                    headers = [(name, value) for name, value in message.get('headers', [])
+                               if name.lower() not in {b'cache-control', b'x-content-type-options'}]
+                    headers += [(b'cache-control', b'private, no-store'), (b'x-content-type-options', b'nosniff')]
+                    message = {**message, 'headers': headers}
+                await send(message)
+            await self.app(scope, replay, private_send)
+        except Exception as exc:
+            if started:
+                raise
+            logging.getLogger('developaid.monitor').error('Native source export unavailable (%s)', type(exc).__name__)
+            await _bootstrap_error(503, 'source_unavailable')(scope, receive, send)
+        finally:
+            lease = scope.pop('_native_bootstrap_lease', None)
+            if lease is not None:
+                lease.close()
+            state = scope.get('state', {})
+            for name in ('native_bootstrap_raw', 'native_bootstrap_body', 'native_bootstrap_credentials'):
+                state.pop(name, None)
+
+
+app.add_middleware(_BootstrapLeaseLifetime)
