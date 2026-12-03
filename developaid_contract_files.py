@@ -900,12 +900,24 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     planned = plan.build(editions, cut)
     result = _with_control({"contract_id": contract_id, "documents": records, "removed": removed, "plan": planned,
                           "fact": _fact(editions, planned["in_force"], acts, cut, performed),
-                          "performed": performed},
+                          "performed": performed, "scan_table_limitation": _scan_table_limitation(records)},
                          acts, cut)
     result['gpr'] = gpr.view(project, contract_id, records, folders, cut)
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
     return result
+
+
+def _scan_table_limitation(records: list[dict]) -> dict | None:
+    """Cite the saved reader's explicit limitation, without reading any source again."""
+    sources = [{"sha256": record["sha256"], "filename": record.get("filename", "")}
+               for record in records if not record.get("removed_at")
+               and scan.TABLES_NOT_READ in (record.get("warnings") or [])
+               and re.fullmatch(r"[0-9a-f]{64}", str(record.get("sha256") or ""))]
+    if not sources:
+        return None
+    return {"code": "TABLES_NOT_READ", "count": len(sources),
+            "reason": scan.TABLES_NOT_READ, "sources": sources}
 
 
 _SCAN_FIELDS = (("contract", "number", "номер договора"), ("contract", "date", "дата договора"),
