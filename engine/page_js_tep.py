@@ -240,9 +240,13 @@ async function resolveSitePosition(){
  const numbers=sitePositionNumbers();
  if(!numbers.length)return;
  const key=numbers.join(',');
- if(sitePositionRun.key===key)return;
+ const owner=telegramResultContext(),previous=sitePositionRun.owner;
+ // Closing a delivered result does not change the source. A new source or
+ // launch for the same cadastre does own a separate native lookup.
+ if(sitePositionRun.key===key&&previous
+   &&telegramResultContextsEqual({...owner,finishing:previous.finishing},previous))return;
  const run={key:key,state:'running',error:'',count:numbers.length,
-  owner:telegramResultContext(),completion:null};
+  owner,completion:null};
  let complete;
  run.completion=new Promise(resolve=>{complete=resolve});
  sitePositionRun=run;

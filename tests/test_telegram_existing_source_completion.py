@@ -120,3 +120,55 @@ def test_source_failure_settles_then_the_existing_calculation_policy_runs_once()
                                'sourcePending': False}
     assert state['posts'] == state['finished'] == state['sourceCount'] == 1
     assert state['sent'] is True
+
+
+@pytest.mark.parametrize('change', ["inputs._manual_tep_import={project_name:'Replacement'}",
+                                  'runTelegramLaunch.generation++'])
+@pytest.mark.parametrize('old_first', [True, False])
+def test_same_cadastre_new_owner_can_replace_the_old_source_wait(change, old_first):
+    state = run("""
+      const first=calculate();requests[0].resolve(response(1));await first;
+      const oldSource=resolveSitePosition(),oldRun=sitePositionRun;
+      const oldDelivery=sendTelegramResult();await flush();
+    """ + change + ";" + """
+      const owner=telegramResultContext();
+      const newSource=resolveSitePosition(),newRun=sitePositionRun;
+      const newDelivery=sendTelegramResult(owner);await flush();
+      const before={sources:sources.length,replaced:newRun!==oldRun,
+        owned:sendTelegramResult.waiting?.context===owner,posts:delivered.length};
+      if(sources.length!==2){console.log(JSON.stringify({before}));return}
+    """ + ('sources[0].resolve(sourceResponse());await oldSource;await oldDelivery;' if old_first else '') + """
+      const ownsAfterOld={currentRun:sitePositionRun===newRun,sourcePending:!!newRun.completion,
+        waiting:sendTelegramResult.waiting?.context===owner};
+      sources[1].resolve(sourceResponse());await newSource;await flush();
+      requests[1].resolve(response(2));await flush();replies[0](deliveryResponse());await newDelivery;
+    """ + ('' if old_first else 'sources[0].resolve(sourceResponse());await oldSource;await oldDelivery;') + """
+      console.log(JSON.stringify({before,ownsAfterOld,posts:delivered.length,finished:finished.length,
+        calculations:calcRun,sent:telegramResultSent,currentRun:sitePositionRun===newRun,
+        waiting:!!sendTelegramResult.waiting}));
+    """)
+    assert state == {
+        'before': {'sources': 2, 'replaced': True, 'owned': True, 'posts': 0},
+        'ownsAfterOld': {'currentRun': True, 'sourcePending': True, 'waiting': True},
+        'posts': 1, 'finished': 1, 'calculations': 2, 'sent': True,
+        'currentRun': True, 'waiting': False,
+    }
+
+
+def test_same_owner_render_and_derived_result_changes_keep_one_source_request():
+    state = run("""
+      const first=calculate();requests[0].resolve(response(1));await first;
+      const source=resolveSitePosition(),run=sitePositionRun;
+      await resolveSitePosition();await resolveSitePosition();
+      const pending=sources.length;
+      sources[0].resolve(sourceResponse());await source;await flush();
+      requests[1].resolve(response(2));await flush();
+      inputs._cadastral_analysis={recognized:['77:01:0000001:1'],territory:{derived:true}};
+      await resolveSitePosition();
+      telegramFinishing=true;
+      await resolveSitePosition();
+      console.log(JSON.stringify({pending,sources:sources.length,sameRun:sitePositionRun===run,
+        calculations:calcRun,posts:delivered.length,sourcePending:!!run.completion}));
+    """)
+    assert state == {'pending': 1, 'sources': 1, 'sameRun': True,
+                     'calculations': 2, 'posts': 0, 'sourcePending': False}
