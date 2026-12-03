@@ -1048,16 +1048,7 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
         warnings.extend(rss_warnings)
     extras = [*rss, *summary_sources]
     terms, rows = (_read_terms(project) if primary else {}), []
-    paid_rows = None
-    if primary:
-        paid_rows, payment_warnings = contract_risk.payments(
-            monitor._latest(project, "estimate", ".xlsx", cut), dt.date.fromisoformat(cut))
-        warnings.extend(payment_warnings)
     groups = _groups(primary, project)
-    payment_identities: dict[tuple, int] = {}
-    for _, ledger_items in groups:
-        key = contract_risk.payment_identity(ledger_items[0], reference_key=_reference_key)
-        payment_identities[key] = payment_identities.get(key, 0) + 1
     claims: dict[int, int] = {}
     for _, ledger_items in groups:
         identity = _identity(ledger_items[0])
@@ -1419,9 +1410,6 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
             cut=dt.date.fromisoformat(cut), deadline=dt.date.fromisoformat(deadline) if deadline else None,
             works=row["completed_works"] if row["works_materials_split"] else None,
             materials=row["completed_materials"] if row["works_materials_split"] else None)
-        row["advance"] = contract_risk.advance(
-            row, paid_rows, reference_key=_reference_key,
-            identity_counts=payment_identities, completed_basis=completed_basis)
         rows.append(row)
     rows.sort(key=lambda r: (_norm(r["contractor"]), _norm(r["customer"]), _norm(r["contract"]), r["id"]))
     note = ("Договоры из загруженных КС-6а и подписанных разделов сводной КС-2 показаны с источниками показателей. "
@@ -1455,12 +1443,37 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
             "risk_summary": contract_risk.summary(rows),
             "risk_basis": ("Прогноз окончания — по денежному темпу накопительных за последние 90 дней; "
                            "это показатель выполнения, а не физическая готовность. Оплаты — «Реестр платежей» РСС "
-                           "по точному подрядчику, номеру и дате договора.")}
+                           "по точному номеру и имеющимся реквизитам полного реестра проекта; "
+                           "отсутствующая дата договора не мешает однозначной привязке. "
+                           "Распределение L/M/N показано отдельно и не является второй банковской оплатой.")}
     if any(item.get('document_form') == 'closing_summary' for item in summary_sources):
         result['counts']['contracts_from_documents'] = len(rows)
         result['counts']['contracts_from_closing_summary_only'] = sum(row['source_kind'] == 'closing_summary' for row in rows)
         result['source_coverage']['closing_summary_sections'] = len(summary_sources)
     result = pdf_intake.attach(project, cut, result)
+    # PDF-only owners can compete with the ledger owners. Resolve against the
+    # complete raw roster once, before history or operational ownership folding.
+    paid_rows = None
+    if result['rows']:
+        paid_rows, payment_warnings = contract_risk.payments(
+            monitor._latest(project, "estimate", ".xlsx", cut), dt.date.fromisoformat(cut))
+        result['warnings'] = _warnings(result['warnings'] + payment_warnings)
+    payment_context = (project, monitor._resolved_slug(project), cut)
+    attributions = contract_risk.payment_attributions(result['rows'], paid_rows,
+        project=payment_context[0], namespace=payment_context[1], cut=cut, reference_key=_reference_key)
+    for row in result['rows']:
+        row['advance'] = contract_risk.advance(row, paid_rows, reference_key=_reference_key,
+            completed_basis=row.get('completed_basis') or 'unspecified',
+            attributions=attributions, payment_context=payment_context)
+    result['risk_summary'] = contract_risk.summary(result['rows'])
+    unresolved_payments = [p for p in attributions['observations'] if p['payment_match']['state'] != 'assigned']
+    result['payment_attribution'] = {'context': attributions['context'],
+        'scope': 'Банковская оплата и распределение — разные уровни одной исходной строки; не складываются.',
+        'unresolved_count': len(unresolved_payments),
+        'unresolved': [{'amount': p.get('amount'), 'source': p.get('source'),
+                        'match': contract_risk._payment_match_evidence(p['payment_match'])}
+                       for p in unresolved_payments[:contract_risk._PAYMENT_PURPOSE_ENTRY_LIMIT]],
+        'omitted_unresolved': max(0, len(unresolved_payments) - contract_risk._PAYMENT_PURPOSE_ENTRY_LIMIT)}
     if include_history:
         import developaid_monitor_contract_history as progress_history
         with ownership.raw_history():

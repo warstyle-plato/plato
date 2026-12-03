@@ -16,9 +16,11 @@ Works and materials. When the books separate «Стоимость СМР» and �
 материалы», the pace is works only and the unworked advance is paid over works;
 paid over works plus delivered materials is a reference line.
 
-Unworked advance. Payments come from «Реестр платежей» of the same RSS workbook
-and join a contract only by its exact identity: contractor, number and contract
-date. Payments after the cut are not facts for the cut. Paid minus executed is
+Unworked advance. Payments come from «Реестр платежей» of the same RSS workbook.
+The full current raw owner roster resolves an exact number and provided party/
+date constraints. A missing contract date does not block a unique owner; raw
+dates are never filled. L/M distributions are a separate, nonadditive level.
+Payments after the cut are not facts for the cut. Paid minus executed is
 shown as «оплачено сверх выполнения»; the word «аванс» in a payment purpose is
 reference only and never classifies money.
 """
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import math
 import re
 from typing import Any
@@ -148,6 +151,136 @@ def payment_identity(row: dict, *, reference_key) -> tuple:
     return contractor, number, _day(row.get("contract_date"))
 
 
+_PAYMENT_PURPOSES = ('advance', 'execution', 'guarantee_return', 'unclassified')
+_PAYMENT_PURPOSE_ENTRY_LIMIT = 100
+_PAYMENT_PURPOSE_TEXT_LIMIT = 512
+
+
+def _payment_purpose(text: Any, *, allocation: bool = False, observed: bool = True) -> tuple[str, str]:
+    """Describe an explicit source label, never the residual of another sum."""
+    if not observed or not isinstance(text, str) or not text.strip():
+        return 'unclassified', 'Назначение платежа не указано или роль столбца не подтверждена.'
+    purpose = re.sub(r'\s+', ' ', text.casefold().replace('ё', 'е')).strip()
+    if allocation:
+        category = {'аванс': 'advance', 'выполнение': 'execution', 'гу': 'guarantee_return'}.get(purpose)
+    else:
+        # Only a direct phrase and a closed contract reference are allowed.
+        # A free-text suffix could contain a second, unrelated payment purpose.
+        reference = (r' по договору(?: подряда)?\s*№\s*'
+            r'[0-9a-zа-я]+(?:\s*[./-]\s*[0-9a-zа-я]+)*'
+            r'(?:\s+от\s*(?P<reference_date>[0-9]{2}\.[0-9]{2}\.[0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2}))?')
+        phrases = {'advance': ('аванс', 'авансовый платеж'),
+            'execution': ('оплата выполненных работ', 'оплата выполнения'),
+            'guarantee_return': ('возврат гарантийного удержания', 'возврат гарантийных удержаний', 'возврат гу')}
+        category = None
+        for name, values in phrases.items():
+            for phrase in values:
+                match = re.fullmatch(re.escape(phrase) + '(?:' + reference + ')?', purpose)
+                if match is None:
+                    continue
+                day = match.group('reference_date')
+                if day:
+                    try:
+                        parts = day.split('.') if '.' in day else day.split('-')[::-1]
+                        dt.date(int(parts[2]), int(parts[1]), int(parts[0]))
+                    except ValueError:
+                        continue
+                category = name
+                break
+            if category is not None:
+                break
+    return (category, '') if category else ('unclassified', 'В исходной пометке нет одного явного назначения платежа.')
+
+
+def _purpose_evidence(text: Any, cell: str | None, *, allocation: bool = False,
+                      observed: bool = True) -> dict:
+    category, reason = _payment_purpose(text, allocation=allocation, observed=observed)
+    text = text if isinstance(text, str) else ''
+    return {'category': category, 'reason': reason, 'text': text[:_PAYMENT_PURPOSE_TEXT_LIMIT],
+            'text_truncated': len(text) > _PAYMENT_PURPOSE_TEXT_LIMIT, 'cell': cell,
+            'level': 'allocation' if allocation else 'primary'}
+
+
+def _cash_origin(payment: dict) -> tuple | None:
+    source = payment.get('source') or {}
+    key, sheet, row = source.get('payment_source_key'), source.get('sheet'), source.get('row')
+    if (isinstance(key, str) and re.fullmatch(r'[0-9a-f]{64}', key)
+            and sheet == 'Реестр платежей' and type(row) is int and row > 0):
+        return key, sheet, row
+    return None
+
+
+def _purpose_scope(rows: list[dict], *, state: str, total: float | None,
+                   conflicts: set, detail: str) -> dict:
+    """Partition one existing scope; bound evidence, never combine the levels."""
+    categories = {key: {'amount': None, 'count': 0} for key in _PAYMENT_PURPOSES}
+    entries, amounts, origins = [], {key: [] for key in _PAYMENT_PURPOSES}, set()
+    incomplete = state in {'unavailable', 'incomplete'}
+    for payment in rows:
+        evidence = dict(payment.get('purpose_evidence') or _purpose_evidence(None, None))
+        category = evidence.get('category')
+        category = category if category in categories else 'unclassified'
+        origin = _cash_origin(payment)
+        if origin in conflicts:
+            category = 'unclassified'
+            evidence['reason'] = 'У одной строки платежа противоречат пометки назначения для этого договора.'
+        # Native L/M supplies one observation per cash cell. Repeated origin
+        # evidence is not a second payment or a certified partition.
+        if origin is not None and origin in origins:
+            incomplete = True
+        if origin is not None:
+            origins.add(origin)
+        amount = payment.get('amount')
+        if type(amount) not in {int, float} or not math.isfinite(amount) or payment.get('date') is None:
+            incomplete = True
+        else:
+            amounts[category].append(amount)
+        categories[category]['count'] += 1
+        if len(entries) < _PAYMENT_PURPOSE_ENTRY_LIMIT:
+            source = payment.get('source') or {}
+            source_row = source.get('row')
+            cells = ({key: str(value)[:16] for key, value in (source.get('cells') or {}).items()
+                      if key in {'contractor', 'contract', 'purpose', 'amount'}}
+                     if source.get('kind') == 'contract_allocation' else
+                     {'purpose': f'F{source_row}', 'amount': f'J{source_row}'} if type(source_row) is int else {})
+            entries.append({'category': category, 'reason': evidence.get('reason') or '',
+                'purpose': evidence.get('text') or '', 'purpose_truncated': evidence.get('text_truncated') is True,
+                'amount': amount, 'date': (_day(payment.get('date')) or '').isoformat()
+                    if _day(payment.get('date')) else None,
+                'level': evidence.get('level'),
+                'identity': {'contractor': str(payment.get('contractor') or '')[:512],
+                    'contract': str(payment.get('contract') or '')[:256],
+                    'contract_date': _day(payment.get('contract_date')).isoformat()
+                        if _day(payment.get('contract_date')) else None},
+                'source': {'filename': str(source.get('filename') or '')[:256],
+                    'sheet': str(source.get('sheet') or '')[:256], 'row': source_row,
+                    'payment_source_key': origin[0] if origin else None, 'cells': cells,
+                    'header_roles': {key: value for key, value in (source.get('header_roles') or {}).items()
+                        if key in {'contractor', 'contract', 'purpose'} and value in {'observed', 'unknown'}}}})
+    if not incomplete:
+        for key in categories:
+            categories[key]['amount'] = math.fsum(amounts[key])
+    elif state not in {'unavailable', 'absent'}:
+        state = 'unavailable' if state in {'complete', 'known_subset'} else 'incomplete'
+    return {'state': state, 'total': total, 'categories': categories, 'entries': entries,
+            'omitted_entries': max(0, sum(x['count'] for x in categories.values()) - len(entries)), 'detail': detail}
+
+
+def _payment_breakdown(exact: list[dict] | None = None, allocations: list[dict] | None = None,
+                       *, total: float | None = None, complete: bool = False,
+                       allocation_total: float | None = None, conflicts: set | None = None) -> dict:
+    conflicts = conflicts or set()
+    return {'schema': 'rss-purpose-observations-v1',
+        'confirmed': _purpose_scope(exact or [], state=('complete' if complete else 'known_subset')
+            if exact is not None else 'unavailable', total=total, conflicts=conflicts,
+            detail='Назначение указано в реестре платежей; оно не подтверждает выполнение работ.'),
+        'allocation_recorded': _purpose_scope(allocations or [],
+            state=('recorded_without_contract_date' if allocation_total is not None else 'incomplete')
+                if allocations else 'absent', total=allocation_total, conflicts=conflicts,
+            detail='Дата договора в распределении РСС не указана. Это отдельный уровень той же строки платежа; '
+                   'с подтверждённой оплатой не складывается.')}
+
+
 def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
     """Retain unresolved source rows instead of turning their absence into zero."""
     import developaid_actuals as actuals
@@ -181,6 +314,7 @@ def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
                     "contract_date": _day(row.get("contract_date")),
                     "amount": amount, "date": day,
                     "advance_label": "аванс" in _norm(row.get("purpose")),
+                    "purpose_evidence": _purpose_evidence(row.get('purpose'), f"F{row.get('source_row')}"),
                     "source": {"label": "Реестр платежей РСС", "filename": Path(path).name,
                                "payment_source_key": source_key,
                                "sheet": actuals._PAYMENTS_SHEET, "row": row.get("source_row")}})
@@ -192,6 +326,9 @@ def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
                         'contract_date': None, 'date': day, 'amount': amount,
                         'advance_label': True if purpose == 'аванс' else
                             False if purpose in {'выполнение', 'гу'} else None,
+                        'purpose_evidence': _purpose_evidence(allocation.get('purpose'),
+                            allocation['source_cells'].get('purpose'), allocation=True,
+                            observed=allocation['header_roles'].get('purpose') == 'observed'),
                         'source': {'label': 'Распределение платежа по договору в РСС',
                                    'kind': 'contract_allocation', 'filename': Path(path).name,
                                    'payment_source_key': source_key,
@@ -203,17 +340,236 @@ def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
     return out, warnings
 
 
+def _generic_payment_number(number):
+    return (not number or number in {'б/н', 'бн', 'безномера', '—', '-', 'н/д', 'н/н'}
+            or not re.search('[0-9a-zа-я]', number))
+
+
+def _payment_reference_candidates(owners, candidates, party, date):
+    possible, excluded, checks = [], [], []
+    for identifier in candidates:
+        target_party, _, target_date = owners[identifier]['identity']
+        party_state = 'not_provided' if not party else 'target_unknown' if not target_party else 'agree' if party == target_party else 'conflict'
+        date_state = 'not_provided' if not date else 'target_unknown' if not target_date else 'agree' if date == target_date else 'conflict'
+        checks.append({'owner_raw_id': identifier, 'party_check': party_state, 'date_check': date_state})
+        if 'conflict' in {party_state, date_state}:
+            excluded.append(identifier)
+        else:
+            possible.append((identifier, party_state, date_state))
+    return possible, excluded, checks
+
+
+def payment_attributions(rows: list[dict], paid_rows: list[dict] | None, *,
+                         project: str, namespace: str, cut: str, reference_key) -> dict:
+    """One fresh full-roster resolution; no source identity/date is rewritten."""
+    if not project or not namespace or _day(cut) is None:
+        raise ValueError('Для привязки платежей нужен проект, пространство источников и срез.')
+    owners, numbers = {}, {}
+    for row in rows:
+        identifier = row.get('id')
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError('В полном реестре нет идентификатора исходной карточки.')
+        party, number, day = payment_identity(row, reference_key=reference_key)
+        identity = (party, number, day.isoformat() if day else None)
+        owner = owners.setdefault(identifier, {'identity': identity, 'conflict': False})
+        owner['conflict'] |= owner['identity'] != identity
+        if number:
+            numbers.setdefault(number, set()).add(identifier)
+    context = {'project': project, 'namespace': namespace, 'cut': cut, 'raw_owner_count': len(owners)}
+    context['roster_sha256'] = hashlib.sha256(json.dumps([context, owners], sort_keys=True,
+        ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+    by_owner = {identifier: [] for identifier in owners}
+    observations = []
+    for original in paid_rows or []:
+        if _day(original.get('date')) is not None and _day(original.get('date')) > _day(cut):
+            continue
+        payment = dict(original)
+        party, number, day = payment_identity(payment, reference_key=reference_key)
+        date = day.isoformat() if day else None
+        allocation = (payment.get('source') or {}).get('kind') == 'contract_allocation'
+        candidates = sorted(numbers.get(number, ()))
+        placeholder = _generic_payment_number(number)
+        possible, excluded, checks = _payment_reference_candidates(owners, candidates, party, date)
+        state, basis, owner_id, reason = 'unresolved', None, None, 'Номер договора в источнике не указан или отсутствует в реестре проекта.'
+        if len(possible) > 1:
+            state, reason = 'ambiguous', 'Реквизитам платежа соответствуют несколько исходных карточек договора.'
+        elif len(possible) == 1:
+            identifier, party_state, date_state = possible[0]
+            strict = bool(party and date and party_state == date_state == 'agree')
+            if owners[identifier]['conflict']:
+                state, reason = 'conflict', 'Исходная карточка имеет противоречивые реквизиты в реестре.'
+            elif party and party_state != 'agree':
+                state, reason = 'incomplete', 'Контрагент указан в платеже, но в карточке его нельзя проверить.'
+            elif placeholder and not strict:
+                state, reason = 'incomplete', 'Пометка «без номера» не доказывает однозначный номер договора.'
+            else:
+                state, owner_id, reason = 'assigned', identifier, ''
+                basis = 'strict_full_identity' if strict else 'unique_number_provided_constraints'
+        elif candidates:
+            state, reason = 'conflict', 'Указанные контрагент или дата противоречат договору с этим номером.'
+        # A missing number may explain an incomplete known-party payment, but
+        # never permits a party-only assignment. Empty template rows were
+        # already removed by the native reader, not by a global roster gate.
+        diagnostic_ids = [p[0] for p in possible] or candidates
+        if not number:
+            diagnostic_ids = [identifier for identifier, owner in owners.items()
+                if (not party or not owner['identity'][0] or owner['identity'][0] == party)
+                and (not date or not owner['identity'][2] or owner['identity'][2] == date)]
+        match = {'state': state, 'basis': basis, 'owner_raw_id': owner_id,
+            'candidate_ids': [p[0] for p in possible], 'excluded_ids': excluded,
+            'candidate_checks': checks,
+            'relevance_ids': diagnostic_ids if state != 'assigned' else [],
+            'number_key': number, 'source_contract_date': date,
+            'source_party': str(payment.get('contractor') or '')[:512],
+            'source_contract': str(payment.get('contract') or '')[:256],
+            'party_check': possible[0][1] if len(possible) == 1 else None,
+            'date_check': possible[0][2] if len(possible) == 1 else None,
+            'source_level': 'contract_allocation' if allocation else 'primary_cash', 'reason': reason}
+        payment['payment_match'] = match
+        observations.append(payment)
+        for identifier in ([owner_id] if owner_id else diagnostic_ids):
+            by_owner[identifier].append(payment)
+    # Same source J is one cash observation even across different owners.
+    # Contradictions in physical cash are retained, never picked by level.
+    cash = {}
+    for index, payment in enumerate(observations):
+        cash.setdefault(_cash_origin(payment) or ('unproven', index), []).append(payment)
+    for group in cash.values():
+        values = {(p.get('amount'), p.get('date')) for p in group}
+        primary_owners = {p['payment_match']['owner_raw_id'] for p in group
+                          if p['payment_match']['source_level'] == 'primary_cash'
+                          and p['payment_match']['state'] == 'assigned'}
+        if len(values) > 1 or len(primary_owners) > 1:
+            for payment in group:
+                payment['payment_cash_conflict'] = True
+    return {'schema': 'rss-project-payment-attributions-v1', 'context': context,
+            'owners': owners, 'number_owners': numbers, 'by_owner': by_owner, 'observations': observations,
+            'source_available': paid_rows is not None}
+
+
+def _payment_match_evidence(match):
+    result = dict(match)
+    for key in ('candidate_ids', 'excluded_ids', 'candidate_checks', 'relevance_ids'):
+        values = result[key]
+        result[key + '_count'] = len(values)
+        result[key] = values[:_PAYMENT_PURPOSE_ENTRY_LIMIT]
+    return result
+
+
+def _attributed_cash_amount(payment):
+    amount = payment.get('amount')
+    return amount if type(amount) in {int, float} and math.isfinite(amount) else None
+
+
+def _attributed_advance(row, attributions, *, reference_key, completed_basis, payment_context):
+    context = attributions.get('context') or {}
+    if (attributions.get('schema') != 'rss-project-payment-attributions-v1'
+            or payment_context != (context.get('project'), context.get('namespace'), context.get('cut'))):
+        raise ValueError('Реестр привязки платежей относится к другому проекту или срезу.')
+    identifier = row.get('id')
+    party, number, day = payment_identity(row, reference_key=reference_key)
+    identity = (party, number, day.isoformat() if day else None)
+    if (attributions.get('owners', {}).get(identifier) or {}).get('identity') != identity:
+        raise ValueError('Реквизиты карточки изменились после построения реестра платежей.')
+    result = advance(row, None, reference_key=reference_key, completed_basis=completed_basis)
+    result['payment_match_context'] = dict(context)
+    if not attributions['source_available']:
+        return result
+    related = attributions['by_owner'][identifier]
+    result['sources'] = [p['source'] for p in related if p.get('source')]
+    grouped = {}
+    for index, payment in enumerate(related):
+        grouped.setdefault(_cash_origin(payment) or ('unproven', index), []).append(payment)
+    exact, unresolved, allocations, allocation_unresolved, conflicts = [], [], [], [], set()
+    for origin, group in grouped.items():
+        categories = {p.get('purpose_evidence', {}).get('category') for p in group
+                      if p['payment_match']['state'] == 'assigned'} - {None, 'unclassified'}
+        if len(categories) > 1:
+            conflicts.add(origin)
+        for level, good, bad in [('primary_cash', exact, unresolved),
+                                 ('contract_allocation', allocations, allocation_unresolved)]:
+            observed = [p for p in group if p['payment_match']['source_level'] == level]
+            if not observed:
+                continue
+            payment = observed[0]  # One physical origin, never one sum per level occurrence.
+            qualified = (all(p['payment_match']['state'] == 'assigned' for p in observed)
+                and not any(p.get('payment_cash_conflict') for p in group)
+                and _cash_origin(payment) is not None and _day(payment.get('date')) is not None
+                and _attributed_cash_amount(payment) is not None)
+            (good if qualified else bad).append(payment)
+    confirmed = math.fsum(p['amount'] for p in exact)
+    confirmed_advance = math.fsum(p['amount'] for p in exact if p['advance_label'])
+    result.update(confirmed_paid=confirmed, confirmed_paid_advance_labelled=confirmed_advance,
+        payments_count=len(exact), unmatched_candidates=len(unresolved),
+        unmatched_amount=(math.fsum(p['amount'] for p in unresolved)
+            if unresolved and all(_attributed_cash_amount(p) is not None and not p.get('payment_cash_conflict')
+                                  for p in unresolved) else None), reason='')
+    allocation_total = math.fsum(p['amount'] for p in allocations) if allocations else None
+    unknown_primary = not exact and bool(unresolved or allocations or allocation_unresolved)
+    if unknown_primary:
+        result.update(confirmed_paid=None, confirmed_paid_advance_labelled=None)
+    if allocations or allocation_unresolved:
+        result.update(allocation_recorded_total=allocation_total, allocation_recorded_count=len(allocations),
+            allocation_unmatched_count=len(allocation_unresolved), allocation_linked=bool(allocations),
+            allocation_total_complete=not allocation_unresolved)
+    result['payment_breakdown'] = _payment_breakdown(None if unknown_primary else exact, allocations,
+        total=None if unknown_primary else confirmed,
+        complete=not unresolved, allocation_total=allocation_total, conflicts=conflicts)
+    allocated_scope = result['payment_breakdown']['allocation_recorded']
+    if allocations:
+        allocated_scope.update(state='known_subset' if allocation_unresolved else 'linked',
+            detail='Договор определён по номеру и имеющимся реквизитам. Распределение РСС — отдельный уровень '
+                   'той же строки платежа; с банковской оплатой не складывается.')
+    if allocation_unresolved and not allocations:
+        allocated_scope.update(state='incomplete', detail='Принадлежность или сумма распределения требует уточнения; исходные строки сохранены.')
+    for scope, payments_in_scope in [(result['payment_breakdown']['confirmed'], exact), (allocated_scope, allocations)]:
+        for entry, payment in zip(scope['entries'], payments_in_scope):
+            entry['match'] = _payment_match_evidence(payment['payment_match'])
+    pending = [p for p in related if p.get('payment_cash_conflict') or p in unresolved or p in allocation_unresolved]
+    result['payment_candidates'] = [{'amount': _attributed_cash_amount(p), 'match': _payment_match_evidence(p['payment_match']),
+        'purpose': (p.get('purpose_evidence') or {}).get('text') or '',
+        'date': _day(p.get('date')).isoformat() if _day(p.get('date')) else None,
+        'source': dict(p.get('source') or {}), 'cash_conflict': p.get('payment_cash_conflict') is True}
+        for p in pending[:_PAYMENT_PURPOSE_ENTRY_LIMIT]]
+    result['omitted_payment_candidates'] = max(0, len(pending) - _PAYMENT_PURPOSE_ENTRY_LIMIT)
+    if unresolved:
+        reasons = list(dict.fromkeys(p['payment_match']['reason'] or
+            'Сумма, дата платежа или согласованность исходной строки не подтверждены.' for p in unresolved))
+        return dict(result, reason=' '.join(reasons) + ' Итог банковской оплаты и оплата сверх выполнения неизвестны.')
+    if not exact and (allocations or allocation_unresolved):
+        return dict(result, allocation_only=bool(allocations), reason=
+            'По распределению РСС сумма известна. Отдельная банковская оплата по основному уровню этого договора не установлена.'
+            if allocations else 'Распределение РСС требует уточнения принадлежности или суммы. Исходные строки показаны отдельно.')
+    if not exact:
+        possible, _, _ = _payment_reference_candidates(attributions['owners'],
+            sorted(attributions['number_owners'].get(number, ())), party, identity[2])
+        qualified = (bool(number) and len(possible) == 1 and possible[0][0] == identifier
+            and not attributions['owners'][identifier]['conflict']
+            and (not _generic_payment_number(number) or all(identity)))
+        if not qualified:
+            result.update(confirmed_paid=None, confirmed_paid_advance_labelled=None)
+            result['payment_breakdown']['confirmed'] = _payment_breakdown()['confirmed']
+            return dict(result, reason='Номер и имеющиеся реквизиты исходной карточки не определяют '
+                'однозначный договор в полном реестре; отсутствие платежей не принято за нулевую оплату.')
+    return _finish_advance(row, result, confirmed, confirmed_advance, completed_basis)
+
+
 def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
-            completed_basis: str, identity_counts: dict | None = None) -> dict:
-    """Allocate only complete, unique payment identities; retain unknown totals.
+            completed_basis: str, identity_counts: dict | None = None,
+            attributions: dict | None = None, payment_context: tuple | None = None) -> dict:
+    """Legacy strict identity, or the complete project's explicit attribution.
 
     A known subset is separate from the authoritative total. An unresolved row
     could add a payment, so neither total paid nor unworked advance becomes zero.
     """
+    if attributions is not None:
+        return _attributed_advance(row, attributions, reference_key=reference_key,
+            completed_basis=completed_basis, payment_context=payment_context)
     result = {"paid": None, "paid_advance_labelled": None, "unworked": None, "payments_count": 0,
               "unworked_with_materials": None, "basis": "total",
               "confirmed_paid": None, "confirmed_paid_advance_labelled": None,
-              "unmatched_candidates": 0, "unmatched_amount": None, "reason": "", "sources": []}
+              "unmatched_candidates": 0, "unmatched_amount": None, "reason": "", "sources": [],
+              "payment_breakdown": _payment_breakdown()}
     if paid_rows is None:
         return dict(result, reason="Реестр платежей не прочитан.")
     identity = payment_identity(row, reference_key=reference_key)
@@ -242,10 +598,7 @@ def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
     # matching names alone. Keep each observed identity intact.
     grouped = {}
     for index, (payment, key) in enumerate(related):
-        source = payment.get('source') or {}
-        token, sheet, number = source.get('payment_source_key'), source.get('sheet'), source.get('row')
-        origin = (token, sheet, number) if (isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token)
-                  and sheet == 'Реестр платежей' and type(number) is int and number > 0) else ('unproven', index)
+        origin = _cash_origin(payment) or ('unproven', index)
         grouped.setdefault(origin, []).append((payment, key))
     correlated, conflicting_cash = [], False
     for group in grouped.values():
@@ -261,6 +614,14 @@ def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
             chosen = (dict(chosen[0], amount=None, date=None), chosen[1])
         correlated.append(chosen)
     related = correlated
+    purpose_conflicts = set()
+    for origin, group in grouped.items():
+        categories = {(p.get('purpose_evidence') or {}).get('category') for p, key in group
+                      if all(key[:2]) and key[:2] == identity[:2]}
+        categories.discard(None)
+        categories.discard('unclassified')
+        if len(categories) > 1:
+            purpose_conflicts.add(origin)
     if conflicting_cash:
         result['allocation_recorded_total'] = None
     result["sources"] = source_observations
@@ -279,12 +640,19 @@ def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
                   payments_count=len(exact), unmatched_candidates=len(unresolved),
                   unmatched_amount=(math.fsum(p["amount"] for p in unresolved)
                                     if unresolved and all(p.get("amount") is not None for p in unresolved) else None))
+    result['payment_breakdown'] = _payment_breakdown(exact, allocations, total=confirmed,
+        complete=not unresolved, allocation_total=result.get('allocation_recorded_total'), conflicts=purpose_conflicts)
     if unresolved:
         missing_date = any(not p.get("contract_date") for p in unresolved)
         return dict(result, reason=("Наблюдения одной строки платежа противоречат друг другу. " if conflicting_cash else "")
                     + f"Ещё {len(unresolved)} подходящих строк реестра платежей "
                     + ("без даты договора" if missing_date else "с неполными реквизитами, датой платежа или суммой")
                     + "; итог оплаты и неотработанный аванс неизвестны. Проверьте исходные строки.")
+    return _finish_advance(row, result, confirmed, confirmed_advance, completed_basis)
+
+
+def _finish_advance(row, result, confirmed, confirmed_advance, completed_basis):
+    """The unchanged bank-cash/accepted-execution arithmetic for both match bases."""
     paid = confirmed
     result.update(paid=paid, paid_advance_labelled=confirmed_advance)
     notes = []

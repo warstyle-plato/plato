@@ -1,7 +1,7 @@
 """Deadline warnings and unworked advances for the legal team's register.
 
 All data is synthetic. The forecast is from accepted money pace of dated
-cumulative periods; payments join only by exact contractor, number and date.
+cumulative periods; payment references resolve against the full raw owner roster.
 """
 from __future__ import annotations
 
@@ -205,12 +205,12 @@ def test_payments_join_by_exact_identity_and_cut_and_show_unworked_advance(proje
     view = contracts.build(project, CUT)
     row, = view["rows"]
     advance = row["advance"]
-    assert advance["paid"] is None and advance["payments_count"] == 2
-    assert advance["confirmed_paid"] == 500
-    assert advance["confirmed_paid_advance_labelled"] == 400
+    assert advance["paid"] is None and advance["payments_count"] == 3
+    assert advance["confirmed_paid"] == 555
+    assert advance["confirmed_paid_advance_labelled"] == 455
     assert advance["unworked"] is None
-    assert advance["unmatched_candidates"] == 1 and advance["unmatched_amount"] == 55
-    assert "без даты договора" in advance["reason"]
+    assert advance["unmatched_candidates"] == 2 and advance["unmatched_amount"] == 777 + 888
+    assert "противоречат" in advance["reason"]
     summary = view["risk_summary"]
     assert summary["warning_count"] == 1 and summary["counts"]["late"] == 1
     assert summary["unworked_at_risk_total"] is None
@@ -391,7 +391,7 @@ def test_one_payment_is_not_allocated_to_two_legacy_contract_ids(project, differ
     for row in view['rows']:
         assert row['advance']['paid'] is None and row['advance']['unworked'] is None
         assert row['advance']['confirmed_paid'] is None
-        assert 'нескольким договорам' in row['advance']['reason']
+        assert 'несколько исходных карточек' in row['advance']['reason']
         assert row['advance']['sources']
     assert view['risk_summary']['unworked_total'] is None
     assert view['risk_summary']['unworked_unknown_count'] == 2
@@ -406,6 +406,18 @@ def test_incomplete_payment_source_is_unknown_instead_of_a_zero_fact(project, fi
          acts={'C-12/7': acts(('2026-10-31', 300))})
     view = contracts.build(project, CUT)
     row, = view['rows']
+    if field in {'contractor', 'contract_date'}:
+        # A provided party must agree; an absent party/date does not defeat
+        # the sole exact-number owner of this complete synthetic roster.
+        assert row['advance']['paid'] == 500 and row['advance']['unworked'] == 200
+        assert row['advance']['unmatched_candidates'] == 0
+        match = row['advance']['payment_breakdown']['confirmed']['entries'][0]['match']
+        assert match['basis'] == 'unique_number_provided_constraints'
+        if field == 'contract_date':
+            assert match['source_contract_date'] is None
+        else:
+            assert match['party_check'] == 'not_provided'
+        return
     assert row['advance']['paid'] is None and row['advance']['unworked'] is None
     assert row['advance']['reason'] and row['advance']['unmatched_candidates'] == 1
     assert row['advance']['sources'][0]['row'] == 10
