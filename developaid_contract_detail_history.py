@@ -189,6 +189,13 @@ def _period_value(period):
         period.get('amount_split') is True, period.get('amount_basis') or 'unspecified')
 
 
+def _optional_period_order(value):
+    """Order fixed-shape period tuples without replacing missing coordinates/facts."""
+    if isinstance(value, tuple):
+        return tuple(_optional_period_order(part) for part in value)
+    return value is not None, value
+
+
 def _act_period(period):
     match = _ACT_PERIOD.fullmatch(_norm(period.get('label')))
     if match is None:
@@ -299,9 +306,10 @@ def _view_values(view):
             tuple(_number(view.get(field)) for field in (
                 'completed_quantity', 'completed_amount', 'material_quantity',
                 'reported_completed_quantity', 'reported_completed_amount', 'reported_material_quantity')),
-            sorted((_period_key(period), _period_value(period)) for period in view.get('periods') or []),
-            sorted((_norm(period.get('label')), _period_value(period))
-                   for period in view.get('undated_periods') or []))
+            sorted(((_period_key(period), _period_value(period)) for period in view.get('periods') or []),
+                   key=_optional_period_order),
+            sorted(((_norm(period.get('label')), _period_value(period))
+                    for period in view.get('undated_periods') or []), key=_optional_period_order))
 
 
 def _source(ledger, view, originals):
