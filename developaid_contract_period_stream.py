@@ -89,6 +89,88 @@ def _original_intervals(ledger):
     return intervals or None
 
 
+
+def _annual_observation(ledger, intervals):
+    """Qualify declared annual observations, never physical file/stream aliases.
+
+    Inspect each whole ORIGINAL source once, before any period cut or inferred
+    dates. Only the existing name/unit identities may be canonicalized.
+    """
+    from developaid_contract_detail_history import _day, _norm, normalize_unit, _identity, _PLAN
+    from developaid_monitor_contracts import _identity as contract_identity
+    from developaid_monitor_statement_sources import _family_references, _family, _proof_items
+    from developaid_monitor_statement_union import _digest
+    year = ledger.get('period_year')
+    if (not intervals or type(year) is not int or not 2000 <= year <= 2099
+            or ledger.get('period_scope') not in (None, 'annual')
+            or ledger.get('document_form') not in ('cumulative', 'ks6a')
+            or ledger.get('source_complete') is not True
+            or ledger.get('period_dates_known') is not True):
+        return None
+    indexed = _proof_items(ledger)
+    if not indexed:
+        return None
+    axes, extra = {}, []
+    for place, item in indexed:
+        if any(field in item and type(item[field]) is not bool
+               for field in ('is_group', 'is_duplicate')):
+            return None
+        extra.append((place, tuple(item.get(field) for field in _PLAN),
+                      item.get('completed_amount_basis'), item.get('planned_cost_method')))
+        if item.get('is_group'):
+            continue
+        identity, valid = _identity(ledger, item)
+        if (not valid or identity in axes or item.get('is_duplicate') is True
+                or any(not numeric(item.get(field)) or item[field] < 0
+                       for field in ('plan_quantity', 'planned_amount'))
+                or any(item.get(field) is not None and
+                       (not numeric(item[field]) or item[field] < 0)
+                       for field in ('planned_work_amount', 'planned_material_amount'))
+                or 'planned_cost_split' in item and type(item['planned_cost_split']) is not bool):
+            return None
+        origin = dict(item.get('source') or ledger.get('source') or {},
+                      file_sha256=ledger.get('file_sha256'),
+                      snapshot_id=ledger.get('archive_snapshot_id'), source_date=ledger.get('source_date'))
+        axis = []
+        for period in item.get('periods') or []:
+            first, last = _day(period.get('date_start')), _day(period.get('date_end'))
+            label = period.get('label')
+            if (not first or not last or first > last or first.year != year or last.year != year
+                    or type(label) is not str or not label.strip()
+                    or normalize(period, origin).get('source_origin_conflict')):
+                return None
+            movement = (first, last, label)
+            if any(not (last < start or end < first) for start, end, _ in axis):
+                return None
+            axis.append(movement)
+        if not axis:
+            return None
+        axes[identity] = tuple(axis)
+    if not axes:
+        return None
+    canonical = copy.deepcopy(ledger)
+    for item in canonical['items']:
+        item['name'], item['unit'] = _norm(item.get('name')), normalize_unit(item.get('unit'))
+    reference, = _family_references([(canonical, [])])
+    family = _family(reference, canonical)
+    if family is None:
+        return None
+    definition = _digest([contract_identity(ledger), family, extra,
+        {field: ledger.get(field) for field in
+         ('period_scope', 'document_form', 'source_profile', 'amount_scope')}])
+    return definition, axes
+
+
+def _same_annual_observations(left, right):
+    """Exact named overlaps may revise; distinct intervals must be disjoint."""
+    if not left or not right or left[0] != right[0] or left[1].keys() != right[1].keys():
+        return False
+    return all(last < other_first or other_last < first
+               or (first, last, label) == (other_first, other_last, other_label)
+               for identity, periods in left[1].items()
+               for first, last, label in periods
+               for other_first, other_last, other_label in right[1][identity])
+
 def describe(selection, money):
     """Plain literal source evidence shared by both existing workbook surfaces."""
     if not selection:
@@ -110,7 +192,7 @@ def describe(selection, money):
 
 
 def prepare(sources, families):
-    """Use the existing whole-native-family proof, never a row/value heuristic."""
+    """Keep whole-source proof and qualified declared-calendar observations."""
     from developaid_monitor_contracts import _identity
     from developaid_monitor_statement_union import _source, _digest
     from developaid_monitor_statement_sources import _CONTENT, _content, _proof_items
@@ -146,17 +228,19 @@ def prepare(sources, families):
             previous.append((key,signature))
         domain = (_identity(ledger), ledger.get('period_year'), ledger.get('period_scope'),
                   *(str(ledger.get(k) or '') for k in ('object_scope', 'system_scope', 'site_scope')))
-        domains.append((domain, family, key, _original_intervals(ledger)))
+        intervals = _original_intervals(ledger)
+        domains.append((domain, family, key, intervals, _annual_observation(ledger, intervals)))
         records.append((ledger, views, origin, key))
-    for index, (left, family, key, intervals) in enumerate(domains):
-        for right, other_family, other_key, other_intervals in domains[index+1:]:
+    for index, (left, family, key, intervals, annual) in enumerate(domains):
+        for right, other_family, other_key, other_intervals, other_annual in domains[index+1:]:
             same_contract = left[0] == right[0]
             separate_years = type(left[1]) is int and type(right[1]) is int and left[1] != right[1]
             compatible_scope = all(not a or not b or a == b for a,b in zip(left[3:],right[3:]))
             printed_disjoint = (left[1:] == right[1:] and intervals and other_intervals
                 and all(last < other_first or other_last < first
                         for first,last in intervals for other_first,other_last in other_intervals))
-            if same_contract and not separate_years and compatible_scope and family != other_family and not printed_disjoint:
+            if (same_contract and not separate_years and compatible_scope and family != other_family
+                    and not printed_disjoint and not _same_annual_observations(annual, other_annual)):
                 rejected.update((key,other_key))
     if not rejected:
         return set(), None
