@@ -1558,7 +1558,7 @@ def _telegram_report_subscribe(chat_id: int, start: str, name: str) -> None:
     _telegram_send_message(
         chat_id,
         f"<b>Вы подписаны на сводку руководству по проекту «{html.escape(got['project'])}».</b>\n"
-        "Сводка приходит сообщением и PDF: за неделю — по понедельникам, за месяц — "
+        "Сводка приходит PDF-файлом: за неделю — по понедельникам, за месяц — "
         "1-го числа, в 9:00 по Москве. Ближайшая — "
         f"{_report_slot_words(got.get('next') or {})}.\n"
         "Отписаться: /report_stop")
