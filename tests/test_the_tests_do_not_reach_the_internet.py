@@ -92,7 +92,8 @@ def _instrumented_network_boundary(*, allow_network=""):
         calls.append(("resolver", args, kwargs))
         return marker
 
-    os_lookup.__signature__ = inspect.signature(conftest._socket_getaddrinfo)
+    original_lookup = getattr(conftest, "_socket_getaddrinfo", socket.getaddrinfo)
+    os_lookup.__signature__ = inspect.signature(original_lookup)
 
     facade = SimpleNamespace(socket=OS_Socket, getaddrinfo=os_lookup, inet_aton=socket.inet_aton,
         AF_INET=socket.AF_INET, AF_INET6=socket.AF_INET6, gaierror=socket.gaierror, EAI_NONAME=socket.EAI_NONAME)
@@ -203,6 +204,19 @@ def test_explicit_network_opt_in_keeps_original_resolver_and_proxy_environment(e
     sock, _, _, _, env, original = _instrumented_network_boundary(allow_network=enabled)
     assert sock.getaddrinfo is original
     assert env["HTTP_PROXY"] == "http://synthetic-proxy.invalid"
+
+
+def test_manual_network_mode_does_not_require_an_offline_saved_backend(monkeypatch):
+    original_lookup = getattr(conftest, "_socket_getaddrinfo", socket.getaddrinfo)
+    with monkeypatch.context() as patch:
+        # Model the public function shape when global network opt-in prevents
+        # conftest from installing its offline wrapper. Never call the backend.
+        patch.delattr(conftest, "_socket_getaddrinfo", raising=False)
+        patch.setattr(socket, "getaddrinfo", original_lookup)
+        sock, _, calls, _, _, original = _instrumented_network_boundary(allow_network="1")
+        assert sock.getaddrinfo is original
+        assert inspect.signature(sock.getaddrinfo) == inspect.signature(original_lookup)
+        assert calls == []
 
 
 def test_installed_offline_guard_checks_before_its_OS_backend(monkeypatch):
