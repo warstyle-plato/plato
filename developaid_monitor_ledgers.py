@@ -9,6 +9,7 @@ from __future__ import annotations
 import calendar
 import contextlib
 from collections import OrderedDict
+from copy import copy
 import datetime as dt
 import hashlib
 import io
@@ -332,38 +333,43 @@ def _read_workbook(filename: str, data: bytes, budget: dict | None = None, *,
     try:
         from openpyxl import load_workbook
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
-        formula_wb = None
         try:
             if len(wb.worksheets) > MAX_SHEETS:
                 raise LedgerProblem('В книге слишком много листов.')
-            formula_wb = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
+            # Native read-only iterators open their own worksheet XML streams.
+            # Share loaded styles/strings/epoch, but give formula cells a separate
+            # parent view so neither iterator changes the other's data_only mode.
+            formula_wb = copy(wb)
+            formula_wb._data_only = False
             out = []
-            for sheet, formula_sheet in zip(wb.worksheets, formula_wb.worksheets):
+            for sheet in wb.worksheets:
                 if sheet_names is not None and sheet.title.strip().casefold() not in sheet_names:
                     continue
+                formula_sheet = copy(sheet)
+                formula_sheet.parent = formula_wb
                 bounds = {'max_row': min(sheet.max_row or bound, bound),
                           'max_col': min(sheet.max_column or MAX_COLUMNS, MAX_COLUMNS)}
                 rows = _SheetRows(header_merges=header_merges.get(sheet._worksheet_path.lstrip('/'), ()))
-                for row_number, (cached, source) in enumerate(zip(
-                        sheet.iter_rows(**bounds), formula_sheet.iter_rows(**bounds)), start=1):
-                    # Reading formula text only identifies unavailable cached values;
-                    # formulas/macros and external references are never executed.
-                    _bounded_row([cell.value for cell in source if cell.data_type == 'f'], budget)
-                    values = [_UNCACHED_FORMULA if cell.value is None and raw.data_type == 'f' else cell.value
-                              for cell, raw in zip(cached, source)]
-                    rows.formulas.update({(row_number, column): raw.value
-                                          for column, raw in enumerate(source) if raw.data_type == 'f'})
-                    rows.bold_text_cells.update((row_number, column) for column, cell in enumerate(cached)
-                                                if isinstance(cell.value, str) and cell.font.bold)
-                    from developaid_monitor_ledger_lifetime import observe_formats
-                    observe_formats(rows, cached, row_number)
-                    rows.append(_bounded_row(values, budget))
+                with contextlib.closing(sheet.iter_rows(**bounds)) as cached_rows, \
+                        contextlib.closing(formula_sheet.iter_rows(**bounds)) as source_rows:
+                    for row_number, (cached, source) in enumerate(zip(cached_rows, source_rows), start=1):
+                        # Reading formula text only identifies unavailable cached values;
+                        # formulas/macros and external references are never executed.
+                        _bounded_row([cell.value for cell in source if cell.data_type == 'f'], budget)
+                        values = [_UNCACHED_FORMULA if cell.value is None and raw.data_type == 'f' else cell.value
+                                  for cell, raw in zip(cached, source)]
+                        rows.formulas.update({(row_number, column): raw.value
+                                              for column, raw in enumerate(source) if raw.data_type == 'f'})
+                        rows.bold_text_cells.update((row_number, column) for column, cell in enumerate(cached)
+                                                    if isinstance(cell.value, str) and cell.font.bold)
+                        from developaid_monitor_ledger_lifetime import observe_formats
+                        observe_formats(rows, cached, row_number)
+                        rows.append(_bounded_row(values, budget))
                 out.append((sheet.title, rows))
             return out
         finally:
+            # Both views share the archive; the original workbook owns it.
             wb.close()
-            if formula_wb is not None:
-                formula_wb.close()
     except LedgerProblem:
         raise
     except Exception:
