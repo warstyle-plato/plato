@@ -132,6 +132,7 @@ def test_genuine_success_keeps_the_source_values(monkeypatch):
 def test_source_request_contains_only_the_public_analysis_contract(monkeypatch):
     assert core._GLAVAPU_ANALYSIS_URL == "https://genplan.mos.ru/calc/api/analysis"
     payload = json.loads((Path(__file__).parent / "fixtures/glavapu_analysis_stub_nagatino.json").read_text())
+    numbers = [payload["cadZU"]["features"][0]["properties"]["cad_num"]]
     calls = []
 
     def answer(request, timeout):
@@ -139,12 +140,12 @@ def test_source_request_contains_only_the_public_analysis_contract(monkeypatch):
         return io.BytesIO(json.dumps(payload).encode())
 
     monkeypatch.setattr(core.urllib.request, "urlopen", answer)
-    core._glavapu_analysis_payload(NUMBERS)
+    core._glavapu_analysis_payload(numbers)
     assert len(calls) == 1
     request = calls[0]
     assert request.full_url == core._GLAVAPU_ANALYSIS_URL
     assert request.method == "POST"
-    assert json.loads(request.data) == {"mode": "zu", "cad_numbers": NUMBERS}
+    assert json.loads(request.data) == {"mode": "zu", "cad_numbers": numbers}
     assert dict(request.header_items()) == {"Accept": "application/json",
         "Content-type": "application/json; charset=utf-8", "User-agent": core.USER_AGENT}
 
@@ -153,6 +154,45 @@ def test_another_recognized_number_is_not_a_verdict_about_the_requested_parcel(m
     payload = {"cadZU": {"features": [{"properties": {"cad_num": NUMBERS[1], "square": 1}}]}, "insideMSC": True}
     monkeypatch.setattr(core.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(payload).encode()))
     assert core._glavapu_knows_number(NUMBERS[0]) is None
+
+
+@pytest.mark.parametrize("change", [
+    {"cadZU": {"square": 1, "features": [{"properties": {"cad_num": NUMBERS[1], "square": 1}}]}},
+    {"cadZU": {"square": 1, "features": [{"properties": {"cad_num": NUMBERS[0], "square": "wrong"}}]}},
+    {"cadZU": {"square": 1, "features": [{"properties": {"cad_num": NUMBERS[0], "square": "NaN"}}]}},
+    {"cadZU": {"square": 1, "features": [{"properties": {"cad_num": NUMBERS[0]}}]}},
+    {"district": []}, {"district": {"properties": []}}, {"cadQuarter": []},
+    {"rail_transport_availability": []}, {"transport_coeff_business_activity": []},
+    {"pointPosition": []},
+])
+def test_wrong_parcel_or_malformed_nested_200_is_unknown_in_the_native_route(monkeypatch, change):
+    payload = {"cadZU": {"square": 1, "features": [{"properties": {"cad_num": NUMBERS[0], "square": 1}}]},
+               "insideMSC": True, **change}
+    calls = []
+
+    def answer(*args, **kwargs):
+        calls.append(1)
+        return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(core.urllib.request, "urlopen", answer)
+    with TestClient(core.app) as client:
+        response = client.post("/cadastral/analyze", json={"cadastral_numbers": NUMBERS[0]})
+    assert response.status_code == 502
+    assert list(response.json()) == ["detail"]
+    assert len(calls) == 1
+    assert core._glavapu_knows_number(NUMBERS[0]) is None
+
+
+def test_a_genuine_partial_subset_keeps_only_its_source_values(monkeypatch):
+    payload = {"cadZU": {"square": 1, "features": [{"properties": {"cad_num": NUMBERS[0], "square": 1}}]},
+               "insideMSC": True}
+    monkeypatch.setattr(core.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(payload).encode()))
+    with TestClient(core.app) as client:
+        response = client.post("/cadastral/analyze", json={"cadastral_numbers": NUMBERS})
+    assert response.status_code == 200
+    assert response.json()["recognized"] == [NUMBERS[0]]
+    assert response.json()["missing"] == [NUMBERS[1]]
+    assert response.json()["territory"]["area_ha"] == 1
 
 
 def test_an_unmarked_400_is_not_a_probe_verdict(monkeypatch):

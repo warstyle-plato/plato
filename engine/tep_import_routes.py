@@ -258,9 +258,29 @@ def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict
                    or not isinstance(feature["properties"].get("cad_num"), str)
                    or not feature["properties"]["cad_num"].strip() for feature in cad["features"])):
         raise HTTPException(status_code=502, detail="Сервис ГлавАПУ не передал сведения о территории. Повторите попытку позже.")
+    requested = set(numbers)
+    if any(feature["properties"]["cad_num"].strip() not in requested for feature in cad["features"]):
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ вернул сведения о других участках. Данные запрошенной территории не получены.")
+    for key in ("district", "cadQuarter", "rail_transport_availability",
+                "transport_coeff_business_activity", "pointPosition"):
+        if payload.get(key) is not None and not isinstance(payload[key], dict):
+            raise HTTPException(status_code=502, detail="Сервис ГлавАПУ передал некорректные сведения о территории. Повторите попытку позже.")
+    district = payload.get("district") or {}
+    if district.get("properties") is not None and not isinstance(district["properties"], dict):
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ передал некорректные сведения о районе. Повторите попытку позже.")
     try:
-        area = float(cad.get("square") or sum(float(feature["properties"].get("square") or 0)
-                                             for feature in cad["features"]))
+        parcel_areas = []
+        for feature in cad["features"]:
+            value = feature["properties"].get("square")
+            if value is None or isinstance(value, bool):
+                raise ValueError("missing parcel area")
+            parcel_area = float(value)
+            if not math.isfinite(parcel_area) or parcel_area < 0:
+                raise ValueError("invalid parcel area")
+            parcel_areas.append(parcel_area)
+        if isinstance(cad.get("square"), bool):
+            raise ValueError("invalid territory area")
+        area = float(cad.get("square") or sum(parcel_areas))
     except (TypeError, ValueError, OverflowError):
         area = 0
     if not math.isfinite(area) or area <= 0:
@@ -284,7 +304,7 @@ def _glavapu_knows_number(number: str) -> bool | None:
     except Exception:
         return None
     features = ((payload.get("cadZU") or {}).get("features")) or []
-    return True if any((feature.get("properties") or {}).get("cad_num") == number
+    return True if any(str((feature.get("properties") or {}).get("cad_num") or "").strip() == number
                        for feature in features) else None
 
 
