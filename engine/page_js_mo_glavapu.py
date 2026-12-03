@@ -992,7 +992,12 @@ async function sendTelegramResult(){
  const wait={context};
  try{
   sendTelegramResult.waiting=wait;
-  completed=await currentCalculationResult();
+  do{
+   completed=await currentCalculationResult();
+   if(!telegramResultContextMatches(context))return;
+   // A newer calculation can start between settlement and this continuation.
+   // Follow that existing request; no calculation or POST is repeated here.
+  }while(!calcIdle()||completed.ticket!==calcRun);
  }finally{if(sendTelegramResult.waiting===wait)sendTelegramResult.waiting=null}
  if(!telegramResultContextMatches(context))return;
  if(!completed.result||completed.result!==lastResult||completed.error

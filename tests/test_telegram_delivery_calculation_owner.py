@@ -113,3 +113,37 @@ def test_unknown_older_delivery_is_not_automatically_retried_for_newer_model():
     assert state == {'automatic': 1, 'calls': 2, 'finished': 1,
                      'oldStatus': 'unknown', 'oldConfirmed': False,
                      'current': True, 'sent': True}
+
+
+@pytest.mark.parametrize('settled_runs', [1, 2])
+def test_a_new_calculation_before_first_post_is_followed_without_posting_old_result(settled_runs):
+    state = run("""
+        for(let index=0;index<SETTLED;index++){
+          const initial=calculate();requests[index].resolve(response(index+1));await initial;
+        }
+        const delivery=sendTelegramResult();
+        inputs.residential_storeys_typical=12;
+        const latest=calculate();await flush();
+        const before={calls:delivered.length,waiting:!!sendTelegramResult.waiting};
+        requests[SETTLED].resolve(response(SETTLED+1));await latest;await delivery;
+        console.log(JSON.stringify({before,calls:delivered.length,finished:finished.length,
+          sent:telegramResultSent,profit:delivered[0]?.summary?.net_profit_mln,
+          ticket:sendTelegramResult.lastDelivery?.operation?.ticket}));
+    """.replace('SETTLED', str(settled_runs)))
+    assert state == {'before': {'calls': 0, 'waiting': True}, 'calls': 1,
+                     'finished': 1, 'sent': True, 'profit': settled_runs+1, 'ticket': settled_runs+1}
+
+
+def test_reset_before_first_post_releases_only_the_owned_waiter():
+    state = run("""
+        const owner=telegramResultContext();
+        const initial=calculate();requests[0].resolve(response(1));await initial;
+        const delivery=sendTelegramResult(owner);
+        resetRun++;
+        await delivery;
+        console.log(JSON.stringify({calls:delivered.length,finished:finished.length,
+          sent:telegramResultSent,waiting:!!sendTelegramResult.waiting,
+          listeners:calculationCompletion().waiters.size}));
+    """)
+    assert state == {'calls': 0, 'finished': 0, 'sent': False,
+                     'waiting': False, 'listeners': 0}
