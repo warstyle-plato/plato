@@ -1,7 +1,7 @@
 """Рассылка сводки руководству: приглашение, расписание, без двойной отправки.
 
 Решения владельца (20.10.2026): подписка по ссылке-приглашению на бота,
-сообщение и PDF по понедельникам (неделя) и 1-го числа (месяц) в 9:00 МСК,
+только PDF по понедельникам (неделя) и 1-го числа (месяц) в 9:00 МСК,
 владелец видит получателей и может отписать любого.
 
 Проверки:
@@ -12,7 +12,7 @@
   получает пустоту; не подтверждённое ботом не выдаётся за «отправлено»;
 - маршруты ядра без подписи токеном бота отказывают;
 - бот: «/start rep_…» подписывает, «/report_stop» отписывает, круг рассылки
-  шлёт сообщение и PDF и сообщает ядру итог;
+  шлёт только PDF и сообщает ядру итог;
 - настоящая сводка печатается в PDF из фона; страница показывает ссылку и
   получателей и отписывает.
 
@@ -233,7 +233,7 @@ def test_the_bot_subscribes_sends_and_reports_back(monkeypatch):
     sent.clear()
     done = main._deliver_management_reports()
     assert done[0]["results"] == {"501": ""}
-    assert sent == [(501, f"Сводка {PROJECT} week 2026-11-01")]
+    assert sent == [], "рассылка не должна дублировать PDF текстовыми сообщениями"
     assert docs == [(501, "Сводка.pdf", b"%PDF-1.4 test")]
     assert main._deliver_management_reports() == []  # второй круг — ничего
     assert mailing.status(PROJECT)["subscribers"][0]["last"]["label"] == "отправлено"
@@ -241,6 +241,47 @@ def test_the_bot_subscribes_sends_and_reports_back(monkeypatch):
     core._telegram_handle_message(message(501, "/report_stop"))
     assert "Вы отписаны от сводки" in sent[-1][1]
     assert mailing.subscribers(PROJECT) == []
+
+
+@pytest.mark.parametrize("pdf,error,failed_chat", [
+    (None, "PDF не напечатался: печать занята", None),
+    (None, "", None),
+    (b"%PDF-1.4 test", "", 501),
+])
+def test_a_failed_pdf_is_not_replaced_by_text_or_called_sent(monkeypatch, pdf, error, failed_chat):
+    import main
+
+    core = main.core
+    messages, documents = [], []
+    monkeypatch.setattr(core, "_telegram_send_message", lambda *a, **k: messages.append(a))
+    monkeypatch.setattr(core, "_telegram_webhook_enabled", lambda: True)
+
+    def send_document(chat, data, name, **kwargs):
+        documents.append((chat, data, name))
+        if chat == failed_chat:
+            raise RuntimeError("доставка PDF отклонена")
+
+    monkeypatch.setattr(core, "_telegram_send_document_bytes", send_document)
+    token = mailing.invite(PROJECT, "Иванов")["start"]
+    for chat in (501, 502):
+        mailing.subscribe(token, chat, str(chat))
+    monkeypatch.setattr(mailing, "due", lambda now=None: [{
+        "slot": "month-2026-10", "kind": "month", "end": "2026-10-31",
+        "at": "2026-11-01T09:00:00+03:00"}])
+    mailing.build_due(lambda *_: {"text": "Сводка, которую нельзя отправлять отдельно",
+        "pdf": pdf, "filename": "Сводка.pdf", "error": error})
+
+    done = main._deliver_management_reports()
+    assert messages == [], "даже сбой PDF не должен запускать текстовую рассылку"
+    people = {row["chat_id"]: row for row in mailing.status(PROJECT)["subscribers"]}
+    for chat in (501, 502):
+        failure = error or "PDF сводки не подготовлен." if not pdf else (
+            "RuntimeError: доставка PDF отклонена" if chat == failed_chat else "")
+        assert done[0]["results"][str(chat)] == failure
+        assert people[chat]["last"]["label"] == ("не отправлено" if failure else "отправлено")
+    assert documents == ([(chat, pdf, "Сводка.pdf") for chat in (501, 502)] if pdf else [])
+    assert main._deliver_management_reports() == []
+    assert len(documents) == (2 if pdf else 0), "неподтверждённую отправку нельзя повторять вслепую"
 
 
 def test_a_long_message_is_split_on_lines():
