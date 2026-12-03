@@ -238,26 +238,40 @@ def test_native_pdf_only_competitor_participates_after_attach_and_history_cut(pr
 
 
 @pytest.mark.parametrize('width', [390, 1440])
-def test_real_page_prominently_shows_linked_allocation_not_missing_date(tmp_path, width):
+@pytest.mark.parametrize('mode', ['allocation_only', 'unique_primary', 'conflicting_primary'])
+def test_real_page_prominently_shows_linked_allocation_not_missing_date(tmp_path, width, mode):
     from playwright.sync_api import expect
     from test_monitor_cumulative_controls import browser_page
-    rows, _ = risk.payments(native_book(tmp_path), risk._day(CUT))
     parent, child = owner('a', party='Parent', number='GP-1', day='2025-01-01'), owner('b')
-    value = result(child, resolve([parent, child], rows))
+    if mode == 'allocation_only':
+        rows, _ = risk.payments(native_book(tmp_path), risk._day(CUT))
+        value = result(child, resolve([parent, child], rows))
+    else:
+        value = result(child, resolve([child], [payment(party='Other' if mode == 'conflicting_primary' else 'Child')]))
     with browser_page(width) as (page, _, errors):
         page.evaluate("a=>{const box=document.createElement('div');box.id='linked-payment-proof';box.innerHTML=contractAdvanceHtml({advance:a})+'<details id=linked-sources><summary>Источники оплаты</summary>'+contractPaymentSourcesHtml({advance:a})+'</details>';document.body.appendChild(box)}", value)
         host = page.locator('#linked-payment-proof')
-        expect(host).to_contain_text('По распределению РСС: 100')
-        expect(host).to_contain_text('Оплата выполнения: 100')
-        expect(host).not_to_contain_text('Оплачено: — · итог не подтверждён')
+        if mode == 'allocation_only':
+            expect(host).to_contain_text('По распределению РСС: 100')
+            expect(host).to_contain_text('Оплата выполнения: 100')
+            expect(host).not_to_contain_text('Оплачено: — · итог не подтверждён')
+            expect(host).to_contain_text('с банковской оплатой не складывается')
+        elif mode == 'unique_primary':
+            expect(host).to_contain_text('Оплачено: 100')
+            expect(host).to_contain_text('Авансы: 100')
+        else:
+            expect(host).to_contain_text('Оплачено: — · итог не подтверждён')
+            expect(host).to_contain_text('противоречат договору')
         expect(host).not_to_contain_text('Дата этого договора в строках распределения не указана')
         expect(host).not_to_contain_text('Оплачено: 0')
-        expect(host).to_contain_text('с банковской оплатой не складывается')
         host.scroll_into_view_if_needed()
         expect(host).to_be_visible()
         page.locator('#linked-sources > summary').click()
-        expect(host).to_contain_text('L10, M10, N10, J10')
-        expect(host).to_contain_text('Привязано по однозначному номеру')
-        expect(host).to_contain_text('дата договора в исходной строке не указана')
+        expect(host).to_contain_text('L10, M10, N10, J10' if mode == 'allocation_only' else 'F10, J10')
+        if mode != 'conflicting_primary':
+            expect(host).to_contain_text('Привязано по однозначному номеру')
+            expect(host).to_contain_text('дата договора в исходной строке не указана')
+        else:
+            expect(host).to_contain_text('Исходные суммы вне подтверждённого итога')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth') and not errors
-        host.screenshot(path=str(tmp_path / f'linked-payment-{width}.png'))
+        host.screenshot(path=str(tmp_path / f'linked-payment-{mode}-{width}.png'))
