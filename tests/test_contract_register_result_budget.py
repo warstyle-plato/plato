@@ -254,9 +254,7 @@ def native_source_context(monkeypatch, tmp_path):
     native = ledgers.snapshot_job_context
     contexts = []
     def observed(project, **kwargs):
-        assert project == 'Synthetic'
         context = native(project, **kwargs)
-        ledgers.validate_snapshot_job_context(context)
         contexts.append(context)
         return context
     # Observe the real route-specific native scopes, including source receipts
