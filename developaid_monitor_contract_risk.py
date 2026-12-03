@@ -340,6 +340,25 @@ def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
     return out, warnings
 
 
+def _generic_payment_number(number):
+    return (not number or number in {'б/н', 'бн', 'безномера', '—', '-', 'н/д', 'н/н'}
+            or not re.search('[0-9a-zа-я]', number))
+
+
+def _payment_reference_candidates(owners, candidates, party, date):
+    possible, excluded, checks = [], [], []
+    for identifier in candidates:
+        target_party, _, target_date = owners[identifier]['identity']
+        party_state = 'not_provided' if not party else 'target_unknown' if not target_party else 'agree' if party == target_party else 'conflict'
+        date_state = 'not_provided' if not date else 'target_unknown' if not target_date else 'agree' if date == target_date else 'conflict'
+        checks.append({'owner_raw_id': identifier, 'party_check': party_state, 'date_check': date_state})
+        if 'conflict' in {party_state, date_state}:
+            excluded.append(identifier)
+        else:
+            possible.append((identifier, party_state, date_state))
+    return possible, excluded, checks
+
+
 def payment_attributions(rows: list[dict], paid_rows: list[dict] | None, *,
                          project: str, namespace: str, cut: str, reference_key) -> dict:
     """One fresh full-roster resolution; no source identity/date is rewritten."""
@@ -368,19 +387,9 @@ def payment_attributions(rows: list[dict], paid_rows: list[dict] | None, *,
         party, number, day = payment_identity(payment, reference_key=reference_key)
         date = day.isoformat() if day else None
         allocation = (payment.get('source') or {}).get('kind') == 'contract_allocation'
-        possible, excluded, checks = [], [], []
         candidates = sorted(numbers.get(number, ()))
-        placeholder = (not number or number in {'б/н', 'бн', 'безномера', '—', '-', 'н/д', 'н/н'}
-                       or not re.search('[0-9a-zа-я]', number))
-        for identifier in candidates:
-            target_party, _, target_date = owners[identifier]['identity']
-            party_state = 'not_provided' if not party else 'target_unknown' if not target_party else 'agree' if party == target_party else 'conflict'
-            date_state = 'not_provided' if not date else 'target_unknown' if not target_date else 'agree' if date == target_date else 'conflict'
-            checks.append({'owner_raw_id': identifier, 'party_check': party_state, 'date_check': date_state})
-            if 'conflict' in {party_state, date_state}:
-                excluded.append(identifier)
-            else:
-                possible.append((identifier, party_state, date_state))
+        placeholder = _generic_payment_number(number)
+        possible, excluded, checks = _payment_reference_candidates(owners, candidates, party, date)
         state, basis, owner_id, reason = 'unresolved', None, None, 'Номер договора в источнике не указан или отсутствует в реестре проекта.'
         if len(possible) > 1:
             state, reason = 'ambiguous', 'Реквизитам платежа соответствуют несколько исходных карточек договора.'
@@ -434,7 +443,7 @@ def payment_attributions(rows: list[dict], paid_rows: list[dict] | None, *,
             for payment in group:
                 payment['payment_cash_conflict'] = True
     return {'schema': 'rss-project-payment-attributions-v1', 'context': context,
-            'owners': owners, 'by_owner': by_owner, 'observations': observations,
+            'owners': owners, 'number_owners': numbers, 'by_owner': by_owner, 'observations': observations,
             'source_available': paid_rows is not None}
 
 
@@ -531,6 +540,17 @@ def _attributed_advance(row, attributions, *, reference_key, completed_basis, pa
         return dict(result, allocation_only=bool(allocations), reason=
             'По распределению РСС сумма известна. Отдельная банковская оплата по основному уровню этого договора не установлена.'
             if allocations else 'Распределение РСС требует уточнения принадлежности или суммы. Исходные строки показаны отдельно.')
+    if not exact:
+        possible, _, _ = _payment_reference_candidates(attributions['owners'],
+            sorted(attributions['number_owners'].get(number, ())), party, identity[2])
+        qualified = (bool(number) and len(possible) == 1 and possible[0][0] == identifier
+            and not attributions['owners'][identifier]['conflict']
+            and (not _generic_payment_number(number) or all(identity)))
+        if not qualified:
+            result.update(confirmed_paid=None, confirmed_paid_advance_labelled=None)
+            result['payment_breakdown']['confirmed'] = _payment_breakdown()['confirmed']
+            return dict(result, reason='Номер и имеющиеся реквизиты исходной карточки не определяют '
+                'однозначный договор в полном реестре; отсутствие платежей не принято за нулевую оплату.')
     return _finish_advance(row, result, confirmed, confirmed_advance, completed_basis)
 
 

@@ -194,6 +194,41 @@ def test_signed_cash_future_cut_and_conflicting_source_origin():
     assert {p['amount'] for p in value['payment_candidates']} == {100, 200}
 
 
+@pytest.mark.parametrize('party', [None, 'Child'])
+@pytest.mark.parametrize('day', [None, '2026-02-01'])
+def test_empty_source_does_not_certify_a_target_without_number(party, day):
+    target = owner(party=party, number=None, day=day)
+    value = result(target, resolve([target], []))
+    assert value['paid'] is value['confirmed_paid'] is value['unworked'] is None
+    assert value['payment_breakdown']['confirmed']['state'] == 'unavailable'
+    assert all(x['amount'] is None for x in value['payment_breakdown']['confirmed']['categories'].values())
+
+
+@pytest.mark.parametrize('number', ['б/н', 'без номера', '—'])
+def test_empty_source_generic_number_still_requires_old_full_strict_identity(number):
+    target = owner(number=number, day=None)
+    value = result(target, resolve([target], []))
+    assert value['paid'] is value['confirmed_paid'] is value['unworked'] is None
+    target['contract_date'] = '2026-02-01'
+    assert result(target, resolve([target], []))['paid'] == 0
+    known = result(target, resolve([target], [payment(number=number, day='2026-02-01')]))
+    assert known['paid'] == 100
+    assert known['payment_breakdown']['confirmed']['entries'][0]['match']['basis'] == 'strict_full_identity'
+
+
+def test_empty_source_real_number_requires_full_roster_uniqueness_or_proved_strict_identity():
+    first, second = owner(day=None), owner('b')
+    assert result(first, resolve([first], []))['paid'] == 0
+    assert result(first, resolve([first, second], []))['paid'] is None
+    first['contract_date'] = '2025-02-01'
+    assert result(first, resolve([first, second], []))['paid'] == 0
+    second['contract_date'] = None
+    assert result(first, resolve([first, second], []))['paid'] is None
+    second['contract_date'] = first['contract_date']
+    assert result(first, resolve([first, second], []))['paid'] is None
+    assert result(first, resolve([first], None))['paid'] is None
+
+
 def test_native_pdf_only_competitor_participates_after_attach_and_history_cut(project):
     import hashlib
     import pymupdf
