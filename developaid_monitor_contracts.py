@@ -263,10 +263,10 @@ def _read_rss(project: str, cut: str) -> tuple[list[dict], str | None, list[str]
         return [], None, []
     day = path.stem
     try:
-        parsed = actuals.read_contracts(path)
+        parsed = actuals.read_contracts(path, _with_source_rows=True)
         # The legacy reader deliberately converts empty monetary cells to 0.
         # Restore availability from its very same source cells for this view.
-        raw = list(actuals._sheet(path, actuals._CONTRACTS_SHEET))
+        raw = parsed['_source_rows']
     except (KeyError, ValueError, OSError):
         return [], day, ["Реестр договоров в выбранном снимке РСС не прочитан."]
     source_rows = []
