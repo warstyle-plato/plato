@@ -193,6 +193,20 @@ def _glavapu_is_territory_refusal(exc: HTTPException) -> bool:
             and (exc.headers or {}).get("X-DevelopAid-Source-Result") == "territory-not-found")
 
 
+def _glavapu_json_payload(raw: bytes) -> Any:
+    def finite_number(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite JSON number")
+        return number
+
+    def invalid_constant(value: str) -> None:
+        raise ValueError("nonstandard JSON constant")
+
+    return json.loads(raw.decode("utf-8"), parse_float=finite_number,
+                      parse_constant=invalid_constant)
+
+
 def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict[str, Any]:
     request_data = json.dumps(
         {"mode": "zu", "cad_numbers": numbers},
@@ -221,12 +235,12 @@ def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict
             territory_not_found = False
             if exc.code == 400:
                 try:
-                    error = json.loads(exc.read(8192).decode("utf-8"))
+                    error = _glavapu_json_payload(exc.read(8192))
                     if isinstance(error, dict):
                         reason = error.get("message") or error.get("detail")
                         territory_not_found = (isinstance(reason, str) and reason.strip().rstrip(".")
                             == "Анализ территории не найден или БД вернула пустой результат")
-                except (UnicodeDecodeError, json.JSONDecodeError, OSError):
+                except (ValueError, OSError):
                     pass
         finally:
             exc.close()
@@ -248,8 +262,8 @@ def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(status_code=502, detail="Сервис ГлавАПУ передал слишком большой ответ.")
     try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        payload = _glavapu_json_payload(raw)
+    except ValueError as exc:
         raise HTTPException(status_code=502, detail="Сервис ГлавАПУ вернул некорректный ответ.") from exc
     cad = payload.get("cadZU") if isinstance(payload, dict) else None
     if (not isinstance(cad, dict) or not isinstance(cad.get("features"), list)

@@ -195,6 +195,24 @@ def test_a_genuine_partial_subset_keeps_only_its_source_values(monkeypatch):
     assert response.json()["territory"]["area_ha"] == 1
 
 
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e400"])
+def test_nonfinite_json_numbers_are_unknown_even_in_optional_source_fields(monkeypatch, value):
+    raw = json.dumps({"cadZU": {"square": 1, "features": [{"properties": {"cad_num": NUMBERS[0], "square": 1}}]},
+                      "insideMSC": True, "cadQuarter": {"coeff_rent": "NUMBER"}}).replace('"NUMBER"', value).encode()
+    monkeypatch.setattr(core.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(raw))
+    with TestClient(core.app) as client:
+        response = client.post("/cadastral/analyze", json={"cadastral_numbers": NUMBERS[0]})
+    assert response.status_code == 502
+    assert list(response.json()) == ["detail"]
+    assert core._glavapu_knows_number(NUMBERS[0]) is None
+
+
+def test_malformed_json_with_a_known_refusal_message_is_not_a_domain_refusal(monkeypatch):
+    raw = json.dumps({"message": EMPTY_TERRITORY, "invalid": "NUMBER"}).replace('"NUMBER"', 'NaN').encode()
+    http_error(monkeypatch, 400, raw)
+    assert core._glavapu_knows_number(NUMBERS[0]) is None
+
+
 def test_an_unmarked_400_is_not_a_probe_verdict(monkeypatch):
     def fail(*args, **kwargs):
         raise HTTPException(status_code=400, detail="unrelated validation error")
