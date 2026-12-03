@@ -39,12 +39,14 @@
 
 from __future__ import annotations
 
+import management_shell
+
 NAGATINO_PAGE = r'''<!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DevelopAid · КРТ Нагатино: объекты и правообладатели</title>
+<title>__DEVELOPAID_MANAGEMENT_TITLE__</title>
 <style>
 /* Палитра и шрифт — те же, что у остальных поверхностей сервиса: прямые углы,
    тонкая серая линия, чёрная кнопка, системный шрифт. */
@@ -52,8 +54,7 @@ NAGATINO_PAGE = r'''<!doctype html>
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
 .shell{max-width:1280px;margin:0 auto;background:var(--panel);min-height:100vh}
-.brandbar{padding:22px 34px 0}.brandbar img{display:block;width:min(360px,58vw);height:auto;mix-blend-mode:multiply}
-.brandline{height:8px;background:#050505;margin-top:12px}
+
 .head{display:flex;justify-content:space-between;gap:18px;align-items:flex-end;flex-wrap:wrap;padding:18px 34px 12px;border-bottom:1px solid var(--line)}
 .head h1{font-size:22px;font-weight:620;line-height:1.1;margin:0}
 .head p{margin:5px 0 0;color:var(--muted);font-size:13px}
@@ -115,14 +116,10 @@ table.territory tr.obj td:first-child{border-left:14px solid var(--soft)}
 </style>
 </head>
 <body>
+__DEVELOPAID_MANAGEMENT_HEADER__
 <div class="shell">
-  <div class="brandbar"><a class="brand" href="/" title="DevelopAid"><img src="/guide/assets/logo.webp" alt="ПЛАТО"></a><div class="brandline"></div></div>
-  <div class="head">
-    <div><h1 id="pageTitle">КРТ Нагатино · объекты и правообладатели</h1>
-      <p id="siteLine">Квартал 77:05:0004001 · выгрузка владельца, контуры — ЕГРН</p></div>
-    <div class="badge">служебная страница</div>
-  </div>
   <div class="content">
+    <div class="badge">служебная страница</div>
     <div id="gate" class="notice warn" style="display:none"></div>
     <div id="share" class="source"></div>
     <div id="siblings" class="source"></div>
@@ -1497,7 +1494,10 @@ def nagatino_page(core=None) -> str:
     from auction_search import land_map
 
     footer = legal_footer_html(core) if core is not None else ""
-    return (NAGATINO_PAGE
+    page = (NAGATINO_PAGE
             .replace(LEGAL_FOOTER_PLACEHOLDER, footer)
             .replace(land_map.PLACEHOLDER, land_map.script(core))
             .replace(land_map.MARKUP_PLACEHOLDER, land_map.markup(core)))
+    return management_shell.apply(page, '/krt/site', version=str(getattr(core, 'VERSION', '') or ''),
+                                  show_navigation=False, compact=True, title_id='pageTitle',
+                                  note_id='siteLine', back='/auctions', print_title=True)
