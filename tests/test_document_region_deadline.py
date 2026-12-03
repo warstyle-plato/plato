@@ -27,7 +27,8 @@ def territory_http(monkeypatch):
     import document_source
     resolver=ThreadPoolExecutor(max_workers=2,thread_name_prefix='test-territory-dns')
     monkeypatch.setattr(document_source,'_DNS',resolver)
-    state = SimpleNamespace(requests=[],workers=[],closed=threading.Event(),on_chunk=lambda:None)
+    state = SimpleNamespace(requests=[],workers=[],closed=threading.Event(),on_chunk=lambda:None,
+                            release_slow=threading.Event())
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):
@@ -45,7 +46,7 @@ def territory_http(monkeypatch):
                     self.end_headers()
                     return
                 if self.path == '/slow':
-                    threading.Event().wait(0.6)
+                    state.release_slow.wait(3)
                 if self.path == '/headers':
                     self.wfile.write(b'HTTP/1.1 200 OK\r\nX-Slow: ')
                     self.wfile.flush()
@@ -61,7 +62,7 @@ def territory_http(monkeypatch):
                     self.send_header('Content-Length','1000')
                     self.end_headers()
                 state.on_chunk()
-                for _ in range(40):
+                for _ in range(160):
                     self.wfile.write(b' ')
                     self.wfile.flush()
                     threading.Event().wait(0.025)
@@ -77,6 +78,7 @@ def territory_http(monkeypatch):
         yield state
     finally:
         try:
+            state.release_slow.set()
             server.shutdown()
             server.server_close()
             thread.join(timeout=1)
@@ -88,7 +90,7 @@ def territory_http(monkeypatch):
 
 
 @pytest.fixture
-def file_entrypoint(monkeypatch,tmp_path):
+def file_entrypoint(monkeypatch,tmp_path,request):
     sent=[]
     monkeypatch.setattr(core,'_PLATO_STAGE_DIR',tmp_path/'stage')
     monkeypatch.setattr(core,'_TELEGRAM_DIALOGS',{})
@@ -109,7 +111,7 @@ def file_entrypoint(monkeypatch,tmp_path):
         # Only the old source has the deliberately expiring transport budget.
         # Its independent replacement retains the ordinary document budget.
         if filename=='source.pdf':
-            operation['deadline']=time.monotonic()+0.15
+            operation['deadline']=time.monotonic()+getattr(request,'param',0.15)
         return operation
     monkeypatch.setattr(core,'_telegram_document_begin',short_begin)
     def run():
@@ -120,6 +122,10 @@ def file_entrypoint(monkeypatch,tmp_path):
 
 @pytest.mark.parametrize('route',['core','local'])
 @pytest.mark.parametrize('mode',['slow','headers','body'])
+# Reaching HTTP includes file preparation. Give these six transport cases
+# room to reach it; the response remains blocked/trickling beyond this budget.
+# Cancellation and the separate preparation-expiry control keep 150 ms.
+@pytest.mark.parametrize('file_entrypoint',[1.0],indirect=True,ids=['transport-budget'])
 def test_file_region_total_deadline_closes_slow_and_trickling_http(
         file_entrypoint,territory_http,monkeypatch,route,mode):
     sent,run=file_entrypoint
@@ -127,14 +133,39 @@ def test_file_region_total_deadline_closes_slow_and_trickling_http(
     monkeypatch.setattr(core,'_core_api_url',lambda *_:target if route=='core' else '')
     monkeypatch.setattr(core,'_GLAVAPU_ANALYSIS_URL',target)
     started=time.monotonic()
-    run()
-    assert time.monotonic()-started < 0.5
+    try:
+        run()
+    finally:
+        territory_http.release_slow.set()
+    assert time.monotonic()-started < 1.0+0.35
     state=core._telegram_dialog_get(CHAT)
     assert state['document_read']['status']=='failed' and not state.get('intake')
     assert processing.Expired.public_message in sent[-1][0]
     assert all(markup is None for _,markup in sent)
     assert territory_http.requests==['/'+mode]
     assert territory_http.closed.wait(0.8), 'The server must observe client socket cleanup'
+
+
+@pytest.mark.parametrize('route',['core','local'])
+def test_file_preparation_expiry_does_not_start_territory_http(
+        file_entrypoint,territory_http,monkeypatch,route):
+    sent,run=file_entrypoint
+    target=territory_http.url+'/ready'
+    monkeypatch.setattr(core,'_core_api_url',lambda *_:target if route=='core' else '')
+    monkeypatch.setattr(core,'_GLAVAPU_ANALYSIS_URL',target)
+    extract=document_intake.extract_text
+    def slow_preparation(*args,**kwargs):
+        time.sleep(0.18)
+        return extract(*args,**kwargs)
+    monkeypatch.setattr(document_intake,'extract_text',slow_preparation)
+    started=time.monotonic()
+    run()
+    assert time.monotonic()-started < 0.15+0.35
+    state=core._telegram_dialog_get(CHAT)
+    assert state['document_read']['status']=='failed' and not state.get('intake')
+    assert processing.Expired.public_message in sent[-1][0]
+    assert all(markup is None for _,markup in sent)
+    assert territory_http.requests==[]
 
 
 @pytest.mark.parametrize('outcome',['cancelled','superseded'])
