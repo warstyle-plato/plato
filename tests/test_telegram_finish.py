@@ -134,9 +134,8 @@ def test_a_calculation_without_a_tep_source_says_so():
 
 def test_the_progress_line_is_cleared_on_a_failed_send():
     """Иначе «Отправляю в чат…» висит вечно поверх сообщения об ошибке."""
-    source = core.PAGE
-    send = source[source.index("async function sendTelegramResult()"):]
-    send = send[:send.index("\n}\n")]
-    assert "telegramProgress('Готов" in send
-    assert re.search(r"catch\(e\)\{\s*if\(!telegramResultContextMatches\(context\)\)return;\s*telegramProgress\(''\)", send), \
-        "при ошибке отправки строка состояния не убирается"
+    from test_telegram_delivery_terminal import probe
+    outcome = probe('http_error')
+    assert outcome['first']['progress'][-1] == '', "при ошибке отправки строка состояния не убирается"
+    assert 'Synthetic upstream failure' in outcome['first']['status']
+    assert not outcome['sent'] and not outcome['finished']

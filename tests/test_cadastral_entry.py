@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import sys
+import re
 from pathlib import Path
 
 import pytest
@@ -282,8 +283,9 @@ def test_telegram_resend_button_is_not_limited_to_edit_mode():
     page = main.PAGE
     assert "function showTelegramResendButton()" in page
     # Кнопка появляется сразу после первой удачной отправки, в любом режиме.
-    sent = page.index("telegramResultSent=true;")
-    assert "showTelegramResendButton();" in page[sent:sent + 600]
+    import page_blocks
+    send = page_blocks.function('sendTelegramResult', page)
+    assert send.index('showTelegramResendButton();') > send.index('telegramResultSent=true;')
 
 
 @pytest.mark.parametrize('signed,matches,manual_count', [(False, False, 1), (False, True, 0), (True, False, 0)])
@@ -327,7 +329,9 @@ assert.equal(telegramOverridesReviewRequired,false);
 })().catch(e=>{console.error(e);process.exit(1)});
 """.replace('MANUAL_COUNT', str(manual_count))
     run(prelude, tail, page=main.PAGE)
-    assert "if(!silent)await sendTelegramResult();" in main.PAGE
+    import page_blocks
+    manual = page_blocks.function('applyTelegramManualTep', main.PAGE)
+    assert re.search(r'if\s*\(!silent\)\s*await\s+sendTelegramResult\(', manual)
 
 
 def test_incoming_project_clears_the_previous_territory():

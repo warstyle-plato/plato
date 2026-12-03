@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT))
 
 import main_legacy as core  # noqa: E402
 import page_blocks  # noqa: E402
+from node_browser import EMPTY_WINDOW  # noqa: E402
 
 # Настоящие выгрузки ГлавАПУ — тестовые данные: серверных предустановок в
 # продукте больше нет (решение владельца, 23.10.2026).
@@ -71,7 +72,7 @@ def live_import(preset_name: str) -> dict:
                      core.PAGE, re.S)
     assert keys and body, "функции применения ГлавАПУ не найдены на странице"
 
-    stubs = (
+    stubs = EMPTY_WINDOW + (
         "const document={getElementById:()=>({style:{},innerHTML:''})};\n"
         "const glavapuStatus={innerHTML:''};\n"
         "let phasing=null;let cadastralAnalysis=null;let moResult=null;\n"
