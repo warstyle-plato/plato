@@ -251,10 +251,18 @@ def test_expired_extended_worker_keeps_its_slot_until_lock_is_released(tmp_path,
 @pytest.fixture
 def native_source_context(monkeypatch, tmp_path):
     monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'native-policy-sources')
-    context = ledgers.snapshot_job_context('Synthetic', execution_cut='2026-11-16',
-                                         force_execution_roster=True)
-    ledgers.validate_snapshot_job_context(context)
-    return context
+    native = ledgers.snapshot_job_context
+    contexts = []
+    def observed(project, **kwargs):
+        assert project == 'Synthetic'
+        context = native(project, **kwargs)
+        ledgers.validate_snapshot_job_context(context)
+        contexts.append(context)
+        return context
+    # Observe the real route-specific native scopes, including source receipts
+    # and execution-book mutations; never replace them with one fake context.
+    monkeypatch.setattr(ledgers, 'snapshot_job_context', observed)
+    return contexts
 
 
 def route_cases():
@@ -318,8 +326,9 @@ def test_only_trusted_normal_view_receives_extended_budget(monkeypatch, native_s
             assert context_validator is ledgers.validate_snapshot_job_context
 
         def start(self, owner, profile, fingerprint, build, ticket, *, context, **policy):
-            assert context == native_source_context
-            assert fingerprint["source_context"] == native_source_context
+            assert len(native_source_context) == 1
+            assert context == native_source_context[0]
+            assert fingerprint["source_context"] == native_source_context[0]
             ledgers.validate_snapshot_job_context(context)
             profiles.append(profile)
             captured.append(policy)
