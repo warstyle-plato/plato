@@ -103,6 +103,14 @@ def test_known_gpr_forecast_is_the_same_in_the_term_tile_and_schedule(width,cont
                 {'deadline':'2026-01-15','source':{'label':'Договор · стр. 3 · п. 2.3.2',
                                                 'quote':'Окончание Работ — 15.01.2026.'}},
                 {'deadline':contract_deadline,'source':source}], 'warnings':[]}
+        from tests.contract_card_transport_fixture import partial_display_card
+        # This DISPLAY fixture owns a known full-card forecast, not merely a
+        # known register row followed by an explicitly unknown control:{} card.
+        full_control = {'forecast': copy.deepcopy(row['schedule_control']),
+                        'total': copy.deepcopy(row['schedule_control'])}
+        full_card = partial_display_card({'ok': True, 'control': full_control},
+                                         expected_contract_id=CONTRACT)
+        page.route('**/monitor/contracts/documents', lambda route: route.fulfill(json=full_card))
         page.locator('#contractsTab').click()
         line=page.locator(f'tr[data-contract-id="{CONTRACT}"]')
         term=line.locator('.term')
@@ -133,3 +141,23 @@ def test_known_gpr_forecast_is_the_same_in_the_term_tile_and_schedule(width,cont
         if width==1440 and contract_deadline is None:
             page.screenshot(path='/tmp/contracts-known-gpr-term-1440.png',full_page=True)
         assert not errors and page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+
+
+@pytest.mark.parametrize('width',[390,1440])
+def test_explicit_unknown_full_card_does_not_inherit_a_known_register_forecast(width):
+    from playwright.sync_api import expect
+    from tests.contract_rows import opened
+    from tests.test_contract_register_shows_schedule_control import BEHIND
+    from tests.contract_card_transport_fixture import partial_display_card
+    with browser_page(width) as (page,responses,errors):
+        row=responses.data['rows'][0]
+        row['schedule_control']=copy.deepcopy(BEHIND)
+        row['schedule_control'].update(percent=-0.45,plan_share=10/11,plan_done=0.55)
+        unknown = partial_display_card({'ok':True, 'control':{}}, expected_contract_id=CONTRACT)
+        page.route('**/monitor/contracts/documents', lambda route: route.fulfill(json=unknown))
+        page.locator('#contractsTab').click()
+        more=opened(page,CONTRACT)
+        forecast=more.locator('[data-label="Прогноз окончания"] .contract-card-pill-value')
+        expect(forecast).to_have_text('Не рассчитан')
+        expect(forecast).not_to_contain_text('06.02.2026')
+        assert not errors

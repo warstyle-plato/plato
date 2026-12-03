@@ -70,7 +70,8 @@ def test_explicit_zero_unknown_and_material_cost_have_different_meanings():
     assert result['rows'][0]['rds']['fact_quantity'] is None
     assert result['rows'][1]['rds']['fact_quantity']==0
     assert '0 м2' in result['html'] and 'Неизвестно' in result['html']
-    assert 'Всего работ и материалов: 200' in result['html']
+    assert 'Учтённая стоимость работ и материалов: 200' in result['html']
+    assert result['rows'][1]['rds']['fact']==200.0
     assert 'Доля объёма РДС по КС: 0 %' in result['html']
 
 
@@ -145,19 +146,22 @@ def test_wrong_cut_or_missing_rds_does_not_admit_a_foreign_projection():
 
 
 def test_document_call_forwards_the_existing_rds_projection_without_recalculation():
-    prelude=r"""
+    prelude=page_blocks.constant('CONTRACT_CARD_DELIVERY',MONITOR_PAGE)+'\n'+r"""
+globalThis.crypto=require('crypto').webcrypto;
+const document={querySelectorAll:()=>[]};
 const rds={available:true,layout:'rds-plan-fact-v3',cut:'2026-03-05',rows:[{fact_quantity:0}]};
-const answer={ok:true,ticket:'a'.repeat(32),rds_comparison:rds,documents:[],comparison:{cut:'2026-03-05',lines:[]}};
+const before=JSON.stringify(rds);
+const answer={ok:true,contract_id:'c'.repeat(64),ticket:'a'.repeat(32),rds_comparison:rds,documents:[],plan:{},fact:{},control:{},comparison:{cut:'2026-03-05',lines:[]}};
 const host={isConnected:true,querySelectorAll:()=>[]},widget={disabled:false,querySelectorAll:()=>[]};
-function $(id){return id==='contractDocuments'?host:widget};let contractGprExport=null,contractDocumentsRequest=0,contractDocumentsState=null,contractRawMode=false,captured=[];
+function $(id){return id==='contractDocuments'?host:widget};let contractGprExport=null,contractDocumentsRequest=0,contractDocumentsState={id:'',list:[]},contractDocumentTransfer=null,contractRawMode=false,authEpoch=0,captured=[];
 function hasAuth(){return true};function requireLogin(){throw Error('Unexpected login')};function cumulativeError(e){return e.message};function contractCardSummary(){return ''};function cumulativeContext(){return{project:'Synthetic',cut:'2026-03-05'}};function sameCumulativeContext(){return true};
 function contractById(){return null};async function cumulativeJob(){return answer};function msg(){};function renderContractGpr(){};
 function renderContractDocuments(...args){captured.push(args[7]===rds)};function updateContractActEvidence(){};
 """
     out=page_blocks.run_json(prelude,r"""
-(async()=>{await contractDocumentsCall('c'.repeat(64),'/monitor/contracts/documents',{},()=> '');console.log(JSON.stringify(captured));})().catch(e=>{console.error(e);process.exit(1)});
+(async()=>{await contractDocumentsCall('c'.repeat(64),'/monitor/contracts/documents',{},()=> '');console.log(JSON.stringify({captured,same:before===JSON.stringify(rds),mode:contractDocumentsState.deliveryMode}));})().catch(e=>{console.error(e);process.exit(1)});
 """,page=MONITOR_PAGE)
-    assert out==[True]
+    assert out=={'captured':[True],'same':True,'mode':'card-v1'}
 
 
 def test_document_renderer_forwards_rds_and_only_one_book_action_exists():

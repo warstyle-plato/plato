@@ -207,16 +207,36 @@ def test_a_wrong_file_is_removed_after_the_question_and_comes_back(card):
 def test_a_refusal_of_the_server_is_shown_and_the_buttons_come_back(card):
     from playwright.sync_api import expect
     with browser_page(1440) as (page, _, errors):
-        _serve(page, [])
+        calls = []
+        _serve(page, calls)
         links = _open(page)
         files.remove(PROJECT, CONTRACT, card)
         links.get_by_text("Предложенные связи (2)").click()
         button = links.locator(".contract-links-proposed tr", has_text="Устройство стен").get_by_role(
             "button", name="Подтвердить", exact=True)
         button.click()
-        expect(page.locator("#contractDocumentsMsg")).to_have_text(
-            "Расчёт не найден среди документов карточки: обновите карточку.")
+        message = page.locator("#contractDocumentsMsg")
+        expect(message).to_contain_text("Расчёт не найден среди документов карточки: обновите карточку.")
+        expect(message.get_by_role('button', name='Получить результат', exact=True)).to_be_visible()
+        expect(message.get_by_role('button', name='Открыть карточку заново', exact=True)).to_be_visible()
         expect(button).to_be_enabled()
+        mutations = [body for name, body in calls if name == 'document-links']
+        assert len(mutations) == 1
+        ticket = mutations[0]['ticket']
+        assert page.evaluate('contractDocumentTransfer.ticket') == ticket
+        button.click()
+        expect(message).to_contain_text('Получите результат предыдущего действия')
+        assert sum(name == 'document-links' for name, _ in calls) == 1
+        assert page.evaluate('contractDocumentTransfer.ticket') == ticket
+        before_reads = len(page.card_protocol_fixture.records)
+        message.get_by_role('button', name='Получить результат', exact=True).click()
+        page.wait_for_function('contractDocumentTransfer?.busy===false')
+        reads = page.card_protocol_fixture.records[before_reads:]
+        assert len(reads) == 1 and reads[0][0] == '/monitor/contracts/card-v1/result-part'
+        assert reads[0][1]['ticket'] == ticket and reads[0][1]['offset'] == 0
+        expect(message).to_contain_text('Расчёт не найден среди документов карточки: обновите карточку.')
+        assert sum(name == 'document-links' for name, _ in calls) == 1
+        assert page.evaluate('contractDocumentTransfer.ticket') == ticket
         assert errors == []
 
 
