@@ -447,6 +447,11 @@ def _payment_match_evidence(match):
     return result
 
 
+def _attributed_cash_amount(payment):
+    amount = payment.get('amount')
+    return amount if type(amount) in {int, float} and math.isfinite(amount) else None
+
+
 def _attributed_advance(row, attributions, *, reference_key, completed_basis, payment_context):
     context = attributions.get('context') or {}
     if (attributions.get('schema') != 'rss-project-payment-attributions-v1'
@@ -480,15 +485,15 @@ def _attributed_advance(row, attributions, *, reference_key, completed_basis, pa
             payment = observed[0]  # One physical origin, never one sum per level occurrence.
             qualified = (all(p['payment_match']['state'] == 'assigned' for p in observed)
                 and not any(p.get('payment_cash_conflict') for p in group)
-                and _cash_origin(payment) is not None and payment.get('date') is not None
-                and payment.get('amount') is not None)
+                and _cash_origin(payment) is not None and _day(payment.get('date')) is not None
+                and _attributed_cash_amount(payment) is not None)
             (good if qualified else bad).append(payment)
     confirmed = math.fsum(p['amount'] for p in exact)
     confirmed_advance = math.fsum(p['amount'] for p in exact if p['advance_label'])
     result.update(confirmed_paid=confirmed, confirmed_paid_advance_labelled=confirmed_advance,
         payments_count=len(exact), unmatched_candidates=len(unresolved),
         unmatched_amount=(math.fsum(p['amount'] for p in unresolved)
-            if unresolved and all(p.get('amount') is not None and not p.get('payment_cash_conflict')
+            if unresolved and all(_attributed_cash_amount(p) is not None and not p.get('payment_cash_conflict')
                                   for p in unresolved) else None), reason='')
     allocation_total = math.fsum(p['amount'] for p in allocations) if allocations else None
     unknown_primary = not exact and bool(unresolved or allocations or allocation_unresolved)
@@ -512,7 +517,7 @@ def _attributed_advance(row, attributions, *, reference_key, completed_basis, pa
         for entry, payment in zip(scope['entries'], payments_in_scope):
             entry['match'] = _payment_match_evidence(payment['payment_match'])
     pending = [p for p in related if p.get('payment_cash_conflict') or p in unresolved or p in allocation_unresolved]
-    result['payment_candidates'] = [{'amount': p.get('amount'), 'match': _payment_match_evidence(p['payment_match']),
+    result['payment_candidates'] = [{'amount': _attributed_cash_amount(p), 'match': _payment_match_evidence(p['payment_match']),
         'purpose': (p.get('purpose_evidence') or {}).get('text') or '',
         'date': _day(p.get('date')).isoformat() if _day(p.get('date')) else None,
         'source': dict(p.get('source') or {}), 'cash_conflict': p.get('payment_cash_conflict') is True}

@@ -174,7 +174,8 @@ def test_native_primary_and_child_distribution_are_known_nonadditive_source_leve
     assert summary['unworked_total'] is None and summary['unworked_confirmed_total'] == 80
 
 
-@pytest.mark.parametrize('field,value', [('amount', None), ('date', None)])
+@pytest.mark.parametrize('field,value', [('amount', None), ('amount', float('nan')), ('amount', False),
+                                        ('date', None), ('date', 'не дата')])
 def test_missing_cash_input_is_not_a_contract_date_exception(field, value):
     target, source = owner(), payment()
     source[field] = value
