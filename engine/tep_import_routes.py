@@ -143,7 +143,7 @@ async def import_glavapu(request: Request, filename: str = "") -> dict[str, Any]
 
 
 _CADASTRAL_NUMBER_RE = re.compile(r"(?<!\d)(\d{2}:\d{2}:\d{6,8}:\d+)(?!\d)")
-_GLAVAPU_ANALYSIS_URL = "https://glavapu-api.ru/api/analysis"
+_GLAVAPU_ANALYSIS_URL = "https://genplan.mos.ru/calc/api/analysis"
 # Отказ калькулятора приходит на весь список разом («Анализ территории не найден
 # или БД вернула пустой результат») и не называет ни одного участка. Список из
 # двадцати двух участков по адресу так и не собрался в территорию, а человеку
@@ -182,6 +182,31 @@ def _external_error_message(exc: urllib.error.HTTPError) -> str:
         return str(exc.reason or exc)
 
 
+def _glavapu_territory_refusal(detail: str) -> HTTPException:
+    """Только подтверждённый предметный отказ, а не произвольный HTTP 400."""
+    return HTTPException(status_code=400, detail=detail,
+                         headers={"X-DevelopAid-Source-Result": "territory-not-found"})
+
+
+def _glavapu_is_territory_refusal(exc: HTTPException) -> bool:
+    return (exc.status_code == 400
+            and (exc.headers or {}).get("X-DevelopAid-Source-Result") == "territory-not-found")
+
+
+def _glavapu_json_payload(raw: bytes) -> Any:
+    def finite_number(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite JSON number")
+        return number
+
+    def invalid_constant(value: str) -> None:
+        raise ValueError("nonstandard JSON constant")
+
+    return json.loads(raw.decode("utf-8"), parse_float=finite_number,
+                      parse_constant=invalid_constant)
+
+
 def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict[str, Any]:
     request_data = json.dumps(
         {"mode": "zu", "cad_numbers": numbers},
@@ -207,51 +232,95 @@ def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict
                 raw = response.read(5 * 1024 * 1024 + 1)
     except urllib.error.HTTPError as exc:
         try:
-            reason = _external_error_message(exc)
+            territory_not_found = False
+            if exc.code == 400:
+                try:
+                    error_raw = exc.read(8193)
+                    error = _glavapu_json_payload(error_raw) if len(error_raw) <= 8192 else None
+                    if isinstance(error, dict):
+                        reason = error.get("message") or error.get("detail")
+                        territory_not_found = (isinstance(reason, str) and reason.strip().rstrip(".")
+                            == "Анализ территории не найден или БД вернула пустой результат")
+                except (ValueError, OSError):
+                    pass
         finally:
-            if document_budget:
-                exc.close()
-        raise HTTPException(
-            status_code=400 if 400 <= exc.code < 500 else 502,
-            # Отказ калькулятора — его ответ «такой территории не знаю», и
-            # человеку он нужен своими словами, а сам ответ — в скобках.
-            detail=("Калькулятор ГлавАПУ не нашёл территорию по этим номерам. Он знает "
-                    "только участки Москвы, поэтому проверьте номер "
-                    f"(ответ калькулятора: «{reason}»)."
-                    if 400 <= exc.code < 500 else
-                    "Калькулятор ГлавАПУ не ответил как следует, повторите попытку позже "
-                    f"(ответ калькулятора: «{reason}»)."),
-        ) from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
+            exc.close()
+        if territory_not_found:
+            raise _glavapu_territory_refusal(
+                "Калькулятор ГлавАПУ не нашёл территорию по этим номерам. "
+                "Он знает только участки Москвы, поэтому проверьте номер."
+            ) from exc
         raise HTTPException(
             status_code=502,
-            detail="Сервис определения территории временно недоступен. Повторите попытку позже.",
+            detail=(f"Сервис ГлавАПУ временно недоступен: его сервер ответил HTTP {exc.code}. "
+                    "Сведения об участке не получены. Повторите попытку позже."),
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Сервис ГлавАПУ временно недоступен. Сведения об участке не получены. Повторите попытку позже.",
         ) from exc
     if len(raw) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=502, detail="Ответ сервиса определения территории слишком большой.")
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ передал слишком большой ответ.")
     try:
-        return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=502, detail="Сервис определения территории вернул некорректный ответ.") from exc
+        payload = _glavapu_json_payload(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ вернул некорректный ответ.") from exc
+    cad = payload.get("cadZU") if isinstance(payload, dict) else None
+    if (not isinstance(cad, dict) or not isinstance(cad.get("features"), list)
+            or not cad["features"] or not isinstance(payload.get("insideMSC"), bool)
+            or any(not isinstance(feature, dict) or not isinstance(feature.get("properties"), dict)
+                   or not isinstance(feature["properties"].get("cad_num"), str)
+                   or not feature["properties"]["cad_num"].strip() for feature in cad["features"])):
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ не передал сведения о территории. Повторите попытку позже.")
+    requested = set(numbers)
+    if any(feature["properties"]["cad_num"].strip() not in requested for feature in cad["features"]):
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ вернул сведения о других участках. Данные запрошенной территории не получены.")
+    for key in ("district", "cadQuarter", "rail_transport_availability",
+                "transport_coeff_business_activity", "pointPosition"):
+        if payload.get(key) is not None and not isinstance(payload[key], dict):
+            raise HTTPException(status_code=502, detail="Сервис ГлавАПУ передал некорректные сведения о территории. Повторите попытку позже.")
+    district = payload.get("district") or {}
+    if district.get("properties") is not None and not isinstance(district["properties"], dict):
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ передал некорректные сведения о районе. Повторите попытку позже.")
+    try:
+        parcel_areas = []
+        for feature in cad["features"]:
+            value = feature["properties"].get("square")
+            if value is None or isinstance(value, bool):
+                raise ValueError("missing parcel area")
+            parcel_area = float(value)
+            if not math.isfinite(parcel_area) or parcel_area < 0:
+                raise ValueError("invalid parcel area")
+            parcel_areas.append(parcel_area)
+        if isinstance(cad.get("square"), bool):
+            raise ValueError("invalid territory area")
+        area = float(cad.get("square") or sum(parcel_areas))
+    except (TypeError, ValueError, OverflowError):
+        area = 0
+    if not math.isfinite(area) or area <= 0:
+        raise HTTPException(status_code=502, detail="Сервис ГлавАПУ не передал площадь территории. Повторите попытку позже.")
+    return payload
 
 
 def _glavapu_knows_number(number: str) -> bool | None:
     """Знает ли калькулятор этот участок. None — спросить не удалось.
 
-    Отказ калькулятора (4xx) — это его ответ «не знаю», а сорванная сеть —
+    Подтверждённый предметный отказ — это его ответ «не знаю», а сорванная сеть —
     отсутствие ответа: смешивать их нельзя, иначе недоступность внешнего
     сервиса прочитается как отрицательный ответ о участке.
     """
     try:
         payload = _glavapu_analysis_payload([number], _GLAVAPU_PROBE_TIMEOUT_SECONDS)
     except HTTPException as exc:
-        if exc.status_code == 400:
+        if _glavapu_is_territory_refusal(exc):
             return False
         return None
     except Exception:
         return None
     features = ((payload.get("cadZU") or {}).get("features")) or []
-    return bool(features)
+    return True if any(str((feature.get("properties") or {}).get("cad_num") or "").strip() == number
+                       for feature in features) else None
 
 
 def _glavapu_probe_numbers(numbers: list[str]) -> dict[str, bool | None]:
@@ -284,24 +353,22 @@ def _glavapu_analysis_with_diagnosis(numbers: list[str]) -> tuple[dict[str, Any]
         # Разбирать список по одному имеет смысл, только когда калькулятор
         # ответил и отказал: на сорванной сети это двадцать два бесполезных
         # запроса и минута ожидания вместо причины.
-        if refusal.status_code != 400 or len(numbers) < 2:
+        if not _glavapu_is_territory_refusal(refusal) or len(numbers) < 2:
             raise
     verdicts = _glavapu_probe_numbers(numbers)
     known = [number for number in numbers if verdicts.get(number) is True]
     unknown = [number for number in numbers if verdicts.get(number) is False]
     unchecked = [number for number in numbers if verdicts.get(number) is None]
     if not known:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Калькулятор ГлавАПУ не собрал территорию по этим участкам. "
-                "Проверил их по одному: "
-                + (
-                    f"ни один из {len(numbers)} не знаком калькулятору."
-                    if not unchecked
-                    else f"знакомых нет, ещё {len(unchecked)} проверить не удалось — калькулятор не ответил."
-                )
-            ),
+        if unchecked:
+            raise HTTPException(status_code=502, detail=(
+                "Сервис ГлавАПУ временно недоступен. Не удалось проверить участки: "
+                + ", ".join(unchecked) + ". Повторите попытку позже."
+            ))
+        raise _glavapu_territory_refusal(
+            "Калькулятор ГлавАПУ не собрал территорию по этим участкам. "
+            "Проверил их по одному: "
+            + f"ни один из {len(numbers)} не знаком калькулятору."
         )
     diagnosis: list[str] = []
     if unknown:
@@ -320,17 +387,14 @@ def _glavapu_analysis_with_diagnosis(numbers: list[str]) -> tuple[dict[str, Any]
     try:
         return _glavapu_analysis_payload(known), diagnosis
     except HTTPException as second:
-        if second.status_code != 400:
+        if not _glavapu_is_territory_refusal(second):
             raise
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Калькулятор ГлавАПУ знает {len(known)} участков по отдельности, "
-                "а вместе территорию по ним не собирает"
-                + (f" (незнакомых нет)" if not unknown and not unchecked else "")
-                + ". Уберите из списка лишние участки и повторите: скорее всего, "
-                "они не смежные."
-            ),
+        raise _glavapu_territory_refusal(
+            f"Калькулятор ГлавАПУ знает {len(known)} участков по отдельности, "
+            "а вместе территорию по ним не собирает"
+            + (f" (незнакомых нет)" if not unknown and not unchecked else "")
+            + ". Уберите из списка лишние участки и повторите: скорее всего, "
+            "они не смежные."
         ) from second
 
 
@@ -450,8 +514,8 @@ def analyze_cadastral_territory(req: CadastralAnalysisRequest) -> dict[str, Any]
         "calculator_url": calculator_url,
         "warnings": warnings,
         "source": {
-            "service": "genplan.tech / glavapu-api.ru",
-            "analysis_endpoint": "glavapu-api.ru/api/analysis",
+            "service": urllib.parse.urlsplit(_GLAVAPU_ANALYSIS_URL).netloc,
+            "analysis_endpoint": _GLAVAPU_ANALYSIS_URL.removeprefix("https://"),
             "calculated_at": date.today().isoformat(),
         },
     }

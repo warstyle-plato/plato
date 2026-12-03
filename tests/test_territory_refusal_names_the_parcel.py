@@ -48,12 +48,9 @@ def _territory(numbers: list[str]) -> dict:
 
 
 def _refusal() -> HTTPException:
-    return HTTPException(
-        status_code=400,
-        detail=(
+    return core._glavapu_territory_refusal(
             "Калькулятор территории вернул ошибку: "
             "Анализ территории не найден или БД вернула пустой результат"
-        ),
     )
 
 

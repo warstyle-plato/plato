@@ -1842,7 +1842,7 @@ def _split_message(text: str, limit: int = 3900) -> list[str]:
 
 
 def _deliver_management_reports() -> list[dict[str, Any]]:
-    """Сводки руководству с ядра — подписчикам: сообщение и PDF.
+    """Сводки руководству с ядра — подписчикам только PDF-файлом.
 
     Ядро собирает их в 9:00 МСК и отдаёт каждую ровно один раз (второй воркер
     получает пустую очередь). Что дошло и что нет, с причиной, возвращается
@@ -1856,15 +1856,13 @@ def _deliver_management_reports() -> list[dict[str, Any]]:
         pdf = base64.b64decode(item["pdf"]) if item.get("pdf") else b""
         results: dict[str, str] = {}
         for chat in item.get("chats") or []:
+            if not pdf:
+                results[str(chat)] = item.get("error") or "PDF сводки не подготовлен."
+                continue
             try:
-                for part in _split_message(item["text"]):
-                    core._telegram_send_message(int(chat), part)
-                if pdf:
-                    core._telegram_send_document_bytes(
-                        int(chat), pdf, item.get("filename") or "svodka.pdf",
-                        caption=f"Сводка «{html.escape(item['project'])}» — PDF")
-                elif item.get("error"):
-                    core._telegram_send_message(int(chat), html.escape(item["error"]))
+                core._telegram_send_document_bytes(
+                    int(chat), pdf, item.get("filename") or "svodka.pdf",
+                    caption=f"Сводка «{html.escape(item['project'])}» — PDF")
                 results[str(chat)] = ""
             except Exception as exc:  # noqa: BLE001 — причина уходит владельцу
                 results[str(chat)] = f"{type(exc).__name__}: {exc}"

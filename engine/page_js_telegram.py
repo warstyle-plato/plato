@@ -295,6 +295,7 @@ async function runTelegramLaunch(){
   // Москва сюда не идёт — у неё свой запуск по кадастру ниже; здесь область
   // и другой регион, тем же путём, что на сайте.
   resetAll();
+  if(await resetAll.rateRefresh===false||!launchCurrent())return;
   let parcelNote='';
   const parcel=telegramCad;
   if(parcel){
@@ -349,6 +350,7 @@ async function runTelegramLaunch(){
   // ними, расходясь с сайтом на одинаковых вводных. Правки после расчёта
   // живут в режиме редактирования — он открывает проект своей карточки.
   resetAll();
+  if(await resetAll.rateRefresh===false||!launchCurrent())return;
   writeCadastralField(telegramCad);
   openTab('inputs');
   const status=document.getElementById('cadastralStatus');
@@ -380,6 +382,7 @@ async function runTelegramLaunch(){
   // задаёт бот, всё незаданное — умолчания движка, а не остатки прежнего
   // проекта из WebView.
   resetAll();
+  if(await resetAll.rateRefresh===false||!launchCurrent())return;
   await applyTelegramManualTep(sessionData.manual_tep);
  }
 }

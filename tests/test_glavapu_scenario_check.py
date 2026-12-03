@@ -51,7 +51,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 # Выгрузка кнопкой «Excel» калькулятора из `genplan_assets` после того, как
 # драйвер выставил сценарий Нагатино (14,62 га, аренда). Ставки квартала —
 # умолчания самого калькулятора: анализ территории подставлен
-# (`glavapu_analysis_stub_nagatino.json`), до glavapu-api.ru песочница не
+# (`glavapu_analysis_stub_nagatino.json`), до genplan.mos.ru песочница не
 # достаёт. Числа годятся для проверки разбора, а не как ответ города.
 XLSX = FIXTURES / "glavapu_scenario_nagatino_vendored.xlsx"
 NUMBERS = ["77:05:0004001:1"]

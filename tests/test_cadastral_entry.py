@@ -38,7 +38,7 @@ def test_router_tries_glavapu_before_the_region():
     # Префикс 50: сам по себе не выбирает область — сначала ГлавАПУ.
     assert "const insideMoscow=!!((analysis||{}).territory||{}).inside_moscow;" in page
     assert "if(insideMoscow)return obtainCadastralTep(analysis);" in page
-    assert "if(regionOnly)return calculateMo(raw);" in page
+    assert "if(regionOnly&&(analysis||territoryRefused))return calculateMo(raw);" in page
 
 
 def test_ksr_reference_is_built_in_and_not_uploaded():

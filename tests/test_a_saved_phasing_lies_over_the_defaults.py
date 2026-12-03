@@ -65,6 +65,9 @@ SNAPSHOT = """async ([x, t, ph])=>{
   try{
     applyProjectSnapshot(asStored({inputs:Object.assign({},INPUT_DEFAULT,x),tep:t,
       phasing:Object.assign({},ph,{discrete:{offices:2}}),scenario:'base'}));
+    // Object visibility belongs to this snapshot's calculated rows, not the
+    // result of the preceding snapshot which replacement now invalidates.
+    await calculate();
     renderPhasing();
   }catch(e){out.partial_error=String(e&&e.message||e)}
   out.partial=(%s)();
