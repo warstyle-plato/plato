@@ -68,6 +68,20 @@ def test_only_the_known_structured_400_is_a_parcel_refusal(monkeypatch, field):
     assert core._glavapu_knows_number(NUMBERS[0]) is False
 
 
+@pytest.mark.parametrize("oversized", [False, True])
+def test_400_refusal_requires_a_complete_bounded_json_body(monkeypatch, oversized):
+    raw = json.dumps({"message": EMPTY_TERRITORY}, ensure_ascii=False).encode()
+    if oversized:
+        raw += b" " * (8192 - len(raw)) + b"not-json-after-the-limit"
+    calls = http_error(monkeypatch, 400, raw)
+    with TestClient(core.app) as client:
+        response = client.post("/cadastral/analyze", json={"cadastral_numbers": NUMBERS if oversized else NUMBERS[0]})
+    assert response.status_code == (502 if oversized else 400)
+    assert response.headers.get(MARKER) == (None if oversized else "territory-not-found")
+    assert len(calls) == 1
+    assert "not-json" not in response.text
+
+
 def test_known_words_in_unstructured_or_other_status_errors_are_not_a_parcel_verdict(monkeypatch):
     for status, body in [(400, EMPTY_TERRITORY.encode()), (403, {"message": EMPTY_TERRITORY}),
                          (404, {"detail": EMPTY_TERRITORY})]:

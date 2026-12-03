@@ -235,7 +235,8 @@ def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict
             territory_not_found = False
             if exc.code == 400:
                 try:
-                    error = _glavapu_json_payload(exc.read(8192))
+                    error_raw = exc.read(8193)
+                    error = _glavapu_json_payload(error_raw) if len(error_raw) <= 8192 else None
                     if isinstance(error, dict):
                         reason = error.get("message") or error.get("detail")
                         territory_not_found = (isinstance(reason, str) and reason.strip().rstrip(".")
