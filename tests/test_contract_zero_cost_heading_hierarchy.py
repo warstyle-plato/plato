@@ -285,19 +285,33 @@ def test_source_only_unknown_entry_does_not_replace_a_real_source_parent_of_othe
 
 def test_source_only_scope_reaches_excel_without_becoming_a_parent_volume():
     import io
+    import json
     from openpyxl import load_workbook
     import developaid_contract_comparison_export as export
     from tests.test_contract_rds_projection import card,edition
-    native=card([edition()]);view=native['rds_comparison']
     source=parsed([('8','Учебное оборудование','шт','1')+('-',)*6])['structure'][0]
-    view['headings'].insert(0,source)
+    current=edition();current['estimates'][0]['structure'].insert(0,source)
+    native=card([current]);view=native['rds_comparison']
+    assert len(view['rows'])==len(current['estimates'][0]['positions'])
     meta=export.bind_snapshot('Учебный',view['cut'],'c'*64,
         {**native,'contract_id':'c'*64}, {'contract':'Учебный'})
     book=load_workbook(io.BytesIO(export.workbook(meta,view,view['rows'])))
-    found=next(row[1]for row in book.active if row[0].value=='8'and row[1].value=='Учебное оборудование')
-    assert 'Исходная позиция РДС: 1 шт' in found.comment.text
+    sheet=book.active
+    found=next(row[1]for row in sheet if row[0].value=='8'and row[1].value=='Учебное оборудование')
+    assert sheet['W6'].value=='Количество по РДС'
+    assert sheet.cell(found.row,3).value==source['unit']=='шт'
+    quantity=sheet.cell(found.row,23)
+    assert quantity.value==source['quantity']==1 and quantity.data_type=='n'
+    assert 'не подтверждает выполнение' in quantity.comment.text
+    assert all(sheet.cell(found.row,column).value is None for column in range(4,23))
+    assert 'Исходная позиция РДС.' in found.comment.text
+    assert source['unknown_reason'] in found.comment.text
+    assert json.dumps(source['source_cost_cells'],ensure_ascii=False) in found.comment.text
+    assert 'Источник позиции РДС: '+current['title']+'; SHA256: '+current['estimate_sha256'] in found.comment.text
+    assert '; страница '+str(source['page'])+'; индекс расчёта в PDF 0; исходный номер позиции 8.' in found.comment.text
     assert 'не принято за объём родительской работы' in found.comment.text
     assert 'Объём по заголовку РДС'not in found.comment.text
+    book.close()
 
 
 @pytest.mark.parametrize('title',['Раздел 2. Корпус 2','Раздел2. Корпус2','Раздел №2','Раздел. Корпус2'])

@@ -49,7 +49,10 @@ def test_selected_execution_and_price_survive_without_double_trees(pair):
     assert len(view['raw_source_rows']) == 2
     active = correction.materialize(view, row)
     assert active['physical_items'] == next(r for r in before['rows'] if r['id'] == pair['old'])['physical_items']
-    assert len(json.dumps(view)) < len(json.dumps(before)) + 30000
+    # Native job results store UTF-8 bytes, without ASCII-escaping source text.
+    def encoded_size(value):
+        return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode('utf-8'))
+    assert encoded_size(view) < encoded_size(before) + 30000
     assert row['source_correction']['provenance']['price']['raw_id'] == pair['new']
 
 
