@@ -115,6 +115,21 @@ def test_closed_contract_reference_allows_only_identifier_and_calendar_date(text
     assert risk._payment_purpose(text)[0] == category
 
 
+def test_native_mixed_purposes_keep_legacy_cash_and_move_only_new_labels(tmp_path):
+    result = observe(purpose_book(tmp_path, [
+        ('Аванс по договору №1 и возврат займа', None, 100),
+        ('Оплата выполненных работ по договору №1 и выплата компенсации', None, 200),
+        ('Возврат гарантийного удержания по договору №1 и оплата материалов', None, -30),
+    ]), child())
+    assert result['paid'] == result['confirmed_paid'] == 270
+    assert result['paid_advance_labelled'] == result['confirmed_paid_advance_labelled'] == 100
+    assert result['unworked'] == 250 and result['payments_count'] == 3
+    scope = result['payment_breakdown']['confirmed']
+    assert scope['state'] == 'complete' and scope['total'] == 270
+    assert scope['categories']['unclassified'] == {'amount': 270, 'count': 3}
+    assert all(scope['categories'][key]['amount'] == 0 for key in ('advance', 'execution', 'guarantee_return'))
+
+
 def test_known_subset_never_calls_paid_minus_advance_execution(tmp_path):
     result = observe(purpose_book(tmp_path, [('Аванс', None, 400),
         ('Оплата по договору', None, 100)], unresolved=True), child())
