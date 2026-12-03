@@ -388,7 +388,7 @@ def test_changed_work_names_cannot_prove_annual_and_lifetime_cash_disjointness()
     assert parts=={'works':None,'materials':None,'split':False}and dated==[]
 
 
-def native_card_from_row(row,cut='2026-02-01'):
+def native_card_from_row(row,cut='2026-02-01',*,contract_id='c'*64):
     import developaid_contract_fact as fact
     from tests.test_contract_rds_projection import card,edition
     current=edition(date='2025-01-01')
@@ -398,7 +398,7 @@ def native_card_from_row(row,cut='2026-02-01'):
     estimate['links']['positions'][0].update(key=__import__('developaid_contract_schedule_links').position_key(position),
         quantity=10,amount=1000,work_amount=400,material_amount=600)
     current['schedule']['lines'][0].update(name='Монтаж стены')
-    result=card([current],fact.acts(row),cut=cut)
+    result=card([current],fact.acts(row),cut=cut,contract_id=contract_id)
     return result
 
 
@@ -555,7 +555,9 @@ def test_native_page_displays_lifetime_scope_and_numeric_zero_in_register_and_ca
     from playwright.sync_api import expect
     from tests.test_monitor_cumulative_controls import browser_page
     changes={k:0 for k in ['O8','P8','Q8','R8','S8','T8','U8','V8','W8','X8','Y8','Z8','AA8','AB8','AC8','AC9']}
-    row=register(context,split=True,changes=changes);native=native_card_from_row(row)
+    row=register(context,split=True,changes=changes)
+    native=native_card_from_row(row,contract_id=row['id'])
+    assert native['contract_id']==row['id']  # Fixture ownership is set at construction, never repaired after transport.
     display.attach({'rows':[row]},'2026-02-01')
     with browser_page(width)as(page,responses,errors):
         responses.data.update(rows=[row],cut='2026-02-01')
