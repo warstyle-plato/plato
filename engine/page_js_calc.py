@@ -97,13 +97,24 @@ function generateRateCurve(){
  return rates;
 }
 
-async function refreshCurrentKeyRate(recalculate=true){
+async function refreshCurrentKeyRate(recalculate=true,owner=null){
+ const current=()=>!owner||(owner.inputs===inputs&&owner.reset===resetRun&&owner.calculation===calcRun);
  const status=document.getElementById('cbrRateStatus');
  if(status)status.textContent='Получаю текущую ставку Банка России…';
+ const controller=owner&&typeof AbortController==='function'?new AbortController():null;
+ let rateTimer;
  try{
-   const response=await fetch('/current-key-rate?_='+Date.now(),{cache:'no-store'});
-   if(!response.ok)throw new Error('Банк России не ответил');
-   const data=await response.json();
+   const request=(async()=>{
+    const response=await fetch('/current-key-rate?_='+Date.now(),{cache:'no-store',...(controller?{signal:controller.signal}:{})});
+    if(!response.ok)throw new Error('Банк России не ответил');
+    return await response.json();
+   })();
+   // Запуск ждёт ответ целиком, включая тело. При отказе за 10 секунд
+   // продолжаем с явно подписанным сохранённым значением, без нового запроса.
+   const data=await(owner?Promise.race([request,new Promise((_,reject)=>{
+    rateTimer=setTimeout(()=>{reject(new Error('Ставка не получена вовремя'));if(controller)controller.abort()},10000);
+   })]):request);
+   if(!current())return false;
    inputs.rate_start_pct=Number(data.rate||14);
    inputs.rate_start_date=String(data.date||new Date().toISOString().slice(0,10));
    if(document.getElementById('rateStartPct'))rateStartPct.value=inputs.rate_start_pct;
@@ -112,11 +123,15 @@ async function refreshCurrentKeyRate(recalculate=true){
        '% · '+(data.live?'Банк России':'Резервное значение')+' · '+dateRu(inputs.rate_start_date);
    }
  }catch(e){
+   if(!current())return false;
    if(status)status.textContent='Не удалось обновить; используется сохранённое значение · '+dateRu(inputs.rate_start_date);
+ }finally{
+   if(rateTimer!==undefined)clearTimeout(rateTimer);
  }
  generateRateCurve();
  renderRates();
  if(recalculate)calculate();
+ return true;
 }
 
 function renderRateCurveChart(){

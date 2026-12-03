@@ -61,6 +61,7 @@ const box = {value: %(value)s};
 // и последнее значение прячет то, что стояло до него.
 const said = [];
 const status = {
+  style: {},
   set textContent(v){ said.push(String(v)); },
   set innerHTML(v){ said.push(String(v)); },
   get textContent(){ return said[said.length - 1] || ''; },
