@@ -113,7 +113,7 @@ def _selected_slug(project, raw, alias_pin, configured):
     if raw is None:
         return source
     try:
-        value = identity.strict_json(raw)
+        value = identity.strict_json(raw.decode('utf-8'))
     except (identity.IdentityProblem, ValueError, UnicodeError, RecursionError):
         _invalid()
     if not isinstance(value, dict):
