@@ -82,10 +82,10 @@ async def monitor_native_source_export(request: Request) -> Response:
     project = body.get('project')
     if (set(body) - allowed or not required <= set(body)
             or body.get('purpose') != 'contracts_native_replay_v1'
-            or operation not in {'catalog', 'part', 'finish'}
+            or operation not in {'catalog', 'part', 'finish', 'fit'}
             or not isinstance(project, str) or not project.strip() or len(project) > 200):
         return _bootstrap_error(422, 'invalid_request')
-    if operation != 'catalog' and (not isinstance(body.get('expected_generation'), str)
+    if operation not in {'catalog', 'fit'} and (not isinstance(body.get('expected_generation'), str)
             or not re.fullmatch('[0-9a-f]{64}', body['expected_generation'])):
         return _bootstrap_error(422, 'invalid_request')
     if operation == 'part' and (type(body.get('part_index')) is not int or not 0 <= body['part_index'] < 128):
@@ -110,7 +110,19 @@ async def monitor_native_source_export(request: Request) -> Response:
     except HTTPException:
         raise
     except bootstrap.BootstrapProblem as exc:
-        return _bootstrap_error(exc.status, exc.code)
+        if operation != 'fit':
+            return _bootstrap_error(exc.status, exc.code)
+        # An incomplete measurement is a closed diagnostic, never a prefix.
+        # It still needs current auth after capture, encode and reflection.
+        captured = bootstrap.fit_failure(exc)
+        encoded = await run_in_threadpool(bootstrap.encode, captured,
+                                          _lease=request.scope.get('_native_bootstrap_lease'))
+        for credential in request.state.native_bootstrap_credentials:
+            escaped = json.dumps(credential.decode('utf-8'), ensure_ascii=False)[1:-1].encode()
+            if credential in encoded or escaped in encoded:
+                return _bootstrap_error(503, 'credential_reflection')
+        _require_admin_key(body.get('key', ''), 'Монитор проекта', body.get('session', ''))
+        return Response(encoded, status_code=exc.status, media_type='application/json', headers=_BOOTSTRAP_PRIVATE)
     except Exception as exc:
         logging.getLogger('developaid.monitor').error('Native source export unavailable (%s)', type(exc).__name__)
         return _bootstrap_error(503, 'source_unavailable')
