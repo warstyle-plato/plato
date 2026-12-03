@@ -1569,6 +1569,11 @@ def _core_post(url: str, payload: dict[str, Any], timeout: float) -> dict[str, A
         finally:
             if document_budget:
                 exc.close()
+        # Предметный отказ ГлавАПУ должен пройти через наше ядро без
+        # превращения в сбой связи; прочие ошибки источника остаются 502.
+        if (url == _core_api_url("/cadastral/analyze") and exc.code == 400
+                and (exc.headers or {}).get("X-DevelopAid-Source-Result") == "territory-not-found"):
+            raise _glavapu_territory_refusal(detail) from exc
         raise HTTPException(
             status_code=502,
             detail=detail or f"Ядро расчёта ответило ошибкой {exc.code}.",

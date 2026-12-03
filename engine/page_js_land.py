@@ -129,22 +129,25 @@ async function obtainTep(){
  if(outside.length)return obtainOtherRegionTep(rejectedNote);
 
  status.textContent='Определяю, где находится участок…'+rejectedNote;
- let analysis=null,failure='';
+ dropGlavapuPreview();dropMoPreview();
+ let analysis=null,failure='',territoryRefused=false;
  try{
   const response=await fetch('/cadastral/analyze',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cadastral_numbers:raw})
   });
   const data=await response.json();
+  territoryRefused=response.status===400&&!!response.headers&&response.headers.get('X-DevelopAid-Source-Result')==='territory-not-found';
   if(response.ok&&(data.recognized||[]).length)analysis=data;else failure=serverDetail(data)||'территория не сформирована';
  }catch(e){failure=String(e.message||e)+CONNECTION_HINT}
 
  const insideMoscow=!!((analysis||{}).territory||{}).inside_moscow;
  if(insideMoscow)return obtainCadastralTep(analysis);
- if(regionOnly)return calculateMo(raw);
+ if(regionOnly&&(analysis||territoryRefused))return calculateMo(raw);
  if(analysis)return obtainCadastralTep(analysis);
  // Тупик без выхода читается как «сервис сломан»: сведения ЕГРН по этим же
  // номерам доступны всегда, и путь дальше через них есть.
  status.innerHTML='<span class="import-error">Не получилось определить, где находится участок. '+escapeHtml(failure)+
+  ' Значения проекта не обновлены.'+
   '</span> <span style="font-size:11px;color:#777">Данные об участке можно посмотреть кнопкой «Только данные об участке», '+
   'а готовый ТЭП — загрузить своим файлом.</span>';
 }
