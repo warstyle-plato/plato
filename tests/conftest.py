@@ -153,6 +153,11 @@ if os.environ.get("TESTS_ALLOW_NETWORK", "").strip() not in {"1", "true", "yes"}
                 f"тесты не разрешают внешнее имя: {where} (tests/conftest.py)")
         return _socket_getaddrinfo(*args, **kwargs)
 
+    # Pytest and `from tests import conftest` can load this file as distinct
+    # modules. A second boundary must bind the public resolver parameters,
+    # rather than treating the first wrapper's *args/**kwargs as its API.
+    _getaddrinfo.__signature__ = _getaddrinfo_signature
+
     def _connect(self, address):
         _refuse_external(self, address)
         return _socket_connect(self, address)

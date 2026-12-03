@@ -60,7 +60,7 @@ def test_localhost_stays_open() -> None:
         server.close()
 
 
-def _instrumented_network_boundary(*, allow_network=""):
+def _instrumented_network_boundary(*, allow_network="", installations=1):
     """Execute the actual conftest boundary with a fake OS resolver/socket.
 
     Never call the real DNS backend, including when checking the broken old
@@ -99,9 +99,64 @@ def _instrumented_network_boundary(*, allow_network=""):
         AF_INET=socket.AF_INET, AF_INET6=socket.AF_INET6, gaierror=socket.gaierror, EAI_NONAME=socket.EAI_NONAME)
     environment = {"TESTS_ALLOW_NETWORK": allow_network, "PYTEST_CURRENT_TEST": "dns-boundary-owner (call)",
                    "HTTP_PROXY": "http://synthetic-proxy.invalid", "https_proxy": "http://synthetic-proxy.invalid"}
-    scope = {"socket": facade, "ipaddress": ipaddress, "inspect": inspect, "re": re, "os": SimpleNamespace(environ=environment)}
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(conftest.__file__), "exec"), scope)
+    code = compile(ast.Module(body=nodes, type_ignores=[]), str(conftest.__file__), "exec")
+    for _ in range(installations):
+        # Pytest loads `conftest`, while a diagnostic test imports
+        # `tests.conftest`: separate globals, the same socket module.
+        scope = {"socket": facade, "ipaddress": ipaddress, "inspect": inspect, "re": re, "os": SimpleNamespace(environ=environment)}
+        exec(code, scope)
     return facade, scope, calls, marker, environment, os_lookup
+
+
+def test_another_conftest_module_preserves_resolver_signature_and_forwarding():
+    sock, scope, calls, marker, _, backend = _instrumented_network_boundary(installations=2)
+    assert inspect.signature(sock.getaddrinfo) == inspect.signature(backend)
+    args = ("127.0.0.1", "https", socket.AF_UNSPEC, socket.SOCK_STREAM)
+    assert sock.getaddrinfo(*args, flags=socket.AI_CANONNAME) is marker
+    assert sock.getaddrinfo(host=None, port=0, flags=socket.AI_PASSIVE) is marker
+    assert calls == [("resolver", args, {"flags": socket.AI_CANONNAME}),
+                     ("resolver", (), {"host": None, "port": 0, "flags": socket.AI_PASSIVE})]
+    with pytest.raises(socket.gaierror):
+        sock.getaddrinfo("external-source.example", 443)
+    assert len(calls) == 2
+    assert len(scope["_EXTERNAL_ATTEMPTS"]) == 1
+
+
+@pytest.mark.parametrize("args,kwargs", [
+    (("outside.example",), {}),
+    (("outside.example", 443), {"unknown_flag": 1}),
+    (("outside.example", 443), {"host": "duplicate.example"}),
+    (("outside.example", 443, 0, 0, 0, 0, 0), {}),
+])
+def test_nested_guard_binds_malformed_calls_before_classification(args, kwargs):
+    sock, scope, calls, _, _, _ = _instrumented_network_boundary(installations=2)
+    def classify(_host):
+        pytest.fail("nested malformed call reached hostname classification")
+    scope["_offline_dns_host"] = classify
+    with pytest.raises(TypeError):
+        sock.getaddrinfo(*args, **kwargs)
+    assert calls == []
+    assert scope["_EXTERNAL_ATTEMPTS"] == {}
+
+
+def test_nested_guard_keeps_mock_backend_typeerror_and_reentrant_calls():
+    sock, scope, calls, marker, _, _ = _instrumented_network_boundary(installations=2)
+    inner_scope = scope["_socket_getaddrinfo"].__globals__
+    def backend(host, *args, **kwargs):
+        calls.append(("mock", host, args, kwargs))
+        if host is None:
+            return sock.getaddrinfo("127.0.0.1", *args, **kwargs)
+        if not isinstance(host, str):
+            raise TypeError("native mock rejects unsupported host")
+        return marker
+    inner_scope["_socket_getaddrinfo"] = backend
+    assert sock.getaddrinfo(None, 0, flags=socket.AI_PASSIVE) is marker
+    assert calls == [("mock", None, (0,), {"flags": socket.AI_PASSIVE}),
+                     ("mock", "127.0.0.1", (0,), {"flags": socket.AI_PASSIVE})]
+    value = object()
+    with pytest.raises(TypeError, match="native mock rejects unsupported host"):
+        sock.getaddrinfo(value, 443)
+    assert calls[-1] == ("mock", value, (443,), {})
 
 
 @pytest.mark.parametrize("host", [
