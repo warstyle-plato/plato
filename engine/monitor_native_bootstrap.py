@@ -39,10 +39,16 @@ async def _native_bootstrap_body(request: Request):
                 return _bootstrap_error(422, 'invalid_request')
             if value:
                 credentials.append(value.encode())
+                if value.strip():
+                    credentials.append(value.strip().encode())
         header_keys = request.headers.getlist('x-developaid-admin-key')
-        if len(header_keys) > 1 or any(len(value.encode()) > 16384 for value in header_keys):
+        if len(header_keys) > 1 or any(len(value) > 4096 or len(value.encode()) > 16384 for value in header_keys):
             return _bootstrap_error(422, 'invalid_request')
-        credentials.extend(value.encode() for value in header_keys if value)
+        for value in header_keys:
+            if value:
+                credentials.append(value.encode())
+                if value.strip():
+                    credentials.append(value.strip().encode())
         request.state.native_bootstrap_body = body
         request.state.native_bootstrap_credentials = tuple(credentials)
         request.state.native_bootstrap_raw = bytes(raw)
@@ -94,7 +100,9 @@ async def monitor_native_source_export(request: Request) -> Response:
             expected_generation=body.get('expected_generation', ''), part_index=body.get('part_index'), _lease=lease)
         encoded = await run_in_threadpool(bootstrap.encode, captured, _lease=lease)
         for credential in request.state.native_bootstrap_credentials:
-            if credential in encoded or any(credential in raw for raw in captured.reflection_buffers):
+            escaped = json.dumps(credential.decode('utf-8'), ensure_ascii=False)[1:-1].encode()
+            if (credential in encoded or escaped in encoded
+                    or any(credential in raw for raw in captured.reflection_buffers)):
                 return _bootstrap_error(503, 'credential_reflection')
         # No source I/O/serialization follows this final current authorization.
         _require_admin_key(body.get('key', ''), 'Монитор проекта', body.get('session', ''))

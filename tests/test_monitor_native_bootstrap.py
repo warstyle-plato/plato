@@ -708,3 +708,34 @@ def test_cancelled_asgi_waiter_does_not_release_a_still_running_source_worker(sa
         await asyncio.sleep(.01)
       else:pytest.fail('finished cancelled worker retained admission')
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('length',[4096,4097])
+def test_current_header_character_bound_precedes_private_lookup(saved,monkeypatch,length):
+    credential='X'*length
+    monkeypatch.setenv('DEVELOPAID_ADMIN_KEY',credential)
+    body={'project':PROJECT,'purpose':bootstrap.PURPOSE,'operation':'catalog'}
+    if length>4096:
+        monkeypatch.setattr(bootstrap,'capture',lambda *a,**k:pytest.fail('oversize header reached private source lookup'))
+    answer=saved['client'].post(PATH,json=body,headers={'X-Developaid-Admin-Key':credential})
+    assert answer.status_code==(200 if length==4096 else 422)
+    assert credential not in answer.text
+    assert answer.headers['cache-control']=='private, no-store'
+    assert answer.headers['x-content-type-options']=='nosniff'
+
+
+
+def test_effective_trimmed_auth_credential_is_checked_in_raw_anchors(saved):
+    (saved['root'].parent/'.aliases.json').write_text(json.dumps({'aliases':{},'metadata':KEY}))
+    answer=http(saved,key=' '+KEY+' ')
+    assert answer.status_code==503 and answer.json()['code']=='credential_reflection'
+    assert KEY not in answer.text
+
+
+def test_json_escaped_dto_string_cannot_echo_current_credential(saved,monkeypatch):
+    secret='synthetic-quoted-"-credential'
+    monkeypatch.setenv('DEVELOPAID_ADMIN_KEY',secret)
+    ledgers.store_archive(secret,archive([('Native.xlsx',book())]),'2036-08-19','Native.zip')
+    answer=saved['client'].post(PATH,json={'key':secret,'project':secret,'purpose':bootstrap.PURPOSE,'operation':'catalog'})
+    assert answer.status_code==503 and answer.json()['code']=='credential_reflection'
+    assert secret not in answer.text
