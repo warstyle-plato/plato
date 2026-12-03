@@ -168,7 +168,7 @@ def test_late_reset_rate_cannot_rewrite_newer_page_inputs_or_a_result(monkeypatc
         page.wait_for_function("document.getElementById('telegramDoneBanner')!==null",timeout=90000)
         held=_hold_rates(page)
         with page.expect_request('**/current-key-rate?*'):
-            page.evaluate('resetAll();window.oldResetRate=resetAll.rateRefresh')
+            page.evaluate('()=>{resetAll();window.oldResetRate=resetAll.rateRefresh}')
         assert len(held)==1
         if replacement=='calculate':
             page.evaluate("async()=>{inputs.rate_start_pct=9;rateStartPct.value=9;renderInputs();await calculate();window.newRateResult=lastResult}")
