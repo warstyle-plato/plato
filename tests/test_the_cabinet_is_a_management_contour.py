@@ -131,7 +131,7 @@ def test_every_internal_surface_carries_the_contour() -> None:
             assert navigation.global_navs == navigation.local_navs == 1
             assert navigation.views == ["monitor", "money", "contracts", "data"]
             assert navigation.nested_views == []
-            assert 'class="monitor-page-header"' in answer.text
+            assert 'class="management-page-header"' in answer.text
             assert 'src="/guide/assets/logo.webp"' in answer.text
             assert 'class="monitor-navigation"' not in answer.text
             assert "Разделы DevelopAid" not in answer.text

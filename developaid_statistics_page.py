@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+import management_shell
+
 import html
 from datetime import date, datetime
 from functools import lru_cache
@@ -478,8 +480,8 @@ def _render_matrix(payload: dict[str, Any]) -> str:
 _CSS = """
 *{box-sizing:border-box}body{margin:0;background:#f4f5f7;color:#202833;font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif}
 .wrap{max-width:1600px;margin:auto;padding:0 22px 40px}/* Эмблема — чёрное на белом, без прозрачности: она одна на все поверхности и лежит в `PAGE`, а копии с альфой негде обновлять. На светлой странице белый прямоугольник вокруг букв виден цветом (владелец, 31.08.2026), поэтому фон снимается наложением: multiply оставляет буквы и растворяет белое в любой светлой подложке. */
-.brandbar{padding:22px 0 0}.brandbar img{display:block;width:min(360px,58vw);height:auto;mix-blend-mode:multiply}.brandline{height:8px;background:#050505;margin-top:12px}
-h1{font-size:34px;margin:26px 0 8px}h2{font-size:20px;margin:0 0 7px}.sub,.note,.small{color:#737d8d}.note{line-height:1.5;margin-bottom:12px}
+
+h2{font-size:20px;margin:0 0 7px}.sub,.note,.small{color:#737d8d}.note{line-height:1.5;margin-bottom:12px}
 .filters{display:grid;grid-template-columns:1.1fr .9fr repeat(4,1fr) auto;gap:8px;background:#fff;border:1px solid #dfe4ea;border-radius:14px;padding:14px;margin:16px 0 18px}
 .field label{display:block;font-size:10px;color:#788291;margin-bottom:5px}.field .hint{font-size:9px;color:#98a0ab;margin-top:3px}
 input,select,button{width:100%;height:42px;border:1px solid #d5dae2;border-radius:8px;background:#fff;padding:0 9px;font:inherit}
@@ -497,7 +499,7 @@ th{background:#fafbfc;color:#717b89;font-size:10px;text-transform:uppercase;text
 .legal-footer{display:flex;gap:18px;flex-wrap:wrap;padding:16px 0 24px;margin-top:26px;font-size:11px;color:#737d8d;border-top:1px solid #dfe4ea}
 .legal-footer a{color:#737d8d}
 @media(max-width:1100px){.filters{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:700px){.filters{grid-template-columns:1fr}.wrap{padding:0 10px 30px}h1{font-size:29px}}
+@media(max-width:700px){.filters{grid-template-columns:1fr}.wrap{padding:0 10px 30px}}
 """
 
 
@@ -526,14 +528,13 @@ def _page(core, region: str, housing_class: str, areas: dict[str, float],
         'то же отношение, что у расчёта DevelopAid (две выгрузки ГлавАПУ), — и такая ячейка помечается grade C. '
         'Для источников на площадь квартир используется введённая продаваемая площадь жилья.</div>')
 
-    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
+    page = f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DevelopAid — Свод источников себестоимости</title>
+<title>__DEVELOPAID_MANAGEMENT_TITLE__</title>
 <style>{_CSS}{_contour.STYLE}</style></head>
-<body><div class="wrap">
-<div class="brandbar"><a href="/" title="DevelopAid"><img src="/guide/assets/logo.webp" alt="ПЛАТО"></a><div class="brandline"></div></div>
-{_contour.markup("/statistics")}
-<h1>Себестоимость: свод источников</h1>
+<body>__DEVELOPAID_MANAGEMENT_HEADER__
+__DEVELOPAID_MANAGEMENT_NAVIGATION__
+<div class="wrap">
 <div class="sub">Строки — параметры DevelopAid, столбцы — источники. У источника берётся только то,
 что содержит его методика: чего в ней нет, то остаётся пустой ячейкой, а не подставляется оценкой.
 Раскрытые данные сначала приводятся к базе строки (ГНС, наземная, подземная), потом агрегируются.</div>
@@ -561,7 +562,8 @@ B — механический пересчёт базы или класса; C 
 наземная {_fmt_area(areas.get('above_ground_gns_sqm'))} м².
 Расчётная общая площадь здания {_fmt_area(areas.get('building_total_sqm'))} м².</div></div>
 {LEGAL_FOOTER_PLACEHOLDER}
-</div></body></html>'''.replace(LEGAL_FOOTER_PLACEHOLDER, legal_footer_html(core))
+</div></body></html>'''
+    return management_shell.apply(page, '/statistics', version=str(getattr(core, 'VERSION', '') or ''), print_title=True).replace(LEGAL_FOOTER_PLACEHOLDER, legal_footer_html(core))
 
 
 def install(app, core):

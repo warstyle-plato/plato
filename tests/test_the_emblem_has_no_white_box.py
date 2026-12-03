@@ -39,64 +39,51 @@ def test_the_emblem_itself_is_opaque_white_backed() -> None:
     assert image.mode == "RGB", "у эмблемы появилась альфа — наложение больше не нужно"
 
 
-def test_every_surface_that_shows_it_blends_the_white_away() -> None:
-    surfaces = {
-        "developaid_statistics_page.py": ".brandbar img",
-        "auction_search/ui.py": ".brandbar img",
-        "market_search/cabinet.py": ".brand img",
-    }
-    for name, selector in surfaces.items():
-        body = (ROOT / name).read_text(encoding="utf-8")
-        start = body.index(selector + "{")
-        rule = body[start:body.index("}", start)]
-        assert "mix-blend-mode:multiply" in rule, f"{name}: белый фон эмблемы остался"
+def test_the_shared_emblem_has_one_blending_rule() -> None:
+    import management_shell
+    assert management_shell.STYLE.count('mix-blend-mode:multiply') == 1
+    for path in ('developaid_statistics_page.py', 'auction_search/ui.py',
+                 'market_search/cabinet.py', 'developaid_monitor_navigation.py'):
+        assert 'management_shell' in (ROOT / path).read_text()
 
 
-def test_the_page_background_shows_through(tmp_path) -> None:
-    """Пиксель между буквами обязан быть цветом страницы, а не белым."""
-    pw = pytest.importorskip("playwright.sync_api")
-    pytest.importorskip("PIL")
+@pytest.mark.parametrize('blend', [True, False])
+def test_the_page_background_shows_through(tmp_path, blend) -> None:
+    """Production header blends on a tinted host; removing multiply fails it."""
+    pw = pytest.importorskip('playwright.sync_api')
     from PIL import Image
-
     import browser_launch
-    import developaid_statistics_page as statistics
     import guide
     import main_legacy
+    import management_shell
 
     logo = base64.b64encode(guide.brand_logo(main_legacy)).decode()
-    page = (
-        "<!doctype html><html><head><meta charset='utf-8'><style>"
-        + statistics._CSS
-        + "</style></head><body><div class='wrap'><div class='brandbar'>"
-        + f"<img src='data:image/webp;base64,{logo}' alt='ПЛАТО'>"
-        + "</div></div></body></html>"
-    )
-    file = tmp_path / "brand.html"
-    file.write_text(page, encoding="utf-8")
-    shot = tmp_path / "brand.png"
+    style = management_shell.STYLE
+    if not blend:
+        style = style.replace('mix-blend-mode:multiply', 'mix-blend-mode:normal')
+    header = management_shell.header_markup('/statistics').replace(
+        management_shell.LOGO, 'data:image/webp;base64,' + logo)
+    html = ('<!doctype html><html><head><meta charset="utf-8"><style>' + style +
+            'body{margin:0}.management-page-header{background:#e7eef5}' +
+            '</style></head><body>' + header + '</body></html>')
+    shot = tmp_path / 'brand.png'
     with pw.sync_playwright() as play:
+        browser = browser_launch.launch(play)
         try:
-            browser = browser_launch.launch(play)
-        except Exception as exc:  # образ без Chromium — не поломка эмблемы
-            pytest.skip(f"Chromium недоступен: {exc}")
-        try:
-            tab = browser.new_page(viewport={"width": 900, "height": 260})
-            tab.goto(file.as_uri())
-            tab.wait_for_timeout(300)
-            box = tab.evaluate(
-                "()=>{const r=document.querySelector('.brandbar img')"
-                ".getBoundingClientRect();return [r.x,r.y,r.width,r.height]}")
+            tab = browser.new_page(viewport={'width': 900, 'height': 260})
+            tab.set_content(html, wait_until='load')
+            tab.wait_for_function('document.querySelector(".management-brand img").complete')
+            box = tab.locator('.management-brand img').bounding_box()
+            assert box and box['height'] == 26
             tab.screenshot(path=str(shot))
         finally:
             browser.close()
-
-    image = Image.open(shot).convert("RGB")
-    x, y, width, height = (int(v) for v in box)
-    # Угол картинки: в самой эмблеме он белый (проверено выше), букв там нет.
-    # Середина верхнего края не годится — туда попадает перекладина буквы.
-    sample = image.getpixel((x + 2, y + 2))
-    assert sample != (255, 255, 255), \
-        f"вокруг букв остался белый прямоугольник: {sample}"
-    body = image.getpixel((x + width // 2, y + height + 20))
-    assert max(abs(a - b) for a, b in zip(sample, body)) <= 6, \
-        f"фон эмблемы {sample} не совпал с фоном страницы {body}"
+    image = Image.open(shot).convert('RGB')
+    # At 26 px high the left corner is antialiased against the first letter.
+    # The upper-right corner is an opaque white part of the same source image.
+    sample = image.getpixel((int(box['x'] + box['width']) - 2, int(box['y']) + 2))
+    background = image.getpixel((890, 16))
+    matches = max(abs(a - b) for a, b in zip(sample, background)) <= 6
+    assert matches is blend, (blend, sample, background)
+    if not blend:
+        assert sample == (255, 255, 255), 'Контрпример обязан показать белый фон исходника'
