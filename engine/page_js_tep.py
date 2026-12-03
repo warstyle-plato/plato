@@ -241,7 +241,12 @@ async function resolveSitePosition(){
  if(!numbers.length)return;
  const key=numbers.join(',');
  if(sitePositionRun.key===key)return;
- sitePositionRun={key:key,state:'running',error:'',count:numbers.length};
+ const run={key:key,state:'running',error:'',count:numbers.length,
+  owner:telegramResultContext(),completion:null};
+ let complete;
+ run.completion=new Promise(resolve=>{complete=resolve});
+ sitePositionRun=run;
+ try{
  try{
   const response=await fetch('/cadastral/analyze',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({cadastral_numbers:numbers.join(', ')})});
@@ -249,18 +254,24 @@ async function resolveSitePosition(){
   let data={};try{data=raw?JSON.parse(raw):{}}catch(e){}
   if(!response.ok)throw new Error('разбор кадастра ответил '+response.status+(data.detail?': '+data.detail:''));
   // Пока шёл запрос, открыли другой проект — ответ не его.
-  if(sitePositionNumbers().join(',')!==key)return;
+  if(sitePositionRun!==run||!telegramResultContextMatches(run.owner)
+    ||sitePositionNumbers().join(',')!==key)return;
   if(!(data.recognized||[]).length)throw new Error('разбор кадастра не распознал номера участка');
   cadastralAnalysis=data;
   inputs._cadastral_analysis=cloneValue(data);
   const t=data.territory||{};
-  sitePositionRun.state=(t.district&&(t.inside_ttc===true||t.inside_ttc_known===true))?'done':'partial';
+  run.state=(t.district&&(t.inside_ttc===true||t.inside_ttc_known===true))?'done':'partial';
   if(typeof renderCadastralPreview==='function')try{renderCadastralPreview(data)}catch(e){}
  }catch(e){
-  sitePositionRun.state='error';
-  sitePositionRun.error=String((e&&e.message)||e);
+  run.state='error';
+  run.error=String((e&&e.message)||e);
  }
- calculate();
+ if(sitePositionRun===run&&telegramResultContextMatches(run.owner))calculate();
+ }finally{
+  // Resolve only this source task. A replacement run owns its own promise.
+  run.completion=null;
+  complete();
+ }
 }
 function sitePositionNote(){
  const r=sitePositionRun;

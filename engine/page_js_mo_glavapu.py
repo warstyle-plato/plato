@@ -955,6 +955,11 @@ function telegramDeliveryCurrent(operation){
  return telegramResultContextMatches(operation.context)&&calcIdle()
   &&calcRun===operation.ticket&&lastResult===operation.result;
 }
+function telegramCalculationSourceTask(context){
+ const run=typeof sitePositionRun==='object'?sitePositionRun:null;
+ return run&&run.completion&&run.owner&&telegramResultContextsEqual(context,run.owner)
+  ?run.completion:null;
+}
 async function sendTelegramResult(){
  function telegramResultErrorNotice(message){
  let notice=document.getElementById('telegramResultError');
@@ -993,11 +998,16 @@ async function sendTelegramResult(){
  try{
   sendTelegramResult.waiting=wait;
   do{
+   const sourceTask=telegramCalculationSourceTask(context);
+   if(sourceTask){
+    await sourceTask;
+    if(!telegramResultContextMatches(context))return;
+   }
    completed=await currentCalculationResult();
    if(!telegramResultContextMatches(context))return;
    // A newer calculation can start between settlement and this continuation.
    // Follow that existing request; no calculation or POST is repeated here.
-  }while(!calcIdle()||completed.ticket!==calcRun);
+  }while(telegramCalculationSourceTask(context)||!calcIdle()||completed.ticket!==calcRun);
  }finally{if(sendTelegramResult.waiting===wait)sendTelegramResult.waiting=null}
  if(!telegramResultContextMatches(context))return;
  if(!completed.result||completed.result!==lastResult||completed.error
