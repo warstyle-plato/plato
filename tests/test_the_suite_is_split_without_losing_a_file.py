@@ -39,7 +39,7 @@ BUILD = WORKFLOWS / "build-yandex.yml"
 RUNNER = ROOT / "scripts" / "run_tests.sh"
 
 
-@pytest.mark.parametrize("shards", [1, 2, 3, 4, 6, 7, 12])
+@pytest.mark.parametrize("shards", [1, 2, 3, 4, 6, 7, 8, 12])
 def test_the_union_of_shards_is_the_whole_suite(shards: int) -> None:
     """Ни один файл не потерян и ни один не посчитан дважды."""
     buckets = test_shards.plan(shards)
@@ -98,7 +98,8 @@ def test_both_workflows_run_shards_through_the_one_command(path: Path) -> None:
     существует, а доля 3 из 4 просто не прогонит четверть набора.
     """
     job = _shard_jobs(yaml.safe_load(path.read_text(encoding="utf-8")))
-    assert job["strategy"]["matrix"]["shard"], "матрицы долей нет"
+    assert job["strategy"]["matrix"]["shard"] == list(range(1, 9)), (
+        "полный CI должен запускать все восемь долей")
     assert job["strategy"]["fail-fast"] is False, (
         "одна упавшая доля снимает остальные — падения придётся разбирать по "
         "одному за прогон, а круг стоит получаса")

@@ -9,7 +9,7 @@
 # Без переменных это весь набор одной командой, как раньше:
 #     bash scripts/run_tests.sh
 # С долями — та же команда, но по файлам своей доли:
-#     TEST_SHARDS=4 TEST_SHARD=2 bash scripts/run_tests.sh
+#     TEST_SHARDS=8 TEST_SHARD=2 bash scripts/run_tests.sh
 #
 # Доли считает `test_shards.py`, и объединение долей ВСЕГДА равно всему
 # набору при любом их числе. Поэтому разное число долей у PR и у сборки —

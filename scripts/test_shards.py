@@ -25,8 +25,8 @@
 в минуты, а не в разы.
 
 Запуск:
-    python3 scripts/test_shards.py --shards 4 --shard 1   # файлы доли 1
-    python3 scripts/test_shards.py --shards 4 --plan      # что в какой доле
+    python3 scripts/test_shards.py --shards 8 --shard 1   # файлы доли 1
+    python3 scripts/test_shards.py --shards 8 --plan      # что в какой доле
 """
 
 from __future__ import annotations
