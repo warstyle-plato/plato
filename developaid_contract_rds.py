@@ -555,8 +555,19 @@ def build(listed: dict) -> dict:
         if estimate.get('scope') == 'accepted':
             continue
         offset = len(rows)
-        headings.extend({**heading, 'before_position': offset+heading['before_position']}
-                        for heading in estimate.get('structure') or [])
+        for heading in estimate.get('structure') or []:
+            presented = {**heading, 'before_position': offset+heading['before_position']}
+            if heading.get('source_only_unknown') is True:
+                # Presentation lineage only: this is not a priced position, a
+                # parent quantity, a physical fact or another source decision.
+                lineage = estimate.get('source_document') or {
+                    'sha256': source_shas[estimate_index],
+                    'filename': document.get('filename') or document.get('title'),
+                    'annex': estimate.get('annex'), 'estimate_index': estimate_index}
+                presented.update(source_sha256=source_shas[estimate_index],
+                    source_document={**lineage, 'page': heading.get('page'),
+                                     'position_number': heading.get('number')})
+            headings.append(presented)
         for index, position in enumerate(estimate.get('positions') or []):
             identity = (estimate_index, index)
             binding, observed = bindings.get(identity), observations.get(identity)
