@@ -148,6 +148,125 @@ def payment_identity(row: dict, *, reference_key) -> tuple:
     return contractor, number, _day(row.get("contract_date"))
 
 
+_PAYMENT_PURPOSES = ('advance', 'execution', 'guarantee_return', 'unclassified')
+_PAYMENT_PURPOSE_ENTRY_LIMIT = 100
+_PAYMENT_PURPOSE_TEXT_LIMIT = 512
+
+
+def _payment_purpose(text: Any, *, allocation: bool = False, observed: bool = True) -> tuple[str, str]:
+    """Describe an explicit source label, never the residual of another sum."""
+    if not observed or not isinstance(text, str) or not text.strip():
+        return 'unclassified', 'Назначение платежа не указано или роль столбца не подтверждена.'
+    purpose = re.sub(r'\s+', ' ', text.casefold().replace('ё', 'е')).strip()
+    if allocation:
+        category = {'аванс': 'advance', 'выполнение': 'execution', 'гу': 'guarantee_return'}.get(purpose)
+    else:
+        # A whole native purpose is inspected before bounding the displayed
+        # evidence. Mentions of an advance offset/return are not advances.
+        excluded = re.search(r'\b(?:не|без|зач[её]т\w*|взаимозач[её]т\w*|сторно\w*|корректиров\w*)\b'
+            r'|\bвозврат\w*\s+(?:ранее\s+выданного\s+)?аванс\w*\b', purpose)
+        markers = [bool(re.search(pattern, purpose)) for pattern in (
+            r'\bаванс\w*\b', r'\bвыполнен\w*\b|\bвыполнение\b|\bвыполнения\b',
+            r'\bгарантийн\w*\s+удержан\w*\b|\bгу\b')]
+        patterns = {
+            'advance': r'(?:аванс|авансовый платеж)(?:\s+(?:по|за|на|согласно)\s+.+)?',
+            'execution': r'оплата (?:выполненных работ|выполнения)(?:\s+(?:по|за|согласно)\s+.+)?',
+            'guarantee_return': r'возврат (?:гарантийного удержания|гарантийных удержаний|гу)(?:\s+(?:по|за|согласно)\s+.+)?',
+        }
+        category = next((name for name, pattern in patterns.items()
+                         if not excluded and sum(markers) == 1 and re.fullmatch(pattern, purpose)), None)
+    return (category, '') if category else ('unclassified', 'В исходной пометке нет одного явного назначения платежа.')
+
+
+def _purpose_evidence(text: Any, cell: str | None, *, allocation: bool = False,
+                      observed: bool = True) -> dict:
+    category, reason = _payment_purpose(text, allocation=allocation, observed=observed)
+    text = text if isinstance(text, str) else ''
+    return {'category': category, 'reason': reason, 'text': text[:_PAYMENT_PURPOSE_TEXT_LIMIT],
+            'text_truncated': len(text) > _PAYMENT_PURPOSE_TEXT_LIMIT, 'cell': cell,
+            'level': 'allocation' if allocation else 'primary'}
+
+
+def _cash_origin(payment: dict) -> tuple | None:
+    source = payment.get('source') or {}
+    key, sheet, row = source.get('payment_source_key'), source.get('sheet'), source.get('row')
+    if (isinstance(key, str) and re.fullmatch(r'[0-9a-f]{64}', key)
+            and sheet == 'Реестр платежей' and type(row) is int and row > 0):
+        return key, sheet, row
+    return None
+
+
+def _purpose_scope(rows: list[dict], *, state: str, total: float | None,
+                   conflicts: set, detail: str) -> dict:
+    """Partition one existing scope; bound evidence, never combine the levels."""
+    categories = {key: {'amount': None, 'count': 0} for key in _PAYMENT_PURPOSES}
+    entries, amounts, origins = [], {key: [] for key in _PAYMENT_PURPOSES}, set()
+    incomplete = state in {'unavailable', 'incomplete'}
+    for payment in rows:
+        evidence = dict(payment.get('purpose_evidence') or _purpose_evidence(None, None))
+        category = evidence.get('category')
+        category = category if category in categories else 'unclassified'
+        origin = _cash_origin(payment)
+        if origin in conflicts:
+            category = 'unclassified'
+            evidence['reason'] = 'У одной строки платежа противоречат пометки назначения для этого договора.'
+        # Native L/M supplies one observation per cash cell. Repeated origin
+        # evidence is not a second payment or a certified partition.
+        if origin is not None and origin in origins:
+            incomplete = True
+        if origin is not None:
+            origins.add(origin)
+        amount = payment.get('amount')
+        if type(amount) not in {int, float} or not math.isfinite(amount) or payment.get('date') is None:
+            incomplete = True
+        else:
+            amounts[category].append(amount)
+        categories[category]['count'] += 1
+        if len(entries) < _PAYMENT_PURPOSE_ENTRY_LIMIT:
+            source = payment.get('source') or {}
+            source_row = source.get('row')
+            cells = ({key: str(value)[:16] for key, value in (source.get('cells') or {}).items()
+                      if key in {'contractor', 'contract', 'purpose', 'amount'}}
+                     if source.get('kind') == 'contract_allocation' else
+                     {'purpose': f'F{source_row}', 'amount': f'J{source_row}'} if type(source_row) is int else {})
+            entries.append({'category': category, 'reason': evidence.get('reason') or '',
+                'purpose': evidence.get('text') or '', 'purpose_truncated': evidence.get('text_truncated') is True,
+                'amount': amount, 'date': (_day(payment.get('date')) or '').isoformat()
+                    if _day(payment.get('date')) else None,
+                'level': evidence.get('level'),
+                'identity': {'contractor': str(payment.get('contractor') or '')[:512],
+                    'contract': str(payment.get('contract') or '')[:256],
+                    'contract_date': _day(payment.get('contract_date')).isoformat()
+                        if _day(payment.get('contract_date')) else None},
+                'source': {'filename': str(source.get('filename') or '')[:256],
+                    'sheet': str(source.get('sheet') or '')[:256], 'row': source_row,
+                    'payment_source_key': origin[0] if origin else None, 'cells': cells,
+                    'header_roles': {key: value for key, value in (source.get('header_roles') or {}).items()
+                        if key in {'contractor', 'contract', 'purpose'} and value in {'observed', 'unknown'}}}})
+    if not incomplete:
+        for key in categories:
+            categories[key]['amount'] = math.fsum(amounts[key])
+    elif state not in {'unavailable', 'absent'}:
+        state = 'unavailable' if state in {'complete', 'known_subset'} else 'incomplete'
+    return {'state': state, 'total': total, 'categories': categories, 'entries': entries,
+            'omitted_entries': max(0, sum(x['count'] for x in categories.values()) - len(entries)), 'detail': detail}
+
+
+def _payment_breakdown(exact: list[dict] | None = None, allocations: list[dict] | None = None,
+                       *, total: float | None = None, complete: bool = False,
+                       allocation_total: float | None = None, conflicts: set | None = None) -> dict:
+    conflicts = conflicts or set()
+    return {'schema': 'rss-purpose-observations-v1',
+        'confirmed': _purpose_scope(exact or [], state=('complete' if complete else 'known_subset')
+            if exact is not None else 'unavailable', total=total, conflicts=conflicts,
+            detail='Назначение указано в реестре платежей; оно не подтверждает выполнение работ.'),
+        'allocation_recorded': _purpose_scope(allocations or [],
+            state=('recorded_without_contract_date' if allocation_total is not None else 'incomplete')
+                if allocations else 'absent', total=allocation_total, conflicts=conflicts,
+            detail='Дата договора в распределении РСС не указана. Это отдельный уровень той же строки платежа; '
+                   'с подтверждённой оплатой не складывается.')}
+
+
 def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
     """Retain unresolved source rows instead of turning their absence into zero."""
     import developaid_actuals as actuals
@@ -181,6 +300,7 @@ def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
                     "contract_date": _day(row.get("contract_date")),
                     "amount": amount, "date": day,
                     "advance_label": "аванс" in _norm(row.get("purpose")),
+                    "purpose_evidence": _purpose_evidence(row.get('purpose'), f"F{row.get('source_row')}"),
                     "source": {"label": "Реестр платежей РСС", "filename": Path(path).name,
                                "payment_source_key": source_key,
                                "sheet": actuals._PAYMENTS_SHEET, "row": row.get("source_row")}})
@@ -192,6 +312,9 @@ def payments(path: Any, cut: dt.date) -> tuple[list[dict] | None, list[str]]:
                         'contract_date': None, 'date': day, 'amount': amount,
                         'advance_label': True if purpose == 'аванс' else
                             False if purpose in {'выполнение', 'гу'} else None,
+                        'purpose_evidence': _purpose_evidence(allocation.get('purpose'),
+                            allocation['source_cells'].get('purpose'), allocation=True,
+                            observed=allocation['header_roles'].get('purpose') == 'observed'),
                         'source': {'label': 'Распределение платежа по договору в РСС',
                                    'kind': 'contract_allocation', 'filename': Path(path).name,
                                    'payment_source_key': source_key,
@@ -213,7 +336,8 @@ def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
     result = {"paid": None, "paid_advance_labelled": None, "unworked": None, "payments_count": 0,
               "unworked_with_materials": None, "basis": "total",
               "confirmed_paid": None, "confirmed_paid_advance_labelled": None,
-              "unmatched_candidates": 0, "unmatched_amount": None, "reason": "", "sources": []}
+              "unmatched_candidates": 0, "unmatched_amount": None, "reason": "", "sources": [],
+              "payment_breakdown": _payment_breakdown()}
     if paid_rows is None:
         return dict(result, reason="Реестр платежей не прочитан.")
     identity = payment_identity(row, reference_key=reference_key)
@@ -242,10 +366,7 @@ def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
     # matching names alone. Keep each observed identity intact.
     grouped = {}
     for index, (payment, key) in enumerate(related):
-        source = payment.get('source') or {}
-        token, sheet, number = source.get('payment_source_key'), source.get('sheet'), source.get('row')
-        origin = (token, sheet, number) if (isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token)
-                  and sheet == 'Реестр платежей' and type(number) is int and number > 0) else ('unproven', index)
+        origin = _cash_origin(payment) or ('unproven', index)
         grouped.setdefault(origin, []).append((payment, key))
     correlated, conflicting_cash = [], False
     for group in grouped.values():
@@ -261,6 +382,14 @@ def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
             chosen = (dict(chosen[0], amount=None, date=None), chosen[1])
         correlated.append(chosen)
     related = correlated
+    purpose_conflicts = set()
+    for origin, group in grouped.items():
+        categories = {(p.get('purpose_evidence') or {}).get('category') for p, key in group
+                      if all(key[:2]) and key[:2] == identity[:2]}
+        categories.discard(None)
+        categories.discard('unclassified')
+        if len(categories) > 1:
+            purpose_conflicts.add(origin)
     if conflicting_cash:
         result['allocation_recorded_total'] = None
     result["sources"] = source_observations
@@ -279,6 +408,8 @@ def advance(row: dict, paid_rows: list[dict] | None, *, reference_key,
                   payments_count=len(exact), unmatched_candidates=len(unresolved),
                   unmatched_amount=(math.fsum(p["amount"] for p in unresolved)
                                     if unresolved and all(p.get("amount") is not None for p in unresolved) else None))
+    result['payment_breakdown'] = _payment_breakdown(exact, allocations, total=confirmed,
+        complete=not unresolved, allocation_total=result.get('allocation_recorded_total'), conflicts=purpose_conflicts)
     if unresolved:
         missing_date = any(not p.get("contract_date") for p in unresolved)
         return dict(result, reason=("Наблюдения одной строки платежа противоречат друг другу. " if conflicting_cash else "")
