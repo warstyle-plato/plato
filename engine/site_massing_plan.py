@@ -28,7 +28,7 @@
 
 # Версия методики плана: меняется кварталы/фронты/схема ответа — прежние
 # планы не подходят.
-LAYOUT_PLAN_VERSION = 3
+LAYOUT_PLAN_VERSION = 4
 # Замок запроса старше этого — запрос считается потерянным (воркер упал).
 LAYOUT_PLAN_LOCK_SECONDS = 600
 # Неудавшийся запрос (сеть, модель молчит) повторяется не раньше, чем через.
@@ -109,6 +109,8 @@ def massing_variant_check(variants: dict[str, Any], variant: Any) -> str | None:
     """Годится ли выбранный Платоном вариант → None или причина простыми словами."""
     if not isinstance(variant, str) or variant not in variants:
         return f"Платон выбрал вариант «{variant}», которого нет."
+    if variants[variant]["metrics"].get("checks_pass") is False:
+        return "В выбранном варианте не пройдена проверка размещения или разрывов между зданиями."
     best = min(v["metrics"]["unplaced"] for v in variants.values())
     if variants[variant]["metrics"]["unplaced"] > best:
         return (f"В варианте «{LAYOUT_VARIANT_NAMES.get(variant, variant)}», который выбрал Платон, "

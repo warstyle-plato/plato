@@ -12,7 +12,14 @@ function element(){return {style:{},classList:{add(){},remove(){}},children:[],s
  querySelectorAll(){return[]},replaceChildren(...children){this.children=children},remove(){delete nodes[this.id]}}}
 const anchor=element();anchor.parentNode={insertBefore(node){nodes[node.id]=node}};
 nodes.calcLocked=element();nodes.report=element();nodes.calcAccessLine=element();
-const document={getElementById:id=>nodes[id]||null,querySelector:()=>anchor,querySelectorAll:()=>[],createElement:()=>element()};
+// Compose the notice DOM with the saved-project stand's strict sunlight DOM.
+// Unknown saved-project dependencies must still fail instead of returning null.
+const savedProjectElementById=document.getElementById.bind(document);
+Object.assign(document,{getElementById(id){
+ if(Object.hasOwn(nodes,id))return nodes[id];
+ if(id==='documentQualificationNotice')return null;
+ return savedProjectElementById(id);
+},querySelector:()=>anchor,querySelectorAll:()=>[],createElement:()=>element()});
 function projectsCall(){return Promise.resolve({id:'synthetic-clean',name:'Synthetic clean project',payload:{inputs:{land_right:'ownership',vri_region:'mo'},tep:{}}})}
 '''
 
@@ -20,6 +27,15 @@ function projectsCall(){return Promise.resolve({id:'synthetic-clean',name:'Synth
 def run(tail):
     stand=STUBS.replace('function renderCalculationQualification(){}','')
     return page_blocks.run_json(stand+DOM,tail,page=core.PAGE)
+
+
+def test_notice_dom_preserves_the_strict_saved_project_dependencies():
+    got=run("console.log(JSON.stringify({notice:document.getElementById('documentQualificationNotice'),"
+            "sunlight:document.getElementById('siteSunlightDialog')===sunlightDialog,"
+            "height:document.getElementById('siteHeightDialog')===heightDialog}));")
+    assert got=={'notice':None,'sunlight':True,'height':True}
+    with pytest.raises(AssertionError,match='Unexpected saved-project DOM dependency unknownNoticeDependency'):
+        run("document.getElementById('unknownNoticeDependency');")
 
 
 @pytest.mark.parametrize('action',['replace','refuse'])

@@ -288,6 +288,7 @@ PAGE += r"""</head>
         <div class="section-title">Пятно застройки, этажность и подземная часть</div>
         <!-- Объёмная схема: корпуса очередей на участке — готовые многоугольники
              движка (`tep.site_massing.scheme`), страница их только рисует. -->
+        <div class="site-massing-actions"><button type="button" class="btn" id="siteHeightOpen" onclick="siteHeightOpen()">Сравнить этажность</button><button type="button" class="btn site-sunlight-open" id="siteSunlightOpen" onclick="siteSunlightOpen()">Солнце и тени</button></div>
         <div id="siteMassingScheme" class="site-massing-scheme"></div>
         <div id="siteMassingBody" class="site-massing"></div>
         <details class="site-parking-box" id="siteMassingBox">

@@ -115,7 +115,7 @@ import project_preset
 # поднимали разом вручную. Стоило один раз поднять только обёртку, и стенд стал
 # неотличим от невыкаченного: бот показывал 0.13.6, а `/health`, страница и
 # заголовок ответа — 0.13.4. Обёртка `main.py` берёт значение отсюда же.
-VERSION = "0.30.73"
+VERSION = "0.30.74"
 # Коммит, из которого собран образ. Версия отвечает на «что выпущено», коммит —
 # на «что сейчас крутится»: одна версия живёт много правок, и по ней не отличить
 # выкаченный образ от собранного часом раньше. Значение запекается сборкой
@@ -314,6 +314,9 @@ _engine_part("site_massing_layout")
 _engine_part("site_massing_blocks")
 _engine_part("site_massing_variants")
 _engine_part("site_massing_plan")
+# Явно открываемое окно солнца и теней: фоновая геометрия и источники окружения.
+_engine_part("site_sunlight")
+_engine_part("site_height")
 
 
 _engine_part("operating_model")
@@ -421,6 +424,7 @@ _engine_part("page_js_mo_glavapu")
 _engine_part("page_js_inputs")
 _engine_part("page_js_tep")
 _engine_part("page_js_calc")
+_engine_part("page_js_site_height")
 _engine_part("page_js_results")
 _engine_part("page_js_export_projects")
 _engine_part("page_js_telegram")
