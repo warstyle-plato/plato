@@ -161,20 +161,31 @@ def _payment_purpose(text: Any, *, allocation: bool = False, observed: bool = Tr
     if allocation:
         category = {'аванс': 'advance', 'выполнение': 'execution', 'гу': 'guarantee_return'}.get(purpose)
     else:
-        # A whole native purpose is inspected before bounding the displayed
-        # evidence. Mentions of an advance offset/return are not advances.
-        excluded = re.search(r'\b(?:не|без|зач[её]т\w*|взаимозач[её]т\w*|сторно\w*|корректиров\w*)\b'
-            r'|\bвозврат\w*\s+(?:ранее\s+выданного\s+)?аванс\w*\b', purpose)
-        markers = [bool(re.search(pattern, purpose)) for pattern in (
-            r'\bаванс\w*\b', r'\bвыполнен\w*\b|\bвыполнение\b|\bвыполнения\b',
-            r'\bгарантийн\w*\s+удержан\w*\b|\bгу\b')]
-        patterns = {
-            'advance': r'(?:аванс|авансовый платеж)(?:\s+(?:по|за|на|согласно)\s+.+)?',
-            'execution': r'оплата (?:выполненных работ|выполнения)(?:\s+(?:по|за|согласно)\s+.+)?',
-            'guarantee_return': r'возврат (?:гарантийного удержания|гарантийных удержаний|гу)(?:\s+(?:по|за|согласно)\s+.+)?',
-        }
-        category = next((name for name, pattern in patterns.items()
-                         if not excluded and sum(markers) == 1 and re.fullmatch(pattern, purpose)), None)
+        # Only a direct phrase and a closed contract reference are allowed.
+        # A free-text suffix could contain a second, unrelated payment purpose.
+        reference = (r' по договору(?: подряда)?\s*№\s*'
+            r'[0-9a-zа-я]+(?:\s*[./-]\s*[0-9a-zа-я]+)*'
+            r'(?:\s+от\s*(?P<reference_date>[0-9]{2}\.[0-9]{2}\.[0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2}))?')
+        phrases = {'advance': ('аванс', 'авансовый платеж'),
+            'execution': ('оплата выполненных работ', 'оплата выполнения'),
+            'guarantee_return': ('возврат гарантийного удержания', 'возврат гарантийных удержаний', 'возврат гу')}
+        category = None
+        for name, values in phrases.items():
+            for phrase in values:
+                match = re.fullmatch(re.escape(phrase) + '(?:' + reference + ')?', purpose)
+                if match is None:
+                    continue
+                day = match.group('reference_date')
+                if day:
+                    try:
+                        parts = day.split('.') if '.' in day else day.split('-')[::-1]
+                        dt.date(int(parts[2]), int(parts[1]), int(parts[0]))
+                    except ValueError:
+                        continue
+                category = name
+                break
+            if category is not None:
+                break
     return (category, '') if category else ('unclassified', 'В исходной пометке нет одного явного назначения платежа.')
 
 

@@ -11,7 +11,7 @@ from test_rss_payment_contract_allocation import DAY, child, native_book, observ
 
 
 def purpose_book(tmp_path, purposes=None, *, unresolved=False):
-    purposes = purposes or [('Аванс по договору', 'Аванс', 100),
+    purposes = purposes or [('Аванс по договору №SUB-1', 'Аванс', 100),
         ('Оплата выполненных работ', 'Выполнение', 200),
         ('Возврат гарантийных удержаний', 'ГУ', -30), ('Оплата по договору', 'Иное', 40)]
 
@@ -30,10 +30,10 @@ def purpose_book(tmp_path, purposes=None, *, unresolved=False):
 
 @pytest.mark.parametrize('text,category', [
     ('Аванс', 'advance'), ('Аванс по договору №1', 'advance'),
-    ('Авансовый платёж по договору', 'advance'),
-    ('Оплата выполненных работ', 'execution'), ('Оплата выполнения по договору', 'execution'),
+    ('Авансовый платёж по договору №1', 'advance'),
+    ('Оплата выполненных работ', 'execution'), ('Оплата выполнения по договору №2', 'execution'),
     ('Возврат гарантийного удержания', 'guarantee_return'),
-    ('Возврат гарантийных удержаний по договору', 'guarantee_return'), ('Возврат ГУ', 'guarantee_return'),
+    ('Возврат гарантийных удержаний по договору №3', 'guarantee_return'), ('Возврат ГУ', 'guarantee_return'),
     ('Оплата по договору', 'unclassified'), ('Возврат аванса', 'unclassified'),
     ('Зачёт аванса', 'unclassified'), ('Аванс по договору с зачётом', 'unclassified'),
     ('Не аванс', 'unclassified'), ('Аванс без подтверждения', 'unclassified'),
@@ -64,7 +64,7 @@ def test_native_four_categories_keep_signed_cash_and_original_reader_shape(tmp_p
     assert result['unworked'] == 290 and result['allocation_recorded_total'] == 310
     assert all('purpose_evidence' not in row for row in plain['rows'])
     assert [row['purpose'] for row in plain['rows']] == [
-        'Аванс по договору', 'Оплата выполненных работ', 'Возврат гарантийных удержаний', 'Оплата по договору']
+        'Аванс по договору №SUB-1', 'Оплата выполненных работ', 'Возврат гарантийных удержаний', 'Оплата по договору']
     b = result['payment_breakdown']
     assert b['schema'] == 'rss-purpose-observations-v1'
     for level in ('confirmed', 'allocation_recorded'):
@@ -77,10 +77,42 @@ def test_native_four_categories_keep_signed_cash_and_original_reader_shape(tmp_p
     assert b['allocation_recorded']['state'] == 'recorded_without_contract_date'
     entry = b['confirmed']['entries'][0]
     assert entry['source']['cells'] == {'purpose': 'F10', 'amount': 'J10'}
-    assert entry['date'] == DAY.isoformat() and entry['purpose'] == 'Аванс по договору'
+    assert entry['date'] == DAY.isoformat() and entry['purpose'] == 'Аванс по договору №SUB-1'
     assert b['allocation_recorded']['entries'][0]['source']['cells'] == {
         'contractor': 'L10', 'contract': 'M10', 'purpose': 'N10', 'amount': 'J10'}
     assert 'contract_date' not in b['allocation_recorded']['entries'][0]
+
+
+@pytest.mark.parametrize('text', [
+    'Аванс по договору №1 и возврат займа',
+    'Оплата выполненных работ по договору №1 и выплата компенсации',
+    'Возврат гарантийного удержания по договору №1 и оплата материалов',
+    'Аванс по договору №1 плюс погашение кредита',
+    'Оплата выполнения по договору №1; перечисление премии',
+    'Возврат ГУ по договору №1, возмещение расходов',
+    'Аванс по договору №1 с зачётом аванса',
+    'Аванс по договору №1 не является оплатой работ',
+    'Аванс по договору №1 и возврат аванса',
+    'Аванс по договору №1 прочие расходы',
+    'Аванс по договору №1 выплата',
+    'Аванс по договору', 'Аванс за договор №1',
+    'Аванс по договору №1 от 31.02.2026',
+    'Аванс по договору №1 от 2026-13-01',
+])
+def test_free_text_mixed_tail_never_gets_a_single_payment_role(text):
+    assert risk._payment_purpose(text)[0] == 'unclassified'
+
+
+@pytest.mark.parametrize('text,category', [
+    ('Аванс по договору подряда №412-ГРД-КК от 17.11.2026', 'advance'),
+    ('Авансовый платёж по договору №Т - 412 / ГРД от2026-11-17', 'advance'),
+    ('Оплата выполненных работ по договору №Д-01/2.3', 'execution'),
+    ('Оплата выполнения по договору подряда №409-ГРД-СМР от 21.07.2026', 'execution'),
+    ('Возврат гарантийных удержаний по договору №AB/1.2 от 2024-02-29', 'guarantee_return'),
+    ('Возврат ГУ по договору№Д-2', 'guarantee_return'),
+])
+def test_closed_contract_reference_allows_only_identifier_and_calendar_date(text, category):
+    assert risk._payment_purpose(text)[0] == category
 
 
 def test_known_subset_never_calls_paid_minus_advance_execution(tmp_path):
