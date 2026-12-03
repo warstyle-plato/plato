@@ -338,9 +338,12 @@ def _javascript_code(text: str) -> str:
     def code(at: int, interpolation: bool = False) -> int:
         braces = 0
         previous = ""
+        control_headers = {"if", "while", "for", "with", "switch", "catch"}
+        parentheses: list[bool] = []
         regex_prefixes = {"", "(", "[", "{", "=", ":", ",", ";", "!", "?", "=>",
                           "+", "-", "*", "%", "&", "|", "^", "~", "<", ">",
-                          "return", "throw", "case", "yield", "await", "else", "do"}
+                          "return", "throw", "case", "yield", "await", "else", "do",
+                          "control-close"}
         while at < len(text):
             ch = text[at]
             if ch.isspace():
@@ -364,11 +367,25 @@ def _javascript_code(text: str) -> str:
                 end = at + 1
                 while end < len(text) and (text[end].isalnum() or text[end] in "_$"):
                     end += 1
-                previous = text[at:end]; at = end
+                # A keyword after a dot is a property, not a control header or
+                # a statement such as return that can precede a regex literal.
+                previous = "literal" if previous == "." else text[at:end]; at = end
+            elif text.startswith(("++", "--"), at):
+                # Keep the update operator atomic. After postfix n++ / fn() /
+                # the slash is division; treating each + as a prefix hid fn().
+                previous = "literal"; at += 2
             else:
                 if ch == "{": braces += 1
                 elif ch == "}": braces -= 1
-                if text.startswith("=>", at): previous = "=>"; at += 2
+                if ch == "(":
+                    parentheses.append(previous in control_headers)
+                    previous = ch; at += 1
+                elif ch == ")":
+                    # if (...) /pattern/ starts a statement, whereas (value)
+                    # / fn() / 2 and fn() / other() / 2 remain division.
+                    previous = "control-close" if parentheses and parentheses.pop() else ch
+                    at += 1
+                elif text.startswith("=>", at): previous = "=>"; at += 2
                 else: previous = "literal" if ch.isdigit() else ch; at += 1
         return at
 
