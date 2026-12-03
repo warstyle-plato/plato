@@ -12,6 +12,7 @@ import developaid_v2_form as v2form
 from developaid_v2 import install
 import main
 from tests import page_blocks
+from tests.node_browser import EMPTY_WINDOW
 
 core=main.core
 DATES={'housing':'2029-08-05','phase:0:offices':'2030-07-01'}
@@ -35,7 +36,7 @@ def main_page(parsed,extra=None,action=None):
     body=re.search(r'(function resetTerritoryData\(.*?)\nfunction getGlavapuUnderground',core.PAGE,re.S)
     assert keys and body
     inputs={**copy.deepcopy(core.DEFAULT_INPUTS),'vri_region':'msk',**(extra or {})}
-    stubs="""
+    stubs=EMPTY_WINDOW+"""
 const document={getElementById:()=>({style:{},innerHTML:''})};
 const glavapuStatus={innerHTML:''};let phasing=null,cadastralAnalysis=null,moResult=null;
 function makeDefaultPhasing(){return {enabled:false,phase_count:1}}

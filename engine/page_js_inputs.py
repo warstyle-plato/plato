@@ -282,8 +282,9 @@ async function applyGlavapu(){
  const sourceNote=' Происхождение подставленных значений — у полей: «ГлавАПУ, '+
   ((glavapuImport.source||{}).export_date?'выгрузка от '+glavapuImport.source.export_date:'выгрузка (дата в файле не указана)')+', лист, строка».';
  glavapuStatus.innerHTML='<span class="import-ok">Данные ТЭП применены. Денежные единицы приведены к млн ₽. '+socialNote+manualNote+sourceNote+' Подземный паркинг собран из жилого блока и, при наличии, отдельного блока МФК.'+(glavapuSkipped?' <b>'+escapeHtml(glavapuSkipped)+'</b>':'')+territoryClearedNote()+'</span>';
+ const telegramContext=telegramResultContext();
  await calculate();
- await sendTelegramResult();
+ await sendTelegramResult(telegramContext);
 }
 
 function renderStoredGlavapu(){
