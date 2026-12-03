@@ -60,6 +60,15 @@ function siteHeightCurrent(g){
 function siteHeightError(message){
  document.getElementById('siteHeightStatus').textContent=String(message||'Сравнение не завершено. Повторите запрос.');document.getElementById('siteHeightRetry').disabled=false;
 }
+async function siteHeightResponse(response){
+ let answer;
+ try{answer=await response.json()}catch(e){
+  throw new Error('Сервис сравнения этажности вернул некорректный ответ (HTTP '+response.status+'). Повторите запрос позже.');
+ }
+ if(!response.ok)throw new Error(serverDetail(answer)||'Сервис сравнения этажности ответил ошибкой HTTP '+response.status+'. Повторите запрос позже.');
+ if(!answer||typeof answer!=='object'||Array.isArray(answer))throw new Error('Сервис сравнения этажности не передал результат (HTTP '+response.status+'). Повторите запрос позже.');
+ return answer;
+}
 async function siteHeightStart(){
  const d=siteHeightDialog();if(!d.open)return;siteHeightAbort();const g=siteHeightState.generation,c=siteHeightContext();
  siteHeightState.signature=c.signature;siteHeightState.data=null;siteHeightState.choice=null;siteHeightState.key='';
@@ -71,8 +80,7 @@ async function siteHeightStart(){
  const controller=new AbortController();siteHeightState.controller=controller;
  try{
   const response=await fetch('/site-massing/heights/build',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify(c.payload)});
-  const answer=await response.json();if(!siteHeightCurrent(g))return;
-  if(!response.ok)throw new Error(serverDetail(answer)||'Не удалось начать сравнение.');
+  const answer=await siteHeightResponse(response);if(!siteHeightCurrent(g))return;
   siteHeightReceive(answer,g,0);
  }catch(e){if(siteHeightCurrent(g)&&e.name!=='AbortError')siteHeightError(e.message)}
 }
@@ -90,8 +98,8 @@ async function siteHeightPoll(g,tries){
  siteHeightState.timer=null;if(!siteHeightCurrent(g))return;
  try{
   const response=await fetch('/site-massing/heights/'+encodeURIComponent(siteHeightState.key),{cache:'no-store',signal:siteHeightState.controller.signal});
-  const answer=await response.json();if(!siteHeightCurrent(g))return;
-  if(!response.ok)throw new Error(serverDetail(answer)||'Не удалось получить сравнение.');siteHeightReceive(answer,g,tries);
+  const answer=await siteHeightResponse(response);if(!siteHeightCurrent(g))return;
+  siteHeightReceive(answer,g,tries);
  }catch(e){if(siteHeightCurrent(g)&&e.name!=='AbortError')siteHeightError(e.message)}
 }
 function siteHeightRender(){

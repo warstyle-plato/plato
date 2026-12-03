@@ -125,6 +125,35 @@ def test_public_route_rejects_self_attested_law_and_large_or_bad_requests(tmp_pa
     assert client.post('/site-massing/heights/build', json=project()).status_code == 200
 
 
+def test_native_route_initializes_its_own_shared_job_store(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setenv('DEVELOPAID_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(core, '_SITE_HEIGHT_SERVICE', None)
+    monkeypatch.setattr(core, 'site_height_assessment', lambda payload: {'cases': [], 'financial_calculation': False})
+    payload = project(); before = copy.deepcopy(payload)
+    client = TestClient(core.app)
+    try:
+        response = client.post('/site-massing/heights/build', json=payload)
+        assert response.status_code == 200 and response.headers['content-type'].startswith('application/json')
+        key = response.json()['key']
+        service = core._site_height_service()
+        assert service.directory == tmp_path / 'site-height'
+        deadline = time.monotonic() + 5
+        while True:
+            answer = client.get('/site-massing/heights/' + key)
+            assert answer.status_code == 200
+            if answer.json()['status'] != 'pending':break
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        assert answer.json()['status'] == 'ready'
+        assert answer.json()['result']['financial_calculation'] is False
+        assert payload == before
+    finally:
+        if core._SITE_HEIGHT_SERVICE is not None:
+            core._SITE_HEIGHT_SERVICE.executor.shutdown(wait=True)
+
+
 @pytest.mark.parametrize('field,value', [('candidates', [1]*9), ('candidates', [61]), ('candidates', [True]),
                                         ('candidates', [4.1]), ('candidates', ['NaN'])])
 def test_admission_bounds_candidates(field, value):

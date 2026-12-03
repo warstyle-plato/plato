@@ -57,6 +57,27 @@ def test_native_compare_is_readonly_until_explicit_preview_and_apply(native, wid
     assert errors == []
 
 
+@pytest.mark.parametrize('path',['build','poll'])
+def test_plaintext_server_failure_names_http_status_and_keeps_model(native,path):
+    from playwright.sync_api import expect
+    engine,base=native;page=engine.new_page()
+    def failed(route):route.fulfill(status=500,content_type='text/plain',body='Internal Server Error')
+    page.route('**/site-massing/heights/build',failed if path=='build' else
+               lambda route:route.fulfill(json={'status':'pending','key':'a'*40}))
+    page.route('**/site-massing/heights/'+'a'*40,failed)
+    page.goto(base,wait_until='domcontentloaded');browser.wait_for_result(page);page.evaluate(SETUP)
+    before=freeze(page);page.locator('#siteHeightOpen').click()
+    if path=='poll':
+        page.wait_for_function("siteHeightState.key==='a'.repeat(40)")
+        page.evaluate('()=>{clearTimeout(siteHeightState.timer);siteHeightState.timer=null;return siteHeightPoll(siteHeightState.generation,1)}')
+    expect(page.locator('#siteHeightStatus')).to_contain_text('HTTP 500')
+    text=page.locator('#siteHeightStatus').inner_text()
+    assert 'Сервис сравнения этажности' in text and 'Unexpected token' not in text and 'Internal Server' not in text
+    assert freeze(page)==before and page.evaluate('siteHeightState.data') is None
+    expect(page.locator('#siteHeightRetry')).to_be_enabled()
+    page.close()
+
+
 @pytest.mark.parametrize('change', ['input', 'project', 'close', 'forget'])
 def test_old_response_and_preview_cannot_apply_after_context_change(native, change):
     from playwright.sync_api import expect
@@ -95,7 +116,9 @@ def test_real_project_replacement_closes_height_and_discards_old_job_and_choice(
     }''')
     # This is the real lazy dialog which the strict Node stand models exactly.
     assert page.evaluate("document.getElementById('siteHeightDialog') instanceof HTMLDialogElement")
-    if replacement == 'reset':page.evaluate('resetAll()')
+    if replacement == 'reset':
+        page.evaluate('''()=>{const original=refreshCurrentKeyRate;
+          refreshCurrentKeyRate=(...args)=>(window.heightResetRateRefresh=original(...args));resetAll();}''')
     else:
         page.evaluate('''()=>{applyProjectSnapshot({inputs:{building_footprint_sqm:7777,residential_storeys_typical:17,
           _field_origin:{'inputs.building_footprint_sqm':{source:'manual',text:'saved by user'}}},
@@ -106,6 +129,9 @@ def test_real_project_replacement_closes_height_and_discards_old_job_and_choice(
     assert all(state[k] is None for k in ('controller', 'timer', 'data', 'choice', 'opener'))
     assert state['signature'] == '' and state['key'] == ''
     assert page.evaluate('heightOldController.signal.aborted')
+    if replacement == 'reset':
+        page.evaluate('async()=>{await window.heightResetRateRefresh}')
+        page.wait_for_function('calcIdle()')
     before = page.evaluate('JSON.stringify({inputs,tep,phasing})')
     page.evaluate('(g)=>{siteHeightReceive({status:"ready",result:{cases:[]}},g,0);siteHeightApply();}', old['generation'])
     assert before == page.evaluate('JSON.stringify({inputs,tep,phasing})')

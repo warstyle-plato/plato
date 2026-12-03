@@ -12,10 +12,12 @@ _SITE_SUNLIGHT_SERVICE_LOCK = threading.Lock()
 
 def _site_sunlight_nspd_layer(bounds,layer,timeout=8):
     west,south,east,north=bounds
+    min_x,min_y=site_sunlight.lonlat_to_mercator(west,south)
+    max_x,max_y=site_sunlight.lonlat_to_mercator(east,north)
     params=urllib.parse.urlencode({
         'REQUEST':'GetFeatureInfo','SERVICE':'WMS','VERSION':'1.3.0','INFO_FORMAT':'application/json',
         'FORMAT':'image/png','STYLES':'','TRANSPARENT':'true','QUERY_LAYERS':layer,'LAYERS':layer,
-        'WIDTH':1,'HEIGHT':1,'I':0,'J':0,'CRS':'EPSG:4326','BBOX':f'{west},{south},{east},{north}',
+        'WIDTH':1,'HEIGHT':1,'I':0,'J':0,'CRS':'EPSG:3857','BBOX':f'{min_x},{min_y},{max_x},{max_y}',
         'FEATURE_COUNT':'501',
     })
     response=_land_fetch_json(f'{_NSPD_BASE_URL}/api/aeggis/v3/{layer}/wms?{params}',
