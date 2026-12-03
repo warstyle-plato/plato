@@ -31,8 +31,9 @@ def run(tail):
 
 def test_notice_dom_preserves_the_strict_saved_project_dependencies():
     got=run("console.log(JSON.stringify({notice:document.getElementById('documentQualificationNotice'),"
-            "sunlight:document.getElementById('siteSunlightDialog')===sunlightDialog}));")
-    assert got=={'notice':None,'sunlight':True}
+            "sunlight:document.getElementById('siteSunlightDialog')===sunlightDialog,"
+            "height:document.getElementById('siteHeightDialog')===heightDialog}));")
+    assert got=={'notice':None,'sunlight':True,'height':True}
     with pytest.raises(AssertionError,match='Unexpected saved-project DOM dependency unknownNoticeDependency'):
         run("document.getElementById('unknownNoticeDependency');")
 

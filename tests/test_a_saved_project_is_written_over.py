@@ -77,9 +77,13 @@ const said=[];
 const sunlightClearSite={checked:false};
 const sunlightDialog={open:false,closed:0,close(){this.open=false;this.closed++},
  querySelector(selector){if(selector==='#siteSunlightClearSite')return sunlightClearSite;throw Error('Unexpected sunlight selector '+selector)}};
+// Real lazy dialog from siteHeightDialog() in PAGE. No other unknown id is
+// accepted: stale saved-project dependencies must still fail explicitly.
+const heightDialog={open:false,closed:0,close(){this.open=false;this.closed++}};
 const saveOverButton={style:{},title:''},openedName={style:{},textContent:''};
 const document={body:{style:{overflow:''}},getElementById(id){
  if(id==='siteSunlightDialog')return sunlightDialog;
+ if(id==='siteHeightDialog')return heightDialog;
  if(id==='projectsSaveOver')return saveOverButton;
  if(id==='projectsOpenedName')return openedName;
  throw Error('Unexpected saved-project DOM dependency '+id);
@@ -146,6 +150,23 @@ function sunLightValue(){return sunlightClearSite.checked}
         'key':'','data':None,'cache':None,'opener':None,'frame':6,'all':False,'overflow':''}
     assert (got['aborted'],got['focused'],got['closed'],got['open'],got['overflow'],got['clear'])==(1,1,1,False,'auto',False)
     assert got['cancelled']==[123]
+
+
+def test_snapshot_replacement_really_forgets_height_after_closing_and_aborting():
+    got=_run("""
+let aborted=0,focused=0,cancelled=[];
+function clearTimeout(id){cancelled.push(id)}
+heightDialog.open=true;document.body.style.overflow='hidden';
+siteHeightState={generation:71,signature:'old',controller:{abort(){aborted++}},timer:234,
+ key:'old-key',data:{old:true},choice:'height-12',opener:{isConnected:true,focus(){focused++}},overflow:'auto'};
+applyProjectSnapshot({inputs:{}});
+console.log(JSON.stringify({state:siteHeightState,aborted,focused,cancelled,
+ closed:heightDialog.closed,open:heightDialog.open,overflow:document.body.style.overflow}));
+""")
+    assert got['state']=={'generation':72,'signature':'','controller':None,'timer':None,
+        'key':'','data':None,'choice':None,'opener':None,'overflow':''}
+    assert (got['aborted'],got['focused'],got['closed'],got['open'],got['overflow'])==(1,1,1,False,'auto')
+    assert got['cancelled']==[234]
 
 
 def _sent(press: str, record: dict | None) -> dict:
