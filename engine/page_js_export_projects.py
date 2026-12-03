@@ -1309,7 +1309,6 @@ function resetAll(){
  resetProjectState();
  blankResultSurfaces();
  syncRateControlsFromInputs();generateRateCurve();renderRates();
- refreshCurrentKeyRate(true);
  // Перерисовка полей выше поднимает onchange, а он зовёт calculate(). Расчёт
  // асинхронный: он возвращается уже ПОСЛЕ того, как сброс обнулил lastResult,
  // и заполняет отчёт заново. На сайте это скрыто перезагрузкой, в
@@ -1317,6 +1316,10 @@ function resetAll(){
  // Номер прогона отсекает опоздавший ответ тем же способом, что и везде.
  resetRun=(resetRun||0)+1;
  const stamp=resetRun;
+ // Обновление ставки относится к этому пустому проекту. Сам сброс не
+ // запускает расчёт; запуск из Telegram дождётся этой же ставки до своего
+ // расчёта. Поздний ответ не меняет уже отредактированный или новый проект.
+ resetAll.rateRefresh=refreshCurrentKeyRate(false,{inputs,reset:stamp,calculation:calcRun});
  // Отложенная очистка принадлежит сбросу, а не уже запущенному после него
  // расчёту: даже подтверждённая доставка теряет свой результат при позднем таймере.
  const calculation=calcRun;
