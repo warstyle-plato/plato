@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 import main_legacy as core  # noqa: E402
 import page_blocks  # noqa: E402
+from node_browser import EMPTY_WINDOW  # noqa: E402
 from test_live_import_reaches_the_engine import page_function  # noqa: E402
 
 XLSX = ROOT / "tests" / "fixtures" / "glavapu_scenario_nagatino_vendored.xlsx"
@@ -93,7 +94,7 @@ def _apply(parsed: dict, inputs_extra: dict, *, before: dict | None = None,
     body = re.search(r"(function resetTerritoryData\(.*?)\nfunction getGlavapuUnderground", core.PAGE, re.S)
     inputs = dict(core.DEFAULT_INPUTS, **inputs_extra)
     tep = json.loads(json.dumps(core.TEP_DEFAULT))
-    stubs = (
+    stubs = EMPTY_WINDOW + (
         "const document={getElementById:()=>({style:{},innerHTML:''})};\n"
         "const glavapuStatus={innerHTML:''};\n"
         "let phasing=null;let cadastralAnalysis=null;let moResult=null;\n"

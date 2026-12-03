@@ -487,7 +487,7 @@ EKB_PARCEL = {
 }
 
 
-def _mini_app_by_parcel(monkeypatch, numbers: list[str], region: str, port: int, routes) -> dict:
+def _mini_app_by_parcel(monkeypatch, numbers: list[str], region: str, port: int, routes, *, width=390) -> dict:
     """Кнопка бота «Всё верно, считать» с участком не из Москвы: что увидел
     человек и что ушло в расчёт."""
     chrome = chromium_or_skip()
@@ -500,7 +500,7 @@ def _mini_app_by_parcel(monkeypatch, numbers: list[str], region: str, port: int,
     calcs: list[dict] = []
     with sync_playwright() as pw:
         chromium = pw.chromium.launch(executable_path=str(chrome))
-        page = chromium.new_page(viewport={"width": 390, "height": 844})
+        page = chromium.new_page(viewport={"width": width, "height": 844})
         errors: list[str] = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.on("request", lambda r: calcs.append(json.loads(r.post_data or "{}"))
@@ -549,7 +549,8 @@ def _mini_app_by_parcel(monkeypatch, numbers: list[str], region: str, port: int,
     return {"seen": seen, "state": state, "sent": sent}
 
 
-def test_the_moscow_teaser_parcels_survive_glavapu_and_reopening(monkeypatch) -> None:
+@pytest.mark.parametrize('width', [390, 440, 1440, 1920])
+def test_the_moscow_teaser_parcels_survive_glavapu_and_reopening(monkeypatch, width) -> None:
     numbers = [NUMBER, "77:08:0010008:1050"]
     analysis = {"requested": numbers, "recognized": numbers, "parcels": [],
                 "territory": {"inside_moscow": True, "area_ha": 1.2}, "warnings": []}
@@ -567,7 +568,7 @@ def test_the_moscow_teaser_parcels_survive_glavapu_and_reopening(monkeypatch) ->
         ("**/cadastral/tep-server", fulfil(imported)),
         ("**/telegram/result", fulfil({"ok": True})),
         ("**/land/screening", fulfil({})),
-    ])
+    ], width=width)
 
 
 @pytest.mark.parametrize("width", [390, 1440])

@@ -12,14 +12,18 @@ core = main.core
 
 
 def send_source():
-    start = core.PAGE.index('async function sendTelegramResult(){')
-    return core.PAGE[start:core.PAGE.index('\n}\n',start)+3]
+    import page_blocks
+    return '\n'.join(page_blocks.function(name,core.PAGE) for name in (
+        'calcIdle','calculationCompletion','currentCalculationResult',
+        'telegramResultContext','telegramResultContextsEqual','telegramResultContextMatches',
+        'telegramDeliveryCurrent','telegramCalculationSourceTask','sendTelegramResult'))
 
 
 def probe(mode, *, repeat=False, explicit=False, caller=None, cycle=False, prior_unknown=False):
     script = '''
 let inputs={_manual_tep_import:{project_name:'Synthetic'}},tep={},lastResult={summary:{},report:{financing:{}}};
 let telegramSession='synthetic',telegramResultSent=false,telegramMode='',cadastralAnalysis=null,phaseBundle=null,telegramEditSubmitting=false;
+let calcRun=0,calcSettled=0,resetRun=0;
 let timers=new Map(),nextTimer=0,progress=[],finished=[],status={innerHTML:''},calls=0;
 const document={getElementById:()=>status},window={};
 function withoutHousing(){return false}
@@ -35,7 +39,7 @@ function telegramProgress(x){progress.push(x)}
 function finishTelegramSession(x){finished.push(x)}
 function setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id}
 function clearTimeout(id){timers.delete(id)}
-function showTelegramResendButton(){} async function calculate(){} function openTab(){}
+function showTelegramResendButton(){} async function calculate(){calcSettled=++calcRun} function openTab(){}
 '''
     responses = {
         'pending': 'return new Promise(()=>{})',

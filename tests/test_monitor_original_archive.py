@@ -558,3 +558,25 @@ def test_equal_size_in_place_rewrite_during_capture_is_refused(saved,monkeypatch
     with pytest.raises(original.OriginalArchiveProblem) as failure:
         original.capture_original(PROJECT,saved['id'])
     assert failure.value.status == 409
+
+
+@pytest.mark.parametrize('encoding',['utf-8','utf-16','utf-32','utf-8-sig'])
+def test_bounded_alias_encoding_matches_native_utf8_root_or_fails_closed(saved,monkeypatch,encoding):
+    source=monitor._slug(PROJECT)
+    destination='Native-encoding-target'
+    saved['root'].parent.rename(saved['base']/destination)
+    raw=json.dumps({'aliases':{source:destination}}).encode(encoding)
+    (saved['base']/'.aliases.json').write_bytes(raw)
+    monkeypatch.setattr(monitor,'_ALIAS_CACHE',{'key':None,'map':{}})
+    if encoding=='utf-8':
+        assert original.capture_original(PROJECT,saved['id'])==saved['raw']
+        assert monitor._resolved_slug(PROJECT)==destination
+    else:
+        # A fresh native cache must not allow byte-JSON auto-detection to
+        # choose a root the native UTF-8 text reader would never select.
+        before=copy.deepcopy(monitor._ALIAS_CACHE)
+        with pytest.raises(original.OriginalArchiveProblem) as failure:
+            original.capture_original(PROJECT,saved['id'])
+        assert failure.value.status==503
+        assert monitor._ALIAS_CACHE==before
+        assert monitor._resolved_slug(PROJECT)==source

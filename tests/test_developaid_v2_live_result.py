@@ -43,6 +43,7 @@ core = wrapper.core
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import page_blocks  # noqa: E402
+from node_browser import EMPTY_WINDOW  # noqa: E402
 
 _ADAPTER = Path(__file__).resolve().parent.parent / "developaid_v2_result.py"
 
@@ -356,7 +357,7 @@ def test_the_transfer_matches_the_engine_page(tmp_path):
     body = re.search(r"(function resetTerritoryData\(.*?)\nfunction getGlavapuUnderground",
                      core.PAGE, re.S)
     assert keys and body, "функции применения ГлавАПУ не найдены на странице"
-    stubs = (
+    stubs = EMPTY_WINDOW + (
         "const document={getElementById:()=>({style:{},innerHTML:''})};\n"
         "const glavapuStatus={innerHTML:''};\n"
         "let phasing=null;let cadastralAnalysis=null;let moResult=null;\n"
