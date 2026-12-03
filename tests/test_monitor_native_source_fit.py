@@ -58,7 +58,7 @@ def test_complete_fit_includes_all19_roles_without_names_or_payloads(saved, monk
 def test_all_simultaneous_byte_violations_and_manifest32_measured_not_truncated(saved, monkeypatch):
     root = saved['root']
     peer = 'b' * 64
-    sparse(root, f'contract_documents/{peer}/' + '1' * 64 + '.pdf', 300 * 1024 * 1024)
+    sparse(root, f'contract_documents/{peer}/' + '1' * 64 + '.pdf', 600 * 1024 * 1024)
     sparse(root, f'contract_documents/{peer}/' + '2' * 64 + '.pdf', 21 * 1024 * 1024)
     sparse(root, 'estimate/2037-01-01.json', 65537)
     for n in range(33):
@@ -68,11 +68,11 @@ def test_all_simultaneous_byte_violations_and_manifest32_measured_not_truncated(
     rows = {row['kind']: row for row in answer['kinds']}
     assert answer['metadata_complete'] is True and answer['fits_current_export'] is False
     assert rows['document_original']['files'] == rows['document_original']['over_file_cap_count'] == 2
-    assert rows['document_original']['max_file_bytes'] == 300 * 1024 * 1024
+    assert rows['document_original']['max_file_bytes'] == 600 * 1024 * 1024
     assert rows['estimate_json']['over_file_cap_count'] == 1
     assert {(v['metric'], v['kind']) for v in answer['violations']} == {
         ('file_bytes', 'document_original'), ('file_bytes', 'estimate_json'),
-        ('total_bytes', None), ('manifest_stems', None)}
+        ('total_bytes', None), ('manifest_stems', None), ('parts', None)}
     with pytest.raises(b.BootstrapProblem) as rejected:
         capture()
     assert rejected.value.code == 'resource_limit'
