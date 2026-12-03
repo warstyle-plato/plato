@@ -917,7 +917,8 @@ def _scan_table_limitation(records: list[dict]) -> dict | None:
                for record in records if not record.get("removed_at")
                and isinstance(record.get("warnings"), list)
                and scan.TABLES_NOT_READ in record["warnings"]
-               and re.fullmatch(r"[0-9a-f]{64}", str(record.get("sha256") or ""))]
+               and isinstance(record.get("sha256"), str)
+               and re.fullmatch(r"[0-9a-f]{64}", record["sha256"])]
     if not sources:
         return None
     return {"code": "TABLES_NOT_READ", "count": len(sources),

@@ -45,6 +45,16 @@ def test_warning_container_and_item_must_be_an_actual_list_and_exact_warning(war
     assert files._scan_table_limitation([record(warnings=warnings)]) is None
 
 
+@pytest.mark.parametrize('sha,expected', [(int('1' * 64), False), ('1' * 64, True)])
+def test_diagnostic_source_sha_must_be_a_canonical_string_not_a_numeric_lookalike(sha, expected):
+    found = files._scan_table_limitation([record(warnings=[scan.TABLES_NOT_READ], sha256=sha)])
+    if expected:
+        assert found['sources'] == [{'sha256': sha, 'filename': 'Synthetic scan.pdf'}]
+        assert isinstance(found['sources'][0]['sha256'], str)
+    else:
+        assert found is None
+
+
 @pytest.mark.parametrize('warnings,expected', [
     (None, False), (scan.TABLES_NOT_READ, False),
     ('prefix ' + scan.TABLES_NOT_READ + ' suffix', False),
