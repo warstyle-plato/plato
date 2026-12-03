@@ -24,6 +24,10 @@ import developaid_monitor_ledgers as ledgers
 import developaid_monitor_original_archive as original
 
 SCHEMA = 'contracts-native-source-export-v1'
+FIT_SCHEMA = 'contracts-native-source-fit-v1'
+MAX_FIT_RESPONSE = 16384
+MAX_STAT_BYTES = (1 << 63) - 1
+MAX_STAT_TOTAL = (1 << 75) - 1
 PURPOSE = 'contracts_native_replay_v1'
 MAX_REQUEST = 65536
 MAX_FILES = 2048
@@ -324,6 +328,15 @@ class _Inventory:
         self.members.append(_Member(root, path, kind, cap, directory, name,
                                     original._pin(info), name_sha))
 
+    def _manifest(self, manifests, stem):
+        manifests.add(stem)
+        if len(manifests) > MAX_MANIFESTS:
+            _limit()
+
+    def _peer(self, count, directory, name):
+        if count > MAX_PEERS:
+            _limit()
+
     def _dated_family(self, family, fd):
         for name in self._entries(fd):
             stem, suffix = os.path.splitext(name)
@@ -368,9 +381,7 @@ class _Inventory:
                     if not _snapshot(stem):
                         _deny('unsupported_source_name', 409)
                     if suffix == '.json':
-                        manifests.add(stem)
-                        if len(manifests) > MAX_MANIFESTS:
-                            _limit()
+                        self._manifest(manifests, stem)
                     self._file('project', family + '/' + name,
                                'cumulative_manifest' if suffix == '.json' else 'cumulative_original',
                                24 * 1024 * 1024 if suffix == '.json' else 2 * 1024 * 1024,
@@ -380,8 +391,7 @@ class _Inventory:
                     if not _HASH.fullmatch(identifier):
                         continue
                     peers += 1
-                    if peers > MAX_PEERS:
-                        _limit()
+                    self._peer(peers, fd, identifier)
                     card_path = family + '/' + identifier
                     card = self._directory(card_path, fd, identifier, final)
                     if card is None:
@@ -426,6 +436,202 @@ class _Inventory:
         if original._at(self.locator.project_fd, 'cumulative') is not None:
             _changed()
         return {'schema': 1, 'events': []}, None, None
+
+
+
+_FIT_KINDS = (
+    ('aliases', 65536), ('identity_journal', 1048576), ('execution_book_journal', 1048576),
+    ('header_dates', 4194304), ('contract_terms', 4194304), ('work_links', 4194304),
+    ('declared_contractors', 4194304), ('pdf_registry', 2097152), ('activity', 262144),
+    ('cumulative_manifest', 25165824), ('cumulative_original', 2097152),
+    ('document_binding', 4194304), ('document_record', 16777216), ('document_original', 20971520),
+    ('estimate_json', 65536), ('estimate_xlsx', 16777216),
+    ('retention_json', 65536), ('retention_xlsx', 16777216), ('daily_json', 4194304),
+)
+_FIT_METRICS = {'file_bytes', 'total_bytes', 'manifest_stems', 'parts',
+                'scanned_names', 'files', 'peer_dirs', 'directories', 'anchor_bytes'}
+_FIT_CODES = {'resource_limit', 'source_changed', 'source_missing', 'unsafe_source',
+              'source_busy', 'fit_metadata_limit'}
+
+
+class _FitIncomplete(BootstrapProblem):
+    def __init__(self, metric, cap, observed, kind=None):
+        super().__init__(413, 'fit_metadata_limit')
+        self.first_violation = {'metric': metric, 'kind': kind, 'cap': cap,
+                                'observed': observed, 'lower_bound': True}
+
+
+class _FitLocator(_Locator):
+    def directory(self, path, parent=None):
+        if len(self.fds) >= MAX_DIRECTORIES:
+            raise _FitIncomplete('directories', MAX_DIRECTORIES, len(self.fds) + 1)
+        return super().directory(path, parent)
+
+    def alias_read(self):
+        info = original._at(self.base_fd, '.aliases.json')
+        if info is not None:
+            original._regular(info)
+            if info.st_size > original.MAX_ALIAS_BYTES:
+                raise _FitIncomplete('anchor_bytes', original.MAX_ALIAS_BYTES, info.st_size, 'aliases')
+        return super().alias_read()
+
+
+class _FitInventory(_Inventory):
+    """Same closed walker; only export byte/manifest admission is deferred."""
+    def scan(self, final=False):
+        self.fit_peers, self.fit_manifests = 0, set()
+        return super().scan(final)
+
+    def _entries(self, directory):
+        result = []
+        with os.scandir(directory) as stream:
+            for item in stream:
+                self.entries += 1
+                if self.entries > MAX_ENTRIES:
+                    raise _FitIncomplete('scanned_names', MAX_ENTRIES, self.entries)
+                result.append(item.name)
+        return sorted(result)
+
+    def _file(self, root, path, kind, cap, directory, name, *, name_sha=None, optional=False):
+        info = original._at(directory, name)
+        if info is None:
+            if not optional:
+                _changed()
+            self.absent.append({'root': root, 'path': path})
+            return
+        original._regular(info)
+        if not 0 <= info.st_size <= MAX_STAT_BYTES:
+            _deny()
+        if len(self.members) >= MAX_FILES:
+            raise _FitIncomplete('files', MAX_FILES, len(self.members) + 1)
+        self.total += info.st_size
+        self.members.append(_Member(root, path, kind, cap, directory, name,
+                                    original._pin(info), name_sha))
+
+    def _manifest(self, manifests, stem):
+        manifests.add(stem)
+        self.fit_manifests.add(stem)
+
+    def _peer(self, count, directory, name):
+        if count > MAX_PEERS:
+            info = original._at(directory, name)
+            if info is None:
+                _changed()
+            if not stat.S_ISDIR(info.st_mode):
+                _deny()
+            raise _FitIncomplete('peer_dirs', MAX_PEERS, count)
+        self.fit_peers = count
+
+    def activity(self, budget):
+        member = next((m for m in self.members if m.kind == 'activity'), None)
+        if member is not None and member.size > 262144:
+            raise _FitIncomplete('anchor_bytes', 262144, member.size, 'activity')
+        return super().activity(budget)
+
+
+def _fit_kind(member):
+    if member.kind in {'estimate', 'retention'}:
+        return member.kind + ('_xlsx' if member.path.endswith('.xlsx') else '_json')
+    return 'daily_json' if member.kind == 'daily' else member.kind
+
+
+def _fit_plan(members):
+    """Count the unchanged greedy plan; no fragments, at most128+1 parts."""
+    parts, size, fragments, steps = 0, 0, 0, 0
+    for member in members:
+        remaining = member.size
+        first = True
+        while remaining or first:
+            first = False
+            if size == MAX_PART_BYTES or fragments == MAX_FRAGMENTS:
+                parts += 1
+                if parts > MAX_PARTS:
+                    return MAX_PARTS + 1, True
+                size, fragments = 0, 0
+            steps += 1
+            if steps > MAX_FILES + MAX_PARTS + 1:
+                _limit()
+            count = min(remaining, MAX_PART_BYTES - size)
+            fragments += 1
+            size += count
+            remaining -= count
+    if fragments:
+        parts += 1
+    return (MAX_PARTS + 1, True) if parts > MAX_PARTS else (parts, False)
+
+
+def _capture_fit(project, runtime):
+    if re.fullmatch('[0-9a-f]{40}', runtime['commit']) is None:
+        _deny()
+    budget = _Budget(MAX_ANCHOR_IO)
+    with _FitLocator(project, budget) as locator:
+        inventory = _FitInventory(locator)
+        state = inventory.scan()
+        members = list(inventory.members)
+        activity = inventory.activity(budget)
+        alias_member = next((m.pin for m in members if m.kind == 'aliases'), None)
+        if alias_member != locator.alias_pin:
+            _changed()
+        generation = _digest({'domain': FIT_SCHEMA, 'project': project, 'namespace': locator.namespace,
+            'runtime': runtime, 'configured_base': str(locator.configured), 'inventory': state,
+            'aliases': hashlib.sha256(locator.aliases).hexdigest() if locator.aliases is not None else None,
+            'activity': hashlib.sha256(activity[2]).hexdigest() if activity[2] is not None else None})
+        rows = {kind: {'kind': kind, 'files': 0, 'logical_bytes': 0, 'max_file_bytes': 0,
+                      'file_cap': cap, 'over_file_cap_count': 0} for kind, cap in _FIT_KINDS}
+        for member in members:
+            row = rows[_fit_kind(member)]
+            if member.cap != row['file_cap']:
+                _deny()
+            row['files'] += 1
+            row['logical_bytes'] += member.size
+            row['max_file_bytes'] = max(row['max_file_bytes'], member.size)
+            row['over_file_cap_count'] += member.size > row['file_cap']
+        violations = [{'metric': 'file_bytes', 'kind': kind, 'cap': row['file_cap'],
+                       'observed': row['max_file_bytes'], 'lower_bound': False}
+                      for kind, row in rows.items() if row['over_file_cap_count']]
+        def violation(metric, cap, observed, lower_bound=False):
+            violations.append({'metric': metric, 'kind': None, 'cap': cap,
+                               'observed': observed, 'lower_bound': lower_bound})
+        if inventory.total > MAX_TOTAL_BYTES:
+            violation('total_bytes', MAX_TOTAL_BYTES, inventory.total)
+        if len(inventory.fit_manifests) > MAX_MANIFESTS:
+            violation('manifest_stems', MAX_MANIFESTS, len(inventory.fit_manifests))
+        parts, lower_bound = _fit_plan(members)
+        if parts > MAX_PARTS:
+            violation('parts', MAX_PARTS, parts, lower_bound)
+        frame = {'schema': FIT_SCHEMA, 'purpose': PURPOSE, 'operation': 'fit', 'runtime': runtime,
+            'metadata_complete': True, 'stat_generation': generation, 'fits_current_export': not violations,
+            'totals': {'scanned_names': inventory.entries, 'files': len(members),
+                'peer_dirs': inventory.fit_peers, 'directories': len(locator.fds),
+                'manifest_stems': len(inventory.fit_manifests), 'logical_bytes': inventory.total,
+                'plan_parts': parts, 'plan_parts_lower_bound': lower_bound},
+            'kinds': list(rows.values()), 'violations': violations, 'financial_acceptance': False}
+        final_activity = inventory.activity(budget)
+        if final_activity != activity:
+            _changed()
+        locator.final_aliases()  # LAST content read, including every fit anchor.
+        if inventory.scan(final=True) != state:
+            _changed()
+        # Pin-only final checks are not a third enumeration/walk.
+        for member in members:
+            info = original._at(member.directory, member.name)
+            if info is None or original._pin(info) != member.pin:
+                _changed()
+        locator.check()
+        for _, (fd, pin) in inventory.directories.items():
+            if original._pin(os.fstat(fd)) != pin:
+                _changed()
+        buffers = tuple(raw for raw in (locator.aliases, activity[2]) if raw is not None)
+        return Capture(frame, buffers, MAX_FIT_RESPONSE, budget.reserved)
+
+
+def fit_failure(problem):
+    """Closed authenticated diagnostic, never a prefix of an incomplete walk."""
+    code = problem.code if problem.code in _FIT_CODES else 'unsafe_source'
+    first = problem.first_violation if isinstance(problem, _FitIncomplete) else None
+    frame = {'schema': FIT_SCHEMA, 'operation': 'fit', 'metadata_complete': False,
+             'code': code, 'first_violation': first}
+    return Capture(frame, (), MAX_FIT_RESPONSE, 0)
 
 
 def _plan(members):
@@ -511,9 +717,11 @@ def _runtime(value):
 def capture(project, operation, *, runtime, expected_generation='', part_index=None, _lease=None):
     """One bounded source observation; authentication belongs to its caller."""
     if (not isinstance(project, str) or not project.strip() or len(project) > 200
-            or not isinstance(operation, str) or operation not in {'catalog', 'part', 'finish'}):
+            or not isinstance(operation, str) or operation not in {'catalog', 'part', 'finish', 'fit'}):
         _deny('invalid_request', 422)
-    if operation != 'catalog' and (not isinstance(expected_generation, str) or not _HASH.fullmatch(expected_generation)):
+    if operation not in {'catalog', 'fit'} and (not isinstance(expected_generation, str) or not _HASH.fullmatch(expected_generation)):
+        _deny('invalid_request', 422)
+    if operation == 'fit' and (expected_generation != '' or part_index is not None):
         _deny('invalid_request', 422)
     if operation == 'part' and (type(part_index) is not int or not 0 <= part_index < MAX_PARTS):
         _deny('invalid_request', 422)
@@ -523,6 +731,8 @@ def capture(project, operation, *, runtime, expected_generation='', part_index=N
         _deny()
     try:
         with lease.work():
+            if operation == 'fit':
+                return _capture_fit(project.strip(), _runtime(runtime))
             return _capture(project.strip(), operation, _runtime(runtime), expected_generation, part_index)
     except BootstrapProblem:
         raise
@@ -611,8 +821,88 @@ def _piece(value):
     _integer(value['bytes'], MAX_PART_BYTES)
 
 
+
+def _fit_violation(value):
+    _shape(value, 'metric kind cap observed lower_bound')
+    if value['metric'] not in _FIT_METRICS or value['kind'] not in {None, *(kind for kind, _ in _FIT_KINDS)}:
+        _limit()
+    _integer(value['cap'], MAX_STAT_TOTAL)
+    _integer(value['observed'], MAX_STAT_TOTAL)
+    if type(value['lower_bound']) is not bool:
+        _limit()
+
+
+def _fit_preflight(frame):
+    if frame.get('metadata_complete') is False:
+        _shape(frame, 'schema operation metadata_complete code first_violation')
+        if frame['schema'] != FIT_SCHEMA or frame['operation'] != 'fit' or frame['code'] not in _FIT_CODES:
+            _limit()
+        first = frame['first_violation']
+        if first is not None:
+            _fit_violation(first)
+            caps = {'scanned_names': MAX_ENTRIES, 'files': MAX_FILES,
+                    'peer_dirs': MAX_PEERS, 'directories': MAX_DIRECTORIES}
+            expected = (65536 if first['kind'] == 'aliases' else 262144 if first['kind'] == 'activity' else None) if first['metric'] == 'anchor_bytes' else caps.get(first['metric'])
+            if (expected is None or first['cap'] != expected or first['observed'] <= expected
+                    or first['lower_bound'] is not True or first['metric'] != 'anchor_bytes' and first['kind'] is not None):
+                _limit()
+        return MAX_FIT_RESPONSE
+    _shape(frame, 'schema purpose operation runtime metadata_complete stat_generation fits_current_export totals kinds violations financial_acceptance')
+    if (frame['schema'] != FIT_SCHEMA or frame['purpose'] != PURPOSE or frame['operation'] != 'fit'
+            or frame['metadata_complete'] is not True or frame['financial_acceptance'] is not False
+            or type(frame['fits_current_export']) is not bool):
+        _limit()
+    _runtime(frame['runtime'])
+    if re.fullmatch('[0-9a-f]{40}', frame['runtime']['commit']) is None or not isinstance(frame['stat_generation'], str) or not _HASH.fullmatch(frame['stat_generation']):
+        _limit()
+    totals = frame['totals']
+    _shape(totals, 'scanned_names files peer_dirs directories manifest_stems logical_bytes plan_parts plan_parts_lower_bound')
+    for key, cap in (('scanned_names', MAX_ENTRIES), ('files', MAX_FILES), ('peer_dirs', MAX_PEERS),
+                     ('directories', MAX_DIRECTORIES), ('manifest_stems', MAX_FILES),
+                     ('logical_bytes', MAX_STAT_TOTAL), ('plan_parts', MAX_PARTS + 1)):
+        _integer(totals[key], cap)
+    if (type(totals['plan_parts_lower_bound']) is not bool
+            or totals['plan_parts_lower_bound'] != (totals['plan_parts'] > MAX_PARTS)):
+        _limit()
+    if type(frame['kinds']) is not list or len(frame['kinds']) != len(_FIT_KINDS):
+        _limit()
+    expected = []
+    for row, (kind, cap) in zip(frame['kinds'], _FIT_KINDS):
+        _shape(row, 'kind files logical_bytes max_file_bytes file_cap over_file_cap_count')
+        if row['kind'] != kind or row['file_cap'] != cap or type(row['file_cap']) is not int:
+            _limit()
+        _integer(row['files'], MAX_FILES)
+        _integer(row['logical_bytes'], MAX_STAT_TOTAL)
+        _integer(row['max_file_bytes'], MAX_STAT_BYTES)
+        _integer(row['over_file_cap_count'], row['files'])
+        if (row['logical_bytes'] < row['max_file_bytes'] or row['logical_bytes'] > row['files'] * MAX_STAT_BYTES
+                or bool(row['over_file_cap_count']) != (row['max_file_bytes'] > cap)
+                or row['files'] == 0 and (row['logical_bytes'] or row['max_file_bytes'])):
+            _limit()
+        if row['over_file_cap_count']:
+            expected.append({'metric': 'file_bytes', 'kind': kind, 'cap': cap,
+                             'observed': row['max_file_bytes'], 'lower_bound': False})
+    if (sum(row['files'] for row in frame['kinds']) != totals['files']
+            or sum(row['logical_bytes'] for row in frame['kinds']) != totals['logical_bytes']):
+        _limit()
+    for metric, key, cap in (('total_bytes', 'logical_bytes', MAX_TOTAL_BYTES),
+                             ('manifest_stems', 'manifest_stems', MAX_MANIFESTS),
+                             ('parts', 'plan_parts', MAX_PARTS)):
+        if totals[key] > cap:
+            expected.append({'metric': metric, 'kind': None, 'cap': cap, 'observed': totals[key],
+                             'lower_bound': metric == 'parts' and totals['plan_parts_lower_bound']})
+    if (type(frame['violations']) is not list or len(frame['violations']) > len(_FIT_KINDS) + 3
+            or frame['violations'] != expected or frame['fits_current_export'] != (not expected)):
+        _limit()
+    for violation in frame['violations']:
+        _fit_violation(violation)
+    return MAX_FIT_RESPONSE
+
+
 def _preflight(frame):
     """All variable strings, collections and scalar fields have fixed bounds."""
+    if isinstance(frame, dict) and frame.get('schema') == FIT_SCHEMA:
+        return _fit_preflight(frame)
     common = 'schema purpose operation project namespace runtime generation financial_acceptance '
     operation = frame.get('operation') if isinstance(frame, dict) else None
     extra = {'catalog': 'directories absent_files files parts totals',
