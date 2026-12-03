@@ -859,6 +859,9 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     history = sorted((event for folder in folders for event in gpr.events(folder)),
                      key=lambda event: (event['recorded_at'], event['event_id']))
     records = gpr.project_records([r for r in every if not r.get("removed_at")], history)
+    # Display notes below normalize old warning containers. Diagnose only the
+    # retained list, before a malformed mapping can become a list of its keys.
+    scan_table_limitation = _scan_table_limitation(records)
     # An unconfirmed scan is listed with its proposal; the plan, the fact and the act dates do not see it.
     counted = gpr.counted([r for r in records if not awaits_confirmation(r)])
     acts = act_dates.resolve(acts, counted, cut)
@@ -900,7 +903,7 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     planned = plan.build(editions, cut)
     result = _with_control({"contract_id": contract_id, "documents": records, "removed": removed, "plan": planned,
                           "fact": _fact(editions, planned["in_force"], acts, cut, performed),
-                          "performed": performed, "scan_table_limitation": _scan_table_limitation(records)},
+                          "performed": performed, "scan_table_limitation": scan_table_limitation},
                          acts, cut)
     result['gpr'] = gpr.view(project, contract_id, records, folders, cut)
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
@@ -912,7 +915,8 @@ def _scan_table_limitation(records: list[dict]) -> dict | None:
     """Cite the saved reader's explicit limitation, without reading any source again."""
     sources = [{"sha256": record["sha256"], "filename": record.get("filename", "")}
                for record in records if not record.get("removed_at")
-               and scan.TABLES_NOT_READ in (record.get("warnings") or [])
+               and isinstance(record.get("warnings"), list)
+               and scan.TABLES_NOT_READ in record["warnings"]
                and re.fullmatch(r"[0-9a-f]{64}", str(record.get("sha256") or ""))]
     if not sources:
         return None

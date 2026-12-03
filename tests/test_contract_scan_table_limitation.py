@@ -1,5 +1,6 @@
 """Synthetic saved reads: scan-table limitations explain the card, never its money."""
 import copy
+import json
 
 import pytest
 from playwright.sync_api import expect
@@ -35,6 +36,40 @@ def test_removed_records_and_similar_warning_text_are_not_current_evidence():
         record(warnings=[scan.TABLES_NOT_READ], removed_at='2026-01-01'),
         record(warnings=['Таблицы могут отсутствовать.'], sha256='b' * 64),
     ]) is None
+
+
+@pytest.mark.parametrize('warnings', [None, scan.TABLES_NOT_READ,
+    'prefix ' + scan.TABLES_NOT_READ + ' suffix', {scan.TABLES_NOT_READ: False},
+    (scan.TABLES_NOT_READ,), ['prefix ' + scan.TABLES_NOT_READ + ' suffix']])
+def test_warning_container_and_item_must_be_an_actual_list_and_exact_warning(warnings):
+    assert files._scan_table_limitation([record(warnings=warnings)]) is None
+
+
+@pytest.mark.parametrize('warnings,expected', [
+    (None, False), (scan.TABLES_NOT_READ, False),
+    ('prefix ' + scan.TABLES_NOT_READ + ' suffix', False),
+    ({scan.TABLES_NOT_READ: False}, False), ([scan.TABLES_NOT_READ], True),
+    (['prefix ' + scan.TABLES_NOT_READ + ' suffix'], False),
+])
+def test_native_saved_json_is_diagnosed_before_warning_display_augmentation(card, warnings, expected):
+    path = files._directory('Учебный', FILE_CONTRACT) / (card + '.json')
+    before = files.listing('Учебный', FILE_CONTRACT, '2026-02-04')
+    stored = json.loads(path.read_text())
+    stored['warnings'] = warnings
+    path.write_text(json.dumps(stored, ensure_ascii=False))
+    # Real retained JSON -> _current/_all_records -> listing, not a helper,
+    # reader or financial-result substitute. The display's old normalization
+    # remains unchanged even when a mapping contains the exact warning key.
+    listed = files.listing('Учебный', FILE_CONTRACT, '2026-02-04')
+    assert json.loads(path.read_text())['warnings'] == warnings
+    if expected:
+        assert listed['scan_table_limitation']['sources'] == [{'sha256': card, 'filename': 'ДС4.pdf'}]
+    else:
+        assert listed['scan_table_limitation'] is None
+    if isinstance(warnings, dict):
+        shown = next(row for row in listed['documents'] if row['sha256'] == card)
+        assert scan.TABLES_NOT_READ in shown['warnings']
+    assert listed['plan'] == before['plan'] and listed['fact'] == before['fact']
 
 
 def test_native_listing_keeps_text_plan_when_scan_header_is_confirmed_or_removed(card, ocr, monkeypatch):
