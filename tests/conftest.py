@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import ipaddress
+import inspect
 import os
 import re
 import socket
@@ -138,9 +139,11 @@ if os.environ.get("TESTS_ALLOW_NETWORK", "").strip() not in {"1", "true", "yes"}
     _socket_connect = socket.socket.connect
     _socket_connect_ex = socket.socket.connect_ex
     _socket_getaddrinfo = socket.getaddrinfo
+    _getaddrinfo_signature = inspect.signature(_socket_getaddrinfo)
 
     def _getaddrinfo(*args, **kwargs):
-        host = args[0] if args else kwargs.get("host")
+        bound = _getaddrinfo_signature.bind(*args, **kwargs)
+        host = bound.arguments["host"]
         if not _offline_dns_host(host):
             label = str.__repr__(host) if isinstance(host, str) else bytes.__repr__(host)
             where = "DNS:" + label

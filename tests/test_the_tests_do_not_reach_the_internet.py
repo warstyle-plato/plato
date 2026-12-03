@@ -16,6 +16,7 @@ import socket
 import time
 import ast
 import ipaddress
+import inspect
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -91,11 +92,13 @@ def _instrumented_network_boundary(*, allow_network=""):
         calls.append(("resolver", args, kwargs))
         return marker
 
+    os_lookup.__signature__ = inspect.signature(conftest._socket_getaddrinfo)
+
     facade = SimpleNamespace(socket=OS_Socket, getaddrinfo=os_lookup, inet_aton=socket.inet_aton,
         AF_INET=socket.AF_INET, AF_INET6=socket.AF_INET6, gaierror=socket.gaierror, EAI_NONAME=socket.EAI_NONAME)
     environment = {"TESTS_ALLOW_NETWORK": allow_network, "PYTEST_CURRENT_TEST": "dns-boundary-owner (call)",
                    "HTTP_PROXY": "http://synthetic-proxy.invalid", "https_proxy": "http://synthetic-proxy.invalid"}
-    scope = {"socket": facade, "ipaddress": ipaddress, "re": re, "os": SimpleNamespace(environ=environment)}
+    scope = {"socket": facade, "ipaddress": ipaddress, "inspect": inspect, "re": re, "os": SimpleNamespace(environ=environment)}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(conftest.__file__), "exec"), scope)
     return facade, scope, calls, marker, environment, os_lookup
 
@@ -117,6 +120,23 @@ def test_external_hostname_never_enters_OS_resolver(host):
     assert isinstance(error, socket.gaierror) and error.errno == socket.EAI_NONAME
     assert len(scope["_EXTERNAL_ATTEMPTS"]) == 1
     assert next(iter(scope["_EXTERNAL_ATTEMPTS"].values())) == {"dns-boundary-owner"}
+
+
+@pytest.mark.parametrize("args,kwargs", [
+    (("outside.example",), {}),
+    (("outside.example", 443), {"unknown_flag": 1}),
+    (("outside.example", 443), {"host": "duplicate.example"}),
+    (("outside.example", 443, 0, 0, 0, 0, 0), {}),
+], ids=["missing_port", "unknown_keyword", "duplicate_host", "excess_positionals"])
+def test_malformed_lookup_shape_keeps_native_TypeError_before_classification(args, kwargs):
+    sock, scope, calls, _, _, _ = _instrumented_network_boundary()
+    def classify(_host):
+        pytest.fail("malformed call must be bound before hostname classification")
+    scope["_offline_dns_host"] = classify
+    with pytest.raises(TypeError):
+        sock.getaddrinfo(*args, **kwargs)
+    assert calls == []
+    assert scope["_EXTERNAL_ATTEMPTS"] == {}
 
 
 @pytest.mark.parametrize("host", [None, "", b"", "localhost", b"LOCALHOST", "localhost.",
