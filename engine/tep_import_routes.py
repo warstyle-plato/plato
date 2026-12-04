@@ -207,6 +207,25 @@ def _glavapu_json_payload(raw: bytes) -> Any:
                       parse_constant=invalid_constant)
 
 
+def _glavapu_transport_failure_detail(exc: BaseException) -> str:
+    """Назвать класс отказа, не публикуя текст чужого исключения."""
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        problem = "не удалось проверить сертификат HTTPS"
+    elif isinstance(reason, socket.gaierror):
+        problem = "не удалось определить сетевой адрес сервиса"
+    elif isinstance(reason, TimeoutError):
+        problem = "истекло время ожидания ответа"
+    elif isinstance(reason, ConnectionRefusedError):
+        problem = "сервер отклонил сетевое соединение"
+    else:
+        problem = ""
+    lead = "Сервис ГлавАПУ временно недоступен"
+    if problem:
+        lead += ": " + problem
+    return lead + ". Сведения об участке не получены. Повторите попытку позже."
+
+
 def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict[str, Any]:
     request_data = json.dumps(
         {"mode": "zu", "cad_numbers": numbers},
@@ -228,7 +247,9 @@ def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict
         if document_budget:
             raw = document_processing.post_bytes(external_request,timeout)
         else:
-            with urllib.request.urlopen(external_request, timeout=timeout) as response:
+            import trusted_roots
+            with urllib.request.urlopen(external_request, timeout=timeout,
+                                        context=trusted_roots.trust_context()) as response:
                 raw = response.read(5 * 1024 * 1024 + 1)
     except urllib.error.HTTPError as exc:
         try:
@@ -258,7 +279,7 @@ def _glavapu_analysis_payload(numbers: list[str], timeout: float = 30.0) -> dict
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise HTTPException(
             status_code=502,
-            detail="Сервис ГлавАПУ временно недоступен. Сведения об участке не получены. Повторите попытку позже.",
+            detail=_glavapu_transport_failure_detail(exc),
         ) from exc
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(status_code=502, detail="Сервис ГлавАПУ передал слишком большой ответ.")
