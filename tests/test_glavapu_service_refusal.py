@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import ssl
 import urllib.error
 from pathlib import Path
 
@@ -149,7 +150,10 @@ def test_source_request_contains_only_the_public_analysis_contract(monkeypatch):
     numbers = [payload["cadZU"]["features"][0]["properties"]["cad_num"]]
     calls = []
 
-    def answer(request, timeout):
+    def answer(request, timeout, *, context):
+        assert isinstance(context, ssl.SSLContext)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
         calls.append(request)
         return io.BytesIO(json.dumps(payload).encode())
 
