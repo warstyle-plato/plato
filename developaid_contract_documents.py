@@ -298,8 +298,10 @@ def _fills(page):
 class _Grid:
     """Cells of one ruled table on one page; `columns` overrides the page's own rules."""
 
-    def __init__(self, page, columns=None):
-        across, down = _rules(page)
+    def __init__(self, page, columns=None, *, rules=None):
+        across, down = _rules(page) if rules is None else rules
+        self.rules = across, down
+        self.words = _words(page)
         self.verticals = _merge([x for x, y0, y1 in down if y1-y0 > 5])
         self.columns = list(columns or self.verticals)
         self.rows, self.cells = [], []
@@ -314,7 +316,7 @@ class _Grid:
         if len(self.rows) < 2:
             return
         cells = {}
-        for word in _words(page):
+        for word in self.words:
             x, y = (word[0]+word[2])/2, (word[1]+word[3])/2
             row, column = bisect.bisect(self.rows, y)-1, bisect.bisect(self.columns, x)-1
             if 0 <= row < len(self.rows)-1 and 0 <= column < len(self.columns)-1:
@@ -335,6 +337,86 @@ def _labels(cells):
             and low[2].startswith('ед') and low[3].startswith('кол'))
 
 
+def _estimate_grid(page, columns=None):
+    """The ruled component supported by an estimate header, not a disjoint stamp.
+
+    Colour and the page's leftmost line are not table ownership. A continuation
+    uses the already established column boundaries instead of inventing labels.
+    """
+    across, down = _rules(page)
+    parent = list(range(len(across)+len(down)))
+    def root(n):
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+    for h, (y, left, right) in enumerate(across):
+        for v, (x, top, bottom) in enumerate(down):
+            if left-.8 <= x <= right+.8 and top-.8 <= y <= bottom+.8:
+                parent[root(len(across)+v)] = root(h)
+    components = {}
+    for n, segment in enumerate(across):
+        components.setdefault(root(n), ([], []))[0].append(segment)
+    for n, segment in enumerate(down, len(across)):
+        components.setdefault(root(n), ([], []))[1].append(segment)
+    words = _words(page)
+    candidates = []
+    for hs, vs in components.values():
+        if len(hs) < 2 or len(vs) < 3:
+            continue
+        left, right = min(h[1] for h in hs), max(h[2] for h in hs)
+        top, bottom = min(v[1] for v in vs), max(v[2] for v in vs)
+        text = ' '.join(w[4].lower() for w in words
+                        if left <= (w[0]+w[2])/2 <= right and top <= (w[1]+w[3])/2 <= bottom)
+        labels = ('№', 'наименован', 'ед', 'кол', 'цен')
+        supported = (all(any(abs(x-bound) <= 2 for x, _, _ in vs) for bound in columns)
+                     if columns else all(label in text for label in labels) and
+                     any(label in text for label in ('стоим', 'сумм')))
+        if supported:
+            candidates.append((hs, vs))
+    if len(candidates) > 1:
+        return None  # Several independent labelled tables cannot be silently combined.
+    return _Grid(page, columns, rules=candidates[0]) if candidates else _Grid(page, columns)
+
+
+def _nine_estimate_header(grid, index):
+    """Four metadata, two component prices and three component amounts, explicitly labelled."""
+    if len(grid.columns) != 10:
+        return False
+    row = [_space(cell).lower() for cell in grid.cells[index]]
+    if not (len(row) == 9 and row[0].startswith('№') and row[1].startswith('наименован')
+            and row[2].startswith('ед') and row[3].startswith('кол')):
+        return False
+    top, bottom = grid.band(index)
+    words = [w for w in grid.words if top <= (w[1]+w[3])/2 <= bottom
+             and grid.columns[0] <= (w[0]+w[2])/2 <= grid.columns[-1]]
+    for label, first, last, expected in (
+            ('цен', 4, 6, ('материал', 'работа')),
+            ('стоим', 6, 9, ('материал', 'работа', 'всего'))):
+        anchors = [w for w in words if w[4].lower().startswith(label)]
+        if len(anchors) != 1:
+            return False
+        anchor, = anchors
+        x, y = (anchor[0]+anchor[2])/2, (anchor[1]+anchor[3])/2
+        boundaries = sorted({vx for vx, a, b in grid.rules[1] if a-.8 <= y <= b+.8})
+        left = max((vx for vx in boundaries if vx <= x), default=None)
+        right = min((vx for vx in boundaries if vx > x), default=None)
+        if left is None or right is None or abs(left-grid.columns[first]) > .8 or \
+                abs(right-grid.columns[last]) > .8:
+            return False
+        for column, role in zip(range(first, last), expected):
+            leaves = [w for w in words if grid.columns[column] < (w[0]+w[2])/2 < grid.columns[column+1]
+                      and (w[1]+w[3])/2 > y and w[4].lower() in ('материал', 'работа', 'всего')]
+            if len(leaves) != 1 or leaves[0][4].lower() != role:
+                return False
+    return True
+
+
+def _estimate_cells(cells, bounds):
+    """An unprinted total unit price stays blank in the existing ten-field schema."""
+    return [row[:6]+['']+row[6:] for row in cells] if len(bounds) == 10 else cells
+
+
 def _estimate_header(grid):
     """Row of the column numbers 1…10, or else of the column names, and the rules bounding those ten columns.
 
@@ -353,6 +435,9 @@ def _estimate_header(grid):
         above = ' '.join(' '.join(cell for column, cell in enumerate(r) if filled[2][0] <= column < filled[4][0])
                          for r in grid.cells[:index]).lower()
         return index, bounds, 'ед' in above and 'кол' in above
+    for index, _ in rows:
+        if _nine_estimate_header(grid, index):
+            return index, list(grid.columns), True
     return None, None, False
 
 
@@ -1987,11 +2072,14 @@ def _read(document, data: bytes = b'') -> dict:
                 continue
             mentioned.add('schedule')
         if _ESTIMATE_TITLE.search(text):
-            grid = _Grid(page)
-            header, bounds, labelled = _estimate_header(grid)
+            grid = _estimate_grid(page)
+            header, bounds, labelled = _estimate_header(grid) if grid is not None else (None, None, False)
             if header is None or not labelled:
                 # A page of the contract text names the annex; only a ruled table is a broken estimate.
-                if len(grid.columns) > _ESTIMATE_COLUMNS:
+                if grid is None:
+                    out['warnings'].append(f'Стр. {number}: несколько отдельных таблиц содержат графы РДС. '
+                                           'Границы расчёта неоднозначны; позиции не объединены.')
+                elif len(grid.columns) > _ESTIMATE_COLUMNS:
                     out['warnings'].append(f'Стр. {number}: в расчёте договорной стоимости не распознаны графы '
                                            '(номер, наименование, единица, количество, цены, стоимость).')
                 mentioned.add('estimate')
@@ -2001,14 +2089,18 @@ def _read(document, data: bytes = b'') -> dict:
                             section=None, group=None, headings={}, untitled=None)
             out['estimates'].append(estimate)
             layout = bounds
-            _estimate_rows(_Grid(page, bounds).cells[header+1:], number, estimate, estimate['warnings'])
+            _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules).cells[header+1:], bounds),
+                           number, estimate, estimate['warnings'])
             continue
         if estimate is not None:
-            grid = _Grid(page)
-            if _continues(grid, layout):
+            grid = _estimate_grid(page, layout)
+            if grid is not None and _continues(grid, layout):
                 estimate['pages'].append(number)
-                _estimate_rows(_Grid(page, layout).cells, number, estimate, estimate['warnings'])
+                _estimate_rows(_estimate_cells(grid.cells, layout), number, estimate, estimate['warnings'])
                 continue
+            if grid is None:
+                out['warnings'].append(f'Стр. {number}: несколько отдельных таблиц могут продолжать РДС. '
+                                       'Продолжение расчёта не выбрано.')
             estimate = None
     for item in out['estimates']:
         pending = item.pop('_zero_heading_pending', None)
