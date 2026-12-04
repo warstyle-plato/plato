@@ -74,6 +74,7 @@ def qualify_schedule(current, fact, cut):
                                    own.get('periods') and numeric(own.get('work_amount')))
                 qualified = {'key': key, 'estimate': e, 'index': i,
                     'known': known, 'money_known': money_known,
+                    'accepted_work_quantity': proof['accepted_work_quantity'],
                     'state': proof['state'], 'reason': proof['reason']}
                 for target in binding.get('lines') or []:
                     if target.get('share'):

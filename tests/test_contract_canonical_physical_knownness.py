@@ -123,6 +123,32 @@ def test_same_position_key_keeps_every_rds_identity_in_qualification():
     assert observed['lines'][0]['readiness'] is None
 
 
+@pytest.mark.parametrize('known_neighbor', [False, True])
+def test_accepted_historical_position_without_current_line_allocation_is_not_zero(known_neighbor):
+    current = edition(positions=2 if known_neighbor else 1, same_line=known_neighbor)
+    current['date'] = '2026-03-01'
+    previous = copy.deepcopy(current)
+    previous.update(sha256='c' * 64, estimate_sha256='c' * 64, date='2026-01-01')
+    index = 1 if known_neighbor else 0
+    old_position = previous['estimates'][0]['positions'][index]
+    old_position['name'] = 'Предыдущий состав работ'
+    previous['estimates'][0]['links']['positions'][index]['key'] = links.position_key(old_position)
+    raw = item(old_position['number'], quantity=4, dated=True, name=old_position['name'])
+    raw['periods'][0].update(date_start='2026-02-01', date_end='2026-02-05')
+    found = fact.acts({'physical_items': [*([item(quantity=2, dated=True)] if known_neighbor else []), raw]})
+    planned = plan.build([previous, current], CUT)
+    measured = fact.build([previous, current], planned['in_force'], found, CUT)
+    assert measured['rds_positions'][index]['work_quantity'] == 4
+    assert measured['work_qualification']['lines'][0]['known'] is True
+    assert len(measured['lines']) == int(known_neighbor)
+    assert measured['outside']['missing']['amount'] == 400
+    observed = control.build(planned, measured, None, '', CUT)
+    row, = observed['lines']
+    assert row['fact'] == row['work_fact'] == (200 if known_neighbor else None)
+    assert row['volume']['fact'] is None
+    assert row['readiness'] is row['forecast_finish'] is None
+
+
 def test_unit_conflict_does_not_invent_zero_for_the_unmatched_work():
     measured, observed, _ = calculate(item(dated=True, unit='т'))
     assert measured['review'] or measured['work_qualification']['lines'][0]['positions'][0]['state'] == 'unit_conflict'

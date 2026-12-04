@@ -268,7 +268,8 @@ def _operation_rows(line, got, day, start, physical_groups, qualification=None):
         observed = facts.get(part['key']) or {}
         actual = observed.get('quantity', 0.0) if ('position_facts' in got or got.get('fact') == 0) else None
         proofs = [p for p in (qualification or {}).get('positions') or [] if p['key'] == part['key']]
-        if proofs and not all(p['known'] for p in proofs):
+        if proofs and (not all(p['known'] for p in proofs) or
+                       not observed and not all(p['accepted_work_quantity'] == 0 for p in proofs)):
             actual = None
         natural = quantity is not None and quantity > 0 and bool(part.get('unit'))
         if natural and actual is not None:
@@ -328,21 +329,28 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
     result['materials'] = _materials(current['lines'], material_facts, day, start)
     for line in work_lines:
         qualification = qualified.get(line['code'])
-        absent = None if qualification and not qualification['money_known'] else 0.0
+        zero_proved = bool(qualification and qualification['known'] and
+            all(p['accepted_work_quantity'] == 0 for p in qualification['positions']))
+        absent = (0.0 if not qualification or zero_proved and qualification['money_known'] else None)
         got = done_by_code.get(line["code"]) or {"fact": absent, "work_fact": absent, "material_fact": 0.0,
                                                 "volumes": [], "last": None, "complete": False}
+        allocated = {p['key'] for p in got.get('position_facts') or []}
+        allocation_unknown = bool(qualification and (
+            line['code'] not in done_by_code and not zero_proved or
+            any(p['known'] and p['accepted_work_quantity'] > 0 and p['key'] not in allocated
+                for p in qualification['positions'])))
         begin, finish = _span(line, start)
         curve = lambda d, line=line: plan.done(line, d, start)
         due = line["planned"] / line["amount"] if line["amount"] else 0.0
         work_amount = line.get('work_amount', line['amount'])
         work_fact = got.get('work_fact', got['fact'] if 'work_amount' not in line else None)
         volume = _volume(line, due, got["volumes"], work_fact)
-        physical_unknown = bool(qualification and not qualification['known'])
+        physical_unknown = allocation_unknown or bool(qualification and not qualification['known'])
         if got.get('quantity_incomplete') or physical_unknown:
             volume = _volume(line, due, [], 0.0)
             if volume:
                 volume.update(fact=None, behind=None, deviation=None)
-        unknown = (bool(got.get('quantity_incomplete')) or
+        unknown = (bool(got.get('quantity_incomplete')) or allocation_unknown or
             physical_unknown and (volume is not None or not qualification['money_known']) or
             not volume and (work_amount is None or work_fact is None))
         if volume and not unknown:
@@ -368,6 +376,8 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
                "state": state, "lag_days": lag, "ahead_days": ahead,
                "overdue_days": None if unknown else (day - finish).days if state != "done" and day > finish else 0,
                **({'reason': ' '.join(dict.fromkeys([*(got.get('reasons') or []),
+                   *(['Объёмы КС не распределены в эту строку ГПР; факт и прогноз по ней не определены.']
+                     if allocation_unknown else []),
                    *(p['reason'] for p in (qualification or {}).get('positions') or [] if not p['known'])]))}
                   if unknown else {}),
                "behind_amount": (0.0 if finished else max(work_amount * (due-ready), 0.0)
