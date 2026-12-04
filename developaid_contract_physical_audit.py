@@ -39,6 +39,51 @@ def position_audit(position, identity, current, fact, observed, binding, cut):
                            _matched_sources(current, fact))
 
 
+def qualify_schedule(current, fact, cut):
+    """Qualify KS-6a work evidence once, before canonical schedule control.
+
+    Cash stays in its existing accumulators. A cumulative source number is
+    not an accepted physical increment, including when that number is zero.
+    Keep every RDS identity even when several rows share a position key.
+    """
+    from developaid_contract_schedule_links import position_key
+    audit = prepare(current, fact, cut)
+    observed = {}
+    for row in fact.get('rds_positions') or []:
+        observed.setdefault((row['estimate'], row['index']), []).append(row)
+    lines = {}
+    for e, estimate in enumerate(current.get('estimates') or []):
+        if estimate.get('scope') == 'accepted':
+            continue
+        bindings = {}
+        for binding in (estimate.get('links') or {}).get('positions') or []:
+            if binding.get('status') in ('proposed', 'confirmed'):
+                bindings.setdefault(binding.get('key'), []).append(binding)
+        for i, position in enumerate(estimate.get('positions') or []):
+            key = position_key(position)
+            for binding in bindings.get(key) or []:
+                work = binding.get('work_amount', (position.get('amount') or {}).get('work'))
+                material = binding.get('material_amount', (position.get('amount') or {}).get('material'))
+                if work == 0 and material not in (None, 0):
+                    continue  # A supply-only RDS component is not installation.
+                candidates = observed.get((e, i)) or []
+                own = candidates[0] if len(candidates) == 1 else None
+                proof = audit(position, (e, i), own, binding)
+                known = numeric(proof['accepted_work_quantity'])
+                money_known = bool(own and own.get('work_observed') and
+                                   own.get('periods') and numeric(own.get('work_amount')))
+                qualified = {'key': key, 'estimate': e, 'index': i,
+                    'known': known, 'money_known': money_known,
+                    'state': proof['state'], 'reason': proof['reason']}
+                for target in binding.get('lines') or []:
+                    if target.get('share'):
+                        lines.setdefault(target['code'], []).append(qualified)
+    return {'schema': 'ks6a-work-qualification-v1', 'lines': [
+        {'code': code, 'known': all(p['known'] for p in positions),
+         'money_known': all(p['money_known'] for p in positions), 'positions': positions}
+        for code, positions in lines.items()]}
+
+
 def _position_audit(position, identity, current, fact, observed, binding, cut, matched):
     sources, rejected = [], []
     for item, evidence, linked in matched:

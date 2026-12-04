@@ -40,7 +40,7 @@ import datetime as dt
 import developaid_contract_plan as plan
 from developaid_monitor_statement_union import _unit
 
-CALCULATION_REVISION = 'contract-gpr-source-material-components-v11'
+CALCULATION_REVISION = 'contract-gpr-source-material-components-v12'
 BOOK_READ_ADMISSION_REVISION = CALCULATION_REVISION+'-book-seal-v2'
 
 
@@ -238,7 +238,7 @@ def _component(rows, amount_key, lines, day, start):
     return result
 
 
-def _operation_rows(line, got, day, start, physical_groups):
+def _operation_rows(line, got, day, start, physical_groups, qualification=None):
     """Measure each indexed operation; their areas never become the parent's physical area."""
     operations = line.get('operations')
     if not operations:
@@ -267,6 +267,9 @@ def _operation_rows(line, got, day, start, physical_groups):
         quantity = known * part['share'] if known is not None else None
         observed = facts.get(part['key']) or {}
         actual = observed.get('quantity', 0.0) if ('position_facts' in got or got.get('fact') == 0) else None
+        proofs = [p for p in (qualification or {}).get('positions') or [] if p['key'] == part['key']]
+        if proofs and not all(p['known'] for p in proofs):
+            actual = None
         natural = quantity is not None and quantity > 0 and bool(part.get('unit'))
         if natural and actual is not None:
             ready = actual / quantity
@@ -314,6 +317,8 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
     day = _day(cut)
     start = _day(current["start"]) if current.get("start") else None
     done_by_code = {x["code"]: x for x in fact.get("lines") or []}
+    qualified = ({x['code']: x for x in (fact.get('work_qualification') or {}).get('lines') or []}
+                 if fact.get('source') == 'ks6a' else {})
     finishes = []
     work_lines = [line for line in current['lines'] if not line.get('supply_only')]
     material_facts=done_by_code
@@ -322,7 +327,9 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
             'material_positions_unknown':True} for line in current['lines']}
     result['materials'] = _materials(current['lines'], material_facts, day, start)
     for line in work_lines:
-        got = done_by_code.get(line["code"]) or {"fact": 0.0, "work_fact": 0.0, "material_fact": 0.0,
+        qualification = qualified.get(line['code'])
+        absent = None if qualification and not qualification['money_known'] else 0.0
+        got = done_by_code.get(line["code"]) or {"fact": absent, "work_fact": absent, "material_fact": 0.0,
                                                 "volumes": [], "last": None, "complete": False}
         begin, finish = _span(line, start)
         curve = lambda d, line=line: plan.done(line, d, start)
@@ -330,11 +337,14 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
         work_amount = line.get('work_amount', line['amount'])
         work_fact = got.get('work_fact', got['fact'] if 'work_amount' not in line else None)
         volume = _volume(line, due, got["volumes"], work_fact)
-        if got.get('quantity_incomplete'):
+        physical_unknown = bool(qualification and not qualification['known'])
+        if got.get('quantity_incomplete') or physical_unknown:
             volume = _volume(line, due, [], 0.0)
             if volume:
                 volume.update(fact=None, behind=None, deviation=None)
-        unknown = bool(got.get('quantity_incomplete')) or not volume and (work_amount is None or work_fact is None)
+        unknown = (bool(got.get('quantity_incomplete')) or
+            physical_unknown and (volume is not None or not qualification['money_known']) or
+            not volume and (work_amount is None or work_fact is None))
         if volume and not unknown:
             ready, tol = volume["fact"] / volume["quantity"], _SHARE
         elif unknown:
@@ -357,7 +367,9 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
                "percent": _ratio(ready, due) - 1 if not unknown and due > tol else None,
                "state": state, "lag_days": lag, "ahead_days": ahead,
                "overdue_days": None if unknown else (day - finish).days if state != "done" and day > finish else 0,
-               **({'reason': ' '.join(got.get('reasons') or [])} if unknown else {}),
+               **({'reason': ' '.join(dict.fromkeys([*(got.get('reasons') or []),
+                   *(p['reason'] for p in (qualification or {}).get('positions') or [] if not p['known'])]))}
+                  if unknown else {}),
                "behind_amount": (0.0 if finished else max(work_amount * (due-ready), 0.0)
                                  if work_amount is not None and not unknown else None),
                "volume": volume,
@@ -367,7 +379,7 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
                "late_days": (finished - finish).days if finished else 0,
                "shortfall": (max(line["amount"] - got["fact"], 0.0) if got['fact'] is not None else None)
                              if finished else 0.0}
-        operations = _operation_rows(line, got, day, start, fact.get('physical_groups') or [])
+        operations = _operation_rows(line, got, day, start, fact.get('physical_groups') or [], qualification)
         if operations:
             row['operations'] = operations
         result["lines"].append(row)

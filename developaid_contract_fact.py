@@ -925,6 +925,11 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
     result['component_gaps'] = list(dict.fromkeys(result['component_gaps']))
     result["positions"] = list(positions.values())
     result['rds_positions'] = list(rds_positions.values())
+    if result['source'] == 'ks6a':
+        # Reuse the RDS physical-evidence owner. Missing dated increments must
+        # not become control's default zero, while source cash stays intact.
+        from developaid_contract_physical_audit import qualify_schedule
+        result['work_qualification'] = qualify_schedule(current, result, cut)
     if result['total'] is None or any(p['amount'] is None for p in result['positions']) or \
             any(v['amount'] is None for v in result['outside'].values()) or \
             (result.get('before') and result['before']['amount'] is None):
