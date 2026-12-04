@@ -47,7 +47,11 @@ def test_pending_source_rows_and_printed_totals_remain_separate_and_readonly(wid
     active = estimate("Прежняя действующая позиция", 5)
     document = {"sha256": SHA, "filename": "Документ.pdf", "title": "Документ",
                 "uploaded_at": "2026-01-02T09:00:00Z", "pages": 60,
-                "estimates": [active], "warnings": [], "schedule": None}
+                "estimates": [active], "warnings": [
+                    'Стр. 27: в расчёте договорной стоимости не распознаны графы.',
+                    'В договоре упомянут расчёт договорной стоимости, но таблица не найдена.',
+                    'Продолжительность ГПР — 79 дней; основание начала не подтверждено.'
+                ], "schedule": None}
     discovery, calls = pending(), []
     another_source = {**copy.deepcopy(discovery), "source": {"sha256": "b" * 64,
         "filename": "НЕ ТОТ ИСТОЧНИК.pdf"}}
@@ -68,7 +72,7 @@ def test_pending_source_rows_and_printed_totals_remain_separate_and_readonly(wid
         doc = page.locator(f'#contractDocuments [data-document-sha="{SHA}"]')
         doc.locator(":scope > summary").click()
         doc.locator(":scope > .contract-document-level > summary").filter(
-            has_text="Распознанная РДС").click()
+            has_text="Новый разбор РДС").click()
         panel = doc.locator('[data-rds-discovery="pending"]')
         expect(panel).to_be_visible()
         expect(panel).to_contain_text("ожидает проверки источника")
@@ -90,6 +94,14 @@ def test_pending_source_rows_and_printed_totals_remain_separate_and_readonly(wid
         assert panel.locator("button, input, select, form, a, img").count() == 0
         expect(panel.locator('.contract-rds-discovery-note')).to_contain_text('НДС: исходная строка')
         expect(panel.locator('.contract-rds-discovery-note')).to_contain_text('стр. 27')
+        doc.locator(':scope > .contract-document-level > summary').filter(
+            has_text='Условия и реквизиты').click()
+        previous = doc.locator('[data-rds-previous-reading="true"]')
+        expect(previous.locator(':scope > summary')).to_be_visible()
+        expect(previous).to_contain_text('не распознаны графы')
+        conditions = previous.locator('..')
+        expect(conditions.locator(':scope > ul.contract-warning')).to_contain_text('79 дней')
+        assert 'не распознаны графы' not in conditions.locator(':scope > ul.contract-warning').inner_text()
         expect(panel).to_contain_text('<img src=x onerror="window.pendingRan=2">')
         assert page.evaluate("window.pendingRan") is None
         assert page.evaluate("contractDocumentsState.list[0].estimates[0].positions[0].name") == active["positions"][0]["name"]
@@ -97,6 +109,11 @@ def test_pending_source_rows_and_printed_totals_remain_separate_and_readonly(wid
         for delta in ({"state": "accepted"}, {"financial_adoption": True},
                       {"excluded_from_active_calculation": None}):
             assert page.evaluate("x=>contractEstimateDiscoveryHtml(x)", {**discovery, **delta}) == ""
+            html = page.evaluate('x=>contractDocumentSourceWarningsHtml(x.record,null,[x.discovery])',
+                {'record': document, 'discovery': {**discovery, **delta}})
+            assert 'data-rds-previous-reading' not in html
+        empty = page.evaluate('x=>contractEstimateDiscoveryHtml(x)', {**discovery, 'estimates': []})
+        assert 'Строки работ пока не прочитаны' in empty and 'РДС распознана' not in empty
         assert page.evaluate("x=>{const before=JSON.stringify(x);contractEstimateDiscoveryHtml(x);return before===JSON.stringify(x)}", discovery)
         assert page.locator(".contract-modal-scroll").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         assert calls == ["documents"] and errors == []
