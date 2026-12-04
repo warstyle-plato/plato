@@ -75,6 +75,7 @@ def enhance(page: str, current: str) -> str:
             '<meta name="apple-mobile-web-app-title" content="Отчёты">'
             '<link rel="apple-touch-icon" href="/reports/icons/icon-192.png">'
             '<link rel="stylesheet" href="/reports/assets/app.css">'
+            '<link rel="stylesheet" href="/reports/assets/workspace.css">'
             + ('<link rel="stylesheet" href="/reports/assets/budget.css">'
                '<script src="/reports/assets/budget.js" defer></script>' if current == 'budget' else '')
             + '<script src="/reports/assets/app.js" defer></script>')
@@ -134,6 +135,7 @@ def install(app: FastAPI, core) -> None:
     @app.get('/reports/assets/{name}', include_in_schema=False)
     def reports_asset(name: str) -> FileResponse:
         types = {'app.js': 'application/javascript', 'app.css': 'text/css',
+                 'workspace.css': 'text/css',
                  'budget.js': 'application/javascript', 'budget.css': 'text/css',
                  'offline.html': 'text/html'}
         if name not in types:
@@ -151,7 +153,7 @@ def install(app: FastAPI, core) -> None:
     def reports_worker() -> Response:
         # Asset changes also invalidate a local build before the release assigns VERSION.
         digest = hashlib.sha256()
-        for name in ('index.html', 'app.js', 'app.css', 'budget.js', 'budget.css', 'offline.html', 'sw.js'):
+        for name in ('index.html', 'app.js', 'app.css', 'workspace.css', 'budget.js', 'budget.css', 'offline.html', 'sw.js'):
             digest.update((FRONTEND / name).read_bytes())
         source = (FRONTEND / 'sw.js').read_text(encoding='utf-8')
         source = source.replace('__REPORTS_BUILD__', json.dumps(core.VERSION + '-' + digest.hexdigest()[:12]))

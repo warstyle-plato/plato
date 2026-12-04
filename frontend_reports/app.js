@@ -62,7 +62,7 @@
     const box = document.getElementById('reportBox');
     const focusBudget = () => {
       window.closeReportsBudgetDetail?.();
-      if (!box?.querySelector('#block-budget')) return;
+      if (!box?.querySelector('#block-budget')) { window.hideReportsBudgetNavigation?.(); return; }
       let inside = false;
       // These are the existing renderer's explicit section ids. Keep its actual
       // nodes, money, sources and missing-data notes; no second budget calculation.
@@ -74,6 +74,7 @@
       for (const table of box.querySelectorAll('table.articles')) {
         window.setupReportsBudgetTable?.(table);
       }
+      window.setupReportsBudgetDashboard?.(box);
     };
     if (box) {
       focusBudget();

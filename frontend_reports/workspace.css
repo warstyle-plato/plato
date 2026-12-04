@@ -1,0 +1,47 @@
+/* App presentation only: existing forms, tables and access rules own behaviour. */
+.reports-mode body:not(.reports-home){background:#f4f7fb;color:#20364e;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.reports-mode .management-page-header{max-width:1180px;margin:0 auto;background:transparent;border:0;padding:26px 28px 20px}
+.reports-mode .management-page-header .management-brand{margin-bottom:20px}
+.reports-mode .management-page-header .management-brand img{height:22px}
+.reports-mode .management-page-header .management-title{font-size:28px;line-height:1.2;font-weight:650;letter-spacing:-.8px;color:#20364e}
+.reports-mode .management-page-header .management-sub{max-width:760px;margin-top:10px;font-size:13px;line-height:1.75;color:#78889c}
+.reports-mode body.monitor-host>.wrap{max-width:1180px;margin:0 auto;padding:0 28px 24px;box-sizing:border-box}
+.reports-mode .card{border:1px solid #e1e9f2;border-radius:18px;background:#fff;box-shadow:0 5px 24px #274f7515;margin-top:18px;animation:reports-reveal .2s ease-out}
+.reports-mode .card .head{padding:18px 20px;border-color:#edf1f6}
+.reports-mode .card .body{padding:20px}
+.reports-mode .card .head h2{font-size:16px;line-height:1.4;font-weight:600;letter-spacing:-.2px}
+.reports-mode .btn{min-height:42px;padding:10px 15px;border-radius:10px;box-sizing:border-box;font-size:12px;line-height:1.5;font-weight:550;transition:background .15s,box-shadow .15s,transform .15s}
+.reports-mode .btn:hover{box-shadow:0 3px 12px #203f6412}
+.reports-mode .btn:active{transform:translateY(1px)}
+.reports-mode :is(input[type=text],input[type=date],input[type=month],input[type=search],input[type=password],input[type=url],input[type=number],select,textarea){border:1px solid #d6e1ed;border-radius:9px;min-height:40px;padding:9px 10px;box-sizing:border-box;font:inherit;font-size:13px;color:#29425e;background:#fff;max-width:100%}
+.reports-mode :is(input,select,textarea):focus{outline:2px solid #7aa4c742;outline-offset:1px;border-color:#7c9fbe}
+.reports-mode .field>label{font-size:10px;letter-spacing:.5px;color:#7a8a9e;margin-bottom:6px;display:block}
+.reports-mode .files{gap:12px}
+.reports-mode .monitor-tabs{gap:8px;margin:20px 0}
+.reports-mode .monitor-tabs .btn{background:#eaf0f6;color:#677d94;border-color:transparent}
+.reports-mode .monitor-tabs .btn[aria-selected=true]{background:#fff;color:#245780;box-shadow:0 2px 8px #2c4e6d10}
+.reports-mode #reportBox{padding:26px;border:1px solid #e2eaf3;border-radius:20px;background:#fff;box-shadow:0 5px 28px #234d7510;margin-top:18px;animation:reports-reveal .2s ease-out}
+.reports-mode #reportBox h2.block{font-size:20px;letter-spacing:-.4px;margin-top:24px;padding-bottom:12px;border-color:#e4ecf5;color:#284e71}
+.reports-mode #reportBox h3{line-height:1.5;margin:24px 0 14px}
+.reports-mode #reportBox p.note{font-size:11px;line-height:1.75;color:#7b8b9d}
+.reports-mode #reportBox .sub{font-size:12px;line-height:1.7;color:#74869b}
+.reports-mode #reportBox figure.chart{margin:24px 0;padding:18px;background:#fafcfe;border:1px solid #e6edf5;border-radius:14px;min-width:0}
+.reports-mode #reportBox figure.chart figcaption{font-size:13px;font-weight:600;color:#466381;margin-bottom:12px}
+.reports-mode .auth-card{max-width:560px;border-left:0}
+.reports-mode .auth-card .body{padding:22px!important}
+.reports-mode .auth-card .muted{line-height:1.7;margin-top:6px}
+@keyframes reports-reveal{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(max-width:640px){
+  .reports-mode .management-page-header{padding:24px 20px 18px}
+  .reports-mode .management-page-header .management-brand{margin-bottom:20px}
+  .reports-mode .management-page-header .management-brand img{height:19px}
+  .reports-mode .management-page-header .management-title{font-size:25px;line-height:1.25;letter-spacing:-.6px}
+  .reports-mode .management-page-header .management-sub{font-size:12px;line-height:1.7;margin-top:9px}
+  .reports-mode body.monitor-host>.wrap{padding:0 18px 24px}
+  .reports-mode .files{gap:10px}
+  .reports-mode .card .head,.reports-mode .card .body{padding:17px}
+  .reports-mode #reportBox{padding:20px 16px;border-radius:17px}
+  .reports-mode #reportBox figure.chart{padding:14px 10px;margin:20px 0}
+}
+@media(prefers-reduced-motion:reduce){.reports-mode .card,.reports-mode #reportBox{animation:none}.reports-mode .btn{transition:none}.reports-mode .btn:active{transform:none}}
+@media print{.reports-mode .management-page-header{display:none!important}.reports-mode #reportBox{padding:0;border:0;box-shadow:none}.reports-mode .card{box-shadow:none;animation:none}}

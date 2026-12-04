@@ -2,6 +2,7 @@
    responses, URLs with keys, downloads and third-party requests never are. */
 const CACHE = 'developaid-reports-' + __REPORTS_BUILD__;
 const SHELL = ['/reports/', '/reports/assets/app.js', '/reports/assets/app.css',
+  '/reports/assets/workspace.css',
   '/reports/assets/budget.js', '/reports/assets/budget.css',
   '/reports/assets/offline.html', '/reports/manifest.webmanifest',
   '/reports/icons/icon-192.png', '/reports/icons/icon-512.png', '/reports/icons/maskable-512.png'];

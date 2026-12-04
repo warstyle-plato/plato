@@ -208,9 +208,23 @@ def test_budget_shows_the_existing_plan_fact_without_other_report_sections(clien
         expect(page.locator('#reportBox .articles')).to_be_visible(timeout=20000)
         native_table = page.locator('#reportBox .articles').text_content()
         native_cells = page.locator('#reportBox .articles td').all_text_contents()
+        native_month_charts = page.locator('[data-budget-panel="months"] svg.chart').evaluate_all('(nodes) => nodes.map(node => node.outerHTML)')
+        expected_total = page.locator('tr[data-budget-total="true"]')
+        assert expected_total.count() == 1
+        expected_plan = expected_total.locator('td').nth(2).text_content().strip()
+        expected_fact = expected_total.locator('td').nth(3).text_content().strip()
         page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Бюджет', exact=True).click()
         page.wait_for_url(base + '/report?view=budget&app=reports')
         expect(page.locator('.management-title')).to_have_text('Бюджет: план и факт')
+        expect(page.get_by_role('tab', name='Обзор', exact=True)).to_have_attribute('aria-selected', 'true')
+        expect(page.locator('[data-budget-metric="plan"]')).to_have_text(expected_plan)
+        expect(page.locator('[data-budget-metric="fact"]')).to_have_text(expected_fact)
+        page.get_by_role('tab', name='По месяцам', exact=True).click()
+        expect(page.locator('[data-budget-panel="months"]')).to_be_visible()
+        assert page.locator('[data-budget-panel="months"] svg.chart').evaluate_all('(nodes) => nodes.map(node => node.outerHTML)') == native_month_charts
+        assert native_month_charts
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.get_by_role('tab', name='Статьи', exact=True).click()
         expect(page.locator('#block-budget')).to_be_visible()
         expect(page.locator('#block-main')).to_be_hidden()
         expect(page.locator('#block-legal')).to_be_hidden()
