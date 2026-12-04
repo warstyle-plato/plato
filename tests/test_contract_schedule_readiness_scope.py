@@ -59,7 +59,7 @@ def test_partial_coverage_and_remaining_start_are_visible_next_to_the_measured_r
     result = rendered(c)
     assert 'Сверить с КС-6а' in result['brief']
     for html in (result['parts'],):
-        assert 'В расчёте 2 из 5 работ ГПР. Проценты относятся к этим работам.' in html
+        assert 'Выполнение сопоставлено с ГПР для 2 из 5 работ. Проценты относятся к этим работам.' in html
         assert 'Выполнение остальных работ не определено.' in html
         assert 'Готовность всего договора пока не определена.' in html
         assert 'Расчёт с 01.02.2026.' in html
@@ -79,5 +79,5 @@ def test_complete_known_scope_keeps_its_finish_visible():
         assert '04.03.2026' in html
         assert 'Прогноз всего договора не определён' not in html
         assert 'Готовность всего договора пока не определена' not in html
-        assert 'В расчёте 2 из 2 работ ГПР. Проценты относятся к этим работам.' in html
+        assert 'Выполнение сопоставлено с ГПР для 2 из 2 работ. Проценты относятся к этим работам.' in html
     assert result['unchanged']
