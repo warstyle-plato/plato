@@ -49,22 +49,26 @@ def _number(text):
 
 def pack(value):
     """Encode a JSON tree without mutating it or coalescing any container."""
-    strings, indexes = [], {}
+    strings, indexes, quoted_sizes = [], {}, []
     dictionary_bytes = 0
     ancestors = set()
 
-    def intern(text):
+    def quoted_size(text):
+        index = indexes.get(text)
+        return quoted_sizes[index] if index is not None else _quoted_size(text)
+
+    def intern(text, size):
         nonlocal dictionary_bytes
         if text in indexes:
             return indexes[text]
         if len(strings) >= MAX_STRINGS or len(text) > MAX_DICTIONARY_BYTES:
             _problem()
-        size = _quoted_size(text)
         if dictionary_bytes+size > MAX_DICTIONARY_BYTES:
             _problem()
         dictionary_bytes += size
         indexes[text] = len(strings)
         strings.append(text)
+        quoted_sizes.append(size)
         return indexes[text]
 
     nodes = expanded = 0
@@ -85,8 +89,9 @@ def pack(value):
             charge(4 if item is None or item else 5)
             return item
         if typ is str:
-            charge(_quoted_size(item))
-            return ['s', intern(item)]
+            size = quoted_size(item)
+            charge(size)
+            return ['s', intern(item, size)]
         if typ in (int, float):
             if typ is float and not math.isfinite(item):
                 _problem()
@@ -114,8 +119,9 @@ def pack(value):
                     if key in keys:
                         _problem()
                     keys.add(key)
-                    charge(_quoted_size(key)+2)
-                    contents.extend((intern(key), visit(child, depth+1)))
+                    size = quoted_size(key)
+                    charge(size+2)
+                    contents.extend((intern(key, size), visit(child, depth+1)))
                 return ['o', contents]
             return ['a', [visit(child, depth+1) for child in item]]
         finally:
