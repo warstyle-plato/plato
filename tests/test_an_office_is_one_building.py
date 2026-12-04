@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import copy
+import contextlib
 import io
 import json
 import math
@@ -40,6 +41,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import browser  # noqa: E402
 
 import main as _wrapper  # noqa: E402
+from tests.massing_workers import owned_plan_workers, wait_plan_workers  # noqa: E402
 
 core = _wrapper.core
 
@@ -333,13 +335,16 @@ def plato(monkeypatch, tmp_path):
         return {"output_text": json.dumps(state["answer"](brief), ensure_ascii=False)}
 
     monkeypatch.setattr(core, "_openai_responses_request", fake)
-    return state
+    with owned_plan_workers(monkeypatch) as workers:
+        state["workers"] = workers
+        try:
+            yield state
+        finally:
+            state["gate"].set()
 
 
 def _wait_plans():
-    for t in list(threading.enumerate()):
-        if t.name.startswith("massing-plan-"):
-            t.join(30)
+    wait_plan_workers()
 
 
 def _by_the_site(brief):
@@ -466,3 +471,53 @@ def test_without_a_site_analysis_the_caveat_stays_in_sight(seen):
     assert checked, "у офиса появился итог разбора — проверка больше ничего не меряет"
     for key in checked:
         assert seen[key]["caveatShown"], (key, "оговорка о методе спрятана под «Подробнее»")
+
+
+def test_a_delayed_plan_retry_finishes_before_the_next_provider_fixture(tmp_path):
+    @contextlib.contextmanager
+    def provider_scope(path):
+        with pytest.MonkeyPatch.context() as patch:
+            resource = plato.__wrapped__(patch, path)
+            state = next(resource)
+            try:
+                yield patch, state
+            finally:
+                resource.close()  # Before patch.undo restores provider and path.
+
+    entered = threading.Event()
+    with provider_scope(tmp_path / "first") as (patch, first):
+        first["answer"] = lambda brief: {"placements": [], "summary": "Нужна новая попытка."}
+        first["gate"].clear()
+        provider = core._openai_responses_request
+
+        def held_response(payload, budget_seconds=None):
+            entered.set()
+            return provider(payload, budget_seconds)
+
+        patch.setattr(core, "_openai_responses_request", held_response)
+        _, _, _, pending = _office(_triangle())
+        assert pending["shape_plan"]["status"] == "pending"
+        assert entered.wait(10)
+    assert first["workers"] and not any(worker.is_alive() for worker in first["workers"])
+    assert len(first["briefs"]) == core.LAYOUT_PLAN_ATTEMPTS
+
+    with provider_scope(tmp_path / "second") as (_, second):
+        second["answer"] = _by_the_site
+        _office(_pentagon())
+        _wait_plans()
+        [brief] = second["briefs"]
+        assert brief["corpora"][0]["free_shape"] is True
+
+
+def test_the_plan_fixture_does_not_join_an_unrelated_thread(monkeypatch):
+    release = threading.Event()
+    unrelated = threading.Thread(target=release.wait, name="unrelated-synthetic-worker")
+    unrelated.start()
+    try:
+        with owned_plan_workers(monkeypatch) as workers:
+            pass
+        assert workers == [] and unrelated.is_alive()
+    finally:
+        release.set()
+        unrelated.join(10)
+    assert not unrelated.is_alive()

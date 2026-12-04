@@ -18,7 +18,6 @@ import itertools
 import json
 import math
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -30,6 +29,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import browser
 
 import main as _wrapper
+from tests.massing_workers import owned_plan_workers, wait_plan_workers
 
 core = _wrapper.core
 
@@ -84,9 +84,7 @@ def _nagatino(storeys_phase_1=85000.0):
 
 
 def _wait_plan_threads():
-    for t in list(threading.enumerate()):
-        if t.name.startswith("massing-plan-"):
-            t.join(30)
+    wait_plan_workers()
 
 
 def test_on_a_curved_strip_no_corpus_is_shrunk_and_phases_run_along_it():
@@ -143,7 +141,8 @@ def plato(monkeypatch, tmp_path):
         return {"output_text": json.dumps(state["answer"](brief), ensure_ascii=False)}
 
     monkeypatch.setattr(core, "_openai_responses_request", fake)
-    return state, calls
+    with owned_plan_workers(monkeypatch):
+        yield state, calls
 
 
 def _echo(brief):
