@@ -199,12 +199,15 @@ def test_budget_shows_the_existing_plan_fact_without_other_report_sections(clien
         def result(route):
             payload = route.request.post_data_json
             html = missing_html if payload.get('end') == '2026-10-09' else complete_html
+            if payload.get('end') == '2026-10-17':
+                html = complete_html.replace('>Оплачено</th>', '>Факт РСС</th>')
             route.fulfill(status=200, content_type='application/json',
                           body=json.dumps({'html': html, 'pending': False}))
         page.route('**/monitor/report/build', result)
         page.goto(base + '/report?app=reports')
         expect(page.locator('#reportBox .articles')).to_be_visible(timeout=20000)
         native_table = page.locator('#reportBox .articles').text_content()
+        native_cells = page.locator('#reportBox .articles td').all_text_contents()
         page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Бюджет', exact=True).click()
         page.wait_for_url(base + '/report?view=budget&app=reports')
         expect(page.locator('.management-title')).to_have_text('Бюджет: план и факт')
@@ -217,8 +220,47 @@ def test_budget_shows_the_existing_plan_fact_without_other_report_sections(clien
         assert 'План месяца' in native_table and 'Оплачено' in native_table
         expect(page.locator('#reportBox .articles td[data-label="План месяца"]').first).to_be_visible()
         expect(page.locator('#reportBox .articles td[data-label="Оплачено"]').first).to_be_visible()
+        page.locator('#reportBox .articles td[data-budget-field="fact"]').first.click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
         assert page.locator('#reportBox .articles').evaluate('(table) => table.scrollWidth <= table.clientWidth')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        # Dense comparison keeps multiple articles aligned; secondary fields
+        # remain available via a keyboard-accessible detail sheet and full table.
+        page.get_by_role('button', name='Остатки', exact=True).click()
+        expect(page.locator('#reportBox .articles td[data-budget-field="remaining"]').first).to_be_visible()
+        expect(page.locator('#reportBox .articles td[data-budget-field="plan"]').first).to_be_hidden()
+        page.get_by_role('button', name='План и факт', exact=True).click()
+        search = page.get_by_role('searchbox', name='Найти статью бюджета')
+        search.fill('Проектные')
+        article = page.locator('#reportBox .budget-row-open').filter(has_text='Проектные').first
+        expect(article).to_be_visible()
+        expect(page.locator('#reportBox .budget-row-open').filter(has_text='Реклама')).to_be_hidden()
+        plan = article.locator('xpath=ancestor::tr').locator('[data-budget-field="plan"]').text_content().strip()
+        article.focus()
+        page.keyboard.press('Enter')
+        detail = page.get_by_role('dialog')
+        expect(detail).to_be_visible()
+        expect(detail.locator('dl>div').filter(has=page.get_by_text('План месяца', exact=True)).locator('dd')).to_have_text(plan)
+        expect(detail).to_contain_text('Коды РСС')
+        page.keyboard.press('Escape')
+        expect(detail).to_have_count(0)
+        search.fill('')
+        page.get_by_role('button', name='Перерасход', exact=True).click()
+        expect(page.locator('#reportBox .articles tr.over').first).to_be_visible()
+        expect(page.locator('#reportBox .budget-row-open').filter(has_text='Реклама')).to_be_hidden()
+        page.get_by_role('button', name='Перерасход', exact=True).click()
+        page.get_by_role('button', name='Все столбцы', exact=True).click()
+        expect(page.locator('#reportBox .articles th')).to_have_count(6)
+        expect(page.locator('#reportBox .articles td[data-budget-field="codes"]').first).to_be_visible()
+        assert page.locator('#reportBox .articles').text_content() == native_table
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        # If a future renderer changes its declared columns, show its intact
+        # source table and explain the fallback instead of guessing money fields.
+        page.locator('#cut').fill('2026-10-17')
+        page.locator('#reportBtn').click()
+        expect(page.get_by_text('У этой таблицы другой состав столбцов. Показан полный вид исходного отчёта.')).to_be_visible()
+        expect(page.locator('#reportBox .budget-row-open')).to_have_count(0)
+        assert page.locator('#reportBox .articles td').all_text_contents() == native_cells
         page.locator('#cut').fill('2026-10-09')
         page.locator('#reportBtn').click()
         expect(page.locator('#block-budget')).to_be_visible()

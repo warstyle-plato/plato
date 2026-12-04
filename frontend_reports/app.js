@@ -61,6 +61,7 @@
     if (period) period.hidden = true;
     const box = document.getElementById('reportBox');
     const focusBudget = () => {
+      window.closeReportsBudgetDetail?.();
       if (!box?.querySelector('#block-budget')) return;
       let inside = false;
       // These are the existing renderer's explicit section ids. Keep its actual
@@ -70,16 +71,8 @@
         if (heading) inside = heading.id === 'block-budget';
         child.hidden = !inside;
       }
-      // On phones, the same source cells become labelled rows so plan and
-      // paid amounts are visible together, without horizontal scrolling.
       for (const table of box.querySelectorAll('table.articles')) {
-        const headers = Array.from(table.querySelectorAll('th'), (cell) => cell.textContent.trim());
-        table.querySelector('th')?.parentElement.classList.add('reports-articles-head');
-        for (const row of table.rows) {
-          for (let i = 0; i < row.cells.length; i++) {
-            if (row.cells[i].tagName === 'TD') row.cells[i].dataset.label = headers[i] || '';
-          }
-        }
+        window.setupReportsBudgetTable?.(table);
       }
     };
     if (box) {
