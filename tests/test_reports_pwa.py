@@ -1,0 +1,171 @@
+"""Exercise the installed navigation, real login and worker privacy boundary."""
+from __future__ import annotations
+
+from io import BytesIO
+from urllib.parse import urlparse
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from developaid_reports_pwa import SECTIONS
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv('MARKET_CABINET_KEY', 'pwa-cabinet-test')
+    monkeypatch.setenv('DEVELOPAID_ADMIN_KEY', 'pwa-admin-test')
+    import main_registry
+    return TestClient(main_registry.app)
+
+
+def test_installation_metadata_points_to_the_real_reports(client):
+    response = client.get('/reports/manifest.webmanifest')
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('application/manifest+json')
+    manifest = response.json()
+    assert manifest['display'] == 'standalone'
+    assert manifest['scope'] == '/'
+    assert manifest['id'] == manifest['start_url'] == '/reports/'
+    assert {urlparse(x['url']).path for x in manifest['shortcuts']} == {
+        '/report', '/monitor', '/cabinet/sales', '/cabinet/market'}
+    for entry in manifest['icons']:
+        response = client.get(entry['src'])
+        assert response.status_code == 200
+        image = Image.open(BytesIO(response.content))
+        assert 'x'.join(map(str, image.size)) == entry['sizes']
+
+
+def test_existing_pages_keep_their_login_and_gain_app_navigation(client):
+    for key, path, _label, _title, _access in SECTIONS:
+        response = client.get(path + '?app=reports')
+        assert response.status_code == (401 if path.startswith('/cabinet/') else 200)
+        assert f'content="{key}"' in response.text
+        assert response.text.count('aria-label="Разделы приложения"') == 1
+        assert 'no-store' in response.headers['cache-control']
+        assert 'pwa-cabinet-test' not in response.text
+        assert 'pwa-admin-test' not in response.text
+    # A cabinet key still cannot read the administrator's construction data.
+    response = client.get('/monitor/snapshots', params={'project': 'pwa-test', 'key': 'pwa-cabinet-test'})
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize('target', ['/cabinet/sales?app=reports', '/cabinet/market?app=reports'])
+def test_login_returns_to_the_selected_report_without_bypassing_the_key(client, target):
+    refused = client.post('/cabinet/login', data={'key': 'wrong-key', 'next': target}, follow_redirects=False)
+    assert refused.status_code == 401
+    assert 'Ключ не подошёл' in refused.text
+    assert 'developaid-reports-page' in refused.text
+    assert 'market_cabinet' not in refused.cookies
+    accepted = client.post('/cabinet/login', data={'key': 'pwa-cabinet-test', 'next': target}, follow_redirects=False)
+    assert accepted.status_code == 303
+    assert accepted.headers['location'] == target
+    assert accepted.cookies.get('market_cabinet') == 'pwa-cabinet-test'
+    assert 'HttpOnly' in accepted.headers['set-cookie']
+    page = client.get(target)
+    assert page.status_code == 200
+
+
+@pytest.mark.parametrize('target', ['https://example.com/', '//example.com/',
+                                  '/report?key=pwa-cabinet-test', '/cabinet/sales?app=reports&key=x'])
+def test_login_never_redirects_to_an_unlisted_target(client, target):
+    response = client.post('/cabinet/login', data={'key': 'pwa-cabinet-test', 'next': target}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers['location'] == '/cabinet'
+
+
+def test_static_paths_cannot_read_other_files_and_worker_is_revalidated(client):
+    for path in ['/reports/assets/main.py', '/reports/icons/main.py']:
+        assert client.get(path).status_code == 404
+    worker = client.get('/reports/sw.js')
+    assert worker.status_code == 200
+    assert '__REPORTS_BUILD__' not in worker.text
+    assert worker.headers['service-worker-allowed'] == '/'
+    assert worker.headers['cache-control'] == 'no-cache'
+
+
+def test_mobile_app_navigates_real_pages_and_returns_to_sales_after_login(client, monkeypatch):
+    from playwright.sync_api import sync_playwright, expect
+    import browser_launch
+    from tests.browser import serve
+
+    with serve(client.app, 18745) as base, sync_playwright() as playwright:
+        browser = browser_launch.launch(playwright, args=['--no-sandbox'])
+        context = browser.new_context(viewport={'width': 390, 'height': 844})
+        page = context.new_page()
+        page.goto(base + '/reports/')
+        expect(page.get_by_role('heading', name='Проект под рукой.')).to_be_visible()
+        expect(page.locator('.report-card')).to_have_count(4)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.get_by_role('button', name='Установить приложение').click()
+        expect(page.get_by_role('dialog')).to_be_visible()
+        page.get_by_role('button', name='Закрыть', exact=True).click()
+        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Руководству').click()
+        expect(page.locator('#loginBox')).to_be_visible()
+        expect(page.locator('.reports-nav a[aria-current]')).to_have_text('Руководству')
+        assert page.locator('.management-brand').get_attribute('href') == '/reports/'
+        page.locator('a[data-monitor-view="monitor"]').click()
+        page.wait_for_url(base + '/monitor?app=reports#tab=monitor')
+        expect(page.locator('.reports-nav')).to_be_visible()
+        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Продажи').click()
+        expect(page.locator('form[action="/cabinet/login"]')).to_be_visible()
+        page.locator('input[name="key"]').fill('wrong-key')
+        page.locator('form[action="/cabinet/login"] button').click()
+        expect(page.get_by_text('Ключ не подошёл.', exact=True)).to_be_visible()
+        expect(page.locator('.reports-nav')).to_be_visible()
+        page.locator('input[name="key"]').fill('pwa-cabinet-test')
+        # Only login/navigation is under test; do not start external-source reads.
+        page.route('**/market/**', lambda route: route.fulfill(status=503, content_type='application/json',
+                   body='{"detail":"В этой проверке внешние источники не загружаются."}'))
+        page.locator('form[action="/cabinet/login"] button').click()
+        page.wait_for_url(base + '/cabinet/sales?app=reports')
+        expect(page.locator('.reports-nav a[aria-current]')).to_have_text('Продажи')
+        expect(page.locator('.management-title')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        installed = browser.new_context(viewport={'width': 390, 'height': 844})
+        installed.add_init_script("Object.defineProperty(navigator, 'standalone', {value: true})")
+        installed_page = installed.new_page()
+        installed_page.goto(base + '/reports/')
+        expect(installed_page.get_by_role('button', name='Установить приложение')).to_be_hidden()
+        browser.close()
+
+
+def test_worker_offline_cache_contains_only_the_public_shell(client):
+    from playwright.sync_api import sync_playwright, expect
+    import browser_launch
+    from tests.browser import serve
+
+    with serve(client.app, 18746) as base, sync_playwright() as playwright:
+        browser = browser_launch.launch(playwright, args=['--no-sandbox'])
+        context = browser.new_context(viewport={'width': 390, 'height': 844})
+        page = context.new_page()
+        page.goto(base + '/reports/')
+        page.evaluate('navigator.serviceWorker.ready')
+        page.wait_for_function('navigator.serviceWorker.controller !== null')
+        # Fetch private page/API URLs, including one with a credential-shaped query.
+        page.evaluate("""async () => {
+          await fetch('/report?app=reports');
+          await fetch('/monitor/snapshots?project=pwa-test&key=pwa-private-test');
+          await fetch('/reports/?key=pwa-private-test');
+        }""")
+        urls = page.evaluate("""async () => {
+          const output = [];
+          for (const name of await caches.keys()) {
+            if (!name.startsWith('developaid-reports-')) continue;
+            const cache = await caches.open(name);
+            for (const request of await cache.keys()) output.push(request.url);
+          }
+          return output;
+        }""")
+        assert urls
+        assert all(urlparse(url).path.startswith('/reports/') for url in urls)
+        assert all(not urlparse(url).query for url in urls)
+        assert not any('pwa-private-test' in url for url in urls)
+        context.set_offline(True)
+        page.goto(base + '/reports/')
+        expect(page.get_by_role('heading', name='Проект под рукой.')).to_be_visible()
+        expect(page.get_by_text('Нет подключения', exact=True)).to_be_visible()
+        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Руководству').click()
+        expect(page.get_by_role('heading', name='Нет подключения к интернету')).to_be_visible()
+        expect(page.locator('#reportBox')).to_have_count(0)
+        browser.close()

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>DevelopAid · Отчёты</title>
+</head>
+<body class="reports-home">
+  <div class="reports-layout">
+    <header class="reports-header">
+      <a class="reports-brand" href="/reports/" aria-label="DevelopAid — обзор отчётов"><span class="reports-brand-mark" aria-hidden="true">D<span>·</span></span><span>DevelopAid<small>ОТЧЁТЫ</small></span></a>
+      <span class="reports-connection" id="reportsConnection" role="status"><span aria-hidden="true"></span>Есть подключение</span>
+    </header>
+    <main id="main">
+      <section class="reports-intro" aria-labelledby="reportsTitle">
+        <div><p class="reports-eyebrow">УПРАВЛЕНИЕ ПРОЕКТОМ</p><h1 id="reportsTitle">Проект под рукой.</h1><p class="reports-lead">Стройка, продажи и рынок — в одном приложении.<br>Выберите отчёт, чтобы открыть актуальные данные.</p></div>
+        <button class="reports-install" id="reportsInstall" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Установить приложение</button>
+      </section>
+      <section class="reports-grid" aria-label="Отчёты проекта">__REPORT_CARDS__</section>
+      <aside class="reports-access"><svg class="reports-access-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><div><h2>Доступ к вашим данным</h2><p>Для сводки руководству и ГПР нужен ключ администратора. Для продаж и рынка — ключ кабинета. Вход выполняется внутри выбранного раздела.</p></div></aside>
+      <footer class="reports-footer"><span>DevelopAid · Версия __REPORT_VERSION__</span><a href="/">Открыть инвестиционную модель</a></footer>
+    </main>
+  </div>
+  <dialog class="reports-dialog" id="reportsInstallDialog" aria-labelledby="reportsInstallTitle">
+    <div class="reports-dialog-top"><span class="reports-eyebrow">DEVELOPAID НА ТЕЛЕФОНЕ</span><button type="button" class="reports-dialog-close" id="reportsInstallClose" aria-label="Закрыть">×</button></div>
+    <h2 id="reportsInstallTitle">Отчёты на главном экране</h2>
+    <p>Приложение открывается отдельным окном. Для загрузки отчётов нужен интернет.</p>
+    <div id="reportsInstallInstructions"></div>
+    <p class="reports-install-note">Ключ вводится только в разделе отчёта. Установка приложения не открывает доступ к закрытым данным.</p>
+  </dialog>
+</body>
+</html>

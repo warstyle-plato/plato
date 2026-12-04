@@ -2106,7 +2106,9 @@ def monitor_store_proposal(req: MonitorProposalRequest) -> dict[str, Any]:
 @app.get("/report", include_in_schema=False)
 def report_page() -> HTMLResponse:
     """Страница «Сводка руководству». Оболочка открыта, числа — за входом."""
-    return HTMLResponse(REPORT_PAGE_HTML)
+    from developaid_reports_pwa import enhance
+    return HTMLResponse(enhance(REPORT_PAGE_HTML, 'report'),
+                        headers={'Cache-Control': 'private, no-store'})
 
 
 @app.get("/monitor", include_in_schema=False)
@@ -2117,4 +2119,6 @@ def monitor_page() -> HTMLResponse:
     из /monitor/*, и каждый из них требует сессию. Запирать оболочку значило
     бы дублировать проверку, которая уже стоит на данных.
     """
-    return HTMLResponse(MONITOR_PAGE_HTML)
+    from developaid_reports_pwa import enhance
+    return HTMLResponse(enhance(MONITOR_PAGE_HTML, 'gpr'),
+                        headers={'Cache-Control': 'private, no-store'})
