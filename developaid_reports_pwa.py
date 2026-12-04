@@ -69,7 +69,7 @@ def enhance(page: str, current: str) -> str:
         return page
     head = (f'<meta name="developaid-reports-page" content="{escape(current)}">'
             '<link rel="manifest" href="/reports/manifest.webmanifest">'
-            '<meta name="theme-color" content="#122b47">'
+            '<meta name="theme-color" content="#171a20">'
             '<meta name="apple-mobile-web-app-capable" content="yes">'
             '<meta name="apple-mobile-web-app-status-bar-style" content="default">'
             '<meta name="apple-mobile-web-app-title" content="Отчёты">'
@@ -120,7 +120,7 @@ def install(app: FastAPI, core) -> None:
             'id': '/reports/', 'name': 'DevelopAid · Отчёты', 'short_name': 'Отчёты',
             'description': 'Сводка руководству, ГПР, бюджет с планом и фактом, продажи и рынок.',
             'start_url': '/reports/', 'scope': '/', 'display': 'standalone',
-            'background_color': '#f3f6fa', 'theme_color': '#122b47', 'lang': 'ru',
+            'background_color': '#ffffff', 'theme_color': '#171a20', 'lang': 'ru',
             'categories': ['business', 'productivity'],
             'icons': [{'src': f'/reports/icons/icon-{size}.png', 'sizes': f'{size}x{size}',
                        'type': 'image/png', 'purpose': 'any'} for size in (192, 512)]
