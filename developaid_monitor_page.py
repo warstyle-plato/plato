@@ -1725,7 +1725,7 @@ function contractKs2ConfirmationHtml(c,source){
 }
 function contractComparisonMoneyHtml(money){
  if(!money)return '';
- return '<p class="contract-comparison-money">'+(money.partial?'Учтённая стоимость сопоставленных периодов: план ':'Денежный план и факт, включая материалы: план ')+esc(contractMoney(money.planned))+', факт '+esc(contractMoney(money.fact))+', отклонение '+esc(money.deviation==null?'не определено':contractSigned(money.deviation))+'.'+(money.partial?' Общая физическая готовность не определена по всем работам.':'')+'</p>';
+ return '<p class="contract-comparison-money">'+(money.partial?'Учтённая стоимость сопоставленных периодов: план ':'Денежный план и факт, включая материалы: план ')+esc(contractMoney(money.planned))+', факт '+esc(contractMoney(money.fact))+', отклонение '+esc(money.deviation==null?'не определено':contractSigned(money.deviation))+'.'+(money.partial?' Учтены только сопоставленные периоды. Эти суммы не показывают физическую готовность.':'')+'</p>';
 }
 function renderContractComparison(state,control,fact,rds=null){
  const host=$('contractComparison');if(!host)return;contractComparisonState=contractRdsComparisonState(state||{lines:[],reason:control?.note||'Сервер не передал единое сопоставление. Обновите карточку договора.'},rds,state?.cut||$('cut').value);host.setAttribute('aria-busy','false');const factHeading=host.querySelector('.contract-comparison thead th:nth-child(4)');if(factHeading)factHeading.textContent=contractComparisonState.rds_fallback?'Факт по загруженным КС':'Факт';$('contractComparisonTitle').textContent=(contractComparisonState.rds_fallback?'Позиции РДС и выполнение на ':'Накопленные план и факт на ')+dt(contractComparisonState.cut||$('cut').value);

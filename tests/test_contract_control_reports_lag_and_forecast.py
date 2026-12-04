@@ -278,7 +278,8 @@ def test_the_card_reports_the_lag_and_the_threat_in_plain_words(card, width):  #
         expect(unknown.locator('[data-label="Факт"]')).to_contain_text('Неизвестно')
         report.locator('.contract-methodology > summary').click()
         expect(report.locator('.contract-comparison-money')).to_have_text(
-            'Денежный план и факт, включая материалы: план 10 000 ₽, факт 5 500 ₽, отклонение −4 500 ₽.')
+            'Учтённая стоимость сопоставленных периодов: план 10 000 ₽, факт 5 500 ₽, отклонение −4 500 ₽. '
+            'Учтены только сопоставленные периоды. Эти суммы не показывают физическую готовность.')
         expect(report.locator('.contract-fact-audit')).to_contain_text('В расчёте нет позиции')
         expect(report.locator('.contract-methodology')).to_contain_text('не меняет срок ввода проекта')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth') and not errors
