@@ -40,7 +40,7 @@ from math import ceil, floor, fsum
 READER_VERSION = 18
 # Schedule geometry has its own cache epoch; it cannot change the approved
 # contract/price/terms reader or its historical provenance witness.
-GPR_READER_VERSION = 1
+GPR_READER_VERSION = 2
 RELATIVE_GPR_READER_VERSION = 2
 ESTIMATE_READER_VERSION = 3
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
@@ -207,6 +207,27 @@ def _rules(page):
                 elif r.width < 1.5 and r.height > 2:
                     down.append(((r.x0+r.x1)/2, r.y0, r.y1))
     return across, down
+
+
+def _chart_right_border(page, right, header_bottom):
+    """One overlapping line/paint border is not an extra calendar column."""
+    strokes, paints = [], []
+    for drawing in page.get_drawings():
+        for item in drawing['items']:
+            if item[0] == 'l':
+                a, b = item[1], item[2]
+                if (abs(a.x-b.x) < 0.5 and abs(a.y-b.y) > 2
+                        and min(a.y,b.y) < header_bottom-1 <= max(a.y,b.y)):
+                    strokes.append((a.x, drawing.get('color')))
+            elif item[0] == 're' and drawing.get('fill') is not None:
+                r = item[1]
+                if (0 < r.width < 1.5 and r.height > 2 and r.y0 < header_bottom-1 <= r.y1
+                        and r.x0 <= right <= r.x1+_TOLERANCE):
+                    paints.append((r, drawing['fill']))
+    matching = [x for x, color in strokes for rect, fill in paints
+                if color is not None and tuple(color) == tuple(fill)
+                and rect.x0 <= x <= rect.x1 and abs(x-right) <= _TOLERANCE]
+    return min(matching, key=lambda x: abs(x-right)) if matching else right
 
 
 def _words(page):
@@ -1176,8 +1197,10 @@ def _dated_bar_page(page, page_number, schedule):
         # A footer/signature frame can cross the calendar horizontally but
         # does not divide its header. Only rules reaching the header's lower
         # edge can bound calendar columns, including a column with no label.
-        physical = _merge([x for x,y0,y1 in down if y0 < bottom-1 <= y1
-                           and grid.columns[0]-1 <= x <= right+1] + [right])
+        physical = [x for x,y0,y1 in down if y0 < bottom-1 <= y1
+                    and grid.columns[0]-1 <= x <= right+1]
+        right = _chart_right_border(page, right, bottom)
+        physical = _merge(physical + [right])
         if len(physical) < first+2:
             continue
         header_grid = _Grid(page, physical)
