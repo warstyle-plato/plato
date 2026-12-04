@@ -32,6 +32,7 @@ import calendar
 import datetime as dt
 import hashlib
 import json
+import math
 import re
 
 import developaid_contract_schedule_links as links
@@ -349,6 +350,38 @@ def _sum_money(values):
     return result
 
 
+def _cutoff_observation(records, current, act):
+    """Keep selected future-period proof; never turn it into an event on cut."""
+    if act.get('basis') == 'material':
+        return
+    at = match(act, current['estimates'])
+    if isinstance(at, str):
+        return
+    e, i, _ = at
+    quantity = act.get('quantity')
+    try:
+        end = _day(act['end'])
+        dated = not act.get('start') or _day(act['start']) <= end
+    except (ValueError, TypeError, KeyError):
+        dated = False
+    explicit = (type(quantity) in (int, float) and math.isfinite(quantity) and quantity >= 0
+                and dated
+                and 'нулевой суммой' not in str(act.get('physical_quantity_basis') or '').lower()
+                and not (quantity == 0 and not act.get('quantity_material')
+                         and act.get('act_amount') not in (None, 0)))
+    components = _components(act, current['estimates'][e]['positions'][i]) if explicit else {}
+    work = components.get('work_quantity')
+    records.append({'estimate': e, 'index': i,
+        'key': links.position_key(current['estimates'][e]['positions'][i]),
+        'start': act.get('start'), 'end': act.get('end'),
+        'source': act.get('source') or {}, 'label': act.get('label') or '',
+        'eligible': explicit and type(work) in (int, float) and math.isfinite(work) and work >= 0,
+        'source_work_quantity': work,
+        'money_known': type(components.get('work_amount')) in (int, float)
+                       and math.isfinite(components['work_amount']),
+        'preliminary': bool(act.get('preliminary'))})
+
+
 def _rds_observation(records, current, act, components, edition):
     """Retain the existing typed match and component calculation before GPR allocation.
 
@@ -660,6 +693,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         end = _day(act["end"])
         if end > _day(cut):
             result["after_cut"] += 1
+            _cutoff_observation(result.setdefault('cutoff_source_periods', []), current, act)
             continue
         zero_without_material = (act['quantity'] == 0 and not act.get('quantity_material')
                                  and act.get('act_amount') not in (None, 0))
@@ -812,7 +846,10 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
                 continue
             if statement_components.event_id(act) in seen_events:
                 continue
-            if not act.get('end') or act['end'] > cut or start and _day(act['end']) < start:
+            if act.get('end') and act['end'] > cut:
+                _cutoff_observation(result.setdefault('cutoff_source_periods', []), current, act)
+                continue
+            if not act.get('end') or start and _day(act['end']) < start:
                 continue
             matched = match(act, current['estimates'])
             if isinstance(matched, str):

@@ -17,6 +17,30 @@ def _matched_sources(current, fact):
         yield item, evidence, match(evidence, current.get('estimates') or [])
 
 
+def _cutoff_periods(current, fact, cut):
+    """Index selected future evidence; absence and raw cumulative zero never enter."""
+    rows = fact.get('cutoff_source_periods') or []
+    if not rows or fact.get('note'):
+        return {}
+    blocked = {(r.get('estimate'), r.get('index')) for r in fact.get('rds_unread') or []}
+    for row in fact.get('review') or []:
+        at = match(row, current.get('estimates') or [])
+        if not isinstance(at, str):
+            blocked.add(at[:2])
+    found = {}
+    for row in rows:
+        at = row.get('estimate'), row.get('index')
+        found.setdefault(at, []).append(row)
+    def future(row):
+        try:
+            end = dt.date.fromisoformat(row['end'])
+            return (row.get('eligible') is True and end > dt.date.fromisoformat(cut)
+                    and (not row.get('start') or dt.date.fromisoformat(row['start']) <= end))
+        except (ValueError, TypeError, KeyError):
+            return False
+    return {at: rows for at, rows in found.items() if at not in blocked and all(future(r) for r in rows)}
+
+
 def prepare(current, fact, cut):
     """One audit callable for one immutable RDS build; never a shared cache.
 
@@ -24,19 +48,20 @@ def prepare(current, fact, cut):
     no precomputed identities, and every new build binds a fresh full catalog
     and source snapshot. Keep preparation lazy for a table with no leaf rows.
     """
-    matched = None
+    matched, cutoff = None, None
     def audit(position, identity, observed, binding):
-        nonlocal matched
+        nonlocal matched, cutoff
         if matched is None:
             matched = tuple(_matched_sources(current, fact))
-        return _position_audit(position, identity, current, fact, observed, binding, cut, matched)
+            cutoff = _cutoff_periods(current, fact, cut)
+        return _position_audit(position, identity, current, fact, observed, binding, cut, matched, cutoff)
     return audit
 
 
 def position_audit(position, identity, current, fact, observed, binding, cut):
     """Standalone audit retains the original uncached native matching path."""
     return _position_audit(position, identity, current, fact, observed, binding, cut,
-                           _matched_sources(current, fact))
+                           _matched_sources(current, fact), _cutoff_periods(current, fact, cut))
 
 
 def qualify_schedule(current, fact, cut):
@@ -72,6 +97,8 @@ def qualify_schedule(current, fact, cut):
                 known = numeric(proof['accepted_work_quantity'])
                 money_known = bool(own and own.get('work_observed') and
                                    own.get('periods') and numeric(own.get('work_amount')))
+                if proof['state'] == 'before_first_dated_period':
+                    money_known = proof['cutoff_money_known']
                 qualified = {'key': key, 'estimate': e, 'index': i,
                     'known': known, 'money_known': money_known,
                     'accepted_work_quantity': proof['accepted_work_quantity'],
@@ -85,7 +112,7 @@ def qualify_schedule(current, fact, cut):
         for code, positions in lines.items()]}
 
 
-def _position_audit(position, identity, current, fact, observed, binding, cut, matched):
+def _position_audit(position, identity, current, fact, observed, binding, cut, matched, cutoff):
     sources, rejected = [], []
     for item, evidence, linked in matched:
         if isinstance(linked, str):
@@ -123,8 +150,23 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
                 and isinstance(event.get('source'), dict) and event['source']):
             accepted_events.append(copy.deepcopy(event))
     linked_sources = [source for source in sources if source['match_status'] == 'linked']
+    details = [row.get('reason') for row in fact.get('rds_unread') or []
+               if (row.get('estimate'),row.get('index')) == identity and row.get('reason')]
+    periods = (cutoff or {}).get(identity) or []
+    from developaid_contract_schedule_links import position_key
+    # This is the existing period-end cutoff rule, not a fictional dated zero
+    # event or a claim that the cumulative source contains an accepted zero.
+    cutoff_zero = bool(not known and observed is None and periods and linked_sources
+                       and not rejected and not details
+                       and all(p.get('key') == position_key(position) for p in periods)
+                       and all(s['period_count'] > 0 for s in linked_sources))
     derived_zero = quantity == 0 and any('нулевой суммой' in basis.lower() for x in linked_sources for basis in x['quantity_bases'])
-    if known and derived_zero:
+    if cutoff_zero:
+        known, quantity, state = True, 0.0, 'before_first_dated_period'
+        reason = ('Пригодные датированные периоды этой позиции заканчиваются после среза. '
+                  'По принятому правилу окончания периода накопленный объём на срез равен нулю; '
+                  'новый период или дата выполнения не добавлены.')
+    elif known and derived_zero:
         state = 'accounted_zero_physical_unknown'
         reason = ('По КС учтено 0 работ: ноль выведен из нулевой стоимости компонента, а ячейка объёма пуста. '
                   'Это не подтверждённый физический ноль на площадке. Поставка известна отдельно; физический объём требует подтверждения.')
@@ -149,8 +191,6 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
         state, reason = 'processing_or_component_gap', ' '.join(observed.get('reasons') or []) or 'Запись есть, но компонент работ не определён.'
     else:
         state, reason = 'source_missing', 'Исходная строка КС для этой позиции не найдена.'
-    details = [row.get('reason') for row in fact.get('rds_unread') or []
-               if (row.get('estimate'),row.get('index')) == identity and row.get('reason')]
     if details:
         reason += ' '+ '; '.join(dict.fromkeys(details))
     estimates = current.get('estimates') or []
@@ -161,5 +201,7 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
         'accepted_work_quantity':quantity, 'accounted_work_quantity':(observed or {}).get('work_quantity'), 'accepted_material_quantity':(observed or {}).get('material_quantity'),
         'accepted_sources':(observed or {}).get('sources') or [],
         'accepted_events':accepted_events if known else [],
+        **({'cutoff_money_known':all(p['money_known'] for p in periods),
+            'cutoff_source_periods':copy.deepcopy(periods)} if cutoff_zero else {}),
         'gpr_binding':binding, 'conversion':'1:1' if known else None,
         'schedule_reason':(binding or {}).get('reason') or ''}

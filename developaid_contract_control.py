@@ -36,6 +36,7 @@ contract: it does not move the project РНВ (6А).
 from __future__ import annotations
 
 import datetime as dt
+import math
 
 import developaid_contract_plan as plan
 from developaid_monitor_statement_union import _unit
@@ -413,6 +414,24 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
         line.get('material_amount',0) is None or line.get('work_amount',line['amount']) < 0 or
         line.get('material_amount',0) < 0 or abs(line.get('work_amount',line['amount']) +
             line.get('material_amount',0) - line['amount']) > _ROUND for line in current['lines'])
+    amounts = [r['fact'] for r in fact.get('lines') or []
+               if r['code'] in {line['code'] for line in current['lines']}]
+    # Accounted priced money and whole physical readiness have different
+    # evidence boundaries. An unrelated unread work must not hide a genuine
+    # dated amount, while an empty accumulator is not evidence of money zero.
+    dated_money = (bool(fact.get('positions')) or any(
+        r.get('work_observed') and r.get('periods') for r in fact.get('rds_positions') or []) or any(
+        p['known'] and p['money_known'] and p['state'] == 'before_first_dated_period'
+        for line in qualified.values() for p in line['positions']))
+    money_known = (fact.get('source') != 'ks6a' or dated_money and
+        type(fact.get('total')) in (int, float) and math.isfinite(fact['total']))
+    total_fact = (sum(amounts) if money_known and all(
+        type(v) in (int, float) and math.isfinite(v) for v in amounts) else None)
+    result['money'] = {'planned': current['planned'], 'fact': total_fact,
+        'deviation': total_fact-current['planned'] if total_fact is not None else None,
+        'scope': 'accounted_matched_periods',
+        'partial': composition_unknown or any(r['readiness'] is None for r in rows)
+                   or bool(result['left_out'].get('count'))}
     if composition_unknown or any(r['work_amount'] is None or r['readiness'] is None for r in rows) or any(
             r['amount'] is None or r['readiness'] is None for r in result['materials']):
         result['note'] = ('Готовность сопоставленных работ не рассчитана: для части работ КС-6а не подтверждены даты или объёмы.'
@@ -437,9 +456,6 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
     tol = _ROUND / whole if whole else 1.0
     all_done = all(r["state"] == "done" for r in rows + result['materials'])
     state, lag, ahead, _ = _measure(curve, ready, due, first, last, day, tol, all_done)
-    amounts = [r['fact'] for r in fact.get('lines') or []
-               if r['code'] in {line['code'] for line in current['lines']}]
-    total_fact = None if any(v is None for v in amounts) else sum(amounts)
     result["total"] = {"amount": current['total'], "planned": current["planned"], "fact": total_fact,
                        "work_amount": work_whole, "work_planned": work_planned,
                        "deviation": total_fact - current["planned"] if total_fact is not None else None,
