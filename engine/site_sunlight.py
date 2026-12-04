@@ -43,8 +43,17 @@ def _site_sunlight_osm(bounds):
         f'way["building"]({bbox});relation["building"]({bbox});'
         f'way["building:part"]({bbox}););out body geom 501;')
     data=urllib.parse.urlencode({'data':query}).encode('utf-8')
-    return _land_fetch_json('https://overpass-api.de/api/interpreter',service='OpenStreetMap: здания окружения',
-        data=data,timeout=32,headers={'Content-Type':'application/x-www-form-urlencoded'})
+    deadline=time.monotonic()+32
+    try:
+        return _land_fetch_json('https://overpass-api.de/api/interpreter',service='OpenStreetMap: здания окружения',
+            data=data,timeout=32,headers={'Content-Type':'application/x-www-form-urlencoded'})
+    except HTTPException as exc:
+        # Access refusals and rate limits are not retried through another API.
+        if exc.status_code<500 or time.monotonic()>=deadline:raise
+        import developaid_site_osm_map as osm_map
+        try:return osm_map.fetch_map(bounds,deadline=deadline,user_agent=USER_AGENT)
+        except osm_map.MapProblem as fallback:
+            raise HTTPException(502,str(exc.detail)[:180]+' '+str(fallback)) from None
 
 
 def _site_sunlight_land_point(lat,lng):
