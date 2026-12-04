@@ -1,47 +1,19 @@
-/* App presentation only: existing forms, tables and access rules own behaviour. */
-.reports-mode body:not(.reports-home){background:#f4f7fb;color:#20364e;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}
-.reports-mode .management-page-header{max-width:1180px;margin:0 auto;background:transparent;border:0;padding:26px 28px 20px}
-.reports-mode .management-page-header .management-brand{margin-bottom:20px}
-.reports-mode .management-page-header .management-brand img{height:22px}
-.reports-mode .management-page-header .management-title{font-size:28px;line-height:1.2;font-weight:650;letter-spacing:-.8px;color:#20364e}
-.reports-mode .management-page-header .management-sub{max-width:760px;margin-top:10px;font-size:13px;line-height:1.75;color:#78889c}
-.reports-mode body.monitor-host>.wrap{max-width:1180px;margin:0 auto;padding:0 28px 24px;box-sizing:border-box}
-.reports-mode .card{border:1px solid #e1e9f2;border-radius:18px;background:#fff;box-shadow:0 5px 24px #274f7515;margin-top:18px;animation:reports-reveal .2s ease-out}
-.reports-mode .card .head{padding:18px 20px;border-color:#edf1f6}
-.reports-mode .card .body{padding:20px}
-.reports-mode .card .head h2{font-size:16px;line-height:1.4;font-weight:600;letter-spacing:-.2px}
-.reports-mode .btn{min-height:42px;padding:10px 15px;border-radius:10px;box-sizing:border-box;font-size:12px;line-height:1.5;font-weight:550;transition:background .15s,box-shadow .15s,transform .15s}
-.reports-mode .btn:hover{box-shadow:0 3px 12px #203f6412}
-.reports-mode .btn:active{transform:translateY(1px)}
-.reports-mode :is(input[type=text],input[type=date],input[type=month],input[type=search],input[type=password],input[type=url],input[type=number],select,textarea){border:1px solid #d6e1ed;border-radius:9px;min-height:40px;padding:9px 10px;box-sizing:border-box;font:inherit;font-size:13px;color:#29425e;background:#fff;max-width:100%}
-.reports-mode :is(input,select,textarea):focus{outline:2px solid #7aa4c742;outline-offset:1px;border-color:#7c9fbe}
-.reports-mode .field>label{font-size:10px;letter-spacing:.5px;color:#7a8a9e;margin-bottom:6px;display:block}
-.reports-mode .files{gap:12px}
-.reports-mode .monitor-tabs{gap:8px;margin:20px 0}
-.reports-mode .monitor-tabs .btn{background:#eaf0f6;color:#677d94;border-color:transparent}
-.reports-mode .monitor-tabs .btn[aria-selected=true]{background:#fff;color:#245780;box-shadow:0 2px 8px #2c4e6d10}
-.reports-mode #reportBox{padding:26px;border:1px solid #e2eaf3;border-radius:20px;background:#fff;box-shadow:0 5px 28px #234d7510;margin-top:18px;animation:reports-reveal .2s ease-out}
-.reports-mode #reportBox h2.block{font-size:20px;letter-spacing:-.4px;margin-top:24px;padding-bottom:12px;border-color:#e4ecf5;color:#284e71}
-.reports-mode #reportBox h3{line-height:1.5;margin:24px 0 14px}
-.reports-mode #reportBox p.note{font-size:11px;line-height:1.75;color:#7b8b9d}
-.reports-mode #reportBox .sub{font-size:12px;line-height:1.7;color:#74869b}
-.reports-mode #reportBox figure.chart{margin:24px 0;padding:18px;background:#fafcfe;border:1px solid #e6edf5;border-radius:14px;min-width:0}
-.reports-mode #reportBox figure.chart figcaption{font-size:13px;font-weight:600;color:#466381;margin-bottom:12px}
-.reports-mode .auth-card{max-width:560px;border-left:0}
-.reports-mode .auth-card .body{padding:22px!important}
-.reports-mode .auth-card .muted{line-height:1.7;margin-top:6px}
-@keyframes reports-reveal{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@media(max-width:640px){
-  .reports-mode .management-page-header{padding:24px 20px 18px}
-  .reports-mode .management-page-header .management-brand{margin-bottom:20px}
-  .reports-mode .management-page-header .management-brand img{height:19px}
-  .reports-mode .management-page-header .management-title{font-size:25px;line-height:1.25;letter-spacing:-.6px}
-  .reports-mode .management-page-header .management-sub{font-size:12px;line-height:1.7;margin-top:9px}
-  .reports-mode body.monitor-host>.wrap{padding:0 18px 24px}
-  .reports-mode .files{gap:10px}
-  .reports-mode .card .head,.reports-mode .card .body{padding:17px}
-  .reports-mode #reportBox{padding:20px 16px;border-radius:17px}
-  .reports-mode #reportBox figure.chart{padding:14px 10px;margin:20px 0}
-}
-@media(prefers-reduced-motion:reduce){.reports-mode .card,.reports-mode #reportBox{animation:none}.reports-mode .btn{transition:none}.reports-mode .btn:active{transform:none}}
+/* One quiet PWA workspace. Existing pages retain their data and behaviour. */
+.reports-mode body:not(.reports-home){--text:#171a20;--ink:#171a20;--muted:#5c5e62;--dim:#5c5e62;--line:#dedede;--soft:#f5f5f5}
+.reports-mode body:not(.reports-home){background:#fff;color:#171a20;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.reports-mode .management-page-header{max-width:1240px;margin:0 auto;background:transparent;border:0;padding:34px 40px 28px}.reports-mode .management-page-header .management-brand{margin-bottom:30px}.reports-mode .management-page-header .management-brand img{height:20px}.reports-mode .management-page-header .management-title{font-size:36px;line-height:1.15;font-weight:500;letter-spacing:-1.2px;color:#171a20}.reports-mode .management-page-header .management-sub{max-width:760px;margin-top:14px;font-size:13px;line-height:1.8;color:#5c5e62}
+.reports-mode body.monitor-host>.wrap{max-width:1240px;margin:0 auto;padding:0 40px 32px;box-sizing:border-box}.reports-mode .card{border:1px solid #e1e1e1;border-radius:6px;background:#fff;box-shadow:none;margin-top:24px;animation:reports-reveal .18s ease-out}.reports-mode .card .head{padding:20px 24px;border-color:#e6e6e6}.reports-mode .card .body{padding:24px}.reports-mode .card .head h2{font-size:17px;line-height:1.4;font-weight:500;letter-spacing:-.3px}
+.reports-mode .btn{min-height:44px;padding:11px 18px;border-radius:4px;box-sizing:border-box;font-size:12px;line-height:1.5;font-weight:500;box-shadow:none;transition:background .16s,color .16s}.reports-mode .btn:not(.alt):not(.ghost):not(.bad):not(.danger){background:#171a20;border-color:#171a20;color:#fff}.reports-mode .btn.alt,.reports-mode .btn.ghost{background:#f1f1f1;border-color:#f1f1f1;color:#171a20}.reports-mode .btn:hover{box-shadow:none;filter:brightness(.96)}.reports-mode .btn:active{transform:none}
+.reports-mode :is(input:not([type]),input[type=email],input[type=tel],input[type=text],input[type=date],input[type=month],input[type=search],input[type=password],input[type=url],input[type=number],input[type=time],input[type=datetime-local],select,textarea){border:1px solid #d4d4d4;border-radius:4px;min-height:44px;padding:10px 12px;box-sizing:border-box;font:inherit;font-size:14px;color:#171a20;background:#fff;max-width:100%}.reports-mode :is(input,select,textarea):focus{outline:2px solid #171a20;outline-offset:2px;border-color:#171a20}.reports-mode .field>label{font-size:10px;letter-spacing:.8px;font-weight:500;color:#5c5e62;margin-bottom:8px;display:block}.reports-mode .files{gap:14px}
+.reports-mode .monitor-tabs{gap:0;margin:24px 0;border-bottom:1px solid #ddd}.reports-mode .monitor-tabs .btn{background:transparent;color:#5c5e62;border:0;border-bottom:2px solid transparent;border-radius:0;padding:12px 18px}.reports-mode .monitor-tabs .btn[aria-selected=true]{background:transparent;color:#171a20;border-bottom-color:#171a20;box-shadow:none}
+.reports-mode #reportBox{padding:32px 0;border:0;border-top:1px solid #dedede;border-radius:0;background:#fff;box-shadow:none;margin-top:26px;animation:reports-reveal .18s ease-out}.reports-mode #reportBox h2.block{font-size:22px;letter-spacing:-.55px;font-weight:500;line-height:1.4;margin-top:30px;padding-bottom:14px;border-color:#dedede;color:#171a20}.reports-mode #reportBox h3{line-height:1.5;margin:30px 0 18px;font-weight:500;color:#171a20}.reports-mode #reportBox p.note{font-size:12px;line-height:1.8;color:#5c5e62}.reports-mode #reportBox .sub{font-size:12px;line-height:1.8;color:#5c5e62}.reports-mode #reportBox figure.chart{margin:30px 0;padding:24px 0;background:#fff;border:0;border-top:1px solid #e2e2e2;border-radius:0;min-width:0}.reports-mode #reportBox figure.chart figcaption{font-size:14px;font-weight:500;color:#171a20;margin-bottom:18px}
+.reports-mode .auth-card{max-width:560px;border-left:1px solid #e1e1e1}.reports-mode .auth-card .body{padding:26px!important}.reports-mode .auth-card .muted{line-height:1.8;margin-top:8px;color:#5c5e62}
+/* The cabinet uses native controls rather than .btn/.body wrappers. */
+.reports-mode body:not(.monitor-host):not(.reports-home)>main{max-width:1240px;margin:0 auto;padding:0 40px 32px}
+.reports-mode button.go,.reports-mode .upload{min-height:44px;border-radius:4px;padding:11px 18px;font-size:12px;line-height:1.6;font-weight:500;box-sizing:border-box;box-shadow:none}.reports-mode button.go{background:#171a20;color:#fff}.reports-mode button.go.alt{background:#f1f1f1;color:#171a20;border-color:#f1f1f1}.reports-mode .upload{border:1px solid #d4d4d4;color:#171a20;background:#fff;margin-left:0}.reports-mode .upload:hover{border-color:#171a20;color:#171a20}
+.reports-mode #overview .blockhead h2{font-size:18px;font-weight:500}.reports-mode #overview>label.muted{display:inline-flex;flex-direction:column;vertical-align:top;gap:8px;max-width:calc(50% - 14px);margin:18px 12px 0 0;font-size:11px;line-height:1.7}.reports-mode #overview>label.muted input{width:100%}.reports-mode #overviewBody{line-height:1.8!important;margin-top:20px!important}
+.reports-mode .salesreport{border-color:#dedede;border-radius:6px;margin:24px 0;background:#fff}.reports-mode .salesreport>summary{padding:20px;color:#171a20}.reports-mode .salesreport>summary b{font-weight:500}.reports-mode .salesreport>summary::before{color:#171a20}.reports-mode .salesreport>summary:hover{background:#f5f5f5}.reports-mode .salesreport>.card{border:0;border-radius:0;margin:0}.reports-mode label.sec{background:#f5f5f5;border-color:#dedede;border-radius:4px}.reports-mode .plato-footer{display:none}.reports-mode .legal-footer{margin-top:32px;padding-top:22px;border-top:1px solid #dedede;color:#5c5e62}.reports-mode .legal-footer a{color:#5c5e62}.reports-mode .ai-drawer:not(.open){box-shadow:none}
+@keyframes reports-reveal{from{opacity:.7;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(max-width:640px){.reports-mode body:not(.monitor-host):not(.reports-home)>main{padding:0 22px 28px}.reports-mode #overview>label.muted{display:flex;max-width:none;margin-right:0}.reports-mode .salesreport>summary{padding:20px}.reports-mode .blockhead{gap:16px}.reports-mode .management-page-header{padding:27px 22px 23px}.reports-mode .management-page-header .management-brand{margin-bottom:26px}.reports-mode .management-page-header .management-brand img{height:18px}.reports-mode .management-page-header .management-title{font-size:28px;line-height:1.2;letter-spacing:-.7px}.reports-mode .management-page-header .management-sub{font-size:12px;line-height:1.8;margin-top:13px}.reports-mode body.monitor-host>.wrap{padding:0 22px 28px}.reports-mode .files{gap:12px}.reports-mode .card .head,.reports-mode .card .body{padding:20px}.reports-mode #reportBox{padding:26px 0;border-radius:0}.reports-mode #reportBox figure.chart{padding:22px 0;margin:24px 0}.reports-mode :is(input:not([type]),input[type=email],input[type=tel],input[type=text],input[type=date],input[type=month],input[type=search],input[type=password],input[type=url],input[type=number],input[type=time],input[type=datetime-local],select,textarea){font-size:16px!important}.reports-mode .monitor-tabs .btn{padding:12px 10px}.reports-mode .auth-card .body{padding:22px!important}}
+@media(prefers-reduced-motion:reduce){.reports-mode .card,.reports-mode #reportBox{animation:none}.reports-mode .btn{transition:none}}
 @media print{.reports-mode .management-page-header{display:none!important}.reports-mode #reportBox{padding:0;border:0;box-shadow:none}.reports-mode .card{box-shadow:none;animation:none}}
