@@ -210,7 +210,11 @@ def _rules(page):
 
 
 def _chart_right_border(page, right, header_bottom):
-    """One overlapping line/paint border is not an extra calendar column."""
+    """One overlapping line/paint border is not an extra calendar column.
+
+    Merge same-colour paint intervals once. Repeated PDF drawing items must
+    not create one match per stroke/paint pair or repeat that matching work.
+    """
     strokes, paints = [], []
     for drawing in page.get_drawings():
         opacity = lambda key: drawing.get(key, 1.0)
@@ -218,18 +222,43 @@ def _chart_right_border(page, right, header_bottom):
         for item in drawing['items']:
             if item[0] == 'l' and visible('stroke_opacity'):
                 a, b = item[1], item[2]
+                color = drawing.get('color')
                 if (abs(a.x-b.x) < 0.5 and abs(a.y-b.y) > 2
-                        and min(a.y,b.y) < header_bottom-1 <= max(a.y,b.y)):
-                    strokes.append((a.x, drawing.get('color')))
+                        and min(a.y,b.y) < header_bottom-1 <= max(a.y,b.y)
+                        and color is not None and abs(a.x-right) <= _TOLERANCE):
+                    strokes.append((a.x, tuple(color)))
             elif item[0] == 're' and drawing.get('fill') is not None and visible('fill_opacity'):
                 r = item[1]
                 if (0 < r.width < 1.5 and r.height > 2 and r.y0 < header_bottom-1 <= r.y1
                         and r.x0 <= right <= r.x1+_TOLERANCE):
-                    paints.append((r, drawing['fill']))
-    matching = [x for x, color in strokes for rect, fill in paints
-                if color is not None and tuple(color) == tuple(fill)
-                and rect.x0 <= x <= rect.x1 and abs(x-right) <= _TOLERANCE]
-    return min(matching, key=lambda x: abs(x-right)) if matching else right
+                    paints.append((tuple(drawing['fill']), r.x0, r.x1))
+    # Native drawing colours are numeric tuples. Sorting avoids both Cartesian
+    # pair matching and a hash table on source-controlled colour values.
+    colors, bands = [], []
+    for color, left, end in sorted(paints):
+        if not colors or colors[-1] != color:
+            colors.append(color)
+            bands.append(([left], [end]))
+        else:
+            starts, ends = bands[-1]
+            if left <= ends[-1]:
+                ends[-1] = max(ends[-1], end)
+            else:
+                starts.append(left)
+                ends.append(end)
+    best, distance = right, None
+    # Original stroke order owns ties, just as min() over the former matches.
+    for x, color in strokes:
+        group = bisect.bisect_left(colors, color)
+        if group == len(colors) or colors[group] != color:
+            continue
+        starts, ends = bands[group]
+        at = bisect.bisect_right(starts, x)-1
+        if at >= 0 and x <= ends[at]:
+            found = abs(x-right)
+            if distance is None or found < distance:
+                best, distance = x, found
+    return best
 
 
 def _words(page):
