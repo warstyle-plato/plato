@@ -4,7 +4,7 @@ import copy
 import pytest
 
 import developaid_contract_estimate_discovery as discovery
-from tests.test_contract_new_estimate_stays_pending import owned_record, held
+from tests.test_contract_new_estimate_stays_pending import owned_record, held, hierarchy_pair
 
 
 def rebound(record):
@@ -53,7 +53,7 @@ def test_redundant_source_metadata_preserves_every_other_active_component(pair):
 
 
 @pytest.mark.parametrize('change', ['quantity', 'price', 'amount', 'typed_quantity', 'scope', 'annex',
-                                   'existing_total', 'unchecked', 'different_total', 'composition'])
+                                   'existing_total', 'unchecked', 'different_total', 'composition', 'reader_type'])
 def test_footer_repair_cannot_replace_conflicting_or_new_economic_facts(change):
     old, fresh = footer_pair()
     estimate = fresh['estimates'][0]
@@ -74,12 +74,80 @@ def test_footer_repair_cannot_replace_conflicting_or_new_economic_facts(change):
         estimate['totals'][0]['checked'] = False
     elif change == 'different_total':
         estimate['totals'][0]['amount'] = 22
+    elif change == 'reader_type':
+        estimate['reader_version'] = float(estimate['reader_version'])
     else:
         fresh['estimate_composition'] = {'reader_version': 1, 'declarations': []}
     rebound(fresh)
     result = held(old, fresh)
     assert result['estimates'] == old['estimates']
     assert result['estimate_discovery']['financial_adoption'] is False
+
+
+@pytest.mark.parametrize('repair', ['footer', 'proved_parent'])
+def test_a_repaired_table_cannot_borrow_python_equal_changed_types_from_another_table(repair):
+    old, fresh = footer_pair() if repair == 'footer' else hierarchy_pair()
+    other = owned_record(active=True, positions=1)['estimates'][0]
+    old['estimates'].insert(0, copy.deepcopy(other))
+    fresh['estimates'].insert(0, copy.deepcopy(other))
+    fresh['estimates'][0]['positions'][0]['quantity'] = True
+    rebound(fresh)
+    result = held(old, fresh)
+    assert result['estimates'] == old['estimates']
+    assert type(result['estimates'][0]['positions'][0]['quantity']) is int
+    assert result['estimate_discovery']['financial_adoption'] is False
+
+
+def test_heading_restoration_does_not_promote_a_python_equal_unchecked_footer():
+    old, fresh = headings_pair()
+    old['estimates'][0]['totals'][0]['checked'] = 1
+    fresh['estimates'][0]['totals'][0]['checked'] = True
+    rebound(fresh)
+    result = held(old, fresh)
+    assert type(result['estimates'][0]['totals'][0]['checked']) is int
+    assert result['estimate_discovery']['financial_adoption'] is False
+
+
+def test_footer_restoration_does_not_replace_a_typed_heading_index_with_false():
+    old, fresh = footer_pair()
+    heading = {'number': '1', 'name': 'Учебная группа', 'page': 1,
+               'before_position': 0, 'unit': None, 'quantity': None}
+    old['estimates'][0]['structure'] = [copy.deepcopy(heading)]
+    fresh['estimates'][0]['structure'] = [dict(heading, before_position=False)]
+    rebound(fresh)
+    result = held(old, fresh)
+    assert type(result['estimates'][0]['structure'][0]['before_position']) is int
+    assert result['estimate_discovery']['financial_adoption'] is False
+
+
+@pytest.mark.parametrize('size', [32, 64])
+def test_restoring_many_existing_captions_spends_linear_parent_lookups(size):
+    class Position(dict):
+        parent_lookups = 0
+
+        def get(self, key, default=None):
+            if key == 'group':
+                Position.parent_lookups += 1
+            return super().get(key, default)
+
+    fresh = owned_record(active=True, positions=size)
+    estimate = fresh['estimates'][0]
+    structure = []
+    for index, position in enumerate(estimate['positions']):
+        number, name = str(index + 1), f'Учебная группа {index + 1}'
+        position.update(number=number + '.1', group={'number': number, 'name': name})
+        estimate['positions'][index] = Position(position)
+        structure.append({'number': number, 'name': name, 'page': 1, 'before_position': index,
+                          'unit': None, 'quantity': None})
+    estimate['structure'] = structure
+    rebound(fresh)
+    old = copy.deepcopy(fresh)
+    old['estimates'][0].pop('structure')
+    old.pop('estimate_layout')
+    Position.parent_lookups = 0
+    result = held(old, fresh)
+    assert result['estimates'] == fresh['estimates']
+    assert Position.parent_lookups <= 8 * size
 
 
 def test_footer_sum_does_not_round_away_a_smaller_retained_printed_amount():

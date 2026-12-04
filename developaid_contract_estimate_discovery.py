@@ -160,28 +160,32 @@ def _hierarchy_repair(old, fresh, installed):
         return False
     changed = False
     for before, after in zip(previous, observed):
-        if before == after:
+        if _digest(before) == _digest(after):
             continue
         version = before.get('reader_version')
-        if (version is not None and (type(version) is not int or not 0 < version < installed)) or not estimate_hierarchy_needs_read(before):
+        if ((version is not None and (type(version) is not int or not 0 < version < installed))
+                or type(after.get('reader_version')) is not int or after['reader_version'] != installed
+                or not estimate_hierarchy_needs_read(before)):
             return False
         excluded = {'reader_version', 'positions', 'structure', 'warnings'}
-        if {k:v for k,v in before.items() if k not in excluded} != {k:v for k,v in after.items() if k not in excluded}:
+        if _digest({k:v for k,v in before.items() if k not in excluded}) != _digest(
+                {k:v for k,v in after.items() if k not in excluded}):
             return False  # Includes every printed subtotal and its checked/unknown eligibility.
         # A newly decoded caption/building/floor or unknown-cost physical row
         # is new scope, even when it did not enter the priced positions list.
         # Only the proof of an already retained caption may be enriched here.
         stable_structure = lambda estimate: [{k:v for k,v in s.items() if k != 'zero_heading_evidence'}
                                             for s in estimate.get('structure') or []]
-        if stable_structure(before) != stable_structure(after):
+        if _digest(stable_structure(before)) != _digest(stable_structure(after)):
             return False
         left, right = before.get('positions') or [], after.get('positions') or []
         if not left or len(left) != len(right):
             return False
         for index, (prior, candidate) in enumerate(zip(left, right)):
-            if {k:v for k,v in prior.items() if k != 'group'} != {k:v for k,v in candidate.items() if k != 'group'}:
+            if _digest({k:v for k,v in prior.items() if k != 'group'}) != _digest(
+                    {k:v for k,v in candidate.items() if k != 'group'}):
                 return False
-            if prior.get('group') == candidate.get('group'):
+            if _digest(prior.get('group')) == _digest(candidate.get('group')):
                 continue
             parent = candidate.get('group') or {}
             number = str(parent.get('number') or '')
@@ -227,6 +231,17 @@ def _missing_headings(before, after):
     if before.get('structure') or not isinstance(after.get('structure'), list) or not after['structure']:
         return False
     positions = before.get('positions') or []
+    first = {}
+    for index, position in enumerate(positions):
+        if type(position.get('page')) is not int:
+            return False
+        section = position.get('section')
+        if isinstance(section, str) and section:
+            first.setdefault(('', section), index)
+        group = position.get('group')
+        if (isinstance(group, dict) and isinstance(group.get('number'), str) and group['number']
+                and isinstance(group.get('name'), str) and group['name']):
+            first.setdefault((group['number'], group['name']), index)
     seen = set()
     for item in after['structure']:
         if (not isinstance(item, dict) or set(item) - {'number', 'name', 'page', 'unit', 'quantity', 'before_position'}
@@ -238,14 +253,7 @@ def _missing_headings(before, after):
         number, name, index = item.get('number'), item['name'], item['before_position']
         if not isinstance(number, str) or not 0 <= index < len(positions):
             return False
-        def matches(position):
-            if not isinstance(position, dict):
-                return False
-            group = position.get('group') or {}
-            return (group.get('number') == number and group.get('name') == name
-                    if number and isinstance(group, dict) else not number and position.get('section') == name)
-        matches_at = [i for i, position in enumerate(positions) if matches(position)]
-        if not matches_at or matches_at[0] != index or positions[index].get('page') != item['page']:
+        if first.get((number, name)) != index or positions[index].get('page') != item['page']:
             return False
         identity = (number, name, index, item['page'])
         if identity in seen:
@@ -298,7 +306,7 @@ def _redundant_metadata_repair(old, fresh, installed):
         return False
     changed = False
     for before, after in zip(previous, observed):
-        if before == after:
+        if _digest(before) == _digest(after):
             continue
         if (not isinstance(before, dict) or not isinstance(after, dict)
                 or not isinstance(before.get('positions'), list) or not before['positions']
@@ -306,15 +314,15 @@ def _redundant_metadata_repair(old, fresh, installed):
             return False
         version = before.get('reader_version')
         if (version is not None and (type(version) is not int or not 0 < version <= installed)
-                or after.get('reader_version') != installed):
+                or type(after.get('reader_version')) is not int or after['reader_version'] != installed):
             return False
         excluded = {'reader_version', 'structure', 'totals'}
         if _digest({k:v for k,v in before.items() if k not in excluded}) != _digest(
                 {k:v for k,v in after.items() if k not in excluded}):
             return False  # Every leaf, price, quantity, page, edition and scope stays exact.
-        if before.get('structure') != after.get('structure') and not _missing_headings(before, after):
+        if _digest(before.get('structure')) != _digest(after.get('structure')) and not _missing_headings(before, after):
             return False
-        if before.get('totals') != after.get('totals') and not _missing_checked_footer(before, after, old, fresh):
+        if _digest(before.get('totals')) != _digest(after.get('totals')) and not _missing_checked_footer(before, after, old, fresh):
             return False
         changed = True
     return changed
@@ -325,7 +333,7 @@ def _sanctioned_repairs(old, fresh, estimate_reader, composition_reader):
         if isinstance(value, dict) else value for value in (record.get('contract'), record.get('agreement'))]
     if old.get('estimate_discovery') is not None or identity(old) != identity(fresh):
         return {}
-    same = old.get('estimates') == fresh.get('estimates')
+    same = _digest(old.get('estimates')) == _digest(fresh.get('estimates'))
     hierarchy = not same and _hierarchy_repair(old, fresh, estimate_reader)
     metadata = not same and _redundant_metadata_repair(old, fresh, estimate_reader)
     result = {'estimates': copy.deepcopy(fresh['estimates'])} if hierarchy or metadata else {}
