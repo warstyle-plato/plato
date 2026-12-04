@@ -60,6 +60,28 @@ def _code(value):
     return re.sub(r"\s+", "", str(value or "")).strip(".")
 
 
+def _period_signature(item, label, quantity, material, amounts, source, basis):
+    """Immutable period identity/value before legitimate date resolution."""
+    try:
+        raw = json.dumps([item, label or '', quantity, material, amounts, source or {}, basis],
+                         sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _selected_period(act):
+    try:
+        end = _day(act['end'])
+        dated = not act.get('start') or _day(act['start']) <= end
+    except (TypeError, ValueError, KeyError):
+        dated = False
+    return {'signature': _period_signature(act.get('item'), act.get('label'), act.get('quantity'),
+        act.get('quantity_material'), act.get('amount_components'), act.get('source'),
+        act.get('physical_quantity_basis') or 'explicit_quantity'),
+        'start': act.get('start'), 'end': act.get('end'), 'dated': dated}
+
+
 def acts(row: dict | None) -> dict | None:
     """Dated periods of the contract's KS-6a works up to the cut and the works that give no dated fact.
 
@@ -74,7 +96,7 @@ def acts(row: dict | None) -> dict | None:
     if row.get('source_kind') == 'contract_document':
         return {**unavailable(row.get('performance_basis') or 'КС этого договора не предоставлены.'),
                 'document_source_ids': row.get('document_source_ids') or []}
-    found, unread, works, sums, groups, zero_acts = [], [], [], {}, [], []
+    found, unread, works, sums, groups, zero_acts, period_catalog = [], [], [], {}, [], [], []
     from developaid_contract_period_stream import blocked
     source_positions = {}
     for index, item in enumerate(row.get("physical_items") or []):
@@ -89,6 +111,18 @@ def acts(row: dict | None) -> dict | None:
         dated_periods = [{**p,'source':statement_components.period_source(item,p)} for p in item.get('periods') or []]
         periods = dated_periods + [{**p,'source':statement_components.period_source(item,p)} for p in item.get('undated_periods') or []]
         item_basis = item.get('quantity_basis') if item.get('quantity_basis') in ('work', 'material') else 'work'
+        signatures = []
+        for p in periods:
+            basis = p.get('quantity_basis') if p.get('quantity_basis') in ('work', 'material') else item_basis
+            if basis == 'material' or not any(p.get(k) is not None for k in (
+                    'quantity', 'material_quantity', 'amount', 'work_amount', 'material_amount')):
+                continue
+            signatures.append(_period_signature(index, p.get('label'), p.get('quantity'),
+                p.get('material_quantity'), {'work': p.get('work_amount'),
+                'material': p.get('material_amount'), 'total': p.get('amount')},
+                p.get('source'), p.get('quantity_basis') or 'explicit_quantity'))
+        period_catalog.append({'item': index, 'number': item.get('position') or '',
+            'name': item.get('name') or '', 'unit': item.get('unit') or '', 'signatures': signatures})
         for period in periods if not blocked(item) else []:
             if period.get("amount") is not None:
                 sums[period.get("label") or ""] = sums.get(period.get("label") or "", 0.0) + period["amount"]
@@ -141,6 +175,7 @@ def acts(row: dict | None) -> dict | None:
             **({'source_selection': row['source_selection']} if row.get('source_selection') else {}),
             'document_source_ids': row.get('document_source_ids') or [],
             'physical_groups': groups, 'source_positions':source_positions,
+            'source_period_catalog': period_catalog,
             'physical_source_rows': [{key:item[key] for key in (
                 'position','name','unit','plan_quantity','source','snapshot_date',
                 'reported_completed_quantity','completed_quantity','reported_material_quantity','material_quantity',
@@ -675,6 +710,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
     last, material_last, done_quantity, position_facts, rds_positions = {}, {}, {}, {}, {}
     material_position_facts = {}
     seen_events = set()
+    selected_periods = []
     qualified_ids = {key for key, _ in statement_components.observations(found)[0]} if material_projection.get('available') else None
     for act in rows:
         if material_projection.get('available'):
@@ -691,6 +727,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
             if event:
                 seen_events.add(event)
         end = _day(act["end"])
+        selected_periods.append(_selected_period(act))
         if end > _day(cut):
             result["after_cut"] += 1
             _cutoff_observation(result.setdefault('cutoff_source_periods', []), current, act)
@@ -846,6 +883,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
                 continue
             if statement_components.event_id(act) in seen_events:
                 continue
+            selected_periods.append(_selected_period(act))
             if act.get('end') and act['end'] > cut:
                 _cutoff_observation(result.setdefault('cutoff_source_periods', []), current, act)
                 continue
@@ -966,6 +1004,17 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         # Reuse the RDS physical-evidence owner. Missing dated increments must
         # not become control's default zero, while source cash stays intact.
         from developaid_contract_physical_audit import qualify_schedule
+        if result.get('cutoff_source_periods'):
+            targets = {(p['estimate'], p['index']) for p in result['cutoff_source_periods']}
+            catalog, signatures = [], set()
+            for entry in (found or {}).get('source_period_catalog') or []:
+                at = match(entry, current['estimates'])
+                if not isinstance(at, str) and at[:2] in targets:
+                    catalog.append({'estimate': at[0], 'index': at[1], 'item': entry['item'],
+                                    'signatures': entry['signatures']})
+                    signatures.update(s for s in entry['signatures'] if isinstance(s, str))
+            result['cutoff_source_catalog'] = catalog
+            result['cutoff_selected_periods'] = [p for p in selected_periods if p['signature'] in signatures]
         result['work_qualification'] = qualify_schedule(current, result, cut)
     if result['total'] is None or any(p['amount'] is None for p in result['positions']) or \
             any(v['amount'] is None for v in result['outside'].values()) or \

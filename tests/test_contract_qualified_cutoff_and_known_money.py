@@ -71,6 +71,59 @@ def test_future_period_cannot_hide_an_unqualified_competing_source(extra):
     assert state['lines'][0]['forecast_finish'] is None
 
 
+@pytest.mark.parametrize('same_item', [True, False])
+def test_undated_source_work_blocks_future_cutoff_zero(same_item):
+    unresolved = period(2, start=None, end=None)
+    if same_item:
+        rows = [item(period(), undated_periods=[unresolved], completed_quantity=7)]
+    else:
+        rows = [item(period()), item(undated_periods=[unresolved], completed_quantity=2)]
+    _, got, state, _ = built(*rows)
+    assert got['cutoff_source_periods'][0]['end'] == '2026-12-05'
+    assert state['lines'][0]['volume']['fact'] is None
+    assert state['lines'][0]['readiness'] is None
+    assert state['lines'][0]['forecast_finish'] is None
+
+
+def test_originally_undated_but_authoritatively_resolved_future_period_keeps_cutoff_zero():
+    import developaid_contract_act_dates as dates
+    raw = item(undated_periods=[period(5, start=None, end=None, label='КС-2 № 1')],
+               completed_quantity=None, reported_completed_quantity=5)
+    found = fact.acts({'physical_items': [raw]})
+    records = [{'sha256': 'b'*64, 'filename': 'КС-2 № 1.pdf',
+        'act': {'number': '1', 'date': '2026-12-05', 'start': '2026-12-01',
+                'finish': '2026-12-05', 'total': 500}}]
+    # Resolve the full retained source, then evaluate an earlier reporting cut.
+    resolved = dates.resolve(found, records)
+    assert resolved['unread'] == []
+    got = fact.build([EDITION], EDITION['sha256'], resolved, CUT)
+    state = control.build(plan.build([EDITION], CUT), got, None, '', CUT)
+    assert state['lines'][0]['volume']['fact'] == 0
+    assert got['cutoff_source_periods'][0]['end'] == '2026-12-05'
+    assert got['rds_positions'] == []
+
+
+def test_accepted_period_before_remaining_scope_does_not_invent_current_execution():
+    edition = {**copy.deepcopy(EDITION), 'start': '2026-01-01'}
+    _, _, state, _ = built(item(period(2, start='2025-12-01', end='2025-12-05'), period()), edition=edition)
+    assert state['lines'][0]['volume']['fact'] == 0
+
+
+@pytest.mark.parametrize('change', ['catalog', 'selected', 'selected_date', 'catalog_signature'])
+def test_cutoff_proof_requires_complete_selected_period_coverage(change):
+    edition, got, _, _ = built(item(period()))
+    if change == 'catalog':
+        got['cutoff_source_catalog'] = []
+    elif change == 'selected':
+        got['cutoff_selected_periods'] = []
+    elif change == 'selected_date':
+        got['cutoff_selected_periods'][0]['end'] = '2026-11-01'
+    else:
+        got['cutoff_source_catalog'][0]['signatures'].append('0'*64)
+    proof = audit.prepare(edition, got, CUT)(POSITION, (0, 0), None, None)
+    assert proof['accepted_work_quantity'] is None
+
+
 def test_cutoff_proof_is_bound_to_the_same_position_key():
     edition, got, _, _ = built(item(period()))
     got['cutoff_source_periods'][0]['key'] = '0'*64

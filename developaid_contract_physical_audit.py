@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import copy
 import datetime as dt
+from collections import Counter
 from developaid_contract_fact import match
 from developaid_monitor_statement_union import _unit
 
@@ -38,7 +39,33 @@ def _cutoff_periods(current, fact, cut):
                     and (not row.get('start') or dt.date.fromisoformat(row['start']) <= end))
         except (ValueError, TypeError, KeyError):
             return False
-    return {at: rows for at, rows in found.items() if at not in blocked and all(future(r) for r in rows)}
+    catalog = {}
+    for row in fact.get('cutoff_source_catalog') or []:
+        catalog.setdefault((row.get('estimate'), row.get('index')), []).append(row)
+    selected = {}
+    for row in fact.get('cutoff_selected_periods') or []:
+        selected.setdefault(row.get('signature'), []).append(row)
+    start = current.get('start')
+    def outside_scope(row):
+        try:
+            end = dt.date.fromisoformat(row['end'])
+            return (row.get('dated') is True and
+                    (end > dt.date.fromisoformat(cut) or start and end < dt.date.fromisoformat(start)))
+        except (ValueError, TypeError, KeyError):
+            return False
+    result = {}
+    for at, rows in found.items():
+        raw = catalog.get(at) or []
+        required = [s for row in raw for s in row['signatures']]
+        if (at in blocked or not raw or not required or not all(isinstance(s, str) for s in required)
+                or not all(future(r) for r in rows)):
+            continue
+        counts = Counter(required)
+        if (any(len(selected.get(s) or []) != count for s, count in counts.items()) or
+                not all(outside_scope(row) for s in counts for row in selected[s])):
+            continue
+        result[at] = {'periods': rows, 'covered_source_rows': len(raw)}
+    return result
 
 
 def prepare(current, fact, cut):
@@ -152,12 +179,14 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
     linked_sources = [source for source in sources if source['match_status'] == 'linked']
     details = [row.get('reason') for row in fact.get('rds_unread') or []
                if (row.get('estimate'),row.get('index')) == identity and row.get('reason')]
-    periods = (cutoff or {}).get(identity) or []
+    coverage = (cutoff or {}).get(identity) or {}
+    periods = coverage.get('periods') or []
     from developaid_contract_schedule_links import position_key
     # This is the existing period-end cutoff rule, not a fictional dated zero
     # event or a claim that the cumulative source contains an accepted zero.
     cutoff_zero = bool(not known and observed is None and periods and linked_sources
                        and not rejected and not details
+                       and coverage.get('covered_source_rows') == len(linked_sources)
                        and all(p.get('key') == position_key(position) for p in periods)
                        and all(s['period_count'] > 0 for s in linked_sources))
     derived_zero = quantity == 0 and any('нулевой суммой' in basis.lower() for x in linked_sources for basis in x['quantity_bases'])
