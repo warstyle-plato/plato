@@ -24,13 +24,14 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-SCHEMA = "site-sunlight-v2"
+SCHEMA = "site-sunlight-v3"
 EARTH_RADIUS = 6378137.0
 MAX_MERCATOR = 20037508.35
 MAX_REQUEST_BYTES = 256 * 1024
 MAX_SITE_POINTS = 2048
 MAX_SOURCE_OBJECTS = 500
 MAX_SOURCE_POINTS = 30000
+MAX_SOURCE_RING_POINTS = 1500
 MAX_JOB_BYTES = 4 * 1024 * 1024
 JOB_TTL = 6 * 3600
 SOURCE_TTL = 6 * 3600
@@ -639,7 +640,7 @@ def normalize_nspd(records,site):
         ident=str(r.get("cadastral_number") or "").strip()
         if not re.fullmatch(r"\d{1,2}:\d{1,2}:\d{1,7}:\d{1,9}",ident):
             problems.append("В ответе НСПД есть здание без корректного кадастрового номера.");continue
-        try:rings=_rings(r.get("contour_merc"),total=3000,per_ring=1500)
+        try:rings=_rings(r.get("contour_merc"),total=3000,per_ring=MAX_SOURCE_RING_POINTS)
         except SunlightProblem:
             problems.append("НСПД вернула здание без пригодного контура.");continue
         if not _in_source_scope(rings,site):
@@ -671,7 +672,7 @@ def _join_member_rings(members):
                 lon=_number(p.get("lon"),"Долгота",-180,180);lat=_number(p.get("lat"),"Широта",-75,75)
                 line.append(lonlat_to_mercator(lon,lat))
         except (AttributeError,SunlightProblem):broken+=1;continue
-        if len(line)>1500:broken+=1;continue
+        if len(line)>MAX_SOURCE_RING_POINTS:broken+=1;continue
         pending.append(line)
     while pending:
         line=pending.pop(0);changed=True
@@ -685,7 +686,7 @@ def _join_member_rings(members):
                 else:continue
                 pending.pop(i);changed=True;break
         if len(line)>=4 and math.dist(line[0],line[-1])<=.05:
-            try:done.extend(_rings([line],total=3000,per_ring=1500))
+            try:done.extend(_rings([line],total=3000,per_ring=MAX_SOURCE_RING_POINTS))
             except SunlightProblem:broken+=1
         else:broken+=1
     return done,broken
@@ -712,7 +713,7 @@ def normalize_osm(payload,site):
                 if len(g)<4 or g[0]!=g[-1]:raise SunlightProblem("Незамкнутый контур OSM.")
                 rings=_rings([[lonlat_to_mercator(_number(p.get('lon'),'Долгота',-180,180),
                                                   _number(p.get('lat'),'Широта',-75,75)) for p in g]],
-                             total=3000,per_ring=1500)
+                             total=3000,per_ring=MAX_SOURCE_RING_POINTS)
             else:
                 members=e.get("members")
                 if not isinstance(members,list) or len(members)>128:raise SunlightProblem("Неполная геометрия отношения OSM.")
@@ -733,12 +734,15 @@ def normalize_osm(payload,site):
         b=_source_record(ident,label or tags.get("name") or f"Объект OSM {eid}",rings,h,lev,site,
                          f"https://www.openstreetmap.org/{typ}/{eid}","OpenStreetMap")
         out.append(b)
+    if payload.get("map_api_limited") is True:truncated=True
     if payload.get("remark"):
         problems.append("OpenStreetMap сообщил о неполном выполнении запроса.");truncated=True
     if truncated:problems.append("Выборка OpenStreetMap ограничена размером ответа; часть окружения могла не попасть в результат.")
     problems.append("OpenStreetMap не является полной инвентаризацией существующей застройки; полнота окружения не подтверждена.")
     if not out:problems.append("В ответе OpenStreetMap не найдено пригодных контуров; это не подтверждает отсутствие зданий.")
-    return {"buildings":out,"source":"OpenStreetMap (резервный источник)","complete":False,
+    map_api=payload.get("source_adapter")=="osm-map-api-v1"
+    if map_api:problems.append("Контуры получены через официальный API карты OpenStreetMap после отказа основного сервиса окружения.")
+    return {"buildings":out,"source":"OpenStreetMap — официальный API карты" if map_api else "OpenStreetMap (резервный источник)","complete":False,
             "warnings":list(dict.fromkeys(problems)),"source_timestamp":(payload.get("osm3s") or {}).get("timestamp_osm_base"),
             "sources":[{"name":"OpenStreetMap contributors / ODbL","url":"https://www.openstreetmap.org/copyright"}]}
 
@@ -794,7 +798,7 @@ def normalize_neighbor_parcels(records,request):
         cad=str(r.get('cadastral_number') or '').strip()
         if not re.fullmatch(r"\d{1,2}:\d{1,2}:\d{1,7}:\d{1,9}",cad):
             warnings.append("У части участков НСПД нет корректного кадастрового номера.");continue
-        try:merc=_rings(r.get('contour_merc'),total=3000,per_ring=1500)
+        try:merc=_rings(r.get('contour_merc'),total=3000,per_ring=MAX_SOURCE_RING_POINTS)
         except SunlightProblem:
             warnings.append("У части участков НСПД нет пригодного контура.");continue
         if not _in_source_scope(merc,s):
@@ -865,7 +869,7 @@ def _with_cadastral_neighbors(result,request,query_bounds,land_fetch,land_point_
                 valid=[];unmatched=0
                 for record in found if isinstance(found,list) else []:
                     if not isinstance(record,dict) or record.get('kind') not in (None,'land'):continue
-                    try:rings=_local_rings(_rings(record.get('contour_merc'),total=3000,per_ring=1500),request['site'])
+                    try:rings=_local_rings(_rings(record.get('contour_merc'),total=3000,per_ring=MAX_SOURCE_RING_POINTS),request['site'])
                     except SunlightProblem:unmatched+=1;continue
                     if point_in_rings(sample['point'],rings):valid.append(record)
                     else:unmatched+=1
