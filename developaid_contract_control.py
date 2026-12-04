@@ -298,6 +298,33 @@ def _operation_rows(line, got, day, start, physical_groups, qualification=None):
     return {'group': group, 'lines': result}
 
 
+def _qualified_money_zero(current, fact, cut):
+    proof = fact.get('money_zero_qualification') or {}
+    if (proof.get('schema') != 'ks6a-linked-money-zero-v1' or proof.get('cut') != cut
+            or proof.get('source') != fact.get('source') or proof.get('source') != 'ks6a'
+            or not current.get('sha256') or proof.get('edition_sha256') != current['sha256']
+            or proof.get('estimate_sha256') != current.get('estimate_sha256')):
+        return False
+    codes = {line['code'] for line in current['lines']}
+    bindings = {}
+    for position in current.get('position_links') or []:
+        if position.get('status') in ('proposed', 'confirmed'):
+            for target in position.get('lines') or []:
+                if target['code'] in codes and target.get('share'):
+                    bindings.setdefault(target['code'], set()).add((position.get('estimate'), position['key']))
+    for row in proof.get('lines') or []:
+        expected = bindings.get(row['code']) or set()
+        positions = row.get('positions') or []
+        if (row['code'] in codes and expected and positions
+                and {(p.get('estimate'), p.get('key')) for p in positions} == expected
+                and all(p.get('known') is True and p.get('money_known') is True
+                    and type(p.get('accepted_work_quantity')) in (int, float)
+                    and p['accepted_work_quantity'] == 0
+                    and p.get('state') in ('confirmed_zero', 'before_first_dated_period') for p in positions)):
+            return True
+    return False
+
+
 def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str, cut: str) -> dict:
     """Natural plan and fact, percentages, lag, overdue and forecast of the edition in force on `cut`."""
     result = {"cut": cut, "assumption": ASSUMPTION, "weights": WEIGHTS, "note": "", "total": None, "lines": [],
@@ -419,10 +446,7 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
     # Accounted priced money and whole physical readiness have different
     # evidence boundaries. An unrelated unread work must not hide a genuine
     # dated amount, while an empty accumulator is not evidence of money zero.
-    dated_money = (bool(fact.get('positions')) or any(
-        r.get('work_observed') and r.get('periods') for r in fact.get('rds_positions') or []) or any(
-        p['known'] and p['money_known'] and p['state'] == 'before_first_dated_period'
-        for line in qualified.values() for p in line['positions']))
+    dated_money = bool(amounts) or _qualified_money_zero(current, fact, cut)
     money_known = (fact.get('source') != 'ks6a' or dated_money and
         type(fact.get('total')) in (int, float) and math.isfinite(fact['total']))
     total_fact = (sum(amounts) if money_known and all(

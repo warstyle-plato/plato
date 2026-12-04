@@ -145,3 +145,57 @@ def test_known_priced_money_remains_visible_without_claiming_whole_physical_read
     assert state['money']['fact'] == 500 and state['money']['partial'] is True
     shown = comparison.build({'plan': planned, 'fact': got, 'control': state, 'documents': []}, CUT)
     assert shown['money'] == state['money'] and shown['total'] is None
+
+
+@pytest.mark.parametrize('quantity', [0, 5])
+def test_unallocated_dated_observations_do_not_make_empty_matched_money_zero(quantity):
+    edition = copy.deepcopy(EDITION)
+    second = {**copy.deepcopy(POSITION), 'number': '2', 'name': 'Другой монтаж'}
+    edition['estimates'][0]['positions'].append(second)
+    edition['estimates'][0]['links']['positions'].append({
+        'key': links.position_key(second), 'status': 'review', 'amount': 10000,
+        'unit': 'м2', 'quantity': 100, 'lines': []})
+    _, got, state, planned = built(item(
+        period(quantity, start='2026-11-01', end='2026-11-05'),
+        position='2', name=second['name']), edition=edition)
+    assert got['total'] == 0 and got['lines'] == []
+    assert got['rds_positions'][0]['work_amount'] == quantity * 100
+    assert state['total'] is None and state['lines'][0]['readiness'] is None
+    assert state['money']['fact'] is None and state['money']['deviation'] is None
+    shown = comparison.build({'plan': planned, 'fact': got, 'control': state, 'documents': []}, CUT)
+    assert shown['money'] == state['money']
+
+
+def test_current_accepted_dated_zero_keeps_known_accounted_money_zero():
+    _, got, state, _ = built(item(period(0, start='2026-11-01', end='2026-11-05')))
+    assert got['lines'] == []
+    assert state['lines'][0]['readiness'] == 0
+    assert state['money']['fact'] == 0
+
+
+@pytest.mark.parametrize('change', [
+    'cut', 'edition_sha256', 'estimate_sha256', 'source', 'code', 'key',
+    'known', 'quantity', 'state', 'lines', 'positions', 'missing',
+])
+def test_empty_money_zero_requires_current_bound_complete_producer_proof(change):
+    _, got, _, planned = built(item(period(0, start='2026-11-01', end='2026-11-05')))
+    proof = got['money_zero_qualification']
+    if change in ('cut', 'edition_sha256', 'estimate_sha256', 'source'):
+        proof[change] = 'foreign'
+    elif change == 'code':
+        proof['lines'][0]['code'] = 'foreign'
+    elif change == 'key':
+        proof['lines'][0]['positions'][0]['key'] = 'foreign'
+    elif change in ('known', 'quantity', 'state'):
+        field, value = {'known': ('known', False), 'quantity': ('accepted_work_quantity', False),
+                        'state': ('state', 'source_missing')}[change]
+        proof['lines'][0]['positions'][0][field] = value
+    elif change == 'lines':
+        proof['lines'] = []
+    elif change == 'positions':
+        proof['lines'][0]['positions'] = []
+    else:
+        got.pop('money_zero_qualification')
+    observed = control.build(planned, got, None, '', CUT)
+    assert observed['money']['fact'] is None
+    assert observed['money']['deviation'] is None

@@ -1016,6 +1016,15 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
             result['cutoff_source_catalog'] = catalog
             result['cutoff_selected_periods'] = [p for p in selected_periods if p['signature'] in signatures]
         result['work_qualification'] = qualify_schedule(current, result, cut)
+        zero_lines = [{'code': row['code'], 'positions': [dict(p) for p in row['positions']]}
+            for row in result['work_qualification']['lines'] if row['positions'] and all(
+                p['known'] and p['money_known'] and p['accepted_work_quantity'] == 0
+                and p['state'] in ('confirmed_zero', 'before_first_dated_period')
+                for p in row['positions'])]
+        if zero_lines:
+            result['money_zero_qualification'] = {'schema': 'ks6a-linked-money-zero-v1',
+                'cut': cut, 'source': result['source'], 'edition_sha256': current['sha256'],
+                'estimate_sha256': current.get('estimate_sha256'), 'lines': zero_lines}
     if result['total'] is None or any(p['amount'] is None for p in result['positions']) or \
             any(v['amount'] is None for v in result['outside'].values()) or \
             (result.get('before') and result['before']['amount'] is None):
