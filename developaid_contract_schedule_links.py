@@ -54,6 +54,8 @@ _FLOOR_NUMBER = r"\d+(?:\s*[-−–—]\s*\d+)?(?:\s*[-−–—]?\s*(?:ого|�
 _FLOOR_WORD = r"этаж(?:ами|ах|ам|ей|ом|а|е|и)?(?![А-яЁё])"
 _FLOOR_SCOPE = re.compile(r"(?<![\w−–—-])(" + _FLOOR_NUMBER + r"(?:\s*(?:,|и)\s*" +
                           _FLOOR_NUMBER + r")*)\s*(" + _FLOOR_WORD + r")\s*", re.I)
+_FLOOR_SCOPE_AFTER_NOUN = re.compile(r"(" + _FLOOR_WORD + r")\s*(" + _FLOOR_NUMBER +
+                                   r"(?:\s*(?:,|и)\s*" + _FLOOR_NUMBER + r")*)\s*", re.I)
 # Work of the whole site: a position and a line that both name no building belong together.
 _SITE_WIDE = {"site"}
 _SIDE = {"above": "надземной", "below": "подземной"}
@@ -73,7 +75,7 @@ def kind(name):
 def _corpus_list(text, cursor):
     numbers, found = [], set()
     while number := _BUILDING_NUMBER.match(text, cursor):
-        if _FLOOR_AFTER_NUMBER.match(text, number.end()):
+        if numbers and _FLOOR_AFTER_NUMBER.match(text, number.end()):
             # The floor noun also qualifies a preceding numeric list.
             # Only its first term was explicitly qualified as a corpus.
             numbers = numbers[:1]
@@ -132,17 +134,22 @@ def _floor_scope(names, inherited):
         words = list(re.finditer(_FLOOR_WORD, text, re.I))
         if not words:
             continue
-        mentions, intervals, unknown = list(_FLOOR_SCOPE.finditer(text)), {}, False
+        after_noun = list(_FLOOR_SCOPE_AFTER_NOUN.finditer(text))
+        noun_starts = {match.start(1) for match in after_noun}
+        mentions = [(match[2], match.start(1), match.end(), match.start(2), False) for match in after_noun]
+        mentions.extend((match[1], match.start(2), match.end(), match.start(1), True)
+                        for match in _FLOOR_SCOPE.finditer(text) if match.start(2) not in noun_starts)
+        intervals, unknown = {}, False
         for word in words:
-            if not any(match.start(2) == word.start() for match in mentions):
+            if not any(word_start == word.start() for _, word_start, _, _, _ in mentions):
                 unknown = True
-        for match in mentions:
-            numbers = re.split(r"\s*(?:,|и)\s*", match[1], flags=re.I)
+        for literal, _, end, number_start, before_noun in mentions:
+            numbers = re.split(r"\s*(?:,|и)\s*", literal, flags=re.I)
             # «Корпуса 4, 12–16 этажа» starts with an object number.
-            if any(prefix.end() == match.start(1)
-                   for prefix in _BUILDING_LIST.finditer(text, 0, match.start(1))):
+            if before_noun and any(prefix.end() == number_start
+                                   for prefix in _BUILDING_LIST.finditer(text, 0, number_start)):
                 numbers = numbers[1:]
-            corpus = _BUILDING_LIST.match(text, match.end())
+            corpus = _BUILDING_LIST.match(text, end)
             places = _corpus_list(text, corpus.end()) if corpus else inherited
             if not numbers or not places or any("-" in place for place in places):
                 unknown = True
@@ -184,14 +191,29 @@ def _floor_scope_label(scope):
 def _floor_scope_reason(position, schedule, code):
     if position is None and schedule is None:
         return ""
-    if not position or not schedule or not position["known"] or not schedule["known"]:
+    if ((position is not None and not position["known"])
+            or (schedule is not None and not schedule["known"])):
         return (f"Строка графика {code} совпадает по номеру и названию, но состав этажей не сопоставлен: "
-                "в одном из документов этажи не указаны полностью или их запись не прочитана. Проверьте исходники.")
+                "в одном из документов запись этажей не прочитана полностью. Проверьте исходники.")
+    if position is None or schedule is None:
+        return ""
     if position["by_corpus"] != schedule["by_corpus"]:
         return (f"Строка графика {code} совпадает по номеру и названию, но состав этажей различается: "
                 f"в графике «{_floor_scope_label(schedule)}», в расчёте «{_floor_scope_label(position)}». "
                 "Проверьте объём работ и график этой редакции.")
     return ""
+
+
+def _floor_scope_diagnostic(position, schedule):
+    if (position is None) == (schedule is None):
+        return ""
+    explicit = position or schedule
+    if not explicit["known"]:
+        return ""
+    source = "расчёте" if position is not None else "графике"
+    return (f"Состав этажей указан только в {source}: {_floor_scope_label(explicit)}. "
+            "Второй документ отдельный состав этажей не задаёт. Связь предложена по уникальному номеру "
+            "и названию; соответствие этажей отдельно не подтверждено.")
 
 
 def _first(read, *names):
@@ -420,6 +442,10 @@ def propose(estimate, schedule, *, agreement=False):
         if same:
             line = same[0]["line"]
             there = same[0]["buildings"]
+            own_floors = _floor_scope(names, where)
+            diagnostic = _floor_scope_diagnostic(own_floors, same[0]["floor_scope"])
+            if diagnostic:
+                item["scope_diagnostic"] = diagnostic
             copies = len(numbered)
             if copies > 1:
                 # Owner's decision А: the owner picks the line; the line named alike is only ticked in advance.
@@ -442,7 +468,7 @@ def propose(estimate, schedule, *, agreement=False):
                 item["reason"] = (f"Строка графика {line['code']} совпадает с позицией по номеру и названию, но в "
                                   f"графике она относится к {_SIDE[same[0]['part']]} части, а в расчёте позиция стоит "
                                   f"в {_SIDE[side]} части.")
-            elif floor_reason := _floor_scope_reason(_floor_scope(names, where), same[0]["floor_scope"], line["code"]):
+            elif floor_reason := _floor_scope_reason(own_floors, same[0]["floor_scope"], line["code"]):
                 item["reason"] = floor_reason
             elif not (line.get("start") and line.get("finish")):
                 item["reason"] = f"У строки графика {line['code']} нет дат начала и окончания."

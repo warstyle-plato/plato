@@ -38,14 +38,24 @@ class NumberedFloorScopeTests(unittest.TestCase):
                          "Кладка 2-4 этажа корпусов 4-5")
         self.assertEqual(value["status"], "proposed")
 
-    def test_an_explicit_scope_with_no_counterpart_cannot_expand_the_work(self):
+    def test_missing_floor_statement_preserves_prior_unique_number_rule_with_diagnostic(self):
         for old, new in (("Кладка корпуса 5", "Кладка 2-4 этажа корпуса 5"),
                          ("Кладка 2-4 этажа корпуса 5", "Кладка корпуса 5")):
             with self.subTest(old=old, new=new):
                 value = proposed(old, new)
-                self.assertEqual(value["status"], "review")
-                self.assertEqual(value["lines"], [])
-                self.assertIn("состав этажей не сопоставлен", value["reason"])
+                self.assertEqual(value["status"], "proposed")
+                self.assertEqual([x["code"] for x in value["lines"]], ["1.1"])
+                self.assertIn("соответствие этажей отдельно не подтверждено", value["scope_diagnostic"])
+                self.assertEqual(value["assumption"], "")
+
+    def test_noun_before_floor_range_keeps_corpus_and_reads_real_floors(self):
+        value = proposed("Корпус 5 этаж 2-4", "Кладка 2-4 этажа корпуса 5")
+        self.assertEqual(value["status"], "proposed")
+        self.assertNotIn("scope_diagnostic", value)
+        changed = proposed("Корпус 5 этаж 8-12", "Корпус 5 этаж 2-12")
+        self.assertEqual(changed["status"], "review")
+        self.assertIn("корпус 5: 8–12", changed["reason"])
+        self.assertIn("корпус 5: 2–12", changed["reason"])
 
     def test_unread_or_descending_floor_scope_is_not_ignored(self):
         for scope in ("Кладка верхних этажей корпуса 5", "Кладка 8-2 этажа корпуса 5"):
