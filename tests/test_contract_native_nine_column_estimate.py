@@ -61,7 +61,8 @@ def native_pdf(*, footer=True, colour=(0, 0, 0), bad=None, material='0', work='1
     return raw
 
 
-def merged_pdf(*, boundary='absent', work='15', no_numeric_border=False, no_metadata_border=False):
+def merged_pdf(*, boundary='absent', work='15', no_numeric_border=False, no_metadata_border=False,
+               no_name_unit_border=False, quantity='2', unknown_costs=False):
     doc = pm.open(); page = doc.new_page(width=800, height=800)
     page.insert_font(fontname='cyr', fontfile=_font())
     _text(page, 40, 60, 'Приложение № 1. Расчёт договорной стоимости')
@@ -74,7 +75,8 @@ def merged_pdf(*, boundary='absent', work='15', no_numeric_border=False, no_meta
             page.draw_line((x, 100), (x, 204))
         else:
             page.draw_line((x, 120 if i in (5, 7, 8) else 100), (x, 140))
-            if not (no_numeric_border and i == 4 or no_metadata_border and i == 1):
+            if not (no_numeric_border and i == 4 or no_metadata_border and i == 1 or
+                    no_name_unit_border and i == 2):
                 page.draw_line((x, 160), (x, 184))
             if i == 1:
                 page.draw_line((x, 140), (x, 160))
@@ -93,7 +95,10 @@ def merged_pdf(*, boundary='absent', work='15', no_numeric_border=False, no_meta
     _text(page, COLS[0]+3, 154, '1')
     _text(page, 430, 154, 'Учебная группа 325')
     amount = '0' if work in ('0', '') else '30'
-    for x, value in zip(COLS, ('1.1', 'Учебный монтаж', 'м2', '2', '0', work, '0', amount, amount)):
+    values = ('1.1', 'Учебный монтаж', 'м2', quantity, '0', work, '0', amount, amount)
+    if unknown_costs:
+        values = values[:4]+('—',)*5
+    for x, value in zip(COLS, values):
         _text(page, x+3, 178, value)
     _text(page, 430, 198, 'ИТОГО')
     for x, value in zip(COLS[6:], ('0', amount, amount)):
@@ -184,6 +189,27 @@ def test_merged_number_and_name_in_a_priced_row_preserve_legacy_metadata_fields(
     assert row['group'] == {'number': '1', 'name': 'Учебная группа 325'}
     assert row['unit'] == 'м2' and row['quantity'] == 2
     assert row['amount'] == {'material': 0, 'work': 30, 'total': 30}
+
+
+@pytest.mark.parametrize('quantity,work,expected_amount', [('2', '15', 30), ('0', '0', 0), ('2', '', 0)])
+def test_missing_name_unit_divider_preserves_typed_work_fields_including_zero(quantity, work, expected_amount):
+    estimate, = documents.read(merged_pdf(no_name_unit_border=True, quantity=quantity, work=work))['estimates']
+    row, = estimate['positions']
+    assert row['number'] == '1.1' and row['name'] == 'Учебный монтаж'
+    assert row['unit'] == 'м2' and row['quantity'] == float(quantity)
+    assert row['unit_price']['work'] == (None if work == '' else float(work))
+    assert row['unit_price']['total'] is None
+    assert row['amount'] == {'material': 0, 'work': expected_amount, 'total': expected_amount}
+
+
+def test_missing_name_unit_divider_preserves_known_scope_with_unread_costs():
+    estimate, = documents.read(merged_pdf(no_name_unit_border=True, unknown_costs=True))['estimates']
+    assert estimate['positions'] == []
+    source, = [r for r in estimate['structure'] if r.get('source_only_unknown')]
+    assert source['number'] == '1.1' and source['name'] == 'Учебный монтаж'
+    assert source['unit'] == 'м2' and source['quantity'] == 2
+    assert source['source_cost_cells'] == ['—', '—', '', '—', '—', '—']
+    assert 'declared_parent_evidence' not in source
 
 
 def test_printed_amounts_are_not_recomputed_from_rounded_quantity_and_component_price():

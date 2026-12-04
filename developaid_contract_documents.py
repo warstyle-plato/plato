@@ -431,6 +431,12 @@ def _estimate_cells(grid, bounds, first=0):
         for begin, end in zip(edges, edges[1:]):
             if end-begin < 2 or begin not in (0, 1):
                 continue
+            if begin == 1 and (row[2].strip() and _amount(row[3]) is not None or
+                    any(_amount(row[k]) is not None for k in range(max(end, 3), 9))):
+                # The labelled roles already contain typed work metadata or
+                # separate numeric evidence (including zero). A missing stroke
+                # cannot turn that work into a caption and erase its fields.
+                continue
             words = sorted((w for w in grid.words if top <= (w[1]+w[3])/2 < bottom and
                 bounds[begin] <= (w[0]+w[2])/2 < bounds[end]), key=lambda w: (w[5], w[6], w[7]))
             text = _space(' '.join(w[4] for w in words))
