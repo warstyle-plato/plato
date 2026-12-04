@@ -35,6 +35,7 @@ import datetime as dt
 import re
 import hashlib
 from math import ceil, floor, fsum
+import developaid_contract_estimate_discovery as estimate_discovery
 
 # Raise when reading changes: stored documents are then read again from their PDF.
 READER_VERSION = 18
@@ -43,6 +44,7 @@ READER_VERSION = 18
 GPR_READER_VERSION = 2
 RELATIVE_GPR_READER_VERSION = 2
 ESTIMATE_READER_VERSION = 3
+ESTIMATE_LAYOUT_READER_VERSION = estimate_discovery.READER_VERSION
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -2257,4 +2259,8 @@ def _read(document, data: bytes = b'') -> dict:
             and not out['terms']['changes_deadline'] and not out['price']['changes_price']:
         out['warnings'].append('В документе нет таблиц расчёта договорной стоимости и графика производства работ: '
                                'он их не меняет, или таблицы не распознаны.')
+    out['estimate_layout'] = estimate_discovery.native_coverage(data, len(texts),
+        [i for i, text in enumerate(texts, 1) if _ESTIMATE_TITLE.search(text)],
+        [page for estimate in out['estimates'] for page in estimate['pages']],
+        ESTIMATE_READER_VERSION, composition.READER_VERSION)
     return out

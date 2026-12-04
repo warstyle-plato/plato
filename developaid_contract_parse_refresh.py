@@ -109,6 +109,7 @@ def _plan(project, cut, context, groups, read, source_context):
         'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
         'estimate_composition_reader': composition.READER_VERSION,
         'estimate_reader': documents.ESTIMATE_READER_VERSION,
+        'estimate_layout_reader': documents.ESTIMATE_LAYOUT_READER_VERSION,
         'source_context': source_context, 'groups': inventories})
     return guard, stale, inventories
 

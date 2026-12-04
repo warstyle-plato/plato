@@ -38,6 +38,7 @@ import developaid_contract_schedule_links as links
 import developaid_contract_terms as terms
 import developaid_contract_price as price
 import developaid_contract_stage_profile as stage_profile
+import developaid_contract_estimate_discovery as estimate_discovery
 
 MAX_BYTES = 20 * 1024 * 1024
 CHOICES = "links.json"
@@ -51,6 +52,10 @@ class ContractFilesProblem(ValueError):
 
 class _EstimateLayoutProblem(ContractFilesProblem):
     """A resource refusal must not replace any retained active source."""
+
+
+class _EstimateDiscoveryProblem(ContractFilesProblem):
+    """A component/source mismatch cannot replace a retained active RDS."""
 
 
 class ParseRefreshRequired(ContractFilesProblem):
@@ -168,8 +173,11 @@ def _record(sha: str, filename: str, content: bytes, uploaded_at: str) -> dict:
         raise _EstimateLayoutProblem(str(exc)) from None
     except ValueError as exc:
         raise ContractFilesProblem(str(exc)) from None
-    return {"sha256": sha, "filename": filename, "uploaded_at": uploaded_at,
-            "reader": documents.READER_VERSION, **read}
+    record = {"sha256": sha, "filename": filename, "uploaded_at": uploaded_at,
+              "reader": documents.READER_VERSION, **read}
+    if record.get('estimate_layout'):
+        record['estimate_layout'] = estimate_discovery.bound_layout(record, record['estimate_layout'])
+    return record
 
 
 def store(project: str, row: dict, filename: str, content: bytes, *, source_policy: dict | None = None) -> dict:
@@ -332,11 +340,18 @@ def _component_refresh_fields(record: dict) -> set[str]:
         if not (type(version) is int and version == documents.GPR_READER_VERSION):
             fields.add('schedule')
     import developaid_contract_estimate_composition as composition
-    if composition.needs_read(record):
-        version = (record.get('estimate_composition') or {}).get('reader_version')
-        if type(version) is int and version > composition.READER_VERSION:
-            raise ContractFilesProblem('Версия разбора состава РДС новее установленной. '
-                                       'Документ не изменён; требуется проверка версии приложения.')
+    try:
+        layout_current = estimate_discovery.current(record, max_pages=documents.MAX_PAGES,
+            estimate_reader=documents.ESTIMATE_READER_VERSION, composition_reader=composition.READER_VERSION)
+    except estimate_discovery.DiscoveryProblem as exc:
+        raise _EstimateDiscoveryProblem(str(exc)) from None
+    if not layout_current:
+        fields.add('estimate_layout')
+    version = (record.get('estimate_composition') or {}).get('reader_version')
+    if type(version) is int and version > composition.READER_VERSION:
+        raise ContractFilesProblem('Версия разбора состава РДС новее установленной. '
+                                   'Документ не изменён; требуется проверка версии приложения.')
+    if composition.needs_read(record) and not layout_current:
         if not (type(version) is int and version == composition.READER_VERSION):
             fields.add('estimate_composition')
     for estimate in record.get('estimates') or []:
@@ -344,7 +359,7 @@ def _component_refresh_fields(record: dict) -> set[str]:
         if type(version) is int and version > documents.ESTIMATE_READER_VERSION:
             raise ContractFilesProblem('Версия разбора РДС новее установленной. '
                                        'Документ не изменён; требуется проверка версии приложения.')
-        if estimate.get('positions') and (
+        if not layout_current and estimate.get('positions') and (
                 not any(t.get('kind') == 'overall' for t in estimate.get('totals') or [])
                 or documents.estimate_hierarchy_needs_read(estimate)):
             if not (type(version) is int and version == documents.ESTIMATE_READER_VERSION):
@@ -359,7 +374,8 @@ def _requires_refresh(record: dict) -> bool:
     if isinstance(reader, int) and not isinstance(reader, bool) and reader > documents.READER_VERSION:
         raise ContractFilesProblem('Версия сохранённого разбора новее установленной. '
                                    'Документ не изменён; требуется проверка версии приложения.')
-    return reader != documents.READER_VERSION or bool(_component_refresh_fields(record))
+    fields = _component_refresh_fields(record)
+    return reader != documents.READER_VERSION or bool(fields)
 
 
 def _current(folder: Path, sha: str) -> dict:
@@ -387,7 +403,8 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
     ownership.require_unpinned_refresh(folder.name)
     path, pdf = folder / f"{sha}.json", folder / f"{sha}.pdf"
     cache_only = record.get('reader') == documents.READER_VERSION
-    cache_fields = _component_refresh_fields(record) if cache_only else set()
+    component_fields = _component_refresh_fields(record)
+    cache_fields = component_fields if cache_only else set()
     if not pdf.exists():
         record.setdefault("warnings", []).insert(
             0, "Файл документа не сохранился: показан прежний разбор, перечитать его нечем.")
@@ -397,11 +414,23 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
         raw = verified_bytes if verified_bytes is not None else namespace.read_bytes(pdf, MAX_BYTES)
         if raw is None or hashlib.sha256(raw).hexdigest() != sha:
             raise ContractFilesProblem('Исходный PDF не соответствует сохранённому SHA256; разбор не использован.')
-        fresh = _record(sha, record.get("filename", ""), raw, record.get("uploaded_at", ""))
+        parsed = _record(sha, record.get("filename", ""), raw, record.get("uploaded_at", ""))
+        fresh = parsed
         if cache_only:
             # Only scoped derived components change. Keep the exact
             # approved price/terms evidence and any reader-continuity witness.
-            fresh = {**record, **{key:fresh.get(key) for key in cache_fields}}
+            fresh = {**record, **{key:parsed.get(key) for key in cache_fields
+                if key not in {'estimates', 'estimate_composition', 'estimate_layout', 'estimate_discovery'}}}
+        if record.get('scan') is None and not record.get('act') and (not cache_only or
+                cache_fields.intersection({'estimates', 'estimate_composition', 'estimate_layout'})):
+            import developaid_contract_estimate_composition as composition
+            try:
+                patch = estimate_discovery.observation_patch(record, parsed, sha, max_pages=documents.MAX_PAGES,
+                    estimate_reader=documents.ESTIMATE_READER_VERSION, composition_reader=composition.READER_VERSION)
+            except estimate_discovery.DiscoveryProblem as exc:
+                raise _EstimateDiscoveryProblem(str(exc)) from None
+            estimate_discovery.preserve_active(record, fresh)
+            fresh.update(patch)
         if record.get("removed_at"):
             fresh["removed_at"] = record["removed_at"]
         if record.get('gpr_pending'):
@@ -426,7 +455,7 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
             if marker is not None:
                 fresh[provenance.FIELD] = marker
     except ContractFilesProblem as exc:
-        if cache_only or isinstance(exc, _EstimateLayoutProblem):
+        if cache_only or isinstance(exc, (_EstimateLayoutProblem, _EstimateDiscoveryProblem)):
             raise
         fresh = {**record, "reader": documents.READER_VERSION, "estimates": [], "schedule": None,
                  "warnings": [str(exc)]}
@@ -875,9 +904,14 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         acts = act_dates.resolve(acts, [], cut)
         performed = acts_in_card.accumulated([], cut)
         return _with_control({"contract_id": contract_id, "documents": [], "removed": [],
+                              "estimate_discoveries": [],
                               "plan": plan.build([], cut), "fact": _fact([], None, acts, cut, performed),
                               "performed": performed}, acts, cut)
     every = _all_records(folders)
+    try:
+        estimate_previews = estimate_discovery.previews(every)
+    except estimate_discovery.DiscoveryProblem as exc:
+        raise _EstimateDiscoveryProblem(str(exc)) from None
     import developaid_contract_gpr as gpr
     history = sorted((event for folder in folders for event in gpr.events(folder)),
                      key=lambda event: (event['recorded_at'], event['event_id']))
@@ -928,6 +962,7 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     editions = _editions(counted, chosen)
     planned = plan.build(editions, cut)
     result = _with_control({"contract_id": contract_id, "documents": records, "removed": removed, "plan": planned,
+                          "estimate_discoveries": estimate_previews,
                           "fact": _fact(editions, planned["in_force"], acts, cut, performed),
                           "performed": performed, "scan_table_limitation": scan_table_limitation},
                          acts, cut)
