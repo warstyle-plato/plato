@@ -71,7 +71,7 @@ def pack(value):
         quoted_sizes.append(size)
         return indexes[text]
 
-    nodes = expanded = 0
+    nodes = expanded = packed_nodes = 0
 
     def charge(size):
         nonlocal expanded
@@ -80,18 +80,22 @@ def pack(value):
             _problem()
 
     def visit(item, depth):
-        nonlocal nodes
+        nonlocal nodes, packed_nodes
         nodes += 1
         if nodes > MAX_NODES or depth > MAX_DEPTH:
             _problem()
         typ = type(item)
         if item is None or typ is bool:
-            charge(4 if item is None or item else 5)
+            size = 4 if item is None or item else 5
+            charge(size)
+            packed_nodes += size
             return item
         if typ is str:
             size = quoted_size(item)
             charge(size)
-            return ['s', intern(item, size)]
+            index = intern(item, size)
+            packed_nodes += 6 + len(str(index))  # ["s",index]
+            return ['s', index]
         if typ in (int, float):
             if typ is float and not math.isfinite(item):
                 _problem()
@@ -100,13 +104,16 @@ def pack(value):
             charge(max(len(text),32) if typ is float or abs(item)>SAFE_INTEGER else len(text))
             # Native safe integer literals have identical JSON spelling in JS.
             # A lexeme retains float/int type, -0.0 and exact expanded byte size.
-            return item if typ is int and abs(item) <= SAFE_INTEGER else ['n', text]
+            native = typ is int and abs(item) <= SAFE_INTEGER
+            packed_nodes += len(text) if native else 8 + len(text)  # ["n","text"]
+            return item if native else ['n', text]
         if typ not in (dict, list, tuple) or id(item) in ancestors:
             _problem()
         ancestors.add(id(item))
         try:
             charge(2 + max(0, len(item)-1)*2)
             if typ is dict:
+                packed_nodes += 8 + max(0, 2*len(item)-1)  # ["o",[key,value,...]]
                 contents, keys = [], set()
                 for key, child in item.items():
                     # Match the existing JSON encoder's legal key spelling.
@@ -121,8 +128,11 @@ def pack(value):
                     keys.add(key)
                     size = quoted_size(key)
                     charge(size+2)
-                    contents.extend((intern(key, size), visit(child, depth+1)))
+                    index = intern(key, size)
+                    packed_nodes += len(str(index))
+                    contents.extend((index, visit(child, depth+1)))
                 return ['o', contents]
+            packed_nodes += 8 + max(0, len(item)-1)  # ["a",[value,...]]
             return ['a', [visit(child, depth+1) for child in item]]
         finally:
             ancestors.remove(id(item))
@@ -130,12 +140,14 @@ def pack(value):
     root = visit(value, 0)
     envelope = {'wire_format': FORMAT, 'strings': strings, 'root': root,
                 'expanded_bound': expanded, 'nodes': nodes}
-    # No final string allocation beyond the packed budget.
-    size = 0
-    for chunk in json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(',', ':')).iterencode(envelope):
-        size += len(chunk.encode('utf-8'))
-        if size > MAX_PACKED_BYTES:
-            _problem()
+    # Count the same compact bytes during the visit. Only this small header
+    # needs serialization; the complete tree is serialized once by its caller.
+    header = dict(envelope, strings=[], root=None)
+    size = len(json.dumps(header, ensure_ascii=False, allow_nan=False,
+                          separators=(',', ':')).encode('utf-8')) - 6  # [] and null
+    size += 2 + dictionary_bytes + max(0, len(strings)-1) + packed_nodes
+    if size > MAX_PACKED_BYTES:
+        _problem()
     return envelope
 
 

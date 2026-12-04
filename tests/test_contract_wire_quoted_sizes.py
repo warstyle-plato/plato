@@ -59,3 +59,35 @@ def test_invalid_unicode_is_checked_before_length_and_expansion_caps(monkeypatch
     monkeypatch.setattr(wire, 'MAX_EXPANDED_BYTES', 1)
     with pytest.raises(UnicodeEncodeError):
         wire.pack('\ud800\ud800')
+
+
+@pytest.mark.parametrize('source', [
+    None, True, False, 0, -123, 1.0, -0.0, 2**60, 1.25e-20,
+    'Кириллица "А"\n\\\x00 🏗', [], {},
+    {'ключ "А"': [None, 0, -0.0, {'слово': 'строка\t'}]},
+    [{f'ключ-{i}': f'значение-{i}'} for i in range(130)],
+])
+def test_packed_budget_matches_exact_compact_bytes_at_boundary(monkeypatch, source):
+    packed = wire.pack(source)
+    raw = json.dumps(packed, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+    monkeypatch.setattr(wire, 'MAX_PACKED_BYTES', len(raw))
+    assert wire.pack(source) == packed
+    monkeypatch.setattr(wire, 'MAX_PACKED_BYTES', len(raw)-1)
+    with pytest.raises(wire.WireProblem):
+        wire.pack(source)
+
+
+def test_pack_does_not_encode_the_complete_tree_to_count_its_size(monkeypatch):
+    original = json.JSONEncoder.iterencode
+    headers = []
+
+    def observed(encoder, value, *args, **kwargs):
+        if isinstance(value, dict) and value.get('wire_format') == wire.FORMAT:
+            headers.append(value)
+            assert value['strings'] == [] and value['root'] is None
+        return original(encoder, value, *args, **kwargs)
+
+    monkeypatch.setattr(json.JSONEncoder, 'iterencode', observed)
+    packed = wire.pack([{'повтор': ['строка', None, 0.0]} for _ in range(100)])
+    assert packed['nodes'] > 500 and len(headers) == 1
+    assert wire.unpack(packed)[-1] == {'повтор': ['строка', None, 0.0]}
