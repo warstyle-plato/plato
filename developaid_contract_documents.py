@@ -213,13 +213,15 @@ def _chart_right_border(page, right, header_bottom):
     """One overlapping line/paint border is not an extra calendar column."""
     strokes, paints = [], []
     for drawing in page.get_drawings():
+        opacity = lambda key: drawing.get(key, 1.0)
+        visible = lambda key: type(opacity(key)) in (int, float) and 0 < opacity(key) <= 1
         for item in drawing['items']:
-            if item[0] == 'l':
+            if item[0] == 'l' and visible('stroke_opacity'):
                 a, b = item[1], item[2]
                 if (abs(a.x-b.x) < 0.5 and abs(a.y-b.y) > 2
                         and min(a.y,b.y) < header_bottom-1 <= max(a.y,b.y)):
                     strokes.append((a.x, drawing.get('color')))
-            elif item[0] == 're' and drawing.get('fill') is not None:
+            elif item[0] == 're' and drawing.get('fill') is not None and visible('fill_opacity'):
                 r = item[1]
                 if (0 < r.width < 1.5 and r.height > 2 and r.y0 < header_bottom-1 <= r.y1
                         and r.x0 <= right <= r.x1+_TOLERANCE):

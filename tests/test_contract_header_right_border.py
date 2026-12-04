@@ -16,12 +16,12 @@ FORMS = ((pdf, 30, 550, 60, 135), (minimal_pdf, 30, 550, 60, 120),
          (month_pdf, 25, 725, 60, 100))
 
 
-def border(raw, left, right, top, bottom, *, real_column=False, extension=.9, paint=True):
+def border(raw, left, right, top, bottom, *, real_column=False, extension=.9, paint=True, opacity=1):
     with pymupdf.open(stream=raw, filetype="pdf") as doc:
         page = doc[0]
         if paint:
             page.draw_rect(pymupdf.Rect(right-.06, top, right+extension, bottom+16),
-                           fill=(0, 0, 0), color=None)
+                           fill=(0, 0, 0), color=None, fill_opacity=opacity)
         if real_column:
             page.draw_line((right+extension, top), (right+extension, bottom+16), width=.5)
         for y in (top, bottom):
@@ -64,3 +64,31 @@ def test_distance_alone_cannot_remove_an_unlabelled_column(fixture, left, right,
     assert schedule["lines"]
     assert all(line["start"] is None and line["finish"] is None for line in schedule["lines"])
     assert any("Сроки полос не прочитаны" in warning for warning in schedule["warnings"])
+
+
+@pytest.mark.parametrize("fixture,left,right,top,bottom", FORMS)
+def test_invisible_paint_cannot_corroborate_a_visible_border(fixture, left, right, top, bottom):
+    schedule = documents.read(border(fixture(), left, right, top, bottom, opacity=0))["schedule"]
+    assert schedule["lines"]
+    assert all(line["start"] is None and line["finish"] is None for line in schedule["lines"])
+    assert any("Сроки полос не прочитаны" in warning for warning in schedule["warnings"])
+
+
+@pytest.mark.parametrize("fixture,left,right,top,bottom", FORMS)
+def test_invisible_stroke_cannot_corroborate_visible_paint(fixture, left, right, top, bottom):
+    with pymupdf.open(stream=border(fixture(), left, right, top, bottom), filetype="pdf") as doc:
+        class TransparentStrokePage:
+            def get_text(self, *args, **kwargs):
+                return doc[0].get_text(*args, **kwargs)
+
+            def get_drawings(self):
+                drawings = doc[0].get_drawings()
+                for drawing in drawings:
+                    drawing["stroke_opacity"] = 0
+                return drawings
+
+        schedule = {"lines": [], "warnings": [], "corrections": []}
+        assert documents._dated_bar_page(TransparentStrokePage(), 1, schedule)
+        assert schedule["lines"]
+        assert all(line["start"] is None and line["finish"] is None for line in schedule["lines"])
+        assert any("Сроки полос не прочитаны" in warning for warning in schedule["warnings"])
