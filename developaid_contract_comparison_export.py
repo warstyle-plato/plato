@@ -20,6 +20,8 @@ from openpyxl.utils import get_column_letter
 
 from developaid_contract_rds import LAYOUT, FIELDS, SCHEDULE_REPORTING_SCHEMA, reporting_row
 from developaid_contract_fact import _money
+import developaid_contract_estimate_discovery as estimate_discovery
+import developaid_contract_pending_export as pending_export
 
 SCHEMA = "contract-rds-plan-fact-export-v11"
 # One column map owns ordering, formulas and widths for all monetary components.
@@ -74,6 +76,9 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
                  for d in result.get("documents") or []]
     context = {"project": project, "cut": cut, "contract_id": contract_id,
                "label": label, "source_documents": documents}
+    discoveries = estimate_discovery.visible_previews(result)
+    if discoveries:
+        context['estimate_discoveries'] = discoveries
     if result.get("source_correction"):
         context["source_correction"] = result["source_correction"]
     if result.get('gpr'):
@@ -453,6 +458,8 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         sheet.row_dimensions[excel_row].height=32
     sheet.print_area = f'A1:{get_column_letter(column_count)}{excel_row}'
     sheet.oddFooter.center.text = 'Страница &P из &N'
+    pending_export.append_review_sheet(book, meta.get('estimate_discoveries') or [],
+        text=_text, number=_number, problem=ExportProblem)
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

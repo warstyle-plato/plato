@@ -37,6 +37,8 @@ def pending():
     value["estimates"][0]["structure"].append({"before_position": None,
         "number": "9", "name": "Исходная строка", "unit": "шт", "quantity": 0,
         "source_only_unknown": True, "unknown_reason": "Цена не указана"})
+    value["estimates"][0]["source_notes"] = [{"page": 27,
+        "quote": '<img src=x onerror="window.pendingRan=3"> НДС: исходная строка'}]
     return value
 
 
@@ -86,6 +88,8 @@ def test_pending_source_rows_and_printed_totals_remain_separate_and_readonly(wid
         assert "40 ₽" not in panel.inner_text()
         assert "НЕ ТОТ ИСТОЧНИК" not in doc.inner_text()
         assert panel.locator("button, input, select, form, a, img").count() == 0
+        expect(panel.locator('.contract-rds-discovery-note')).to_contain_text('НДС: исходная строка')
+        expect(panel.locator('.contract-rds-discovery-note')).to_contain_text('стр. 27')
         expect(panel).to_contain_text('<img src=x onerror="window.pendingRan=2">')
         assert page.evaluate("window.pendingRan") is None
         assert page.evaluate("contractDocumentsState.list[0].estimates[0].positions[0].name") == active["positions"][0]["name"]

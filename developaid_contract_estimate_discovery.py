@@ -90,6 +90,48 @@ def _payload(record):
             'estimate_composition': copy.deepcopy(record.get('estimate_composition'))}
 
 
+def _pending_pages(record, found):
+    count, layout = record.get('pages'), record.get('estimate_layout') or {}
+    if not isinstance(layout, dict):
+        return False
+    inspected = layout.get('pages_inspected')
+    pages = found.get('pages')
+    valid = lambda values: (isinstance(values, list) and all(
+        type(p) is int and 1 <= p <= count for p in values) and values == sorted(set(values)))
+    if (type(count) is not int or count < 1 or _version(layout, 'разбора РДС') != READER_VERSION
+            or layout.get('source_pdf_sha256') != record.get('sha256')
+            or layout.get('coverage') != 'full_native_document'
+            or layout.get('method') != 'native_text_and_rules' or layout.get('page_count') != count
+            or not isinstance(inspected, list) or len(inspected) != count
+            or any(type(p) is not int or p != i for i, p in enumerate(inspected, 1))
+            or not valid(pages) or not valid(layout.get('estimate_pages'))
+            or pages != layout['estimate_pages']):
+        return False
+    estimates = found['payload']['estimates']
+    observed_pages = set()
+    for estimate in estimates:
+        if not isinstance(estimate, dict):
+            return False
+        row_pages = []
+        for key in ('positions', 'structure', 'totals', 'source_notes'):
+            rows = estimate.get(key) or []
+            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                return False
+            for row in rows:
+                page = row.get('page')
+                if page is not None:
+                    if type(page) is not int:
+                        return False
+                    row_pages.append(page)
+        declared = estimate.get('pages')
+        if declared is None:
+            declared = sorted(set(row_pages))  # Existing rows may carry the source page individually.
+        if not valid(declared) or any(p not in declared for p in row_pages):
+            return False
+        observed_pages.update(declared)
+    return not estimates or pages == sorted(observed_pages)
+
+
 def _validate_pending(record):
     found = record.get('estimate_discovery')
     if found is None:
@@ -102,7 +144,8 @@ def _validate_pending(record):
             or not isinstance(found['payload'].get('estimates'), list)
             or type(found['payload'].get('estimate_composition_present')) is not bool
             or (not found['payload']['estimate_composition_present'] and found['payload'].get('estimate_composition') is not None)
-            or found.get('candidate_sha256') != _digest(found['payload'])):
+            or found.get('candidate_sha256') != _digest(found['payload'])
+            or not _pending_pages(record, found)):
         raise DiscoveryProblem('Найденная РДС не соответствует сохранённому исходнику или действующему расчёту.')
     return found
 
@@ -178,7 +221,9 @@ def _composition_repair(old, fresh, installed):
 
 
 def _sanctioned_repairs(old, fresh, estimate_reader, composition_reader):
-    if old.get('estimate_discovery') is not None:
+    identity = lambda record: [{key: value.get(key) for key in ('number', 'date')}
+        if isinstance(value, dict) else value for value in (record.get('contract'), record.get('agreement'))]
+    if old.get('estimate_discovery') is not None or identity(old) != identity(fresh):
         return {}
     same = old.get('estimates') == fresh.get('estimates')
     hierarchy = not same and _hierarchy_repair(old, fresh, estimate_reader)
@@ -255,4 +300,25 @@ def previews(records):
             'position_count': sum(len(e.get('positions') or []) for e in estimates), 'group_count': len(groups),
             'printed_totals': totals, 'estimates': estimates, 'warnings': found.get('warnings') or [],
             'financial_adoption': False, 'excluded_from_active_calculation': True})
+    return result
+
+
+def visible_previews(listed):
+    """Use only the pending source already present in this immutable card."""
+    documents = {}
+    for record in listed.get('documents') or []:
+        documents.setdefault(record.get('sha256'), []).append(record)
+    result = []
+    for item in listed.get('estimate_discoveries') or []:
+        source = item.get('source') or {}
+        matches = documents.get(source.get('sha256')) or []
+        if (item.get('state') != 'pending' or type(item.get('reader_version')) is not int
+                or item.get('reader_version') != READER_VERSION
+                or item.get('financial_adoption') is not False
+                or item.get('excluded_from_active_calculation') is not True
+                or not re.fullmatch(r'[0-9a-f]{64}', str(source.get('sha256') or ''))
+                or len(matches) != 1 or matches[0].get('removed_at')
+                or matches[0].get('scan') is not None or matches[0].get('act')):
+            continue
+        result.append(item)
     return result

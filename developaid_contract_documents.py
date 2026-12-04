@@ -670,7 +670,7 @@ def _resolve_zero_heading(state, row, page_number, row_number, warnings):
                                   'child': {'number': number, 'page': page_number, 'row': row_number}}})
 
 
-def _estimate_rows(cells, page_number, state, warnings):
+def _estimate_rows(cells, page_number, state, warnings, *, retain_notes=False):
     numbers = [str(n) for n in range(1, _ESTIMATE_COLUMNS+1)]
     for row_number, row in enumerate(cells, 1):
         if not any(c.strip() for c in row):
@@ -695,7 +695,13 @@ def _estimate_rows(cells, page_number, state, warnings):
             label = right_label
         # A note under the table may be numbered «1. 2. 3. Примечание: …»; a continuation page repeats the header,
         # in words or as the row of column numbers.
-        if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()) or _labels(row) or \
+        if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()):
+            if retain_notes:
+                state.setdefault('source_notes', []).append({'page': page_number,
+                    'quote': _space(' '.join(row)), 'cells': list(row[:10]),
+                    'state': 'untyped_source_note'})
+            continue
+        if _labels(row) or \
                 [_space(c) for c in row[:_ESTIMATE_COLUMNS]] == numbers:
             continue
         _resolve_zero_heading(state, row, page_number, row_number, warnings)
@@ -2182,13 +2188,14 @@ def _read(document, data: bytes = b'') -> dict:
             out['estimates'].append(estimate)
             layout = bounds
             _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules, estimate_limits=True), bounds, header+1),
-                           number, estimate, estimate['warnings'])
+                           number, estimate, estimate['warnings'], retain_notes=len(bounds) == 10)
             continue
         if estimate is not None:
             grid = _estimate_grid(page, layout)
             if grid is not None and _continues(grid, layout):
                 estimate['pages'].append(number)
-                _estimate_rows(_estimate_cells(grid, layout), number, estimate, estimate['warnings'])
+                _estimate_rows(_estimate_cells(grid, layout), number, estimate, estimate['warnings'],
+                               retain_notes=len(layout) == 10)
                 continue
             if grid is None:
                 out['warnings'].append(f'Стр. {number}: несколько отдельных таблиц могут продолжать РДС. '

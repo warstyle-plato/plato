@@ -18,6 +18,24 @@ def _frame(page, left, top, right, bottom):
         page.draw_line(a, b, color=(0, 0, 1))
 
 
+def test_nine_column_tax_note_is_preserved_as_a_quote_without_typed_tax_or_total():
+    doc = pm.open(stream=native_pdf(footer=False), filetype='pdf')
+    page = doc[0]
+    page.draw_line((COLS[0], 184), (COLS[-1], 184))
+    for column in (0, 1, 6, 7, 8, 9):
+        page.draw_line((COLS[column], 164), (COLS[column], 184))
+    _text(page, COLS[1]+3, 178, 'В том числе НДС 20%')
+    for column, value in ((6, '25'), (7, '15'), (8, '40')):
+        _text(page, COLS[column]+3, 178, value)
+    raw = doc.tobytes(); doc.close()
+    estimate, = documents.read(raw)['estimates']
+    assert len(estimate['positions']) == 1 and estimate['totals'] == []
+    note, = estimate['source_notes']
+    assert note['page'] == 1 and note['state'] == 'untyped_source_note'
+    assert all(value in note['quote'] for value in ('НДС', '25', '15', '40'))
+    assert 'amount' not in note and 'tax' not in note
+
+
 def _table(page, *, top=100, colour=(0, 0, 0), bad=None, material='0', work='15', row_number='1.1',
            quantity='2', amount='30'):
     bottom = top + 64
