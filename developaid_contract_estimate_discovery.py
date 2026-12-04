@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
 import re
+from decimal import Decimal, localcontext
 
 READER_VERSION = 1
 SCHEMA = 'estimate-discovery-v1'
@@ -220,6 +222,104 @@ def _composition_repair(old, fresh, installed):
     return True
 
 
+def _missing_headings(before, after):
+    """Restore only captions already spelled out on retained source leaves."""
+    if before.get('structure') or not isinstance(after.get('structure'), list) or not after['structure']:
+        return False
+    positions = before.get('positions') or []
+    seen = set()
+    for item in after['structure']:
+        if (not isinstance(item, dict) or set(item) - {'number', 'name', 'page', 'unit', 'quantity', 'before_position'}
+                or item.get('unit') is not None or item.get('quantity') is not None
+                or not isinstance(item.get('name'), str) or not item['name']
+                or type(item.get('before_position')) is not int
+                or type(item.get('page')) is not int):
+            return False
+        number, name, index = item.get('number'), item['name'], item['before_position']
+        if not isinstance(number, str) or not 0 <= index < len(positions):
+            return False
+        def matches(position):
+            if not isinstance(position, dict):
+                return False
+            group = position.get('group') or {}
+            return (group.get('number') == number and group.get('name') == name
+                    if number and isinstance(group, dict) else not number and position.get('section') == name)
+        matches_at = [i for i, position in enumerate(positions) if matches(position)]
+        if not matches_at or matches_at[0] != index or positions[index].get('page') != item['page']:
+            return False
+        identity = (number, name, index, item['page'])
+        if identity in seen:
+            return False
+        seen.add(identity)
+    return True
+
+
+def _missing_checked_footer(before, after, old, fresh):
+    """An absent footer may repeat the exact unchanged full-table leaf sum."""
+    if (before.get('totals') or before.get('scope') != 'full' or before.get('annex') is not None
+            or old.get('estimate_composition') or fresh.get('estimate_composition')):
+        return False
+    totals = after.get('totals')
+    if not isinstance(totals, list) or len(totals) != 1 or not isinstance(totals[0], dict):
+        return False
+    total = totals[0]
+    pages = before.get('pages')
+    if (total.get('kind') != 'overall' or total.get('checked') is not True
+            or not isinstance(pages, list) or type(total.get('page')) is not int or total['page'] not in pages):
+        return False
+    def finite(value):
+        try:
+            return type(value) in (int, float) and math.isfinite(value)
+        except OverflowError:
+            return False
+    positions = before.get('positions') or []
+    for field, key in (('amount', 'total'), ('material', 'material'), ('work', 'work')):
+        value = total.get(field)
+        if field != 'amount' and value is None:
+            continue
+        if any(not isinstance(position.get('amount'), dict) for position in positions):
+            return False
+        amounts = [position['amount'].get(key) for position in positions]
+        if not finite(value) or not amounts or not all(finite(v) for v in amounts):
+            return False
+        # Preserve small printed terms even beside any finite IEEE-sized term.
+        with localcontext() as context:
+            context.prec = 1024
+            if sum((Decimal(str(v)) for v in amounts), Decimal(0)) != Decimal(str(value)):
+                return False
+    return True
+
+
+def _redundant_metadata_repair(old, fresh, installed):
+    """Keep identical economic scope while restoring source-proved metadata."""
+    previous, observed = old.get('estimates'), fresh.get('estimates')
+    if (not isinstance(previous, list) or not isinstance(observed, list) or not previous
+            or len(previous) != len(observed)):
+        return False
+    changed = False
+    for before, after in zip(previous, observed):
+        if before == after:
+            continue
+        if (not isinstance(before, dict) or not isinstance(after, dict)
+                or not isinstance(before.get('positions'), list) or not before['positions']
+                or not all(isinstance(p, dict) for p in before['positions'])):
+            return False
+        version = before.get('reader_version')
+        if (version is not None and (type(version) is not int or not 0 < version <= installed)
+                or after.get('reader_version') != installed):
+            return False
+        excluded = {'reader_version', 'structure', 'totals'}
+        if _digest({k:v for k,v in before.items() if k not in excluded}) != _digest(
+                {k:v for k,v in after.items() if k not in excluded}):
+            return False  # Every leaf, price, quantity, page, edition and scope stays exact.
+        if before.get('structure') != after.get('structure') and not _missing_headings(before, after):
+            return False
+        if before.get('totals') != after.get('totals') and not _missing_checked_footer(before, after, old, fresh):
+            return False
+        changed = True
+    return changed
+
+
 def _sanctioned_repairs(old, fresh, estimate_reader, composition_reader):
     identity = lambda record: [{key: value.get(key) for key in ('number', 'date')}
         if isinstance(value, dict) else value for value in (record.get('contract'), record.get('agreement'))]
@@ -227,8 +327,9 @@ def _sanctioned_repairs(old, fresh, estimate_reader, composition_reader):
         return {}
     same = old.get('estimates') == fresh.get('estimates')
     hierarchy = not same and _hierarchy_repair(old, fresh, estimate_reader)
-    result = {'estimates': copy.deepcopy(fresh['estimates'])} if hierarchy else {}
-    if (same or hierarchy) and _composition_repair(old, fresh, composition_reader):
+    metadata = not same and _redundant_metadata_repair(old, fresh, estimate_reader)
+    result = {'estimates': copy.deepcopy(fresh['estimates'])} if hierarchy or metadata else {}
+    if (same or hierarchy or metadata) and _composition_repair(old, fresh, composition_reader):
         result['estimate_composition'] = copy.deepcopy(fresh['estimate_composition'])
     return result
 

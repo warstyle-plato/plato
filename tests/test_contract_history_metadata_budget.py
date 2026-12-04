@@ -8,6 +8,8 @@ import json
 import pytest
 
 import developaid_contract_documents as documents
+import developaid_contract_estimate_composition as composition
+import developaid_contract_estimate_discovery as discovery
 import developaid_contract_identity as identity
 import developaid_contract_identity_store as store
 import developaid_contract_ownership as ownership
@@ -39,10 +41,17 @@ def retained(monkeypatch, tmp_path, groups, document_count):
         identifier = identifiers[index % len(identifiers)]
         folder = root/'contract_documents'/identifier
         folder.mkdir(parents=True, exist_ok=True)
-        sha = hashlib.sha256(f'{identifier}-{index}'.encode()).hexdigest()
+        parsed_source = f'{identifier}-{index}'.encode()
+        sha = hashlib.sha256(parsed_source).hexdigest()
         record = {'sha256': sha, 'reader': documents.READER_VERSION,
+                  'pages': 1,
                   'contract': {'number': 'SYNTHETIC', 'date': '2026-01-01'},
                   'price': None, 'terms': {'deadline': None}}
+        # These are completed synthetic metadata records. Lazy parser work is
+        # outside this IO-budget fixture; native source/refresh tests cover it.
+        record['estimate_layout'] = discovery.bound_layout(record, discovery.native_coverage(
+            parsed_source, record['pages'], [], [], documents.ESTIMATE_READER_VERSION,
+            composition.READER_VERSION))
         (folder/(sha+'.json')).write_text(json.dumps(record))
     if document_count >= 65:
         (root/'cumulative_terms.json').write_text('{}')

@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 import developaid_contract_documents as documents
+import developaid_contract_estimate_composition as composition
+import developaid_contract_estimate_discovery as discovery
 import developaid_contract_files as files
 import developaid_contract_gpr as gpr
 import developaid_contract_gpr_export as export
@@ -66,6 +68,7 @@ def record(folder, marker='base', agreement=None, pending=False, schedule=True):
     raw = b'%PDF-synthetic-gpr-source-'+marker.encode()
     sha = hashlib.sha256(raw).hexdigest()
     value = {'sha256': sha, 'reader': documents.READER_VERSION, 'filename': marker+'.pdf',
+             'pages': 1,
              'uploaded_at': '2026-02-01T12:00:00+00:00',
              'contract': {'number': ROW['contract'], 'date': ROW['contract_date']},
              'agreement': agreement, 'estimates': [], 'warnings': [], 'terms': {}, 'gpr_pending': pending,
@@ -79,6 +82,10 @@ def record(folder, marker='base', agreement=None, pending=False, schedule=True):
                                                  {'start_day': 15, 'finish_day': 21, 'start_offset': 14, 'end_offset': 21}]}],
                 'resources': [{'name': 'Рабочие и ИТР', 'category': 'workers_and_itr', 'source': {'page': 1},
                                'values': [{'period': i+1, 'value': 8} for i in range(3)]}]} if schedule else None}
+    # This helper is a synthetic completed-parser boundary, not an old cache
+    # waiting to be parsed. Its stub source contains a GPR and no RDS.
+    value['estimate_layout'] = discovery.bound_layout(value, discovery.native_coverage(
+        raw, value['pages'], [], [], documents.ESTIMATE_READER_VERSION, composition.READER_VERSION))
     folder.mkdir(parents=True, exist_ok=True)
     files._write(folder/(sha+'.pdf'), raw)
     files._json(folder/(sha+'.json'), value)
