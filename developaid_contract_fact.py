@@ -74,6 +74,7 @@ def acts(row: dict | None) -> dict | None:
         return {**unavailable(row.get('performance_basis') or 'КС этого договора не предоставлены.'),
                 'document_source_ids': row.get('document_source_ids') or []}
     found, unread, works, sums, groups, zero_acts = [], [], [], {}, [], []
+    from developaid_contract_period_stream import blocked
     source_positions = {}
     for index, item in enumerate(row.get("physical_items") or []):
         if item.get('is_group') and not item.get('is_duplicate'):
@@ -87,13 +88,14 @@ def acts(row: dict | None) -> dict | None:
         dated_periods = [{**p,'source':statement_components.period_source(item,p)} for p in item.get('periods') or []]
         periods = dated_periods + [{**p,'source':statement_components.period_source(item,p)} for p in item.get('undated_periods') or []]
         item_basis = item.get('quantity_basis') if item.get('quantity_basis') in ('work', 'material') else 'work'
-        for period in periods:
+        for period in periods if not blocked(item) else []:
             if period.get("amount") is not None:
                 sums[period.get("label") or ""] = sums.get(period.get("label") or "", 0.0) + period["amount"]
-        if item.get("completed_quantity") is None and item_basis != 'material':
+        if blocked(item) or item.get("completed_quantity") is None and item_basis != 'material':
             # Periods named by an act only may still be dated by the act (developaid_contract_act_dates).
             unread.append({"number": item.get("position") or "", "name": item.get("name") or "",
-                           "unit": item.get("unit") or "", "reason": item.get("quantity_basis") or "",
+                           "unit": item.get("unit") or "", "reason": (item.get('period_source_selection') or {}).get('reason') or item.get("quantity_basis") or "",
+                           **({'period_source_selection': item['period_source_selection']} if blocked(item) else {}),
                            "source": item.get("source") or {}, "item": index,
                            "plan_quantity": item.get("plan_quantity"),
                            "reported_quantity": item.get("reported_completed_quantity"),
@@ -134,7 +136,8 @@ def acts(row: dict | None) -> dict | None:
                 continue  # Explicit zeros remain evidence, without changing the financial-period stream.
             found.append(observation)
     summary = [act for source in row.get("financial_sources") or [] for act in source.get("acts") or []]
-    return {"acts": found, "unread": unread, "works": len(works), "items": works, "period_amounts": sums,
+    result = {"acts": found, "unread": unread, "works": len(works), "items": works, "period_amounts": sums,
+            **({'source_selection': row['source_selection']} if row.get('source_selection') else {}),
             'document_source_ids': row.get('document_source_ids') or [],
             'physical_groups': groups, 'source_positions':source_positions,
             'physical_source_rows': [{key:item[key] for key in (
@@ -142,7 +145,7 @@ def acts(row: dict | None) -> dict | None:
                 'reported_completed_quantity','completed_quantity','reported_material_quantity','material_quantity',
                 'period_year','period_scope','quantity_cut','future_periods_excluded','quantity_basis',
                 'reported_completed_amount','completed_amount','completed_amount_derivation',
-                'reported_component_amounts','reported_lifetime_component_amounts',
+                'reported_component_amounts','reported_lifetime_component_amounts','period_source_selection',
                 'periods','undated_periods') if key in item} for item in row.get('physical_items') or []
                 if not item.get('is_group') and not item.get('is_duplicate')],
             'statement_sources':[{k:x[k] for k in ('source','source_date','period_year','period_scope','native_lifetime_scope','monetary_cut_proven','quantity_cut','completed',
@@ -154,6 +157,27 @@ def acts(row: dict | None) -> dict | None:
             "deadline": row.get("deadline"), "deadline_label": (row.get("deadline_source") or {}).get("label") or "",
             "deadline_manual": (row.get("deadline_source") or {}).get("label") == "Указан вручную",
             **({'zero_acts': zero_acts} if zero_acts else {})}
+    if row.get('source_selection') or any(statement_components._source_valid(x.get('source') or {}) for x in source_positions.values()):
+        events, conflicts, unbound = statement_components.observations(result)
+        sums = {}
+        for _, act in events:
+            amount = (act.get('amount_components') or {}).get('total', act.get('act_amount'))
+            if statement_components.numeric(amount):
+                label = act.get('label') or ''
+                sums[label] = sums.get(label, 0.0)+amount
+        for act in statement_components.source_observations(result):
+            identity = statement_components.event_id(act)
+            if identity is None and not act.get('label') and not any(statement_components.numeric(v) and v != 0
+                    for v in [act.get('quantity'),act.get('quantity_material'),*(act.get('amount_components') or {}).values()]):
+                continue  # An unnamed empty source cell group is no act amount.
+            if identity is None or identity in conflicts:
+                sums[act.get('label') or ''] = None
+        if row.get('source_selection'):
+            for entry in row['source_selection'].get('per_source') or []:
+                for period in entry['period_amounts']:
+                    sums[period['label']] = None
+        result['period_amounts'] = sums
+    return result
 
 
 def unavailable(reason: str) -> dict:
@@ -337,7 +361,7 @@ def _rds_observation(records, current, act, components, edition):
     estimate, index, how = matched
     record = records.setdefault((estimate, index), {
         'estimate': estimate, 'index': index, 'how': how,
-        'estimate_sha256': current.get('estimate_sha256'),
+        'estimate_sha256': (current['estimates'][estimate].get('source_document') or {}).get('sha256') or current.get('estimate_sha256'),
         'work_quantity': 0.0, 'material_quantity': 0.0,
         'work_observed': False, 'material_observed': False,
         'work_amount': 0.0, 'material_amount': 0.0, 'amount': 0.0,
@@ -442,7 +466,8 @@ def _period_act(label):
 def _proved_zero_work(work):
     """A separate zero work component is proof; missing quantity is not zero."""
     periods = work.get('periods') or []
-    return bool(periods) and work.get('reported_quantity') == 0 and all(
+    return not (work.get('period_source_selection') or {}).get('state') == 'unknown' and bool(periods) and not any(
+        (p.get('source') or {}).get('origin_problem') for p in periods) and work.get('reported_quantity') == 0 and all(
         period.get('quantity') in (None, 0)
         and (period.get('amount_split') is True and period.get('work_amount') == 0 or
              period.get('quantity') == 0 and not any(period.get(field) for field in
@@ -470,6 +495,8 @@ def confirmation(performed: dict | None, found: dict | None, cut: str, reconcili
     missing = sorted(expected-present, key=lambda n: (tuple(map(int, re.findall(r'\d+', n))), n))
     upload = bool(missing or not present)
     issues = [message for act in found.get('act_dates') or [] for message in act.get('warnings') or []]
+    if found.get('source_selection'):
+        issues.append(found['source_selection']['reason'])
     differs = bool(issues or reconciliation and (reconciliation['differs'] or reconciliation['only_ks2']
                                                  or reconciliation['only_ks6a']))
     verified = bool(reconciliation and not differs and not found.get('unread')
@@ -537,7 +564,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
                       source_note=found['problem'], source_incomplete=True)
         return result
     act_rows = from_acts(performed)
-    statement_usable = found is not None and not found.get('problem') and bool(found.get('works'))
+    statement_usable = found is not None and not found.get('problem') and bool(found.get('works') or found.get('source_selection'))
     if not statement_usable and act_rows:
         result['source'], result['source_note'] = 'ks2', FROM_KS2
         if found is not None:
@@ -566,6 +593,9 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         rows = found.get("acts") or []
         result['preliminary'] = any(row.get('preliminary') for row in rows)
     current = next((e for e in editions if e["sha256"] == in_force), None)
+    if current and (current.get('estimate_composition') or {}).get('state') == 'unknown':
+        result.update(total=None, note=current['estimate_composition']['reason'], source_incomplete=True)
+        return result
     material_projection = (statement_components.project(found,current,cut) if result['source']=='ks6a'
                            else {'available':False})
     result['statement_components'] = statement_components.public(material_projection)
@@ -583,6 +613,17 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
     if result["source"] == "ks6a" and not found.get("works"):
         # No work with a known quantity: a zero here would be a missing KS-6a, not an answer.
         result['total'] = None
+        if found.get('source_selection'):
+            result.update(known_total=None, money_incomplete=True)
+            result['note'] = found['source_selection']['reason']
+            for work in result['unread']:
+                matched = match(work,current['estimates'])
+                if not isinstance(matched,str):
+                    e,i,_ = matched
+                    result['rds_unread'].append({'estimate':e,'index':i,
+                        'estimate_sha256':(current['estimates'][e].get('source_document') or {}).get('sha256') or current.get('estimate_sha256'),
+                        'work_zero_proved':False,'reason':work.get('reason') or result['note']})
+            return result
         result["note"] = ("В КС-6а не подтверждены даты или объёмы выполнения до среза. Причины указаны по работам."
                           if result['unread'] else
                           "В накопительной КС-6а нет позиций работ для расчёта выполнения.")
@@ -601,11 +642,14 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
     last, material_last, done_quantity, position_facts, rds_positions = {}, {}, {}, {}, {}
     material_position_facts = {}
     seen_events = set()
+    qualified_ids = {key for key, _ in statement_components.observations(found)[0]} if material_projection.get('available') else None
     for act in rows:
         if material_projection.get('available'):
             event = statement_components.event_id(act)
             if event is None:
                 result['review'].append({**act,'reason':'Не подтверждён неизменный идентификатор исходного периода КС-6а; повтор и сумма требуют проверки.'})
+                continue
+            if qualified_ids is not None and event not in qualified_ids:
                 continue
             if event in set(material_projection.get('conflicting_ids') or []):
                 continue
@@ -764,6 +808,8 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
     # Preserve their source proof for physical RDS cells, never infer zeros from absence.
     if result['source'] == 'ks6a':
         for act in (found or {}).get('zero_acts') or []:
+            if qualified_ids is not None and statement_components.event_id(act) not in qualified_ids:
+                continue
             if statement_components.event_id(act) in seen_events:
                 continue
             if not act.get('end') or act['end'] > cut or start and _day(act['end']) < start:
@@ -781,7 +827,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         e, i, _ = matched
         position = current['estimates'][e]['positions'][i]
         result['rds_unread'].append({'estimate': e, 'index': i,
-            'estimate_sha256': current.get('estimate_sha256'),
+            'estimate_sha256': (current['estimates'][e].get('source_document') or {}).get('sha256') or current.get('estimate_sha256'),
             'work_zero_proved': _proved_zero_work(work),
             'reason': work.get('reason') or 'Объём в КС-6а не подтверждён.'})
         observed = rds_positions.get((e, i))

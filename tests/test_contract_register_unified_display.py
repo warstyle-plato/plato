@@ -1,9 +1,7 @@
 """One source-labelled completion/finish component; no financial evidence rewrite."""
 import copy
 import json
-import ast
 import time
-from pathlib import Path
 
 import pytest
 
@@ -424,12 +422,10 @@ def test_native_registry_adapter_carries_the_card_preview_without_accepting_it(m
 
 
 def _current_guard():
-    source = (Path(display.__file__).parent/'engine/monitor_cumulative.py').read_text()
-    node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)
-                and n.name == '_monitor_contract_gpr_current')
-    namespace = {}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), 'native_register_guard', 'exec'), namespace)
-    return namespace[node.name]
+    # The retained-ticket guard now composes native book and GPR/source checks.
+    # Load the real engine dependency chain rather than one incomplete AST node.
+    import main
+    return main.core._monitor_contract_gpr_current
 
 
 def _completed(store, ticket, owner, purpose):

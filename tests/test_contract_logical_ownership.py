@@ -10,6 +10,8 @@ import io
 import openpyxl
 import pytest
 
+from tests.contract_card_transport_fixture import partial_display_card
+
 import developaid_contract_identity as identity
 import developaid_contract_identity_store as journal
 import developaid_contract_ownership as ownership
@@ -234,7 +236,8 @@ def test_page_opens_each_raw_card_without_assigning_its_money_to_the_logical_par
         requested = []
         def documents(route):
             requested.append(route.request.post_data_json['contract_id'])
-            route.fulfill(json={'ok':True,'documents':[],'removed':[]})
+            expected=next(r['id'] for r in contracts.raw_rows(view) if r['id']==requested[-1])
+            route.fulfill(json=partial_display_card({'ok':True,'documents':[],'removed':[]},expected_contract_id=expected))
         page.route('**/monitor/contracts/documents', documents)
         page.locator('#contractsTab').click()
         expect(page.locator('#contractsRows tr[data-contract-id]')).to_have_count(1)

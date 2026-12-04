@@ -50,7 +50,9 @@ def normalize_unit(value):
     text = re.sub(r'\s*-\s*', '-', text)
     return {'м^2': 'м2', 'м^3': 'м3', 'м.кв.': 'м2', 'кв.м': 'м2',
             'м.куб.': 'м3', 'куб.м': 'м3', 'пог.м': 'м', 'п.м': 'м',
-            'штук': 'шт', 'смен': 'смена', 'чел-час': 'человеко-час'}.get(text, text)
+            # Only the complete count-unit spelling is an alias. Factors,
+            # compounds and punctuation in unknown units remain unchanged.
+            'шт.': 'шт', 'штук': 'шт', 'смен': 'смена', 'чел-час': 'человеко-час'}.get(text, text)
 
 
 def _number(value):
@@ -187,6 +189,13 @@ def _period_value(period):
         period.get('amount_split') is True, period.get('amount_basis') or 'unspecified')
 
 
+def _optional_period_order(value):
+    """Order fixed-shape period tuples without replacing missing coordinates/facts."""
+    if isinstance(value, tuple):
+        return tuple(_optional_period_order(part) for part in value)
+    return value is not None, value
+
+
 def _act_period(period):
     match = _ACT_PERIOD.fullmatch(_norm(period.get('label')))
     if match is None:
@@ -297,9 +306,10 @@ def _view_values(view):
             tuple(_number(view.get(field)) for field in (
                 'completed_quantity', 'completed_amount', 'material_quantity',
                 'reported_completed_quantity', 'reported_completed_amount', 'reported_material_quantity')),
-            sorted((_period_key(period), _period_value(period)) for period in view.get('periods') or []),
-            sorted((_norm(period.get('label')), _period_value(period))
-                   for period in view.get('undated_periods') or []))
+            sorted(((_period_key(period), _period_value(period)) for period in view.get('periods') or []),
+                   key=_optional_period_order),
+            sorted(((_norm(period.get('label')), _period_value(period))
+                    for period in view.get('undated_periods') or []), key=_optional_period_order))
 
 
 def _source(ledger, view, originals):
@@ -582,6 +592,10 @@ def compose(sources, cut, *, statement_families=None):
     day = _day(cut)
     if day is None:
         raise ValueError('Укажите действительную дату среза в формате ГГГГ-ММ-ДД.')
+    from developaid_contract_period_stream import prepare as period_selection
+    eligible_sources = [(ledger, views) for ledger, views in sources
+                        if not _day(ledger.get('source_date')) or _day(ledger['source_date']) <= day]
+    rejected_sources, selection = period_selection(eligible_sources, statement_families or {})
     buckets, warnings, observations = {}, [], []
     places = {}
     for ledger, views in sources:
@@ -639,6 +653,12 @@ def compose(sources, cut, *, statement_families=None):
     items = []
     for identity, valid, records in buckets.values():
         item, messages = _project(records, day, identity, valid)
+        from developaid_monitor_statement_union import _source as source_key
+        if any(source_key(dict(record['provenance']['source'],
+                              snapshot_id=record['provenance']['snapshot_id'],
+                              file_sha256=record['provenance']['file_sha256'])) in rejected_sources for record in records):
+            item['period_source_selection'] = {'state': 'unknown', 'reason': selection['reason']}
         items.append(item)
         warnings.extend(messages)
-    return {'items': items, 'warnings': list(dict.fromkeys(warnings))}
+    return {'items': items, 'warnings': list(dict.fromkeys(warnings)),
+            **({'source_selection': selection} if selection else {})}

@@ -11,11 +11,37 @@ def numeric(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def position_audit(position, identity, current, fact, observed, binding, cut):
-    sources, rejected = [], []
+def _matched_sources(current, fact):
     for item in fact.get('physical_source_rows') or []:
         evidence = {'number':item.get('position') or '', 'name':item.get('name') or '', 'unit':item.get('unit') or ''}
-        linked = match(evidence, current.get('estimates') or [])
+        yield item, evidence, match(evidence, current.get('estimates') or [])
+
+
+def prepare(current, fact, cut):
+    """One audit callable for one immutable RDS build; never a shared cache.
+
+    Only native ``match`` produces the retained outcomes. The caller supplies
+    no precomputed identities, and every new build binds a fresh full catalog
+    and source snapshot. Keep preparation lazy for a table with no leaf rows.
+    """
+    matched = None
+    def audit(position, identity, observed, binding):
+        nonlocal matched
+        if matched is None:
+            matched = tuple(_matched_sources(current, fact))
+        return _position_audit(position, identity, current, fact, observed, binding, cut, matched)
+    return audit
+
+
+def position_audit(position, identity, current, fact, observed, binding, cut):
+    """Standalone audit retains the original uncached native matching path."""
+    return _position_audit(position, identity, current, fact, observed, binding, cut,
+                           _matched_sources(current, fact))
+
+
+def _position_audit(position, identity, current, fact, observed, binding, cut, matched):
+    sources, rejected = [], []
+    for item, evidence, linked in matched:
         if isinstance(linked, str):
             if evidence['number'] != position.get('number'):
                 continue
@@ -50,7 +76,8 @@ def position_audit(position, identity, current, fact, observed, binding, cut):
                 and numeric(event.get('work_quantity')) and event['work_quantity'] >= 0
                 and isinstance(event.get('source'), dict) and event['source']):
             accepted_events.append(copy.deepcopy(event))
-    derived_zero = quantity == 0 and any('нулевой суммой' in basis.lower() for x in sources for basis in x['quantity_bases'])
+    linked_sources = [source for source in sources if source['match_status'] == 'linked']
+    derived_zero = quantity == 0 and any('нулевой суммой' in basis.lower() for x in linked_sources for basis in x['quantity_bases'])
     if known and derived_zero:
         state = 'accounted_zero_physical_unknown'
         reason = ('По КС учтено 0 работ: ноль выведен из нулевой стоимости компонента, а ячейка объёма пуста. '
@@ -60,15 +87,15 @@ def position_audit(position, identity, current, fact, observed, binding, cut):
     elif known:
         state = 'confirmed_zero' if quantity == 0 else 'confirmed_quantity'
         reason = 'Объём подтверждён принятыми физическими записями КС; единица совпадает с РДС.'
-    elif rejected:
+    elif rejected and not linked_sources:
         reason = '; '.join(dict.fromkeys(rejected))
         state = 'unit_conflict' if 'измеряется' in reason else 'known_value_unlinked'
-    elif sources and any(numeric(x['reported_work_quantity']) for x in sources):
+    elif linked_sources and any(numeric(x['reported_work_quantity']) for x in linked_sources):
         state = 'known_source_value_unaccepted'
         reason = ('В исходном накопительном итоге есть число, но нет принятой датированной записи объёма работ. '
                   'Нулевой итог при пустых периодах не подтверждает нулевое выполнение. '
                   'Исходное число и координаты сохранены в аудите; факт на срез неизвестен.')
-    elif sources:
+    elif linked_sources:
         state, reason = 'source_quantity_missing', 'Строка КС найдена, но физический объём работ не подтверждён. Поставка не означает монтаж.'
     elif fact.get('source') == 'ks2' and known is False:
         state, reason = 'source_missing', 'Позиция не найдена в принятых КС-2; отсутствие не доказывает ноль.'
@@ -80,9 +107,11 @@ def position_audit(position, identity, current, fact, observed, binding, cut):
                if (row.get('estimate'),row.get('index')) == identity and row.get('reason')]
     if details:
         reason += ' '+ '; '.join(dict.fromkeys(details))
+    estimates = current.get('estimates') or []
+    source = (estimates[identity[0]].get('source_document') or {}) if identity[0] < len(estimates) else {}
     return {'state':state, 'reason':reason, 'sources':sources, 'rds_position':list(identity),
         'rds_number':position.get('number'), 'rds_unit':position.get('unit'), 'rds_quantity':position.get('quantity'),
-        'estimate_sha256':current.get('estimate_sha256'), 'cut':cut,
+        'estimate_sha256':source.get('sha256') or current.get('estimate_sha256'), 'cut':cut,
         'accepted_work_quantity':quantity, 'accounted_work_quantity':(observed or {}).get('work_quantity'), 'accepted_material_quantity':(observed or {}).get('material_quantity'),
         'accepted_sources':(observed or {}).get('sources') or [],
         'accepted_events':accepted_events if known else [],

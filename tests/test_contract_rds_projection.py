@@ -31,7 +31,7 @@ def edition(template=EDITION, *, sha='a', price=None, date='2026-01-01', start=N
     return value
 
 
-def card(editions, found=None, performed=None, cut=CUT):
+def card(editions, found=None, performed=None, cut=CUT, *, contract_id='c'*64):
     planned = plan.build(editions, cut)
     actual = fact.build(editions, planned['in_force'], found, cut, performed)
     current = next(item for item in reversed(editions) if item['date'] <= cut)
@@ -41,7 +41,7 @@ def card(editions, found=None, performed=None, cut=CUT):
     if current.get('schedule'):
         documents.append({'sha256': current['schedule_sha256'], 'title': 'Учебный ГПР',
                           'contract': {'number': 'Учебный', 'date': '2026-01-01'}, 'schedule': current['schedule']})
-    result = files._with_control({'contract_id': 'c'*64, 'documents': documents,
+    result = files._with_control({'contract_id': contract_id, 'documents': documents,
                                   'plan': planned, 'fact': actual}, found, cut)
     result['rds_comparison'] = rds.build(result)
     return result

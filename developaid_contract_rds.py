@@ -512,21 +512,24 @@ def build(listed: dict) -> dict:
     if not current or not current.get('estimate_sha256'):
         return unavailable
     documents = {item['sha256']: item for item in listed.get('documents', [])}
-    document = documents.get(current['estimate_sha256'])
+    import developaid_contract_estimate_composition as composition
+    document = composition.document(current, documents)
     if not document or not document.get('estimates'):
-        return unavailable
+        return {**unavailable, 'detail':(current.get('estimate_composition') or {}).get('reason') or unavailable['detail']}
     cut = listed['plan']['cut']
     day = dt.date.fromisoformat(cut)
     start = dt.date.fromisoformat(current['start']) if current.get('start') else None
     fact = listed.get('fact') or {}
     if 'rds_positions' not in fact or 'position_links' not in current:
         return {**unavailable, 'detail': 'Откройте карточку заново, чтобы подготовить таблицу по позициям РДС.'}
+    source_shas = {index:composition.source(estimate,document['sha256'])
+                   for index,estimate in enumerate(document['estimates'])}
     observations = {(item['estimate'], item['index']): item for item in fact['rds_positions']
-                    if item.get('estimate_sha256') == document['sha256']}
+                    if item.get('estimate_sha256') == source_shas.get(item['estimate'])}
     observation_counts = Counter((item['estimate'], item['index']) for item in fact['rds_positions']
-                                 if item.get('estimate_sha256') == document['sha256'])
+                                 if item.get('estimate_sha256') == source_shas.get(item['estimate']))
     unread = {(item['estimate'], item['index']): item for item in fact.get('rds_unread') or []
-              if item.get('estimate_sha256') == document['sha256']}
+              if item.get('estimate_sha256') == source_shas.get(item['estimate'])}
     bindings = {(item['estimate'], item['index']): item for item in current['position_links']}
     reviewed = _loaded_ks2_scope(fact, document['estimates'])
     ks6_sources = _ks6_reporting_sources(fact, document['estimates'])
@@ -545,21 +548,38 @@ def build(listed: dict) -> dict:
                     for line in item.get('lines') or [] if line.get('share'))
     control_codes = Counter(line['code'] for line in listed.get('control', {}).get('lines') or [])
     controls = {line['code']: line for line in listed.get('control', {}).get('lines') or []}
+    from developaid_contract_physical_audit import prepare
+    audit_position = prepare({**current, 'estimates':document['estimates']}, fact, cut)
     rows, headings = [], []
     for estimate_index, estimate in enumerate(document['estimates']):
         if estimate.get('scope') == 'accepted':
             continue
         offset = len(rows)
-        headings.extend({**heading, 'before_position': offset+heading['before_position']}
-                        for heading in estimate.get('structure') or [])
+        for heading in estimate.get('structure') or []:
+            presented = {**heading, 'before_position': offset+heading['before_position']}
+            if heading.get('source_only_unknown') is True:
+                # Presentation lineage only: this is not a priced position, a
+                # parent quantity, a physical fact or another source decision.
+                lineage = estimate.get('source_document') or {
+                    'sha256': source_shas[estimate_index],
+                    'filename': document.get('filename') or document.get('title'),
+                    'annex': estimate.get('annex'), 'estimate_index': estimate_index}
+                presented.update(source_sha256=source_shas[estimate_index],
+                    source_document={**lineage, 'page': heading.get('page'),
+                                     'position_number': heading.get('number')})
+            headings.append(presented)
         for index, position in enumerate(estimate.get('positions') or []):
             identity = (estimate_index, index)
             binding, observed = bindings.get(identity), observations.get(identity)
             comments = {}
             row = {field: None for field in FIELDS}
             row.update(number=position.get('number'), name=position.get('name'), unit=position.get('unit'),
-                       estimate=estimate_index, index=index, source_sha256=document['sha256'], comments=comments,
+                       estimate=estimate_index, index=index, source_sha256=source_shas[estimate_index], comments=comments,
                        contract_quantity=position.get('quantity'))
+            if estimate.get('source_document'):
+                row['source_estimate_index'] = estimate['source_document']['estimate_index']
+                row['source_document'] = {**estimate['source_document'],
+                    'page':position.get('page'), 'position_number':position.get('number')}
             targets = binding.get('lines') or [] if binding and binding.get('status') in ('confirmed', 'proposed') else []
             money_share = None
             if targets and all(target['code'] in scheduled and scheduled[target['code']].get('start') and
@@ -612,9 +632,7 @@ def build(listed: dict) -> dict:
                 if row['fact_quantity'] == 0:
                     comments['fact_quantity'] = 'Нулевой объём выполненной работы подтверждён отдельной записью КС-6а; поставка не подтверждает монтаж.'
                     comments['fact'] = 'Полная стоимость работ и поставки не подтверждена. '+unread[identity]['reason']
-            from developaid_contract_physical_audit import position_audit
-            row['physical_audit'] = position_audit(position, identity,
-                {**current, 'estimates':document['estimates']}, fact, observed, binding, cut)
+            row['physical_audit'] = audit_position(position, identity, observed, binding)
             if row['physical_audit']['state'] == 'accounted_zero_physical_unknown':
                 row['accounted_work_quantity'] = row['fact_quantity']
                 row['fact_quantity'] = None
@@ -643,7 +661,7 @@ def build(listed: dict) -> dict:
                 control = controls.get(code) or {}
                 operations = [part for part in (control.get('operations') or {}).get('lines', [])
                               if part.get('position_key') == (binding or {}).get('key') and
-                              (part.get('source') or {}).get('sha256') == document['sha256']]
+                              (part.get('source') or {}).get('sha256') == row['source_sha256']]
                 if len(operations) == 1:
                     canonical, individual = operations[0], True
                 elif usage[code] == 1:
@@ -727,6 +745,7 @@ def build(listed: dict) -> dict:
             rows.append(row)
     return {'layout': LAYOUT, 'available': True, 'cut': cut, 'rows': rows, 'headings': headings,
             'estimate_title': document.get('title') or '', 'estimate_sha256': document['sha256'],
+            **({'estimate_composition':current['estimate_composition']} if current.get('estimate_composition') else {}),
             'source': fact.get('source'), 'source_note': fact.get('source_note') or '',
             'ks_reporting': {'schema': KS_REPORTING_SCHEMA, 'notice': KS_REPORTING_NOTICE},
             'money_components': {'schema': MONEY_COMPONENTS_SCHEMA,

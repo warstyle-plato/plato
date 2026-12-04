@@ -12,6 +12,7 @@ import re
 
 import developaid_contract_documents as documents
 import developaid_contract_files as files
+import developaid_contract_estimate_composition as composition
 import developaid_contract_identity as identity
 import developaid_contract_identity_store as store
 import developaid_contract_ownership as ownership
@@ -87,10 +88,10 @@ def _plan(project, cut, context, groups, read, source_context):
                 if raw is None or hashlib.sha256(raw).hexdigest() != document['metadata']['sha256']:
                     raise PreparationChanged('Документы изменились во время подготовки. Обновите договоры.')
                 record = store.strict_json(raw)
-                if record.get('reader') == documents.READER_VERSION or record.get('scan') is not None:
+                if not files._requires_refresh(record):
                     continue
                 reader = record.get('reader')
-                if isinstance(reader, bool) or not isinstance(reader, int) or not 0 < reader < documents.READER_VERSION:
+                if isinstance(reader, bool) or not isinstance(reader, int) or not 0 < reader <= documents.READER_VERSION:
                     raise files.ContractFilesProblem('Версия сохранённого разбора не поддерживается. '
                                                      'Документ не изменён; требуется проверка его версии.')
                 # Preserve the full human-approved preimage before upgrading
@@ -104,7 +105,10 @@ def _plan(project, cut, context, groups, read, source_context):
     if len(stale) > identity.MAX_FILES:
         raise files.ContractFilesProblem('Число документов превышает предел отдельного обновления.')
     guard = store.digest({'project_scope': store.project_scope(project), 'cut': cut,
-        'reader': documents.READER_VERSION, 'decision_head': context.head,
+        'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
+        'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
+        'estimate_composition_reader': composition.READER_VERSION,
+        'estimate_reader': documents.ESTIMATE_READER_VERSION,
         'source_context': source_context, 'groups': inventories})
     return guard, stale, inventories
 

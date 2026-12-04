@@ -206,7 +206,7 @@ def test_popup_shows_exact_latest_choices_and_requires_explicit_signed_reference
     def snapshot():
         result=files.listing(PROJECT,ROW['id'],CUT)
         result['gpr']['presentation']=export.presentation(result['gpr']['schedule'] or {},{},CUT)
-        result.update(ok=True,pending=False,ticket='e'*32)
+        result.update(ok=True,pending=False)
         result['gpr_export']=export.bind_snapshot(PROJECT,CUT,ROW['id'],result,ROW)
         return result
     def change(route):

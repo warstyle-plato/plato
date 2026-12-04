@@ -171,7 +171,16 @@ def screen() -> dict:
             browser = pw.chromium.launch(executable_path=path)
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{PORT}/", wait_until="load")
-            page.wait_for_function("()=>typeof lastResult!=='undefined'", timeout=60000)
+            # Boot calculates automatically. `load` and an existing lastResult
+            # variable do not identify the state before that calculation: its
+            # response can replace the caption while the fixture reads it.
+            # Once boot is settled, render the explicit no-result model with
+            # the real PAGE renderer, just as for the known-zero model below.
+            wait_for_result(page)
+            page.evaluate("()=>{lastResult=null;phaseBundle=null;renderInputs();}")
+            out["before_state"] = page.evaluate(
+                "()=>({booted:window.__developaidBooted===true,"
+                "idle:calcIdle(),result:!!lastResult})")
             out["before"] = page.evaluate(
                 "()=>{const e=document.getElementById('landscapingHouseRateNote');"
                 "return e?e.textContent:''}")
@@ -229,6 +238,7 @@ def screen() -> dict:
 def test_the_caption_tells_a_computed_zero_from_no_calculation(screen) -> None:
     """«Посчитали ноль» и «ещё не считали» — разные ответы, и оба сказаны."""
     assert screen["errors"] == 0, "страница не доработала"
+    assert screen["before_state"] == {"booted": True, "idle": True, "result": False}
     assert "Расчёта ещё нет" in screen["before"], screen["before"]
     assert "Расчёта ещё нет" not in screen["empty_rate"], screen["empty_rate"]
     assert "квартир в проекте нет" in screen["empty_rate"], screen["empty_rate"]

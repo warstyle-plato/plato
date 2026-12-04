@@ -12,13 +12,14 @@ import pytest
 
 import developaid_management_report_jobs as jobs
 import developaid_monitor_ledgers as ledgers
+import developaid_monitor as monitor
+import developaid_contract_document_delivery as delivery
 
 
 OWNER = "synthetic-owner"
 PROFILE = "monitor-cumulative-v1:contracts"
 PARAMS = {"operation": "view", "click": "synthetic-click"}
 PRIVATE = "PRIVATE_EXCEPTION_PATH_DOCUMENT_AND_PAYLOAD"
-SOURCE_CONTEXT = {"namespace": "Synthetic", "generation": "c" * 64}
 ROUTE_SOURCE = Path(__file__).resolve().parents[1] / "engine" / "monitor_cumulative.py"
 
 
@@ -247,6 +248,21 @@ def test_expired_extended_worker_keeps_its_slot_until_lock_is_released(tmp_path,
     assert store._meta(ticket) is None
 
 
+@pytest.fixture
+def native_source_context(monkeypatch, tmp_path):
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'native-policy-sources')
+    native = ledgers.snapshot_job_context
+    contexts = []
+    def observed(project, **kwargs):
+        context = native(project, **kwargs)
+        contexts.append(context)
+        return context
+    # Observe the real route-specific native scopes, including source receipts
+    # and execution-book mutations; never replace them with one fake context.
+    monkeypatch.setattr(ledgers, 'snapshot_job_context', observed)
+    return contexts
+
+
 def route_cases():
     tree = ast.parse(ROUTE_SOURCE.read_text())
     cases = []
@@ -257,7 +273,7 @@ def route_cases():
             if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "_monitor_cumulative_job":
                 kwargs = {kw.arg: kw.value.value for kw in call.keywords if isinstance(kw.value, ast.Constant)}
                 if "operation" in kwargs:
-                    cases.append((node.name, kwargs["family"], kwargs["operation"]))
+                    cases.append((node.name, kwargs["family"], kwargs["operation"], kwargs.get("card_delivery", False)))
     return cases
 
 
@@ -269,8 +285,6 @@ def route_helper(monkeypatch, store_type):
         def __init__(self, status, detail, headers=None):
             self.status, self.detail, self.headers = status, detail, headers
 
-    monkeypatch.setattr(ledgers, "snapshot_job_context", lambda project, **kwargs: SOURCE_CONTEXT)
-    monkeypatch.setattr(ledgers, "validate_snapshot_job_context", lambda context: None)
     monkeypatch.setattr(jobs, "Store", store_type)
     monkeypatch.setattr(jobs, "owner_binding", lambda *args: OWNER)
     namespace = {"Response": object, "HTTPException": Refused,
@@ -278,12 +292,14 @@ def route_helper(monkeypatch, store_type):
                  "_require_admin_key": lambda *args: None, "_env_str": lambda *args: "",
                  "_monitor_cumulative_day": lambda value: value,
                  "_monitor_cumulative_execute": lambda *args: pytest.fail("No business builder in route-policy test"),
-                 "developaid_monitor": SimpleNamespace(_SNAPSHOT_DIR=Path("synthetic-unused-directory")),
+                 "developaid_monitor": monitor, "_contract_card_delivery": delivery,
                  "base64": __import__("base64"), "logging": __import__("logging")}
     # Keep the real retained-ticket source guard in the isolated harness.
-    guard = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                 and node.name == "_monitor_contract_gpr_current")
-    exec(compile(ast.Module(body=[guard, function], type_ignores=[]), str(ROUTE_SOURCE), "exec"), namespace)
+    names = {'_monitor_contract_book_current', '_monitor_contract_gpr_sources_current',
+             '_monitor_contract_gpr_current'}
+    guards = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    assert {node.name for node in guards} == names
+    exec(compile(ast.Module(body=[*guards, function], type_ignores=[]), str(ROUTE_SOURCE), "exec"), namespace)
     return namespace[function.name], Refused
 
 
@@ -298,26 +314,36 @@ def request():
         values=SimpleNamespace(model_dump=lambda: {}), result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES)
 
 
-@pytest.mark.parametrize("route,family,operation", route_cases())
-def test_only_trusted_normal_view_receives_extended_budget(monkeypatch, route, family, operation):
+@pytest.mark.parametrize("route,family,operation,card_delivery", route_cases())
+def test_only_trusted_normal_view_receives_extended_budget(monkeypatch, native_source_context, route, family, operation, card_delivery):
     captured = []
+    profiles = []
 
     class Admission:
         def __init__(self, root, *, context_validator):
             assert context_validator is ledgers.validate_snapshot_job_context
 
         def start(self, owner, profile, fingerprint, build, ticket, *, context, **policy):
-            assert context == SOURCE_CONTEXT
-            assert fingerprint["source_context"] == SOURCE_CONTEXT
+            assert len(native_source_context) == 1
+            assert context == native_source_context[0]
+            assert fingerprint["source_context"] == native_source_context[0]
+            ledgers.validate_snapshot_job_context(context)
+            profiles.append(profile)
             captured.append(policy)
             return {"pending": True, "ticket": ticket}
 
     helper, _ = route_helper(monkeypatch, Admission)
-    helper(request(), family=family, operation=operation)
+    helper(request(), family=family, operation=operation, card_delivery=card_delivery)
     expected = {"result_limit_bytes": jobs.MAX_EXTENDED_RESULT_BYTES} if operation == "view" else {}
     if family == 'contracts':
         import developaid_contract_control as control
         expected['result_revision'] = control.BOOK_READ_ADMISSION_REVISION
+    if card_delivery:
+        expected.update(result_limit_bytes=delivery.MAX_JSON_BYTES, include_result=False, compress_result=True)
+        assert callable(captured[0].pop('result_metadata'))
+        assert profiles == [delivery.PROFILE]
+    else:
+        assert profiles == ['monitor-cumulative-v1:'+family]
     assert captured == [expected]
     if operation == "view":
         assert (route, family) == ("monitor_contracts_build", "contracts")
@@ -325,11 +351,11 @@ def test_only_trusted_normal_view_receives_extended_budget(monkeypatch, route, f
 
 def test_protected_source_operations_are_explicitly_covered():
     protected = {"source-review", "source-audit", "source-audit-page", "source-duplicate-proof", "source-prepared-index"}
-    assert protected <= {operation for _, _, operation in route_cases()}
+    assert protected <= {operation for _, _, operation, _ in route_cases()}
 
 
 @pytest.mark.parametrize("code", ["", *sorted(jobs.FAILURE_CODES), PRIVATE])
-def test_poll_header_is_only_an_enum_and_message_stays_plain(monkeypatch, code):
+def test_poll_header_is_only_an_enum_and_message_stays_plain(monkeypatch, native_source_context, code):
     class Failed:
         def __init__(self, root, *, context_validator):
             assert context_validator is ledgers.validate_snapshot_job_context
@@ -346,3 +372,22 @@ def test_poll_header_is_only_an_enum_and_message_stays_plain(monkeypatch, code):
     assert PRIVATE not in response.value.detail
     assert response.value.headers == {"Cache-Control": "private, no-store", **(
         {"X-Monitor-Job-Error": code} if code in jobs.FAILURE_CODES else {})}
+
+
+def test_caller_fields_cannot_select_the_reserved_card_delivery_budget(monkeypatch, native_source_context):
+    captured = []
+    class Admission:
+        def __init__(self, root, *, context_validator):
+            assert context_validator is ledgers.validate_snapshot_job_context
+        def start(self, owner, profile, fingerprint, build, ticket, *, context, **policy):
+            ledgers.validate_snapshot_job_context(context)
+            captured.append((profile, policy))
+            return {'pending': True, 'ticket': ticket}
+    helper, _ = route_helper(monkeypatch, Admission)
+    supplied = request()
+    supplied.card_delivery = True
+    supplied.delivery_mode = 'card-v1'
+    supplied.result_limit_bytes = delivery.MAX_JSON_BYTES
+    helper(supplied, family='contracts', operation='documents')
+    import developaid_contract_control as control
+    assert captured == [(PROFILE, {'result_revision':control.BOOK_READ_ADMISSION_REVISION})]

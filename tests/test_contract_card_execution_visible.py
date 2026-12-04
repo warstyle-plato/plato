@@ -34,6 +34,8 @@ def execution_page(width, row, listing):
         page.route('**/*', lambda route: route.continue_()
                    if route.request.url == url else route.abort())
         page.route('**/monitor/**', responses)
+        from tests.contract_card_transport_fixture import CardProtocolFixture
+        page.card_protocol_fixture=CardProtocolFixture(page)
         page.route('**/monitor/contracts/documents', lambda route: route.fulfill(
             json={'pending': False, 'ok': True, **copy.deepcopy(listing)}))
         errors = []

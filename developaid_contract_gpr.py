@@ -147,7 +147,7 @@ def _legal_group(source):
 
 def _source_schedule(record):
     value = copy.deepcopy(record.get('schedule') or {})
-    for key in ('source_identity', 'anchor', 'calendar_state', 'unfit'):
+    for key in ('source_identity', 'anchor', 'calendar_state', 'unfit', 'reader_version', 'relative_interval_reader_version'):
         value.pop(key, None)
     if value.get('calendar_basis') == 'relative':
         for line in value.get('lines') or []:
@@ -303,22 +303,37 @@ def project_records(records, history):
             continue
         anchor = schedule['anchor']
         begin = day((anchor or {}).get('handover_date'))
-        schedule['calendar_state'] = 'anchored' if begin else 'relative'
+        explicit = schedule.get('start_conditions') is not None
+        origin_unknown = bool(schedule.get('relative_origin_required'))
+        starts = {'signed_site_handover':begin,'paid_advance':day((anchor or {}).get('advance_date'))}
+        needed = {line.get('relative_anchor_kind') for line in schedule.get('lines') or []
+                  if line.get('relative_segments')} if explicit else {'signed_site_handover'}
+        known = [starts.get(kind) for kind in needed]
+        schedule['calendar_state'] = ('origin_unknown' if origin_unknown else
+            'anchored' if known and all(known) else 'partial' if any(known) else 'relative')
+        if origin_unknown:
+            begin = None
         for column in schedule.get('columns') or []:
             column['start'] = (begin+dt.timedelta(days=column['start_day']-1)).isoformat() if begin else None
             column['finish'] = (begin+dt.timedelta(days=column['finish_day']-1)).isoformat() if begin else None
         for line in schedule.get('lines') or []:
+            line_begin = starts.get(line.get('relative_anchor_kind')) if explicit else begin
+            if origin_unknown:
+                line_begin = None
             projected = []
             for segment in line.get('relative_segments') or []:
                 projected.append({**segment,
-                    'start': (begin+dt.timedelta(days=segment['start_day']-1)).isoformat() if begin else None,
-                    'finish': (begin+dt.timedelta(days=segment['finish_day']-1)).isoformat() if begin else None})
+                    'start': (line_begin+dt.timedelta(days=segment['start_day']-1)).isoformat() if line_begin else None,
+                    'finish': (line_begin+dt.timedelta(days=segment['finish_day']-1)).isoformat() if line_begin else None})
             line['segments'] = projected
-            line['start'] = min((part['start'] for part in projected), default=None) if begin else None
-            line['finish'] = max((part['finish'] for part in projected), default=None) if begin else None
+            line['start'] = min((part['start'] for part in projected), default=None) if line_begin else None
+            line['finish'] = max((part['finish'] for part in projected), default=None) if line_begin else None
             line['bar'] = {'start': line['start'], 'finish': line['finish']} if line['start'] else None
             line['date_precision'] = 'relative_bar_estimate'
-            line['dates_from'] = {'start': 'manual_handover_relative_bar', 'finish': 'manual_handover_relative_bar'}
+            basis = 'manual_advance_relative_bar' if explicit and line.get('relative_anchor_kind') == 'paid_advance' else 'manual_handover_relative_bar'
+            if explicit and not line_begin:
+                basis = 'relative_bar_until_documented_start'
+            line['dates_from'] = {'start':basis,'finish':basis}
         for resource in schedule.get('resources') or []:
             columns = {column['period']: column for column in schedule.get('columns') or []}
             for value in resource.get('values') or []:
@@ -540,8 +555,9 @@ def physical_overlays(listed, rds):
             continue
         code = targets[0]['code']
         collected.setdefault(code, []).append(row)
+    source_shas={(row.get('estimate'),row.get('index')):row.get('source_sha256') for row in rds.get('rows') or []}
     observations={(item.get('estimate'),item.get('index')):item for item in (listed.get('fact') or {}).get('rds_positions') or []
-                  if item.get('estimate_sha256')==rds.get('estimate_sha256')}
+                  if item.get('estimate_sha256')==source_shas.get((item.get('estimate'),item.get('index')))}
     result = {}
     for code, rows in collected.items():
         row = rows[0]
@@ -590,9 +606,10 @@ def position_projections(listed, rds, schedule):
         if not heading.get('number') or re.fullmatch(r'\d+',str(heading.get('number'))):
             headings.setdefault(heading['before_position'],[]).append(heading['name'])
     result, section, previous_estimate = [], '', None
+    source_shas={(row.get('estimate'),row.get('index')):row.get('source_sha256') for row in rds.get('rows') or []}
     observations = {(item.get('estimate'), item.get('index')): item
                     for item in (listed.get('fact') or {}).get('rds_positions') or []
-                    if item.get('estimate_sha256') == rds.get('estimate_sha256')}
+                    if item.get('estimate_sha256') == source_shas.get((item.get('estimate'),item.get('index')))}
     for index, row in enumerate(rds.get('rows') or []):
         if row.get('estimate') != previous_estimate:
             section = ''

@@ -38,6 +38,11 @@ from math import ceil, floor, fsum
 
 # Raise when reading changes: stored documents are then read again from their PDF.
 READER_VERSION = 18
+# Schedule geometry has its own cache epoch; it cannot change the approved
+# contract/price/terms reader or its historical provenance witness.
+GPR_READER_VERSION = 1
+RELATIVE_GPR_READER_VERSION = 2
+ESTIMATE_READER_VERSION = 3
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -337,20 +342,187 @@ def _total_kind(label):
     return 'subsection' if 'подраздел' in low else 'section' if 'раздел' in low else 'overall'
 
 
+def estimate_hierarchy_needs_read(estimate):
+    """An old orphan/foreign parent requests a source reread, never a guessed parent."""
+    for position in estimate.get('positions') or []:
+        number = str(position.get('number') or '').rstrip('.')
+        if not _CODE.fullmatch(number) or '.' not in number:
+            continue
+        group = position.get('group')
+        if not group:
+            return True
+        parent = str(group.get('number') or '').rstrip('.')
+        # An unnumbered source caption may legitimately head numbered works.
+        if parent and (not _CODE.fullmatch(parent) or not number.startswith(parent+'.')):
+            return True
+    return False
+
+
+def _zero_cost_caption(row):
+    printed = [c for c in row[4:10] if c.strip()]
+    return bool(not row[2].strip() and not row[3].strip() and printed
+                and all(_amount(c) == 0 for c in printed))
+
+
+def _placeholder_costs(row):
+    return all(not c.strip() or c.strip() in ('-', '–', '—') for c in row[4:10])
+
+
+def _scope_placeholder_parent(row):
+    return bool(_CODE.fullmatch(row[0].strip().rstrip('.')) and _space(row[1]) and row[2].strip()
+                and _amount(row[3]) is not None and _placeholder_costs(row)
+                and any(c.strip() for c in row[4:10])
+                and not _space(row[1]).lower().startswith(_TOTALS) and not _section_caption(_space(row[1])))
+
+
+def _section_caption(name):
+    return bool(re.match(r'^раздел(?:\s|№|\d|\.|$)', name, re.I))
+
+
+_UNKNOWN_SECTION = ('Граница раздела не подтверждена: графы цены или стоимости не пусты '
+                    'и не содержат только числовые нули. Последующие работы не отнесены к прежнему разделу.')
+
+
+def _unknown_section_barrier(state, page_number, name, warnings):
+    state['section'], state['group'], state['headings'], state['untitled'] = None, None, {}, None
+    _zero_heading_section(state)
+    warnings.append(f'Стр. {page_number}: «{name[:80]}». '+_UNKNOWN_SECTION)
+
+
+def _zero_heading(row):
+    """A possible coded work caption, after total/section priority is settled."""
+    number, name = row[0].strip().rstrip('.'), _space(row[1])
+    return bool(_CODE.fullmatch(number) and name and not name.lower().startswith(_TOTALS)
+                and not _section_caption(name) and _zero_cost_caption(row))
+
+
+def _zero_heading_rejected(state, warnings, candidate):
+    number = candidate['number']
+    state.setdefault('_zero_heading_blocked', set()).add(number)
+    state['group'] = None
+    if candidate.get('kind') == 'scope_placeholder':
+        return  # Its original source-only unknown entry and reason remain visible.
+    warnings.append(f'Стр. {candidate["page"]}: заголовок {number} «{candidate["name"][:80]}» '
+                    'с нулевой ценой не подтверждён следующей строкой с подчинённым номером; '
+                    'родитель работ не определён.')
+
+
+def _zero_heading_section(state):
+    state.pop('_zero_heading_conflicts', None)
+    state.pop('_zero_heading_blocked', None)
+    state['_zero_heading_section_start'] = len(state['positions'])
+    state['_zero_heading_structure_start'] = len(state.get('structure', ()))
+
+
+def _zero_heading_conflict(state, number, page_number, warnings):
+    state.setdefault('_zero_heading_conflicts', set()).add(number)
+    state.setdefault('_zero_heading_blocked', set()).add(number)
+    state['headings'].pop(number, None)
+    state['group'] = None
+    for position in state['positions'][state.get('_zero_heading_section_start', 0):]:
+        if (position.get('group') or {}).get('number') == number:
+            position['group'] = None
+    warnings.append(f'Стр. {page_number}: у заголовка {number} разные названия или данные об объёме; '
+                    'родитель работ не определён.')
+
+
+def _resolve_zero_heading(state, row, page_number, row_number, warnings):
+    candidate = state.pop('_zero_heading_pending', None)
+    if not candidate:
+        return
+    number = row[0].strip().rstrip('.')
+    # The same caption can be repeated at a page break before its first child.
+    scoped = candidate.get('kind') == 'scope_placeholder'
+    same = (_scope_placeholder_parent(row) and _space(row[2]) == candidate['unit']
+            and _amount(row[3]) == candidate['quantity']) if scoped else _zero_heading(row)
+    if same and number == candidate['number'] and _space(row[1]) == candidate['name']:
+        if scoped:
+            candidate.update(page=page_number, row=row_number, cells=list(row[:10]))
+        state['_zero_heading_pending'] = candidate
+        return
+    if number == candidate['number'] and (_space(row[1]) != candidate['name'] or (scoped and not same)):
+        _zero_heading_conflict(state, number, page_number, warnings)
+    if (not _CODE.fullmatch(number) or not number.startswith(candidate['number']+'.')
+            or not _space(row[1]) or _space(row[1]).lower().startswith(_TOTALS)
+            or _section_caption(_space(row[1]))
+            or not row[2].strip() or _amount(row[3]) is None
+            or _amount(row[9]) is None):
+        _zero_heading_rejected(state, warnings, candidate)
+        return
+    group = {'number': candidate['number'], 'name': candidate['name']}
+    if scoped:
+        group.update(unit=candidate['unit'], quantity=candidate['quantity'], page=candidate['page'])
+    state.get('_zero_heading_blocked', set()).discard(group['number'])
+    state['group'] = group
+    state['headings'][group['number']] = group
+    if scoped:
+        for source in candidate['entries']:
+            entry = state['structure'][source['index']]
+            entry.pop('source_only_unknown')
+            entry['declared_parent_evidence'] = {
+                'cells': source['cells'], 'row': source['row'],
+                'child': {'number': number, 'page': page_number, 'row': row_number}}
+        return
+    state.setdefault('structure', []).append({
+        'before_position': candidate['before_position'], **group, 'page': candidate['page'],
+        'unit': None, 'quantity': None,
+        'zero_heading_evidence': {'cells': candidate['cells'], 'row': candidate['row'],
+                                  'child': {'number': number, 'page': page_number, 'row': row_number}}})
+
+
 def _estimate_rows(cells, page_number, state, warnings):
     numbers = [str(n) for n in range(1, _ESTIMATE_COLUMNS+1)]
-    for row in cells:
-        if len(row) < _ESTIMATE_COLUMNS or not any(c.strip() for c in row):
+    for row_number, row in enumerate(cells, 1):
+        if not any(c.strip() for c in row):
+            continue
+        if len(row) < _ESTIMATE_COLUMNS:
+            pending = state.pop('_zero_heading_pending', None)
+            if pending:
+                _zero_heading_rejected(state, warnings, pending)
             continue
         number, name, unit = row[0].strip().rstrip('.'), _space(row[1]), _space(row[2])
         quantity = _amount(row[3])
         price = [_amount(c) for c in row[4:7]]
         money = [_amount(c) for c in row[7:10]]
+        section_barrier = (_section_caption(name) and not row[2].strip() and not row[3].strip()
+            and any(c.strip() for c in row[4:10]) and not _zero_cost_caption(row) and not _placeholder_costs(row))
         label = _space(' '.join(row[:7]))
+        # A total caption may be right aligned in a cost column. It belongs
+        # to this ruled footer when metadata/price columns are empty. Keep
+        # an unread or empty printed amount as an explicit unknown total.
+        right_label = _space(' '.join(row[7:9]))
+        if not any(c.strip() for c in row[:7]) and right_label.lower().startswith(_TOTALS):
+            label = right_label
         # A note under the table may be numbered «1. 2. 3. Примечание: …»; a continuation page repeats the header,
         # in words or as the row of column numbers.
         if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()) or _labels(row) or \
                 [_space(c) for c in row[:_ESTIMATE_COLUMNS]] == numbers:
+            continue
+        _resolve_zero_heading(state, row, page_number, row_number, warnings)
+        if _section_caption(name) and _zero_cost_caption(row):
+            state.setdefault('structure', []).append({
+                'before_position': len(state['positions']), 'number': number if _CODE.fullmatch(number) else '',
+                'name': name, 'page': page_number, 'unit': None, 'quantity': None,
+                'source_section_evidence': {'cells': list(row[:10]), 'row': row_number}})
+            state['section'], state['group'], state['headings'], state['untitled'] = name, None, {}, None
+            _zero_heading_section(state)
+            continue
+        if _zero_heading(row):
+            if state['untitled']:
+                state['section'], state['headings'] = state['untitled'], {}
+                _zero_heading_section(state)
+            state['untitled'] = None
+            old = state['headings'].get(number)
+            conflicts = state.setdefault('_zero_heading_conflicts', set())
+            if old and old['name'] != name:
+                _zero_heading_conflict(state, number, page_number, warnings)
+            candidate = {'number': number, 'name': name, 'page': page_number, 'row': row_number,
+                         'cells': list(row[:10]), 'before_position': len(state['positions'])}
+            state['group'] = None
+            if number in conflicts:
+                _zero_heading_rejected(state, warnings, candidate)
+            else:
+                state.setdefault('_zero_heading_pending', candidate)
             continue
         if label.lower().startswith(_TOTALS) or name.lower().startswith(_TOTALS):
             kind = _total_kind(label)
@@ -372,27 +544,73 @@ def _estimate_rows(cells, page_number, state, warnings):
             prefixes = [number.rsplit('.', n)[0] for n in range(1, number.count('.')+1)]
             untitled = state['group'] and not state['group']['number']
             group = state['group'] if untitled else next(
-                (state['headings'][p] for p in prefixes if p in state['headings']), state['group'])
+                (state['headings'][p] for p in prefixes if p in state['headings']),
+                None if '.' in number else state['group'])
+            if any(number.startswith(p+'.') for p in state.get('_zero_heading_blocked', ())):
+                group = None
             state['untitled'] = None
             state['positions'].append({'number': number, 'name': name, 'unit': unit, 'quantity': quantity,
                                        'unit_price': {'material': price[0], 'work': price[1], 'total': price[2]},
                                        'amount': {'material': money[0], 'work': money[1], 'total': money[2]},
                                        'section': state['section'], 'group': group, 'page': page_number})
             continue
-        if all(v is None for v in price+money) and (not unit and quantity is None or _CODE.match(number)):
+        if (unit and quantity is not None and name and _CODE.fullmatch(number)
+                and all(v is None for v in price+money) and any(c.strip() for c in row[4:10])):
+            # Keep the source's known physical scope without treating its
+            # dashes/unread costs as zero money or as a parent declaration.
+            reason = ('Цена и стоимость в источнике не указаны числом. '
+                      'Исходная запись сохранена для сверки; нулевая стоимость не присвоена.')
+            state.setdefault('structure', []).append({
+                'before_position': len(state['positions']), 'number': number, 'name': name,
+                'page': page_number, 'unit': unit, 'quantity': quantity,
+                'source_only_unknown': True, 'source_cost_cells': list(row[4:10]), 'unknown_reason': reason})
+            entry_index = len(state['structure'])-1
+            old = state['headings'].get(number)
+            if _scope_placeholder_parent(row) and old and (
+                    old['name'] != name or (old.get('unit') is not None and
+                    (old['unit'] != unit or old.get('quantity') != quantity))):
+                _zero_heading_conflict(state, number, page_number, warnings)
+            state.setdefault('_zero_heading_blocked', set()).add(number)
+            state['headings'].pop(number, None)
+            state['group'] = None
+            warnings.append(f'Стр. {page_number}: позиция {number} «{name[:80]}»: '+reason)
+            if _scope_placeholder_parent(row) and number not in state.get('_zero_heading_conflicts', ()):
+                pending = state.get('_zero_heading_pending')
+                source = {'index': entry_index, 'cells': list(row[:10]), 'row': row_number}
+                if pending and pending.get('kind') == 'scope_placeholder':
+                    pending['entries'].append(source)
+                else:
+                    state['_zero_heading_pending'] = {'kind': 'scope_placeholder', 'number': number,
+                        'name': name, 'unit': unit, 'quantity': quantity, 'page': page_number,
+                        'row': row_number, 'cells': list(row[:10]), 'entries': [source]}
+            continue
+        if (all(v is None for v in price+money) and (not unit and quantity is None or _CODE.match(number))
+                and (not _CODE.fullmatch(number) or _placeholder_costs(row))):
             # A numbered heading may give the volume of its works and leave the cost to them.
             title = _space(' '.join(row[1:7]) if not unit else row[1])
+            if _CODE.match(number) and state['untitled']:
+                state['section'], state['headings'] = state['untitled'], {}
+                _zero_heading_section(state)
+            old = state['headings'].get(number)
+            zero_parent = any(s.get('number') == number and 'zero_heading_evidence' in s
+                              for s in state.get('structure', ())[state.get('_zero_heading_structure_start', 0):])
+            if number in state.get('_zero_heading_conflicts', ()) or (old and zero_parent and old['name'] != title):
+                _zero_heading_conflict(state, number, page_number, warnings)
+                continue
             if title:
-                state.setdefault('structure', []).append({'before_position': len(state['positions']),
+                entry = {'before_position': len(state['positions']),
                     'number': number if _CODE.match(number) else '', 'name': title,
-                    'page': page_number, 'unit': unit or None, 'quantity': quantity})
+                    'page': page_number, 'unit': unit or None, 'quantity': quantity}
+                if section_barrier:
+                    entry.update(source_section_unknown=True, source_cost_cells=list(row[4:10]),
+                                 unknown_reason=_UNKNOWN_SECTION)
+                state.setdefault('structure', []).append(entry)
             if title.lower().startswith('раздел'):
                 state['section'], state['group'], state['headings'] = title, None, {}
+                _zero_heading_section(state)
             elif title:
                 # A title without a number heads the positions under it, unless numbered groups follow:
                 # then it names their section («Корпус 1 …»).
-                if _CODE.match(number) and state['untitled']:
-                    state['section'], state['headings'] = state['untitled'], {}
                 state['untitled'] = None if _CODE.match(number) else title
                 state['group'] = {'number': number if _CODE.match(number) else '', 'name': title}
                 if unit and quantity is not None:
@@ -402,9 +620,19 @@ def _estimate_rows(cells, page_number, state, warnings):
                     state['group'].update(unit=unit, quantity=quantity, page=page_number)
                 if state['group']['number']:
                     state['headings'][number] = state['group']
+            if section_barrier:
+                _unknown_section_barrier(state, page_number, name, warnings)
             continue
+        if _CODE.fullmatch(number):
+            # An unread coded row cannot silently reuse an earlier caption
+            # with this code for the children that follow it.
+            state.setdefault('_zero_heading_blocked', set()).add(number)
+            state['headings'].pop(number, None)
+            state['group'] = None
         warnings.append(f'Стр. {page_number}: строка «{label[:100]}» не распознана как позиция: '
                         'не хватает единицы, количества или стоимости.')
+        if section_barrier:
+            _unknown_section_barrier(state, page_number, name, warnings)
 
 
 def _check_estimate(estimate):
@@ -639,6 +867,90 @@ RELATIVE_ASSUMPTION = ('В исходном ГПР указаны относит
                        'только от вручную указанной даты передачи площадки. Границы недель — оценка по '
                        'полосам, а юридический срок и условия начала работ проверяются отдельно.')
 
+RELATIVE_INTERVAL_ASSUMPTION = ('В исходном ГПР указаны интервалы календарных дней от начала работ. '
+    'Границы прочитаны из шапки и закрашенных ячеек. Календарные даты требуют подтверждённых оснований '
+    'начала и установленного дня отсчёта шкалы. Условия договора и переносы сроков проверяются отдельно.')
+RELATIVE_ORIGIN_NOTE = ('В ГПР указаны разные основания начала закупки и СМР; общий день отсчёта календарной '
+    'шкалы не установлен. Показаны относительные дни. Для календарных сроков нужно уточнить базу шкалы.')
+
+
+def relative_interval_cache(schedule):
+    """Only this new interval format or a wholly unread legacy weekly chart."""
+    return isinstance(schedule,dict) and ('relative_interval_reader_version' in schedule or
+        schedule.get('assumption') == RELATIVE_INTERVAL_ASSUMPTION or
+        schedule.get('assumption') == WEEKS_ASSUMPTION and bool(schedule.get('lines')) and
+        all(not line.get('start') and not line.get('finish') and not line.get('bar')
+            for line in schedule['lines']))
+
+
+def _relative_day_intervals(page, words):
+    """Explicit ordinal day ranges, never a guessed month or a missing date."""
+    across, down = _rules(page)
+    grouped = {}
+    for word in words:
+        grouped.setdefault(word[5:7], []).append(word)
+    captions = [row for row in grouped.values() if re.fullmatch(
+        r'календарные\s+дни\s+с\s+даты\s+начала\s+работ',
+        _space(' '.join(w[4] for w in sorted(row, key=lambda w: w[0]))), re.I)]
+    if not captions:
+        return None
+    if len(captions) != 1:
+        return False
+    caption = captions[0]
+    caption_bottom = max(w[3] for w in caption)
+    candidates = [w for w in words if caption_bottom <= w[1] <= caption_bottom+35
+                  and re.fullmatch(r'\d{1,4}\s*[-–—]\s*\d{1,4}', w[4])]
+    if len(candidates) < 2:
+        return False
+    bands = {}
+    for word in candidates:
+        bands.setdefault(round((word[1]+word[3])/2/8), []).append(word)
+    if len(bands) != 1:
+        return False
+    row = sorted(next(iter(bands.values())), key=lambda w: w[0])
+    top, bottom = min(w[1] for w in row), max(w[3] for w in row)
+    centers = [(w[0]+w[2])/2 for w in row]
+    borders = [(x0,x1) for y,x0,x1 in across if caption_bottom-1 <= y <= top+1
+               and x0 < centers[0] and x1 > centers[-1]]
+    if not borders:
+        return False
+    left, right = min(borders, key=lambda pair: pair[1]-pair[0])
+    if min(w[0] for w in caption) < left-1 or max(w[2] for w in caption) > right+1:
+        return False
+    mid = (top+bottom)/2
+    bounds = _merge([x for x,y0,y1 in down if y0 <= mid <= y1 and left-1 <= x <= right+1]+[left,right])
+    if len(bounds) != len(row)+1:
+        return False  # An empty/malformed physical calendar column stays unknown.
+    spans, labels = [], []
+    for index,(x0,x1) in enumerate(zip(bounds,bounds[1:])):
+        cell = sorted([w for w in words if top-1 <= (w[1]+w[3])/2 <= bottom+1
+                       and x0 <= (w[0]+w[2])/2 < x1], key=lambda w: w[0])
+        literal = _space(' '.join(w[4] for w in cell))
+        match = re.fullmatch(r'(\d{1,4})\s*[-–—]\s*(\d{1,4})', literal)
+        if not match:
+            return False
+        begin,end = map(int, match.groups())
+        if begin != (spans[-1][1]+1 if spans else 1) or end < begin or end > 3660:
+            return False
+        spans.append((begin,end,literal))
+        labels.append((index+1,(x0+x1)/2,top,bottom))
+    return labels,spans,bounds
+
+
+def _relative_start_conditions(page, page_number):
+    conditions = []
+    for text in page.get_text().splitlines():
+        quote = _space(text)
+        if re.fullmatch(r'Срок начала строительно[-–]монтажных Работ:\s*дата подписания Сторонами '
+                        r'Акта приема[-–]передачи строительной площадки', quote, re.I):
+            conditions.append({'kind':'signed_site_handover','field':'handover_date',
+                               'quote':quote,'source':{'page':page_number}})
+        if re.fullmatch(r'Начало приобретения оборудования и материалов\s*[-–—]\s*'
+                        r'дата оплаты аванса по Договору', quote, re.I):
+            conditions.append({'kind':'paid_advance','field':'advance_date',
+                               'quote':quote,'source':{'page':page_number}})
+    return conditions
+
 
 def _relative_page(page, page_number, schedule):
     """Ordinal week/day bars, including PDFs whose outer borders are not drawn.
@@ -648,6 +960,9 @@ def _relative_page(page, page_number, schedule):
     «рабочих и ИТР» number is never silently split into two populations.
     """
     words, grid = _words(page), _Grid(page)
+    intervals = _relative_day_intervals(page, words)
+    if intervals is False:
+        return False
     unit_re = re.compile(r'^(?:недел[яиь]|день|дня|дней)$', re.I)
     groups = {}
     for word in words:
@@ -658,32 +973,47 @@ def _relative_page(page, page_number, schedule):
                                    round((word[1]+word[3])/2 / 8)), []).append(
                     (int(peers[0][4]), (word[0]+word[2])/2, min(word[1], peers[0][1]),
                      max(word[3], peers[0][3])))
-    labels = max(groups.values(), key=len, default=[])
-    labels.sort(key=lambda value: value[1])
-    if len(labels) < 2 or [n for n, *_ in labels] != list(range(1, len(labels)+1)):
-        return False
-    unit = next(key[0] for key, value in groups.items() if value is labels)
+    if intervals:
+        labels, spans, bounds = intervals
+        unit = 'day'
+    else:
+        labels = max(groups.values(), key=len, default=[])
+        labels.sort(key=lambda value: value[1])
+        if len(labels) < 2 or [n for n, *_ in labels] != list(range(1, len(labels)+1)):
+            return False
+        unit = next(key[0] for key, value in groups.items() if value is labels)
+        spans = [(i*(7 if unit == 'week' else 1)+1,(i+1)*(7 if unit == 'week' else 1),
+                  f'{i+1} '+('неделя' if unit == 'week' else 'день')) for i in range(len(labels))]
     step = 7 if unit == 'week' else 1
     top, header_bottom = min(v[2] for v in labels), max(v[3] for v in labels)
     across, down = _rules(page)
     # Rules between adjacent centres are authoritative. Page-wide EDO rules
     # outside the table cannot become an extra calendar column.
     centers = [v[1] for v in labels]
-    bounds = []
-    for left, right in zip(centers, centers[1:]):
-        found = [x for x, y0, y1 in down if left < x < right and y0 <= header_bottom and y1 >= top]
-        bounds.append(min(found, key=lambda x: abs(x-(left+right)/2)) if found else (left+right)/2)
-    first = max((x for x, y0, y1 in down if x < centers[0] and y0 <= header_bottom and y1 >= top),
-                default=centers[0]-(bounds[0]-centers[0]))
-    ends = [x1 for y, x0, x1 in across if header_bottom <= y <= header_bottom+80
-            and x0 < first and x1 > centers[-1]]
-    last = min(ends) if ends else centers[-1]+(centers[-1]-bounds[-1])
-    bounds = [first, *bounds, last]
-    codes = sorted((w for w in words if _CODE.fullmatch(w[4]) and w[4].endswith('.')
+    if intervals:
+        first,last = bounds[0],bounds[-1]
+    else:
+        bounds = []
+        for left, right in zip(centers, centers[1:]):
+            found = [x for x, y0, y1 in down if left < x < right and y0 <= header_bottom and y1 >= top]
+            bounds.append(min(found, key=lambda x: abs(x-(left+right)/2)) if found else (left+right)/2)
+        first = max((x for x, y0, y1 in down if x < centers[0] and y0 <= header_bottom and y1 >= top),
+                    default=centers[0]-(bounds[0]-centers[0]))
+        ends = [x1 for y, x0, x1 in across if header_bottom <= y <= header_bottom+80
+                and x0 < first and x1 > centers[-1]]
+        last = min(ends) if ends else centers[-1]+(centers[-1]-bounds[-1])
+        bounds = [first, *bounds, last]
+    codes = sorted((w for w in words if _CODE.fullmatch(w[4]) and (intervals or w[4].endswith('.'))
                     and w[2] < first and w[1] >= header_bottom), key=lambda w: w[1])
     if not codes:
         return False
     code_x = min(w[0] for w in codes)
+    if intervals:
+        code_right = min((x for x,y0,y1 in down if code_x < x < first and y0 <= top <= y1),default=first)
+        table_bottom = max((y for y,x0,x1 in across if x0 <= code_x <= x1 and x1 >= last-1),default=header_bottom)
+        codes = [w for w in codes if w[2] < code_right and w[3] <= table_bottom+1]
+        if not codes:
+            return False
     # A name column ends before duration. Only its actual header rules are
     # considered, so stray vertical strokes through text do not truncate names.
     duration_words = [w for w in words if re.search(r'длительн', w[4], re.I)
@@ -691,9 +1021,13 @@ def _relative_page(page, page_number, schedule):
     duration_left = min((w[0] for w in duration_words), default=first)
     name_right = max((x for x, y0, y1 in down if x < duration_left and x > code_x
                       and y0 <= header_bottom and y1 >= top), default=duration_left)
+    if intervals:
+        name_right = first
     fills = _fills(page)
-    columns = [{'period': i+1, 'label': f'{i+1} '+('неделя' if step == 7 else 'день'),
-                'start_day': i*step+1, 'finish_day': (i+1)*step} for i in range(len(labels))]
+    columns = [{'period': i+1, 'label': literal, 'start_day': begin, 'finish_day': end}
+               for i,(begin,end,literal) in enumerate(spans)]
+    start_conditions = _relative_start_conditions(page,page_number) if intervals else []
+    conditions = {c['kind']:c for c in start_conditions}
     lines = []
     for index, code in enumerate(codes):
         cy = (code[1]+code[3])/2
@@ -706,6 +1040,8 @@ def _relative_page(page, page_number, schedule):
                                if code[2]+2 < (w[0]+w[2])/2 < name_right))
         if not name:
             continue
+        if intervals and re.search(r'количество|численность',name,re.I) and re.search(r'рабоч|итр',name,re.I):
+            continue
         marked = sorted((max(first, rect.x0), min(last, rect.x1)) for colour, rect in fills
                         if min(colour) < .97 and rect.y0-.6 <= cy <= rect.y1+.6
                         and rect.x0 >= first-1 and rect.x1 <= last+2)
@@ -714,8 +1050,9 @@ def _relative_page(page, page_number, schedule):
             x = near if abs(near-x) <= 1 else x
             for i, (left, right) in enumerate(zip(bounds, bounds[1:])):
                 if x <= right:
-                    return round((i+(x-left)/(right-left))*step, 6)
-            return len(labels)*step
+                    begin,end,_ = spans[i]
+                    return round(begin-1+(x-left)/(right-left)*(end-begin+1), 6)
+            return spans[-1][1]
         segments = []
         for left, right in marked:
             begin, end = offset(left), offset(right)
@@ -737,11 +1074,30 @@ def _relative_page(page, page_number, schedule):
                       'duration_printed': _amount(duration[0]) if len(duration) == 1 else None,
                       'level': number.count('.')+1, 'parent': number.rsplit('.', 1)[0] if '.' in number else None,
                       'page': page_number, 'source': {'page': page_number, 'row': index+1}})
+        if intervals:
+            procurement = bool(re.search(r'^приобретени[ея]\s+оборудования\s+и\s+материалов',name,re.I))
+            condition = conditions.get('paid_advance' if procurement else 'signed_site_handover')
+            lines[-1]['relative_anchor_kind'] = condition['kind'] if condition else 'unknown'
+            lines[-1]['relative_anchor_source'] = condition if condition else None
     if not lines:
         return False
     schedule.update(calendar_basis='relative', relative_unit=unit, columns=columns, assumption=RELATIVE_ASSUMPTION)
+    if intervals:
+        by_code = {line['code']:line for line in lines}
+        for line in lines:
+            prefix = line['code']
+            line['parent'] = None
+            while '.' in prefix:
+                prefix = prefix.rsplit('.',1)[0]
+                if prefix in by_code and not by_code[prefix]['relative_segments']:
+                    line['parent'] = prefix
+                    break
+        schedule.update(assumption=RELATIVE_INTERVAL_ASSUMPTION,start_conditions=start_conditions,
+                        relative_interval_reader_version=RELATIVE_GPR_READER_VERSION)
+        if len(conditions)>1:
+            schedule.update(relative_origin_required=True,relative_origin_note=RELATIVE_ORIGIN_NOTE)
     schedule['lines'].extend(lines)
-    schedule['warnings'].append(RELATIVE_ASSUMPTION)
+    schedule['warnings'].append(schedule['assumption'])
     # Resource values are read in their own printed row, not inferred from bars.
     resource_labels = [w for w in words if re.search(r'количество|численность', w[4], re.I)
                        and w[1] >= codes[-1][1]]
@@ -771,7 +1127,26 @@ def _dated_bar_page(page, page_number, schedule):
     the name and the signature's right border are not extra data columns.
     Dates are source labels: either point bounds or explicitly printed ranges.
     """
+    across, down = _rules(page)
     grid = _Grid(page)
+    # Find the header's lower edge over its printed name column first. A
+    # footer frame can otherwise split even the metadata labels or move the
+    # page-wide grid's left edge before we recognise the header at all.
+    for word in _words(page):
+        if not word[4].lower().startswith('наименован'):
+            continue
+        x, y = (word[0]+word[2])/2, (word[1]+word[3])/2
+        below = [edge for edge, left, right in across if edge > y and left <= x <= right]
+        if not below:
+            continue
+        edge = min(below)
+        columns = _merge([x for x,y0,y1 in down if y0 < edge-1 <= y1])
+        candidate = _Grid(page, columns) if len(columns) >= 3 else None
+        if candidate and any(len(row) > 1 and _space(row[0]).startswith('№')
+                             and _space(row[1]).lower().startswith('наименован')
+                             for row in candidate.cells):
+            grid = candidate
+            break
     for header, row in enumerate(grid.cells):
         filled = [(i, _space(cell)) for i, cell in enumerate(row) if _space(cell)]
         if (len(filled) < 3 or not filled[0][1].startswith('№')
@@ -786,7 +1161,6 @@ def _dated_bar_page(page, page_number, schedule):
         # Keep every physical calendar column, including one without a label.
         # Only the labelled metadata columns may merge stray rules through text.
         # The table's horizontal border excludes a separate signature border.
-        across, down = _rules(page)
         first_calendar = filled[first-1][0]+1
         top, bottom = grid.band(header)
         segments = sorted((x0, x1) for y, x0, x1 in across
@@ -799,28 +1173,32 @@ def _dated_bar_page(page, page_number, schedule):
             # With no usable border keep the physical grid; an unread label
             # then makes dates unknown rather than removing calendar columns.
             right = grid.columns[-1]
-        calendar = [i for i in range(first_calendar, len(grid.columns)-1)
-                    if grid.columns[i] < right-1]
-        bounds = [grid.columns[i] for i, _ in filled[:first]] + [grid.columns[first_calendar]] + [
-            grid.columns[i+1] for i in calendar]
+        # A footer/signature frame can cross the calendar horizontally but
+        # does not divide its header. Only rules reaching the header's lower
+        # edge can bound calendar columns, including a column with no label.
+        physical = _merge([x for x,y0,y1 in down if y0 < bottom-1 <= y1
+                           and grid.columns[0]-1 <= x <= right+1] + [right])
+        if len(physical) < first+2:
+            continue
+        header_grid = _Grid(page, physical)
+        labelled = [(i, _space(cell)) for i, cell in enumerate(header_grid.cells[header])
+                    if _space(cell)]
+        if len(labelled) < first+1:
+            continue
+        calendar_left = physical[labelled[first-1][0]+1]
         if first == 2:
             # A signature frame below the body can cross both the name and
             # calendar in the page-wide grid. Only rules reaching the header
             # edge belong to this header. Printed column ordinals locate the
             # end of a merged name even when an early date label is missing.
-            physical = _merge([x for x,y0,y1 in down if y0 < bottom-1 <= y1
-                               and grid.columns[0]-1 <= x <= right+1] + [right])
-            if len(physical) < 4:
-                continue
-            header_grid = _Grid(page, physical)
             ordinal = [(i,_space(cell)) for i,cell in enumerate(header_grid.cells[header+1])
                        if _space(cell)] if header+1 < len(header_grid.cells) else []
             numbered = len(ordinal) >= 3 and [v for _,v in ordinal] == [str(i+1) for i in range(len(ordinal))]
             calendar_left = physical[ordinal[2][0]] if numbered else physical[2]
-            bounds = [grid.columns[i] for i,_ in filled[:first]] + [x for x in physical if x >= calendar_left]
-            grid = _Grid(page, bounds)
-            row = grid.cells[header]
-            calendar = list(range(first,len(bounds)-1))
+        bounds = [physical[i] for i,_ in labelled[:first]] + [x for x in physical if x >= calendar_left]
+        grid = _Grid(page, bounds)
+        row = grid.cells[header]
+        calendar = list(range(first,len(bounds)-1))
         assumption = CHART_DATES_ASSUMPTION if dated else CHART_INTERVALS_ASSUMPTION
         if dated:
             marks = [_CHART_DATE.findall(_space(row[i])) for i in calendar]
@@ -1608,13 +1986,25 @@ def _read(document, data: bytes = b'') -> dict:
                 continue
             estimate = None
     for item in out['estimates']:
+        pending = item.pop('_zero_heading_pending', None)
+        if pending:
+            _zero_heading_rejected(item, item['warnings'], pending)
+        item.pop('_zero_heading_conflicts', None)
+        item.pop('_zero_heading_blocked', None)
+        item.pop('_zero_heading_section_start', None)
+        item.pop('_zero_heading_structure_start', None)
         item.pop('section'), item.pop('group'), item.pop('headings'), item.pop('untitled')
         _check_estimate(item)
+        item['reader_version'] = ESTIMATE_READER_VERSION
         if not item['positions']:
             item['warnings'].append('В расчёте не найдено ни одной позиции с единицей, количеством и стоимостью.')
     if out['schedule']:
         out['schedule'].pop('section', None)
         _check_schedule(out['schedule'])
+        if relative_interval_cache(out['schedule']):
+            out['schedule']['relative_interval_reader_version'] = RELATIVE_GPR_READER_VERSION
+        if out['schedule'].get('assumption') in (CHART_DATES_ASSUMPTION, CHART_INTERVALS_ASSUMPTION):
+            out['schedule']['reader_version'] = GPR_READER_VERSION
         source_sha = hashlib.sha256(data).hexdigest()
         for annotation in out['schedule'].get('personnel_annotations') or []:
             annotation['source']['sha256'] = source_sha
@@ -1651,6 +2041,9 @@ def _read(document, data: bytes = b'') -> dict:
     out['signature_evidence'] = {'method': 'visible_edo_text', 'cryptographically_validated': False,
                                  'state': 'observed' if observed else 'unknown', 'observations': observed}
     out['price'] = price.read(condition_texts)
+    import developaid_contract_estimate_composition as composition
+    if composition.needs_read(out):
+        out['estimate_composition'] = composition.read(condition_texts)
     out['warnings'].extend(out['terms']['warnings'])
     out['warnings'].extend(out['price']['warnings'])
     if not out['estimates'] and not out['schedule'] and not mentioned \

@@ -41,7 +41,12 @@ jobs:
   monitor:
     name: Monitor regression tests
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Budget for the whole job, including dependency/browser preparation.
+    # On 03.12.2026 run 47021979638 reached 99% without a reported test
+    # failure before GitHub stopped it at 45 minutes. That is a lower bound,
+    # not a successful duration; allow 2x that observation. Keep the complete
+    # suite and the existing per-test timeout unchanged.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

@@ -429,12 +429,30 @@ def test_consumer_excludes_its_own_run_but_not_a_competing_release():
     assert queue.active_release(Runs([7, 8]), "7")
 
 
-def test_a_missing_shard_cannot_be_hidden_by_a_successful_rollup():
+@pytest.mark.parametrize("missing", sorted(JOBS))
+def test_a_missing_test_job_cannot_be_hidden_by_successful_checks(missing):
     api = FakeGitHub()
     api.snapshot["jobs"][queue.TEST_WORKFLOW] = [j for j in api.snapshot["jobs"][queue.TEST_WORKFLOW]
-                                                 if j["name"] != "Доля 3"]
+                                                 if j["name"] != missing]
     assert "CI jobs" in queue.dispatch(api, ready(), ACTORS, JOBS, "run")
     assert not api.writes
+
+
+def test_an_older_six_way_green_run_cannot_satisfy_eight_way_trusted_main(tmp_path):
+    workflow = tmp_path / ".github/workflows/tests-on-pr.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("jobs:\n  test:\n    strategy:\n      matrix:\n"
+                        "        shard: [1, 2, 3, 4, 5, 6, 7, 8]\n", encoding="utf-8")
+    required = queue.test_jobs(tmp_path)
+    assert required == {"Полный набор", *(f"Доля {n}" for n in range(1, 9))}
+    snapshot = ready()
+    snapshot["jobs"][queue.TEST_WORKFLOW] = [
+        job for job in snapshot["jobs"][queue.TEST_WORKFLOW]
+        if job["name"] not in {"Доля 7", "Доля 8"}]
+    snapshot["checks"] = [check for check in snapshot["checks"]
+                          if check["name"] not in {"Доля 7", "Доля 8"}]
+    assert queue.refusal(snapshot, ACTORS, required - {"Доля 7", "Доля 8"}) == ""
+    assert "CI jobs" in queue.refusal(snapshot, ACTORS, required)
 
 
 def test_a_new_pending_workflow_blocks_even_before_it_creates_check_runs():

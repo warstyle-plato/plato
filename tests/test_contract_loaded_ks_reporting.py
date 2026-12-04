@@ -1,9 +1,7 @@
 """Loaded-act reporting zeros do not become evidence of physical work on site."""
-import ast
 import copy
 import io
 import hashlib
-from pathlib import Path
 import time
 
 import pytest
@@ -327,12 +325,10 @@ def test_old_consumer_without_reporting_projection_fails_zero_expectation(monkey
 
 
 def _current_guard():
-    source = (Path(fact.__file__).parent / 'engine/monitor_cumulative.py').read_text()
-    node = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
-                and node.name == '_monitor_contract_gpr_current')
-    namespace = {}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), 'native_contract_current_guard', 'exec'), namespace)
-    return namespace[node.name]
+    # The retained-ticket guard now composes native book and GPR/source checks.
+    # Load the real engine dependency chain rather than one incomplete AST node.
+    import main
+    return main.core._monitor_contract_gpr_current
 
 
 def _completed(store, ticket, owner, purpose):

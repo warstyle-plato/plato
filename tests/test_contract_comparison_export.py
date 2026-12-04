@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import copy
+import contextlib
 import datetime as dt
 import io
 import json
@@ -184,6 +185,8 @@ def route(tmp_path, monkeypatch):
     source = ast.parse((ROOT / "engine/monitor_cumulative.py").read_bytes())
     names = {"MonitorCumulativeAuth", "MonitorCumulativeProject", "MonitorContractsBuild", "MonitorContractDocuments",
              "MonitorContractComparisonExport", "_monitor_cumulative_day", "_monitor_contract_gpr_current",
+             "_monitor_contract_book_current", "_monitor_contract_gpr_sources_current", "_monitor_contract_export_current",
+             "_monitor_contract_comparison_xlsx",
              "monitor_contract_comparison_xlsx"}
     nodes = [n for n in source.body if isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name in names]
     key = [KEY]
@@ -191,7 +194,7 @@ def route(tmp_path, monkeypatch):
         if given != key[0]:
             raise HTTPException(403, "Нет доступа")
     scope = dict(BaseModel=BaseModel, _CumulativeField=Field, _CumulativeValidator=field_validator, re=re,
-                 Response=Response, HTTPException=HTTPException, logging=logging,
+                 Response=Response, HTTPException=HTTPException, logging=logging, contextlib=contextlib,
                  app=SimpleNamespace(post=lambda *a, **k: lambda fn: fn), _require_admin_key=require_key,
                  _env_str=lambda *a: key[0], developaid_monitor=SimpleNamespace(_SNAPSHOT_DIR=tmp_path))
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "<exact-native-export-route>", "exec"), scope)

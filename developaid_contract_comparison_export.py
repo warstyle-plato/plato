@@ -158,6 +158,60 @@ def _percent(value) -> str:
     return "" if value is None else f"{_number(value) * 100:.1f}%"
 
 
+def _single_source_position_comment(meta, comparison, source, comment):
+    """Cite only an exact single native source when no composition was supplied."""
+    if 'estimate_composition' in comparison or 'source_document' in source:
+        return comment
+    sha = source.get('source_sha256')
+    if type(sha) is not str or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
+        return comment
+    if any(type(source.get(key)) is not int or source[key] < 0 for key in ('estimate', 'index')):
+        return comment
+    documents = meta.get('source_documents')
+    if not isinstance(documents, list):
+        return comment
+    matches = [item for item in documents if isinstance(item, dict) and item.get('sha256') == sha]
+    if len(matches) != 1:
+        return comment
+    title = matches[0].get('title')
+    number = source.get('number')
+    if type(title) is not str or not title.strip() or type(number) is not str or not number.strip():
+        return comment
+    if 'source_title' in source and source['source_title'] != title:
+        return comment
+    return (comment+' Источник позиции РДС: '+title+'; SHA256: '+sha+
+            '; индекс расчёта в PDF '+str(source['estimate'])+
+            '; индекс позиции '+str(source['index'])+'; исходный номер позиции '+number+
+            '. Номер страницы не передан в данные выгрузки.').strip()
+
+
+def _source_only_position_comment(meta, heading):
+    """Describe an unpriced source item without inventing price or lineage."""
+    reason = heading.get('unknown_reason') or 'Отдельная стоимость в источнике не указана.'
+    comment = ('Исходная позиция РДС. '+reason+
+        ' Количество этой записи не принято за объём родительской работы.')
+    cells = heading.get('source_cost_cells')
+    if isinstance(cells, list) and len(cells) == 6:
+        comment += ' Исходные ячейки цены и стоимости: '+json.dumps(cells, ensure_ascii=False)+'.'
+    lineage = heading.get('source_document')
+    if not isinstance(lineage, dict):
+        lineage = {}
+    sha = heading.get('source_sha256')
+    documents = meta.get('source_documents')
+    matches = ([item for item in documents if isinstance(item, dict) and item.get('sha256') == sha]
+               if isinstance(documents, list) else [])
+    if (type(sha) is not str or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha)
+            or lineage.get('sha256') != sha or len(matches) != 1):
+        return comment+' Источник этой записи в данных выгрузки однозначно не определён; ссылка не подставлена.'
+    title = lineage.get('filename') or matches[0].get('title') or ''
+    comment += ' Источник позиции РДС: '+str(title)+'; SHA256: '+sha
+    page = lineage.get('page')
+    comment += '; страница '+(str(page) if type(page) is int and page > 0 else 'не прочитана')
+    index = lineage.get('estimate_index')
+    comment += '; индекс расчёта в PDF '+(str(index) if type(index) is int and index >= 0 else 'не определён')
+    return comment+'; исходный номер позиции '+str(heading.get('number') or 'не прочитан')+'.'
+
+
 def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "", filter: str = "all") -> bytes:
     """One original RDS position per row; qualifications remain in cell comments."""
     if filter != 'all' or query.strip() or len(rows) > MAX_ROWS or rows != comparison.get('rows') or \
@@ -167,7 +221,10 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
     sheet = book.active
     sheet.title = 'РДС — план и факт'
     book.properties.creator = 'DevelopAid'
-    labels = COLUMN_LABELS
+    source_quantity = any(heading.get('source_only_unknown') is True
+                          for heading in comparison.get('headings') or [])
+    labels = COLUMN_LABELS + (('Количество по РДС',) if source_quantity else ())
+    column_count = len(labels)
     label = meta.get('label') or {}
 
     def put(row, column, value, comment=''):
@@ -188,7 +245,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
             {'ks2': 'КС-2', 'ks6a': 'КС-6а'}.get(comparison.get('source'), 'источник не определён')),
         1):
         put(row, 1, text)
-        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=len(EXPORT_FIELDS))
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=column_count)
     sheet['A1'].font = Font(name='Calibri', size=15, bold=True)
     sheet.row_dimensions[2].height = 30
     sheet['A3'].comment = Comment(_text('\n'.join(filter_none([
@@ -205,8 +262,14 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         put(5, first, title)
         if first != last:
             sheet.merge_cells(start_row=5, start_column=first, end_row=5, end_column=last)
+    if source_quantity:
+        put(5, column_count, 'Исходный документ')
     for column, text in enumerate(labels, 1):
         put(6, column, text)
+    source_quantity_notice = ('Количество из исходного документа. Само по себе оно не подтверждает выполнение '
+                              'и не задаёт план на дату')
+    if source_quantity:
+        sheet.cell(6, column_count).comment = Comment(source_quantity_notice, 'DevelopAid')
     for row in (5, 6):
         for cell in sheet[row]:
             cell.fill = PatternFill('solid', fgColor='1F4E78')
@@ -255,20 +318,30 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
     for heading in comparison.get('headings') or []:
         headings.setdefault(heading['before_position'], []).append(heading)
     excel_row = 6
+    def write_heading(heading):
+        nonlocal excel_row
+        excel_row += 1
+        put(excel_row, 1, heading.get('number') or '')
+        heading_comment = ''
+        if heading.get('source_only_unknown') is True:
+            heading_comment = _source_only_position_comment(meta, heading)
+            put(excel_row, 3, heading.get('unit') or '')
+            put(excel_row, column_count, _number(heading.get('quantity')), source_quantity_notice)
+        elif heading.get('source_section_unknown') is True:
+            heading_comment = 'Исходный заголовок РДС. '+(heading.get('unknown_reason') or
+                'Граница раздела не подтверждена; принадлежность следующих работ не определена.')
+        elif heading.get('quantity') is not None and heading.get('unit'):
+            heading_comment = 'Объём по заголовку РДС: '+format(_number(heading['quantity']), 'g').replace('.', ',')+' '+heading['unit']+'. Объёмы отдельных операций в него не складываются.'
+        put(excel_row, 2, heading.get('name') or '', heading_comment)
+        from developaid_contract_hierarchy import style_row
+        style_row(sheet, excel_row, heading.get('number'), corpus=not heading.get('number'))
     for ordinal, original in enumerate(rows):
         source = reporting_row(original)
         schedule_report = source.get('schedule_reporting') or {}
         if schedule_report.get('schema') != SCHEDULE_REPORTING_SCHEMA:
             schedule_report = {}
         for heading in headings.get(ordinal, []):
-            excel_row += 1
-            put(excel_row, 1, heading.get('number') or '')
-            heading_comment = ''
-            if heading.get('quantity') is not None and heading.get('unit'):
-                heading_comment = 'Объём по заголовку РДС: '+format(_number(heading['quantity']), 'g').replace('.', ',')+' '+heading['unit']+'. Объёмы отдельных операций в него не складываются.'
-            put(excel_row, 2, heading.get('name') or '', heading_comment)
-            from developaid_contract_hierarchy import style_row
-            style_row(sheet, excel_row, heading.get('number'), corpus=not heading.get('number'))
+            write_heading(heading)
         excel_row += 1
         for column, field in enumerate(EXPORT_FIELDS, 1):
             value = source.get(field)
@@ -281,6 +354,16 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
             elif column >= 6 and not (measure and measure.get('kind') == 'unknown'):
                 value = _number(value)
             comment = measure.get('basis') or (source.get('comments') or {}).get(field) or ''
+            lineage = source.get('source_document') or {}
+            if (field == 'name' and (comparison.get('estimate_composition') or {}).get('state') == 'known'
+                    and lineage.get('sha256') == source.get('source_sha256') and lineage.get('sha256')):
+                comment = (comment+' Источник позиции РДС: '+str(lineage.get('filename') or lineage.get('title') or '')+
+                    '; SHA256: '+lineage['sha256']+'; приложение № '+str(lineage.get('annex') or 'не прочитано')+
+                    '; страница '+str(lineage['page'] if lineage.get('page') is not None else 'не прочитана')+
+                    '; индекс расчёта в PDF '+str(lineage['estimate_index'])+
+                    '; исходный номер позиции '+str(lineage.get('position_number') or 'не прочитан')+'.').strip()
+            elif field == 'name':
+                comment = _single_source_position_comment(meta, comparison, source, comment)
             if column in (4, 5) and value is not None:
                 comment = (comment+' '+date_comment).strip()
             cell = put(excel_row, column, value, comment)
@@ -323,11 +406,15 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         style_row(sheet, excel_row, source.get('number'))
         sheet.row_dimensions[excel_row].height = min(90, max(60 if schedule_report else 30,
             14*(len(str(source.get('name') or ''))//48+1)))
-    widths = COLUMN_WIDTHS
+    # A source-only item may be the last physical row of the RDS. It is not a
+    # priced row, so the ordinary priced-position loop never visits its slot.
+    for heading in headings.get(len(rows), []):
+        write_heading(heading)
+    widths = COLUMN_WIDTHS + ((18,) if source_quantity else ())
     for column, width in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
     sheet.freeze_panes = None
-    sheet.auto_filter.ref = f'A6:{get_column_letter(len(EXPORT_FIELDS))}{excel_row}'
+    sheet.auto_filter.ref = f'A6:{get_column_letter(column_count)}{excel_row}'
     sheet.print_title_rows = '5:6'
     sheet.print_options.horizontalCentered = True
     sheet.page_setup.orientation = 'landscape'
@@ -339,6 +426,12 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         excel_row+=2
         raw=(statement.get('cash') or {}).get('source') or {}
         put(excel_row,2,'Сверка исходной КС-6а — денежное закрытие, не оплата')
+        from developaid_contract_period_stream import describe
+        for text in describe(statement.get('source_selection'), _money):
+            excel_row+=1
+            put(excel_row,2,text)
+            sheet.merge_cells(start_row=excel_row,start_column=2,end_row=excel_row,end_column=len(EXPORT_FIELDS))
+            sheet.row_dimensions[excel_row].height=48
         for key,label in (('work','Работы по исходной КС-6а'),('material','Материалы по исходной КС-6а'),('total','Всего по исходной КС-6а')):
             excel_row+=1;put(excel_row,2,label)
             put(excel_row,COLUMN_INDEX[{'work':'work_fact','material':'material_fact','total':'combined_fact'}[key]],_number(raw.get(key)),statement.get('date_basis') or '').number_format='#,##0.00'
@@ -358,7 +451,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         if statement.get('preliminary'):note+=' Даты части актов предварительные, получены из подписания.'
         put(excel_row,2,note);sheet.merge_cells(start_row=excel_row,start_column=2,end_row=excel_row,end_column=len(EXPORT_FIELDS))
         sheet.row_dimensions[excel_row].height=32
-    sheet.print_area = f'A1:{get_column_letter(len(EXPORT_FIELDS))}{excel_row}'
+    sheet.print_area = f'A1:{get_column_letter(column_count)}{excel_row}'
     sheet.oddFooter.center.text = 'Страница &P из &N'
     output = io.BytesIO()
     book.save(output)

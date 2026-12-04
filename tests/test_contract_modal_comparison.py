@@ -154,7 +154,7 @@ def test_late_response_after_close_does_not_restore_contract_data(compared):
         page.wait_for_function('document.getElementById("contractDialog").open')
         assert len(pending)==1
         page.locator('#contractDialogClose').click()
-        with page.expect_response('**/monitor/contracts/documents'):
+        with page.expect_response('**/monitor/contracts/card-v1/documents'):
             pending[0].fulfill(json={'pending':False,'ok':True,**compared})
         page.evaluate('()=>new Promise(requestAnimationFrame)')
         expect(page.locator('#contractsDetails')).to_be_empty()

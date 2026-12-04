@@ -1,5 +1,7 @@
 """The normal contract card presents the shared v4 projection on phone and desktop."""
 import copy
+
+from tests.contract_card_transport_fixture import partial_display_card
 import pytest
 from playwright.sync_api import expect
 import developaid_contract_gpr_export as export
@@ -31,8 +33,9 @@ def source_state():
 @pytest.mark.parametrize('width',[390,1440])
 def test_card_shared_projection_distinguishes_calendar_risk_and_shows_unallocated_company_facts(width):
     state=source_state();before=copy.deepcopy(state)
-    dto={'ok':True,'pending':False,'ticket':'a'*32,'contract_id':CONTRACT,'documents':[],
+    dto={'ok':True,'pending':False,'contract_id':CONTRACT,'documents':[],
          'gpr':state,'gpr_export':{'available':True,'revision':'d'*64,'filename':'Fixture.xlsx'}}
+    dto=partial_display_card(dto,expected_contract_id=CONTRACT)
     with browser_page(width) as (page,responses,errors):
         page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json=dto))
         page.locator('#contractsTab').click();page.locator('tr[data-contract-id="'+CONTRACT+'"] .contract-open').click()
@@ -72,8 +75,9 @@ def test_card_keeps_each_latest_company_direction_beside_an_available_resource_p
     second['workers']=15;second['candidates'][0]['party']='Исполнитель (кладка)'
     second['candidates'][0]['personnel_key']='e'*64
     crew.update(available=True,company_rows=[first,second])
-    dto={'ok':True,'pending':False,'ticket':'a'*32,'contract_id':CONTRACT,'documents':[],
+    dto={'ok':True,'pending':False,'contract_id':CONTRACT,'documents':[],
          'gpr':state,'gpr_export':{'available':True,'revision':'d'*64,'filename':'Fixture.xlsx'}}
+    dto=partial_display_card(dto,expected_contract_id=CONTRACT)
     with browser_page(width) as (page,responses,errors):
         page.route('**/monitor/contracts/documents',lambda route:route.fulfill(json=dto))
         page.locator('#contractsTab').click();page.locator('tr[data-contract-id="'+CONTRACT+'"] .contract-open').click()

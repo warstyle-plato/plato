@@ -212,8 +212,8 @@ def test_decorators_keep_metadata_and_source_consumers():
 
 
 @pytest.mark.parametrize('admit', [True, False])
-@pytest.mark.parametrize('unidentified_amount', [0, 5])
-def test_full_native_history_payments_and_daily_dto_equal_without_cache(tmp_path,monkeypatch,admit,unidentified_amount):
+@pytest.mark.parametrize('undated_amount', [0, 5])
+def test_full_native_history_payments_and_daily_dto_equal_without_cache(tmp_path,monkeypatch,admit,undated_amount):
     monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
     project,cut = 'Synthetic complete matching','2026-11-06'
     ledgers.store_archive(project,archive([('A.xlsx',ks()),('B.xlsx',ks(number='B-24'))]),'2026-10-01','first.zip')
@@ -225,7 +225,7 @@ def test_full_native_history_payments_and_daily_dto_equal_without_cache(tmp_path
     for index,number in enumerate(('A-12','B-24'),9):
         for col,value in ((2,'ООО «Подрядчик»'),(3,number),(4,dt.date(2026,1,1)),(8,1000),(12,900)):sheet.cell(index,col,value)
     pay=book.create_sheet('Реестр платежей')
-    for index,(number,date,amount) in enumerate((('A-12',dt.date(2026,1,1),100),('A-12',dt.date(2026,1,1),-25),('A-12',None,unidentified_amount),('B-24',dt.date(2026,1,1),0)),10):
+    for index,(number,date,amount) in enumerate((('A-12',dt.date(2026,1,1),100),('A-12',dt.date(2026,1,1),-25),('A-12',None,undated_amount),('B-24',dt.date(2026,1,1),0)),10):
         for col,value in ((2,'Подрядчик ООО'),(3,number),(4,date),(6,'Аванс'),(9,dt.date(2026,10,5)),(10,amount)):pay.cell(index,col,value)
     book.save(folder/'2026-11-01.xlsx');book.close()
     reports=[{'date':'2026-11-02','parsed':{'contractors':[], 'works':[
@@ -245,11 +245,11 @@ def test_full_native_history_payments_and_daily_dto_equal_without_cache(tmp_path
     assert actual == expected
     assert json.dumps(jsonable_encoder(actual),ensure_ascii=False) == json.dumps(jsonable_encoder(expected),ensure_ascii=False)
     by_number={row['contract']:row for row in actual['rows']}
-    # A zero observation cannot make cash unknown; a nonzero payment with
-    # an unconfirmed contract date still prevents a complete paid amount.
-    assert by_number['A-12']['advance']['paid'] == (None if unidentified_amount else 75)
-    assert by_number['A-12']['advance']['confirmed_paid'] == 75
-    assert by_number['A-12']['advance']['unmatched_candidates'] == int(bool(unidentified_amount))
+    # A-12 is unique in the complete project roster. Its undated payment
+    # belongs to the same contract, including a signed adjustment and zero.
+    assert by_number['A-12']['advance']['paid'] == 75 + undated_amount
+    assert by_number['A-12']['advance']['confirmed_paid'] == 75 + undated_amount
+    assert by_number['A-12']['advance']['unmatched_candidates'] == 0
     assert by_number['B-24']['advance']['paid'] == 0
     assert len(by_number['A-12']['progress']['series']) == 2
     assert actual['unmatched_works']

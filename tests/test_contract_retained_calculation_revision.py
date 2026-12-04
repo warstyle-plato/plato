@@ -28,7 +28,9 @@ def retained(root, result, *, ticket='a'*32, revision='', key=KEY, session='', p
     {'control':{'components':{'material':{'counted':120.0}}}},
     {'comparison':{'lines':[]}}, {'gpr':{'presentation':{'schema':'contract-gpr-known-state-v9'}}}])
 @pytest.mark.parametrize('revision',[None,'contract-gpr-calendar-rds-plan-fact-v4',
-    'contract-gpr-source-material-components-v5','contract-gpr-source-material-components-v6','contract-gpr-source-material-components-v7',False,{},''])
+    'contract-gpr-source-material-components-v5','contract-gpr-source-material-components-v6','contract-gpr-source-material-components-v7',
+    'contract-gpr-source-material-components-v8','contract-gpr-source-material-components-v9',
+    'contract-gpr-source-material-components-v10',False,{},''])
 def test_old_calculated_dto_refused_even_without_a_source_binding(api,body,revision):  # noqa:F811
     client,root=api
     result={'ok':True,**body}
@@ -52,6 +54,26 @@ def test_every_old_method_piece_refused_without_loading_or_rewriting_the_dto(api
     assert {suffix:store._path('a'*32,suffix).read_bytes() for suffix in before}==before
     assert post(client,'contracts/result-part',ticket='a'*32,offset=offset,key='wrong').status_code==403
     assert post(client,'contracts/result-part',ticket='a'*32,offset=offset,session='other').status_code==404
+
+
+@pytest.mark.parametrize('offset',[None,0,jobs.RESULT_PART_BYTES])
+@pytest.mark.parametrize('legacy',[9,10])
+def test_price_stale_row_without_term_proof_cannot_replay_after_the_new_method(api,monkeypatch,offset,legacy):  # noqa:F811
+    client,root=api
+    old='contract-gpr-source-material-components-v'+str(legacy)
+    result={'ok':True,'register':{'rows':[{'deadline':'2027-03-20',
+        'source_correction':{'warning':'Price source changed'},
+        'register_display':{'finish':{'state':'unknown','date':None}}}]},
+        'contract_calculation_revision':old,'padding':'x'*(2*jobs.RESULT_PART_BYTES)}
+    store=retained(root,result,revision=old+'-book-seal-v2')
+    before={suffix:store._path('a'*32,suffix).read_bytes() for suffix in ('json','result')}
+    if offset is None:
+        response=poll(client,'a'*32)
+    else:
+        monkeypatch.setattr(jobs.Store,'poll',lambda *a,**k:pytest.fail('v9 piece must be rejected before DTO decode'))
+        response=post(client,'contracts/result-part',ticket='a'*32,offset=offset)
+    assert response.status_code==409 and response.headers['x-monitor-job-error']=='calculation_changed'
+    assert {suffix:store._path('a'*32,suffix).read_bytes() for suffix in before}==before
 
 
 def test_fresh_producer_stamps_calculation_once_and_middle_piece_needs_no_full_decode(api,monkeypatch):  # noqa:F811

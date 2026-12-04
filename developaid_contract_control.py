@@ -40,7 +40,7 @@ import datetime as dt
 import developaid_contract_plan as plan
 from developaid_monitor_statement_union import _unit
 
-CALCULATION_REVISION = 'contract-gpr-source-material-components-v8'
+CALCULATION_REVISION = 'contract-gpr-source-material-components-v11'
 BOOK_READ_ADMISSION_REVISION = CALCULATION_REVISION+'-book-seal-v2'
 
 

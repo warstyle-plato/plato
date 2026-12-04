@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import ipaddress
+import inspect
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -93,6 +95,41 @@ def _refuse_external(sock, address) -> None:
         f"тесты не ходят во внешнюю сеть: {where} (tests/conftest.py)")
 
 
+def _offline_dns_host(host) -> bool:
+    """Numeric/local lookup keeps native arguments; external names need no DNS."""
+    if host is None:
+        return True
+    if isinstance(host, str):
+        name = str.__str__(host)
+    elif isinstance(host, bytes):
+        try:
+            name = bytes.decode(host, "ascii")
+        except UnicodeDecodeError:
+            return False
+    else:
+        # getaddrinfo itself owns TypeError for unsupported host types. Do not
+        # turn an arbitrary object's __str__ into a resolvable hostname.
+        return True
+    if name == "" or name.lower() in {"localhost", "localhost."}:
+        return True
+    try:
+        address, separator, zone = name.partition("%")
+        ip = ipaddress.ip_address(address)
+        return not separator or (ip.version == 6 and
+            re.fullmatch(r"[0-9A-Za-z_.:-]+", zone) is not None)
+    except ValueError:
+        pass
+    # libc also accepts abbreviated/octal/hex IPv4. inet_aton does no lookup;
+    # a FULL ASCII grammar prevents it accepting a whitespace/suffix prefix.
+    if re.fullmatch(r"(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\.(?:0[xX][0-9a-fA-F]+|[0-9]+)){0,3}", name):
+        try:
+            socket.inet_aton(name)
+            return True
+        except OSError:
+            pass
+    return False
+
+
 if os.environ.get("TESTS_ALLOW_NETWORK", "").strip() not in {"1", "true", "yes"}:
     # Прокси на localhost провёл бы запрос наружу мимо запрета: соединение
     # с ним локальное, а ответ — чужой.
@@ -101,6 +138,25 @@ if os.environ.get("TESTS_ALLOW_NETWORK", "").strip() not in {"1", "true", "yes"}
         os.environ.pop(_name.lower(), None)
     _socket_connect = socket.socket.connect
     _socket_connect_ex = socket.socket.connect_ex
+    _socket_getaddrinfo = socket.getaddrinfo
+    _getaddrinfo_signature = inspect.signature(_socket_getaddrinfo)
+
+    def _getaddrinfo(*args, **kwargs):
+        bound = _getaddrinfo_signature.bind(*args, **kwargs)
+        host = bound.arguments["host"]
+        if not _offline_dns_host(host):
+            label = str.__repr__(host) if isinstance(host, str) else bytes.__repr__(host)
+            where = "DNS:" + label
+            test = os.environ.get("PYTEST_CURRENT_TEST", "(вне теста)").split(" (", 1)[0]
+            _EXTERNAL_ATTEMPTS.setdefault(where, set()).add(test)
+            raise socket.gaierror(socket.EAI_NONAME,
+                f"тесты не разрешают внешнее имя: {where} (tests/conftest.py)")
+        return _socket_getaddrinfo(*args, **kwargs)
+
+    # Pytest and `from tests import conftest` can load this file as distinct
+    # modules. A second boundary must bind the public resolver parameters,
+    # rather than treating the first wrapper's *args/**kwargs as its API.
+    _getaddrinfo.__signature__ = _getaddrinfo_signature
 
     def _connect(self, address):
         _refuse_external(self, address)
@@ -112,6 +168,7 @@ if os.environ.get("TESTS_ALLOW_NETWORK", "").strip() not in {"1", "true", "yes"}
 
     socket.socket.connect = _connect
     socket.socket.connect_ex = _connect_ex
+    socket.getaddrinfo = _getaddrinfo
 
 
 def pytest_terminal_summary(terminalreporter):

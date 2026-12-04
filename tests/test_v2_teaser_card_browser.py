@@ -36,7 +36,6 @@ def test_v2_applies_only_the_ready_current_server_card(monkeypatch, tmp_path, wi
 
     app = prepare_teaser(monkeypatch, tmp_path, gns)
     calculated = []
-    answered = []
     with serve(app, 18371 + (width == 390)) as base:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=str(chromium_or_skip()))
@@ -45,18 +44,23 @@ def test_v2_applies_only_the_ready_current_server_card(monkeypatch, tmp_path, wi
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.on("request", lambda req: calculated.append(req.post_data_json)
                     if req.method == "POST" and req.url.endswith("/api/v2/calculate") else None)
-            page.on("response", lambda response: answered.append({"request": response.request.post_data_json,
-                    "status": response.status, "data": response.json()})
-                    if response.url.endswith(protocol.ANSWER_PATH) else None)
             page.goto(base + "/v2", wait_until="networkidle")
             page.set_input_files("#v2TeaserUpload", {"name": "test.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-test"})
             page.get_by_role("button", name="Перейти к вопросам (2)").wait_for(timeout=15000)
             assert page.locator("#v2TeaserApply").count() == 0
             assert not calculated
             page.get_by_role("button", name="Перейти к вопросам (2)").click()
-            page.locator('#v2TeaserQuestion [data-teaser-choice="1"]').click()  # explicitly take relief
+            # The next question can render before a response callback's JSON
+            # read finishes. Observe this POST before clicking, then read its
+            # body explicitly instead of racing a mutable callback list.
+            with page.expect_response(lambda response: response.url.endswith(protocol.ANSWER_PATH)
+                    and response.request.method == "POST"
+                    and response.request.post_data_json.get("queue_revision") == 0) as first_answer:
+                page.locator('#v2TeaserQuestion [data-teaser-choice="1"]').click()  # explicitly take relief
+            response = first_answer.value
+            first = {"request": response.request.post_data_json, "status": response.status,
+                     "data": response.json()}
             page.locator("#v2TeaserQuestion").get_by_role("button", name="Бизнес", exact=True).wait_for()
-            first = answered[0]
             assert first["status"] == 200
             assert first["request"]["queue_revision"] == 0
             assert len(first["request"]["question_token"]) == 64
@@ -69,11 +73,17 @@ def test_v2_applies_only_the_ready_current_server_card(monkeypatch, tmp_path, wi
             assert current["queue_revision"] == first["data"]["card"]["queue_revision"] == 1
             assert current["question_token"] == first["data"]["card"]["question_token"]
             assert not calculated
-            page.locator("#v2TeaserQuestion").get_by_role("button", name="Бизнес", exact=True).click()
+            with page.expect_response(lambda response: response.url.endswith(protocol.ANSWER_PATH)
+                    and response.request.method == "POST"
+                    and response.request.post_data_json.get("queue_revision") == 1) as second_answer:
+                page.locator("#v2TeaserQuestion").get_by_role("button", name="Бизнес", exact=True).click()
+            response = second_answer.value
+            second = {"request": response.request.post_data_json, "status": response.status,
+                      "data": response.json()}
             page.locator("#v2TeaserApply").wait_for()
-            assert answered[-1]["status"] == 200
-            assert answered[-1]["request"]["queue_revision"] == 1
-            assert answered[-1]["request"]["question_token"] == current["question_token"]
+            assert second["status"] == 200
+            assert second["request"]["queue_revision"] == 1
+            assert second["request"]["question_token"] == current["question_token"]
             assert current["question_token"] != first["request"]["question_token"]
             assert not calculated
             page.evaluate("() => { form.draft.inputs.purchase_price_mln = 999; }")

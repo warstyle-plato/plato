@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import expect
 
 import main
+import developaid_contract_document_delivery as delivery
 import developaid_contract_identity_store as journal
 import developaid_monitor_contracts as contracts
 from test_contract_source_correction import pair, confirm, PROJECT, CUT
@@ -67,12 +68,16 @@ def test_actual_page_confirms_once_and_reads_new_decision_from_native_api(pair, 
     original = (pair['root']/journal.LOG).read_bytes()
     api = TestClient(main.core.app)
     calls = []
+    native_card_replies = []
 
     def native(route):
         path = urlparse(route.request.url).path
         body = route.request.post_data_json
         calls.append((path, body))
         response = api.post(path, json=body)
+        if path.startswith('/monitor/contracts/card-v1/'):
+            # These are genuine ASGI admission/part bytes, not DISPLAY fixture JSON.
+            native_card_replies.append((path, body, response.status_code, response.json()))
         route.fulfill(status=response.status_code, body=response.content,
                       headers={'content-type': 'application/json', 'cache-control': 'private, no-store'})
 
@@ -80,6 +85,9 @@ def test_actual_page_confirms_once_and_reads_new_decision_from_native_api(pair, 
         page.route('**/monitor/contracts/identity/**', native)
         for path in ['build', 'result-part', 'result', 'documents', 'document-upload']:
             page.route('**/monitor/contracts/'+path, native)
+        # Register last, directly: the synthetic legacy DISPLAY adapter must not
+        # wrap or manufacture replies for this test's real native API transport.
+        page.card_protocol_fixture.original_route('**/monitor/contracts/card-v1/**', native)
         page.locator('#project').fill(PROJECT)
         page.locator('#cut').fill(CUT)
         page.locator('#contractsTab').click()
@@ -121,6 +129,24 @@ def test_actual_page_confirms_once_and_reads_new_decision_from_native_api(pair, 
         assert row['completed'] == 400
         assert sum(path.endswith('/correct-sources') for path, _ in calls) == 1
         assert sum(path.endswith('/correction-inventory') for path, _ in calls) == 2
+        admissions = [(path, body, status, reply) for path, body, status, reply in native_card_replies
+                      if not path.endswith('/result-part')]
+        assert [path.rsplit('/', 1)[-1] for path, _, _, _ in admissions] == [
+            'documents', 'document-upload', 'document-upload']
+        assert all(status in {200, 202} and reply['ticket'] == body['ticket']
+                   for _, body, status, reply in admissions)
+        admission_tickets = {body['ticket'] for _, body, _, _ in admissions}
+        assert len(admission_tickets) == 3
+        parts = [(body, status, reply) for path, body, status, reply in native_card_replies
+                 if path.endswith('/result-part')]
+        assert {body['ticket'] for body, _, _ in parts} == admission_tickets
+        complete_parts = [(body, reply['result_part']) for body, status, reply in parts if status == 200]
+        assert {body['ticket'] for body, _ in complete_parts if body['offset'] == 0} == admission_tickets
+        assert all(part['offset'] == body['offset'] and part['purpose'] == delivery.PURPOSE
+                   for body, part in complete_parts)
+        assert not page.card_protocol_fixture.results  # no synthetic card/result repair
+        assert not any(path in {'/monitor/contracts/documents', '/monitor/contracts/document-upload'}
+                       for path, _ in calls)
         assert not errors
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 

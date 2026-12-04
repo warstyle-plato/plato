@@ -1,6 +1,8 @@
 """The native card shows the calendar on phones without hiding execution below it."""
 import contextlib
 import copy
+
+from tests.contract_card_transport_fixture import partial_display_card
 import datetime as dt
 
 import pytest
@@ -52,8 +54,8 @@ def gpr_state(preview=False):
 def gpr_page(width, preview=False):
     state = gpr_state(preview)
     with browser_page(width) as (page, _, errors):
-        page.route('**/monitor/contracts/documents', lambda route: route.fulfill(json={
-            'ok': True, 'pending': False, 'documents': [], 'gpr': state}))
+        page.route('**/monitor/contracts/documents', lambda route: route.fulfill(json=partial_display_card({
+            'ok': True, 'pending': False, 'documents': [], 'gpr': state}, expected_contract_id=CONTRACT)))
         page.locator('#contractsTab').click()
         page.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-open').click()
         page.locator('#contractGprBody[aria-busy="false"]').wait_for(state='attached')

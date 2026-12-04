@@ -38,12 +38,8 @@ def position_source(item):
 
 
 def period_source(item, period):
-    parent = item.get('source') or {}
-    # Annual AU/AW coordinates must not become a period's L/N.
-    out = {k: parent[k] for k in ('filename','sheet','row','file_sha256','snapshot_id','source_date') if k in parent}
-    out.setdefault('file_sha256', item.get('file_sha256'))
-    out.update(period.get('source') or {})
-    return out
+    from developaid_contract_period_stream import source
+    return source(item, period)
 
 
 def component_source(source, component):
@@ -119,16 +115,24 @@ def _event_signature(act,found):
         act.get('dated_by') or '',act.get('preliminary') is True,identity)
 
 
-def observations(found):
+def source_observations(found):
+    """The one admitted candidate set for both reconciliation and valuation."""
     rows = list((found or {}).get('acts') or []) + list((found or {}).get('zero_acts') or [])
     for item in (found or {}).get('unread') or []:
+        from developaid_contract_period_stream import blocked
+        if blocked(item):
+            continue
         rows.extend({'number':item['number'],'name':item['name'],'unit':item['unit'],'item':item['item'],
             'quantity':p.get('quantity'),'quantity_material':p.get('material_quantity'),
             'amount_components':{'work':p.get('work_amount'),'material':p.get('material_amount'),'total':p.get('amount')},
             'act_amount':p.get('amount'),'start':p.get('start'),'end':p.get('end'),'label':p.get('label') or '',
             'source':p.get('source') or item.get('source') or {}} for p in item.get('periods') or [])
+    return [act for act in rows if (act.get('period_source_selection') or {}).get('state') != 'unknown']
+
+
+def observations(found):
     unique, conflicts, unbound = {}, set(), []
-    for act in rows:
+    for act in source_observations(found):
         identity = event_id(act)
         if identity is None:
             unbound.append(act)
@@ -178,6 +182,10 @@ def project(found, current, cut):
         'basis':CURRENT_MATERIAL_BASIS,'bindings':{},'conflicts':0,'unbound':0,
         'uncertain_zero_event_ids':[],'undated_component_unknown':False,
         'sources':(found or {}).get('statement_sources') or [], 'date_basis':(found or {}).get('act_dates') or []}
+    selection = (found or {}).get('source_selection')
+    if selection:
+        out['available'] = True
+        out['source_selection'] = selection
     if not out['available']:
         return out
     events,conflicts,unbound = observations(found)
@@ -190,6 +198,7 @@ def project(found, current, cut):
         bindings[int(item)] = {'matched':matched,'reason':reason,'evidence':source}
     out['bindings'] = bindings
     positions = {}
+    witnesses = set()
     for identity,act in events:
         end = act.get('end')
         try:
@@ -200,6 +209,10 @@ def project(found, current, cut):
                   'before' if current.get('start') and end < current['start'] else 'current')
         _add(out['cash']['source'],act)
         _add(out['cash'][bucket],act)
+        for part in ('source', bucket):
+            for key, value in (act.get('amount_components') or {}).items():
+                if key in ('work','material','total') and numeric(value):
+                    witnesses.add((part, key))
         quantity = material_quantity(act)
         binding = bindings.get(act.get('item')) or {}
         matched_position=binding.get('matched')
@@ -238,7 +251,8 @@ def project(found, current, cut):
         record=positions.setdefault((e,i),{'estimate':e,'index':i,'key':key,'number':position['number'],
             'name':position['name'],'unit':position['unit'],'quantity':0.0,'reported_amount':0.0,
             'base_quantity':position['quantity'],'current_amount':(position.get('amount') or {}).get('material'),
-            'source_sha256':current.get('estimate_sha256'),'events':[],'last':None})
+            'source_sha256':(current['estimates'][e].get('source_document') or {}).get('sha256') or current.get('estimate_sha256'),
+            'events':[],'last':None})
         record['quantity'] += quantity
         record['reported_amount'] = (record['reported_amount']+reported
             if record['reported_amount'] is not None and numeric(reported) else None)
@@ -258,6 +272,22 @@ def project(found, current, cut):
     if conflicts or unbound or out.get('unobserved'):
         for bucket in out['cash'].values():
             bucket.update(work=None,material=None,total=None)
+    if selection and selection.get('state') == 'unknown':
+        for part, bucket in out['cash'].items():
+            for key in ('work','material','total'):
+                bucket[key] = None
+                if (part,key) not in witnesses:
+                    bucket['known_'+key] = None
+        out['source_selection'] = {**selection, 'qualified_source_hashes': out['source_hashes'],
+            'unresolved_source_hashes': selection.get('observed_source_hashes') or [],
+            'observed_source_hashes': sorted(set(selection.get('observed_source_hashes') or []) | set(out['source_hashes'])),
+            'qualified_sources': [reference.get('source') or {} for reference in out['sources']
+                                  if (reference.get('source') or {}).get('file_sha256') in out['source_hashes']],
+            'qualified_event_count': len(events),
+            'qualified_nonzero_event_count': sum(any(numeric(v) and v != 0 for v in
+                [act.get('quantity'),act.get('quantity_material'),*(act.get('amount_components') or {}).values()])
+                for _,act in events)}
+        out['unknown'].append({'reason': selection['reason'], 'source_selection': True})
     linked=[p for p in out['positions'] if p.get('lines')]
     out['coverage']={'events':len(out['events']),'current_events':sum(e['scope']=='current' for e in out['events']),
         'positions':len(out['positions']),'linked_positions':len(linked),
@@ -315,6 +345,7 @@ def summary(fact, measured=None):
     total=(measured or {}).get('total') or {}
     counted=[c.get('counted') for c in components.values()]
     return {'source':'ks6a','cut':projection.get('cut'),'cash':projection['cash'],
+        **({'source_selection': projection['source_selection']} if projection.get('source_selection') else {}),
         'coverage':projection.get('coverage') or {},'source_dates':sorted({
             r.get('source_date') or (r.get('source') or {}).get('source_date') for r in sources
             if r.get('source_date') or (r.get('source') or {}).get('source_date')}),
@@ -322,8 +353,8 @@ def summary(fact, measured=None):
         'planned':planned if numeric(planned) else None,
         'ratio':raw['total']/planned if comparable and numeric(raw.get('total')) else None,
         'ratio_basis':'Стоимость этой же ведомости; не доля текущей цены договора и не физическая готовность.',
-        'ratio_unknown_reason':('' if comparable else 'Даты исходных периодов не подтверждены; денежная доля неизвестна.' if undated
-            else 'Сопоставимость денежной базы ведомости не подтверждена.'),
+        'ratio_unknown_reason':((projection.get('source_selection') or {}).get('reason') or ('' if comparable else 'Даты исходных периодов не подтверждены; денежная доля неизвестна.' if undated
+            else 'Сопоставимость денежной базы ведомости не подтверждена.')),
         'amount_basis':ref.get('completed_amount_basis') or 'unspecified',
         'date_basis':'Суммы исходной КС-6а; периоды по датам актов, даты из подписания отмечены как предварительные.',
         'preliminary':bool(fact.get('preliminary')),'date_evidence':projection.get('date_basis') or [],

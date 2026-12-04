@@ -121,6 +121,12 @@ class Responses:
             return route.fulfill(status=403, json={'detail': 'Нужен ключ администратора'})
         if path == '/monitor/daily/summary':
             return route.fulfill(json={'rows': []})
+        if path in ('/monitor/contracts/documents','/monitor/contracts/card-v1/documents'):
+            from tests.contract_card_transport_fixture import partial_display_card
+            # This register-only harness intentionally has no document source.
+            # Its expected owner comes from its own synthetic register fixture.
+            row=next(row for row in self.data['rows'] if row['id']==body['contract_id'])
+            return route.fulfill(json=partial_display_card({'ok':True},expected_contract_id=row['id']))
         if path == '/monitor/view':
             return route.fulfill(status=400, json={'detail': 'Для учебного проекта ещё нет ГПР'})
         if path == '/monitor/cumulative/list':
@@ -192,6 +198,9 @@ def browser_page(width=390, hash_='', init=''):
         if init:
             page.add_init_script(init)
         page.route('**/monitor/**', responses)
+        from tests.contract_card_transport_fixture import CardProtocolFixture
+        page.card_protocol_fixture = CardProtocolFixture(page)
+        page.route('**/monitor/contracts/documents', responses)
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(url+hash_)

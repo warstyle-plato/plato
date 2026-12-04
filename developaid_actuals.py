@@ -1959,10 +1959,16 @@ _CONTRACTS_COLUMNS = {
 }
 
 
-def read_contracts(path: str | Path) -> dict[str, Any]:
+def read_contracts(path: str | Path, *, _with_source_rows: bool = False) -> dict[str, Any]:
     """Реестр договоров РСС: сколько заключено, оплачено и выполнено."""
+    source = _sheet(path, _CONTRACTS_SHEET)
+    if _with_source_rows:
+        # The contract register also needs complete headers and original empty
+        # values. Keep that evidence in this same cached, defensively copied
+        # read instead of reopening the workbook for its availability pass.
+        source = list(source)
     rows: list[dict[str, Any]] = []
-    for index, row in enumerate(_sheet(path, _CONTRACTS_SHEET), 1):
+    for index, row in enumerate(source, 1):
         if index < _CONTRACTS_FIRST_ROW:
             continue
 
@@ -1986,7 +1992,7 @@ def read_contracts(path: str | Path) -> dict[str, Any]:
             "outstanding": _money(cell("outstanding")),
             "completed": _money(cell("completed")),
         })
-    return {
+    result = {
         "rows": rows,
         "amount": sum(item["amount"] for item in rows),
         "paid": sum(item["paid"] for item in rows),
@@ -1994,6 +2000,9 @@ def read_contracts(path: str | Path) -> dict[str, Any]:
         "outstanding": sum(item["outstanding"] for item in rows),
         "completed": sum(item["completed"] for item in rows),
     }
+    if _with_source_rows:
+        result['_source_rows'] = source
+    return result
 
 
 def works_by_article(

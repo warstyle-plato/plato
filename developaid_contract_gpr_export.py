@@ -145,12 +145,18 @@ def timeline(schedule, cut, overlays=None, *, include_day='', headroom_days=0, e
                           gpr.day(include_day)+dt.timedelta(days=headroom_days)))
     relative = schedule.get('calendar_basis') == 'relative'
     anchored = (schedule.get('anchor') or {}).get('handover_date') if relative else None
+    explicit = relative and schedule.get('start_conditions') is not None
+    if explicit and schedule.get('calendar_state') != 'anchored':
+        anchored = None
     if relative:
         maximum = max((column['finish_day'] for column in schedule.get('columns') or []), default=0)
         first = gpr.day(anchored)
         origin = first
         if origin:
             dates = [origin, origin+dt.timedelta(days=max(maximum-1, 0))]
+            if explicit:
+                dates.extend(gpr.day(line.get(key)) for line in schedule.get('lines') or []
+                             for key in ('start','finish') if gpr.day(line.get(key)))
             dates.extend(view_days)
             first, last = min(dates), max(dates)
             maximum = (last-first).days+1
@@ -308,6 +314,7 @@ def statement_projection(comparison):
         return {key: part.get(key) if type(part.get(key)) in (int, float) and math.isfinite(part[key]) else None
                 for key in keys}
     return {'source_dates': summary.get('source_dates') or [], 'kind': comparison.get('source'),
+            **({'source_selection': summary['source_selection']} if summary.get('source_selection') else {}),
             **values(source), 'cut': comparison.get('cut'),
             **{key: values((summary.get('cash') or {}).get(key) or {}) for key in ('current', 'after_cut', 'undated')}}
 
@@ -324,6 +331,8 @@ def statement_text(statement):
         return 'известная часть '+money(known)+'; полный итог не подтверждён' if known is not None else 'не подтверждено'
     lines = ['Всего в исходной КС-6а: '+amount(statement, 'total'),
              'Работы: '+amount(statement, 'work')+' · материалы: '+amount(statement, 'material')+'.']
+    from developaid_contract_period_stream import describe
+    lines.extend(describe(statement.get('source_selection'), money))
     if any(statement[key].get('total') != 0 for key in ('after_cut', 'undated')):
         lines.append('В учёте на срез: '+amount(statement['current'], 'total')+
             '; позже среза: '+amount(statement['after_cut'], 'total')+
@@ -348,7 +357,7 @@ def presentation(schedule, overlays, cut, positions=(), *, statement=None, sourc
                 begin, end = (gpr.day(part['start'])-first).days, (gpr.day(part['finish'])-first).days+1
             else:
                 begin, end = part.get('start_offset', (part.get('start_day') or 1)-1), part.get('end_offset', part.get('finish_day') or 0)
-            if schedule.get('calendar_basis') == 'relative' and 'start_offset' in part:
+            if schedule.get('calendar_basis') == 'relative' and 'start_offset' in part and not line.get('relative_anchor_kind'):
                 begin, end = part['start_offset'], part['end_offset']
                 anchor = gpr.day((schedule.get('anchor') or {}).get('handover_date'))
                 if first and anchor:
@@ -373,6 +382,8 @@ def presentation(schedule, overlays, cut, positions=(), *, statement=None, sourc
         rows.append({'code': line['code'], 'name': line['name'], 'start': line.get('start'),
                      'finish': line.get('finish'), 'relative_segments': line.get('relative_segments'),
                      'duration_printed': line.get('duration_printed'), 'relative_unit': line.get('relative_unit'),
+                     'relative_anchor_kind':line.get('relative_anchor_kind'),
+                     'relative_anchor_source':line.get('relative_anchor_source'),
                      'page': line.get('page'), 'bars': bars, 'physical': overlay,
                      'progress': progress, 'deadline_status': deadline_status(line,progress,cut),
                      'reporting': model,
@@ -502,6 +513,34 @@ def _fact_source_label(comparison):
     return label+(' · '+max(dates).strftime('%d.%m.%Y') if dates else '')
 
 
+def _signature_comment(evidence, budget):
+    """An Excel presentation budget never changes the complete source evidence."""
+    full=str(evidence or {})
+    if len(full)<=budget or not isinstance(evidence,dict) or not isinstance(evidence.get('observations'),list):
+        return full
+    observations=evidence['observations']
+    pages=sorted({x['page'] for x in observations if isinstance(x,dict) and type(x.get('page')) is int and x['page']>0})
+    ranges=[]
+    for page in pages:
+        if ranges and page==ranges[-1][1]+1:
+            ranges[-1][1]=page
+        else:
+            ranges.append([page,page])
+    shown=', '.join(str(a) if a==b else str(a)+'–'+str(b) for a,b in ranges[:32]) or 'не определены'
+    if len(ranges)>32:
+        shown+='; ещё диапазонов: '+str(len(ranges)-32)+'; полный список сохранён в программе'
+    summary=('Краткое представление отметок: '+str(evidence.get('state') or 'не определено')+
+        '; метод: '+str(evidence.get('method') or 'не определён')+
+        '; наблюдений: '+str(len(observations))+'; страниц с отметками: '+str(len(pages))+'.\nСтраницы: '+shown+
+        '.\nSHA256 полного неизменённого разбора отметок: '+gpr.digest(evidence)+
+        '.\nПолные отметки сохранены в программе и исходном PDF. '+
+        ('Криптографическая проверка не проводилась.' if evidence.get('cryptographically_validated') is False else
+         'Экспорт не выполняет криптографическую проверку; исходный признак проверки: '+str(evidence.get('cryptographically_validated'))+'.'))
+    if len(summary)>budget:
+        raise rds_export.ExportProblem('Краткое описание отметок подписи превышает предел комментария Excel.')
+    return summary
+
+
 def workbook(meta, cached):
     state = cached['gpr']
     draft = meta.get('mode') == 'preview' and meta.get('draft') is True
@@ -515,7 +554,19 @@ def workbook(meta, cached):
         state = {**state, 'source': source, 'schedule': schedule, 'overlays': {}}
     comparison = cached.get('rds_comparison') or {}
     rows = comparison.get('rows') or [] if comparison.get('available') else []
-    base = rds_export.workbook({**meta, 'layout': LAYOUT}, {**comparison, 'layout': LAYOUT, 'rows': rows}, rows)
+    source_meta = cached.get('comparison_export')
+    documents = cached.get('documents')
+    bound_sources = ([{'sha256': item.get('sha256'), 'title': item.get('title')} for item in documents]
+                     if isinstance(documents, list) and all(isinstance(item, dict) for item in documents) else None)
+    source_documents = None
+    if (isinstance(source_meta, dict) and source_meta.get('schema') == rds_export.SCHEMA
+            and source_meta.get('available') is True and bound_sources is not None
+            and source_meta.get('source_documents') == bound_sources
+            and all(source_meta.get(key) == meta.get(key) for key in ('project', 'cut', 'contract_id'))):
+        source_documents = source_meta['source_documents']
+    # Local formatter context only; the captured DTO and its bindings stay intact.
+    base = rds_export.workbook({**meta, 'layout': LAYOUT, 'source_documents': source_documents},
+                              {**comparison, 'layout': LAYOUT, 'rows': rows}, rows)
     book = load_workbook(io.BytesIO(base))
     book.active.title = 'Выполнение'
     if not comparison.get('available'):
@@ -552,6 +603,12 @@ def workbook(meta, cached):
                          ' позиций РДС. Сначала показаны операции с ненулевым выполнением; исходный ГПР — ниже.')
     if schedule.get('assumption'):
         text_rows.append('Основа календарных дат ГПР: '+schedule['assumption'])
+    if schedule.get('relative_origin_note'):
+        text_rows.append(schedule['relative_origin_note'])
+    for condition in schedule.get('start_conditions') or []:
+        value=(schedule.get('anchor') or {}).get(condition['field'])
+        text_rows.append('Основание начала: '+condition['quote']+' · ГПР, стр. '+str(condition['source']['page'])+
+                         '. Указанная дата: '+(value or 'не подтверждена')+'.')
     text_rows.append('Последний известный объём сохраняется до следующего подтверждения и среза; сравнение с планом — на каждый день. Это не даты производства работ.')
     text_rows.append('Сегодня — оранжевая линия; дата среза — чёрная. При совпадении показана одна линия.')
     end_column = max(7, len(ticks)+6)
@@ -561,9 +618,10 @@ def workbook(meta, cached):
         sheet.row_dimensions[row].height = (max(42, 6+14*sum(max(1, math.ceil(len(line)/110))
             for line in statement_text(statement))) if statement and row == 4 else
             max(30,14*(1+math.ceil(len(text)/110))))
-    sheet['A1'].comment = Comment(rds_export._text('Источник SHA256: '+source['sha256']+
-        '\nРедакция: '+str(source['edition'])+'\nОснование начала: '+str(schedule.get('anchor') or {})+
-        '\nПодписание: '+str(state.get('signature_evidence') or {})), 'DevelopAid')
+    source_comment=('Источник SHA256: '+source['sha256']+'\nРедакция: '+str(source['edition'])+
+                    '\nОснование начала: '+str(schedule.get('anchor') or {})+'\nПодписание: ')
+    sheet['A1'].comment = Comment(rds_export._text(source_comment+
+        _signature_comment(state.get('signature_evidence'),32767-len(source_comment))), 'DevelopAid')
     if statement:
         sheet['A4'].comment = Comment(rds_export._text(str(statement)+
             '\nЭто сумма исходного снимка КС-6а, не оплата и не историческая оценка РДС.'), 'DevelopAid')
@@ -734,6 +792,13 @@ def workbook(meta, cached):
              if line.get('duration_printed') is not None else '')+
             ('\n'+progress_text(progress) if progress else '\nПригодного отдельного физического показателя нет.')), 'DevelopAid')
         sheet.cell(row,2).comment.text += '\n'+json.dumps(identity(line,'source_plan'),ensure_ascii=False)
+        if line.get('relative_anchor_source'):
+            condition=line['relative_anchor_source']
+            sheet.cell(row,2).comment.text += '\nОснование начала: '+condition['quote']+'; ГПР, стр. '+str(condition['source']['page'])
+            if schedule.get('relative_origin_note'):
+                sheet.cell(row,2).comment.text += '\n'+schedule['relative_origin_note']
+            elif not line.get('start'):
+                sheet.cell(row,2).comment.text += '\nСоответствующая дата начала не подтверждена; календарные даты не рассчитаны.'
         status_note(row,views[line['code']].get('deadline_status'))
         write_reporting(row,line)
         row += 1

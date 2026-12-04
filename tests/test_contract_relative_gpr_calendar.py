@@ -519,7 +519,7 @@ def test_native_popup_gantt_anchor_reload_and_two_sheet_download(card, width, tm
         listed['gpr_export'] = export.bind_snapshot(PROJECT, CUT, ROW['id'], listed, ROW)
         listed['comparison_export'] = old_export.bind_snapshot(PROJECT, CUT, ROW['id'], listed, ROW)
         response_state.clear()
-        response_state.update(ok=True, pending=False, ticket='c'*32, **listed)
+        response_state.update(ok=True, pending=False, **listed)
         return copy.deepcopy(response_state)
     def change_route(route):
         body = route.request.post_data_json
