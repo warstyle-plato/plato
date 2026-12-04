@@ -301,7 +301,7 @@ class _Grid:
     def __init__(self, page, columns=None, *, rules=None):
         across, down = _rules(page) if rules is None else rules
         self.rules = across, down
-        self.words = _words(page)
+        self.words = []
         self.verticals = _merge([x for x, y0, y1 in down if y1-y0 > 5])
         self.columns = list(columns or self.verticals)
         self.rows, self.cells = [], []
@@ -315,6 +315,7 @@ class _Grid:
                            + ([min(y0 for y0, _ in edge), max(y1 for _, y1 in edge)] if edge else []))
         if len(self.rows) < 2:
             return
+        self.words = _words(page)
         cells = {}
         for word in self.words:
             x, y = (word[0]+word[2])/2, (word[1]+word[3])/2
@@ -412,9 +413,32 @@ def _nine_estimate_header(grid, index):
     return True
 
 
-def _estimate_cells(cells, bounds):
-    """An unprinted total unit price stays blank in the existing ten-field schema."""
-    return [row[:6]+['']+row[6:] for row in cells] if len(bounds) == 10 else cells
+def _estimate_cells(grid, bounds, first=0):
+    """Nine printed roles, preserving physical merged captions and a blank total price.
+
+    Only the name cell or a total caption can absorb text from its physically
+    merged span. Numeric roles never concatenate into an invented quantity or
+    price. Even a partial interior rule is evidence against merging across it.
+    """
+    if len(bounds) != 10:
+        return grid.cells[first:]
+    result = []
+    for index in range(first, len(grid.cells)):
+        row = list(grid.cells[index])
+        top, bottom = grid.band(index)
+        edges = [0]+[i for i in range(1, 9) if any(abs(x-bounds[i]) <= .8 and
+            max(a, top+.8) < min(b, bottom-.8) for x, a, b in grid.rules[1])]+[9]
+        for begin, end in zip(edges, edges[1:]):
+            if end-begin < 2 or begin not in (0, 1):
+                continue
+            words = sorted((w for w in grid.words if top <= (w[1]+w[3])/2 < bottom and
+                bounds[begin] <= (w[0]+w[2])/2 < bounds[end]), key=lambda w: (w[5], w[6], w[7]))
+            text = _space(' '.join(w[4] for w in words))
+            if not re.search(r'[A-Za-zА-Яа-яЁё]', text) or begin == 0 and not text.lower().startswith(_TOTALS):
+                continue
+            row[begin:end] = [text]+['']*(end-begin-1)
+        result.append(row[:6]+['']+row[6:])
+    return result
 
 
 def _estimate_header(grid):
@@ -2089,14 +2113,14 @@ def _read(document, data: bytes = b'') -> dict:
                             section=None, group=None, headings={}, untitled=None)
             out['estimates'].append(estimate)
             layout = bounds
-            _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules).cells[header+1:], bounds),
+            _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules), bounds, header+1),
                            number, estimate, estimate['warnings'])
             continue
         if estimate is not None:
             grid = _estimate_grid(page, layout)
             if grid is not None and _continues(grid, layout):
                 estimate['pages'].append(number)
-                _estimate_rows(_estimate_cells(grid.cells, layout), number, estimate, estimate['warnings'])
+                _estimate_rows(_estimate_cells(grid, layout), number, estimate, estimate['warnings'])
                 continue
             if grid is None:
                 out['warnings'].append(f'Стр. {number}: несколько отдельных таблиц могут продолжать РДС. '

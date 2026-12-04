@@ -18,7 +18,8 @@ def _frame(page, left, top, right, bottom):
         page.draw_line(a, b, color=(0, 0, 1))
 
 
-def _table(page, *, top=100, colour=(0, 0, 0), bad=None, material='0', work='15', row_number='1.1'):
+def _table(page, *, top=100, colour=(0, 0, 0), bad=None, material='0', work='15', row_number='1.1',
+           quantity='2', amount='30'):
     bottom = top + 64
     for y in (top, top+40, bottom):
         page.draw_line((COLS[0], y), (COLS[-1], y), color=colour)
@@ -39,17 +40,18 @@ def _table(page, *, top=100, colour=(0, 0, 0), bad=None, material='0', work='15'
         leaves[3] = ''
     for x, label in zip(COLS[4:], leaves):
         _text(page, x+3, top+34, label)
-    for x, value in zip(COLS, (row_number, 'Учебный монтаж', 'м2', '2', material, work, '0', '30', '30')):
+    for x, value in zip(COLS, (row_number, 'Учебный монтаж', 'м2', quantity, material, work, '0', amount, amount)):
         _text(page, x+3, top+56, value)
 
 
-def native_pdf(*, footer=True, colour=(0, 0, 0), bad=None, material='0', work='15', second_table=False):
+def native_pdf(*, footer=True, colour=(0, 0, 0), bad=None, material='0', work='15', second_table=False,
+               quantity='2', amount='30'):
     doc = pm.open()
     page = doc.new_page(width=800, height=800)
     page.insert_font(fontname='cyr', fontfile=_font())
     _text(page, 40, 40, 'Договор подряда № 17-Т от 01.02.2026')
     _text(page, 40, 60, 'Приложение № 1. Расчёт договорной стоимости')
-    _table(page, colour=colour, bad=bad, material=material, work=work)
+    _table(page, colour=colour, bad=bad, material=material, work=work, quantity=quantity, amount=amount)
     if footer:
         _frame(page, 20, 650, 760, 740)
         _text(page, 30, 690, 'Отдельная рамка. Посторонние данные 99 999')
@@ -57,6 +59,47 @@ def native_pdf(*, footer=True, colour=(0, 0, 0), bad=None, material='0', work='1
         _table(page, top=300, row_number='8.1')
     raw = doc.tobytes(); doc.close()
     return raw
+
+
+def merged_pdf(*, boundary='absent', work='15', no_numeric_border=False, no_metadata_border=False):
+    doc = pm.open(); page = doc.new_page(width=800, height=800)
+    page.insert_font(fontname='cyr', fontfile=_font())
+    _text(page, 40, 60, 'Приложение № 1. Расчёт договорной стоимости')
+    top = 100
+    for y in (100, 140, 160, 184, 204):
+        page.draw_line((COLS[0], y), (COLS[-1], y))
+    page.draw_line((COLS[4], 120), (COLS[-1], 120))
+    for i, x in enumerate(COLS):
+        if i in (0, 9):
+            page.draw_line((x, 100), (x, 204))
+        else:
+            page.draw_line((x, 120 if i in (5, 7, 8) else 100), (x, 140))
+            if not (no_numeric_border and i == 4 or no_metadata_border and i == 1):
+                page.draw_line((x, 160), (x, 184))
+            if i == 1:
+                page.draw_line((x, 140), (x, 160))
+            if i in (6, 7, 8):
+                page.draw_line((x, 184), (x, 204))
+            if boundary == 'separate':
+                page.draw_line((x, 140), (x, 160))
+            elif boundary == 'partial' and i == 4:
+                page.draw_line((x, 140), (x, 150))
+    for x, label in zip(COLS[:4], ('№ п/п', 'Наименование работ', 'Ед. изм.', 'Кол-во')):
+        _text(page, x+3, 120, label)
+    _text(page, COLS[4]+5, 114, 'Цена за ед.')
+    _text(page, COLS[6]+5, 114, 'Стоимость')
+    for x, label in zip(COLS[4:], ('Материал', 'Работа', 'Материал', 'Работа', 'ВСЕГО')):
+        _text(page, x+3, 134, label)
+    _text(page, COLS[0]+3, 154, '1')
+    _text(page, 430, 154, 'Учебная группа 325')
+    amount = '0' if work in ('0', '') else '30'
+    for x, value in zip(COLS, ('1.1', 'Учебный монтаж', 'м2', '2', '0', work, '0', amount, amount)):
+        _text(page, x+3, 178, value)
+    _text(page, 430, 198, 'ИТОГО')
+    for x, value in zip(COLS[6:], ('0', amount, amount)):
+        _text(page, x+3, 198, value)
+    _frame(page, 20, 650, 760, 740)
+    raw = doc.tobytes(); doc.close(); return raw
 
 
 @pytest.mark.parametrize('colour', [(0, 0, 0), (0, 0, 1), (0.7, 0, 0)])
@@ -93,6 +136,62 @@ def test_printed_zero_and_blank_component_price_stay_distinct(value, expected):
 def test_two_independent_labelled_tables_are_not_silently_combined():
     result = documents.read(native_pdf(footer=False, second_table=True))
     assert result['estimates'] == [] and result['warnings']
+
+
+def test_merged_source_name_caption_and_separate_total_amounts_keep_their_own_cells():
+    result = documents.read(merged_pdf())
+    estimate, = result['estimates']; row, = estimate['positions']
+    assert row['group'] == {'number': '1', 'name': 'Учебная группа 325'}
+    assert row['quantity'] == 2 and row['amount']['total'] == 30
+    assert row['unit_price']['total'] is None
+    total, = estimate['totals']
+    assert total['label'] == 'ИТОГО' and total['material'] == 0
+    assert total['work'] == total['amount'] == 30
+    assert estimate['structure'][0]['name'] == 'Учебная группа 325'
+    assert estimate['structure'][0]['quantity'] is None
+
+
+@pytest.mark.parametrize('boundary', ['partial', 'separate'])
+def test_caption_never_crosses_an_ambiguous_or_separate_physical_border(boundary):
+    result = documents.read(merged_pdf(boundary=boundary))
+    estimate, = result['estimates']; row, = estimate['positions']
+    assert row['group'] is None
+    assert estimate['warnings']
+    assert row['quantity'] == 2 and row['amount']['total'] == 30
+
+
+@pytest.mark.parametrize('work,expected', [('0', 0), ('', None)])
+def test_merged_captions_do_not_turn_blank_or_printed_component_zero_into_each_other(work, expected):
+    estimate, = documents.read(merged_pdf(work=work))['estimates']
+    row, = estimate['positions']
+    assert row['group']['name'] == 'Учебная группа 325'
+    assert row['unit_price']['work'] == expected
+    assert row['unit_price']['total'] is None
+    assert row['amount'] == {'material': 0, 'work': 0, 'total': 0}
+
+
+def test_missing_numeric_divider_does_not_concatenate_quantity_and_price():
+    estimate, = documents.read(merged_pdf(no_numeric_border=True))['estimates']
+    row, = estimate['positions']
+    assert row['quantity'] == 2 and row['unit_price']['material'] == 0
+    assert row['unit_price']['work'] == 15 and row['amount']['total'] == 30
+
+
+def test_merged_number_and_name_in_a_priced_row_preserve_legacy_metadata_fields():
+    estimate, = documents.read(merged_pdf(no_metadata_border=True))['estimates']
+    row, = estimate['positions']
+    assert row['number'] == '1.1' and row['name'] == 'Учебный монтаж'
+    assert row['group'] == {'number': '1', 'name': 'Учебная группа 325'}
+    assert row['unit'] == 'м2' and row['quantity'] == 2
+    assert row['amount'] == {'material': 0, 'work': 30, 'total': 30}
+
+
+def test_printed_amounts_are_not_recomputed_from_rounded_quantity_and_component_price():
+    estimate, = documents.read(native_pdf(quantity='3,33', work='20', amount='66,59'))['estimates']
+    row, = estimate['positions']
+    assert row['quantity'] == 3.33 and row['unit_price']['work'] == 20
+    assert row['amount']['work'] == row['amount']['total'] == 66.59
+    assert row['unit_price']['total'] is None
 
 
 def test_existing_ten_column_native_reader_keeps_original_values_with_disjoint_footer():
