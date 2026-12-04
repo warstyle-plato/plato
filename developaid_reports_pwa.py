@@ -5,6 +5,7 @@ import hashlib
 from html import escape
 import json
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -16,8 +17,9 @@ FRONTEND = ROOT / "frontend_reports"
 _DESTINATIONS = {str(link["href"]): link for role in management_contour.ROLES
                  for link in role["links"]}
 SECTIONS = (
-    ("report", "/report", "Руководству", "Сводка руководству", "Ключ администратора"),
+    ("report", "/report", "Сводка", "Сводка руководству", "Ключ администратора"),
     ("gpr", "/monitor", "ГПР", "График производства работ", "Ключ администратора"),
+    ("budget", "/report?view=budget", "Бюджет", "Бюджет: план и факт", "Ключ администратора"),
     ("sales", "/cabinet/sales", "Продажи", "Отчёт о продажах", "Ключ кабинета"),
     ("market", "/cabinet/market", "Рынок", "Отчёт о рынке", "Ключ кабинета"),
 )
@@ -27,6 +29,7 @@ _ICONS = {
     "gpr": '<path d="M4 4v16h17M8 7h8M8 11h12M8 15h5"/>',
     "sales": '<path d="M4 4v16h17M7 15l4-5 4 2 6-7M17 5h4v4"/>',
     "market": '<path d="M4 20V10h4v10M10 20V4h4v16M16 20V7h4v13M2 20h20"/>',
+    "budget": '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M10 9v12M14 13h3M14 17h3M6 13h1M6 17h1"/>',
     "arrow": '<path d="M6 18 18 6M6 6h12v12"/>',
 }
 _NO_CACHE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"}
@@ -38,14 +41,22 @@ def icon(name: str) -> str:
             'aria-hidden="true">' + _ICONS[name] + '</svg>')
 
 
+def app_url(target: str) -> str:
+    """Preserve the report selection while adding the application's UI mode."""
+    parts = urlsplit(target)
+    query = [(key, value) for key, value in parse_qsl(parts.query) if key != 'app']
+    query.append(('app', 'reports'))
+    return urlunsplit(('', '', parts.path, urlencode(query), parts.fragment))
+
+
 def navigation(current: str) -> str:
     items = [("home", "/reports/", "Обзор")]
-    items.extend((key, href + "?app=reports", label)
+    items.extend((key, app_url(href), label)
                  for key, href, label, _title, _access in SECTIONS)
     links = []
     for key, href, label in items:
         active = key == current
-        links.append(f'<a href="{escape(href, quote=True)}"'
+        links.append(f'<a data-reports-section="{key}" href="{escape(href, quote=True)}"'
                      + (' aria-current="page"' if active else '')
                      + f'>{icon(key)}<span>{escape(label)}</span></a>')
     return ('<nav class="reports-nav" aria-label="Разделы приложения" hidden>'
@@ -80,11 +91,13 @@ def enhance(page: str, current: str) -> str:
 def index(version: str) -> str:
     cards = []
     for number, (key, href, _label, title, access) in enumerate(SECTIONS, 1):
+        note = ('План по БДДС, фактические оплаты по РСС и отклонения по статьям и месяцам.'
+                if key == 'budget' else str(_DESTINATIONS[href]['note']))
         cards.append(
-            f'<a class="report-card report-card-{key}" href="{href}?app=reports">'
+            f'<a class="report-card report-card-{key}" href="{escape(app_url(href), quote=True)}">'
             f'<div class="report-card-top"><span class="report-icon">{icon(key)}</span>'
             f'<span class="report-number">0{number}</span></div>'
-            f'<h2>{escape(title)}</h2><p>{escape(str(_DESTINATIONS[href]["note"]))}</p>'
+            f'<h2>{escape(title)}</h2><p>{escape(note)}</p>'
             f'<div class="report-card-bottom"><span>{escape(access)}</span>'
             f'<span class="report-arrow" aria-hidden="true">{icon("arrow")}</span></div></a>')
     page = (FRONTEND / 'index.html').read_text(encoding='utf-8')
@@ -102,7 +115,7 @@ def install(app: FastAPI, core) -> None:
     def reports_manifest() -> Response:
         manifest = {
             'id': '/reports/', 'name': 'DevelopAid · Отчёты', 'short_name': 'Отчёты',
-            'description': 'Сводка руководству, ГПР, отчёты о продажах и рынке.',
+            'description': 'Сводка руководству, ГПР, бюджет с планом и фактом, продажи и рынок.',
             'start_url': '/reports/', 'scope': '/', 'display': 'standalone',
             'background_color': '#f3f6fa', 'theme_color': '#122b47', 'lang': 'ru',
             'categories': ['business', 'productivity'],
@@ -110,7 +123,7 @@ def install(app: FastAPI, core) -> None:
                        'type': 'image/png', 'purpose': 'any'} for size in (192, 512)]
                      + [{'src': '/reports/icons/maskable-512.png', 'sizes': '512x512',
                          'type': 'image/png', 'purpose': 'maskable'}],
-            'shortcuts': [{'name': title, 'url': href + '?app=reports'}
+            'shortcuts': [{'name': title, 'url': app_url(href)}
                           for _key, href, _label, title, _access in SECTIONS],
         }
         return Response(json.dumps(manifest, ensure_ascii=False),

@@ -2104,10 +2104,10 @@ def monitor_store_proposal(req: MonitorProposalRequest) -> dict[str, Any]:
 
 
 @app.get("/report", include_in_schema=False)
-def report_page() -> HTMLResponse:
+def report_page(view: str = '') -> HTMLResponse:
     """Страница «Сводка руководству». Оболочка открыта, числа — за входом."""
     from developaid_reports_pwa import enhance
-    return HTMLResponse(enhance(REPORT_PAGE_HTML, 'report'),
+    return HTMLResponse(enhance(REPORT_PAGE_HTML, 'budget' if view == 'budget' else 'report'),
                         headers={'Cache-Control': 'private, no-store'})
 
 

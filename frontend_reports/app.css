@@ -11,6 +11,23 @@
 .reports-worker-error{font-size:12px;color:#8b6025;max-width:320px}
 .report-arrow svg{width:18px;height:18px;display:block}
 .reports-access-icon{width:20px;height:23px;flex-shrink:0;margin-top:1px}
+.reports-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
+.report-card-budget .report-icon{color:#337d8c;background:#edf7f8}
+.reports-budget #reportBox>[hidden],.reports-budget .field[hidden]{display:none!important}
+.reports-budget :is(#salesField,#reportPdfBtn,#mailingCard,#photosCard,#legalCard,#notesCard,#mergeCard,.monitor-tabs){display:none!important}
+@media(min-width:641px){.report-card:last-child:nth-child(odd){grid-column:1/-1;min-height:180px}}
+@media(max-width:640px){
+  .reports-budget #reportBox table.articles{display:block;width:100%;overflow:visible}
+  .reports-budget #reportBox table.articles tbody{display:block}
+  .reports-budget #reportBox table.articles tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid #dfe6ee;border-radius:8px;overflow:hidden;margin:10px 0}
+  .reports-budget #reportBox table.articles .reports-articles-head{display:none}
+  .reports-budget #reportBox table.articles td{display:block;min-width:0!important;white-space:normal;overflow-wrap:anywhere;text-align:left;border:0;padding:7px 10px;font-size:13px}
+  .reports-budget #reportBox table.articles td::before{content:attr(data-label);display:block;font-size:10px;color:#62738a;margin-bottom:3px;font-weight:400}
+  .reports-budget #reportBox table.articles td:first-child{grid-column:1/-1;font-weight:600;font-size:13px;border-bottom:1px solid #e8edf3;padding-top:12px;padding-bottom:10px}
+  .reports-budget #reportBox table.articles td:first-child::before{display:none}
+  .reports-budget #reportBox table.articles td:nth-child(2){grid-column:1/-1;font-size:11px}
+  .reports-budget #reportBox table.articles td:nth-child(2):empty{display:none}
+}
 @media(max-width:640px){
   .reports-grid{grid-template-columns:1fr}
   .report-card{display:grid;grid-template-columns:36px minmax(0,1fr);column-gap:14px;min-height:0;padding:19px 17px}

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from developaid_reports_pwa import SECTIONS
+from developaid_reports_pwa import SECTIONS, app_url
 
 
 @pytest.fixture
@@ -29,6 +29,9 @@ def test_installation_metadata_points_to_the_real_reports(client):
     assert manifest['id'] == manifest['start_url'] == '/reports/'
     assert {urlparse(x['url']).path for x in manifest['shortcuts']} == {
         '/report', '/monitor', '/cabinet/sales', '/cabinet/market'}
+    assert len(manifest['shortcuts']) == 5
+    budget = next(x for x in manifest['shortcuts'] if x['name'] == 'Бюджет: план и факт')
+    assert budget['url'] == '/report?view=budget&app=reports'
     for entry in manifest['icons']:
         response = client.get(entry['src'])
         assert response.status_code == 200
@@ -38,7 +41,7 @@ def test_installation_metadata_points_to_the_real_reports(client):
 
 def test_existing_pages_keep_their_login_and_gain_app_navigation(client):
     for key, path, _label, _title, _access in SECTIONS:
-        response = client.get(path + '?app=reports')
+        response = client.get(app_url(path))
         assert response.status_code == (401 if path.startswith('/cabinet/') else 200)
         assert f'content="{key}"' in response.text
         assert response.text.count('aria-label="Разделы приложения"') == 1
@@ -95,14 +98,14 @@ def test_mobile_app_navigates_real_pages_and_returns_to_sales_after_login(client
         page = context.new_page()
         page.goto(base + '/reports/')
         expect(page.get_by_role('heading', name='Проект под рукой.')).to_be_visible()
-        expect(page.locator('.report-card')).to_have_count(4)
+        expect(page.locator('.report-card')).to_have_count(5)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.get_by_role('button', name='Установить приложение').click()
         expect(page.get_by_role('dialog')).to_be_visible()
         page.get_by_role('button', name='Закрыть', exact=True).click()
-        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Руководству').click()
+        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Сводка', exact=True).click()
         expect(page.locator('#loginBox')).to_be_visible()
-        expect(page.locator('.reports-nav a[aria-current]')).to_have_text('Руководству')
+        expect(page.locator('.reports-nav a[aria-current]')).to_have_text('Сводка')
         assert page.locator('.management-brand').get_attribute('href') == '/reports/'
         page.locator('a[data-monitor-view="monitor"]').click()
         page.wait_for_url(base + '/monitor?app=reports#tab=monitor')
@@ -165,7 +168,62 @@ def test_worker_offline_cache_contains_only_the_public_shell(client):
         page.goto(base + '/reports/')
         expect(page.get_by_role('heading', name='Проект под рукой.')).to_be_visible()
         expect(page.get_by_text('Нет подключения', exact=True)).to_be_visible()
-        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Руководству').click()
+        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Сводка', exact=True).click()
         expect(page.get_by_role('heading', name='Нет подключения к интернету')).to_be_visible()
         expect(page.locator('#reportBox')).to_have_count(0)
+        browser.close()
+
+
+def test_budget_shows_the_existing_plan_fact_without_other_report_sections(client, monkeypatch, tmp_path):
+    import json
+    import main_registry
+    import developaid_monitor as monitor
+    import developaid_management_report as report
+    from tests.test_management_report_budget_articles import _setup, PROJECT
+    from playwright.sync_api import sync_playwright, expect
+    from tests.browser import serve
+    import browser_launch
+
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path / 'monitor')
+    monkeypatch.setenv('DATA_DIR', str(tmp_path / 'data'))
+    built = _setup()
+    complete_html = report.render_html(built)
+    missing_html = report.render_html(report.build(PROJECT, 'week', '2026-10-09'))
+    monkeypatch.setattr(main_registry.core, '_monitor_report_projects',
+                        lambda: {'projects': [{'project': PROJECT}], 'sales_projects': []})
+
+    with serve(client.app, 18748) as base, sync_playwright() as playwright:
+        browser = browser_launch.launch(playwright, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.add_init_script("localStorage.setItem('plato_projects_key', 'pwa-admin-test')")
+        def result(route):
+            payload = route.request.post_data_json
+            html = missing_html if payload.get('end') == '2026-10-09' else complete_html
+            route.fulfill(status=200, content_type='application/json',
+                          body=json.dumps({'html': html, 'pending': False}))
+        page.route('**/monitor/report/build', result)
+        page.goto(base + '/report?app=reports')
+        expect(page.locator('#reportBox .articles')).to_be_visible(timeout=20000)
+        native_table = page.locator('#reportBox .articles').text_content()
+        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Бюджет', exact=True).click()
+        page.wait_for_url(base + '/report?view=budget&app=reports')
+        expect(page.locator('.management-title')).to_have_text('Бюджет: план и факт')
+        expect(page.locator('#block-budget')).to_be_visible()
+        expect(page.locator('#block-main')).to_be_hidden()
+        expect(page.locator('#block-legal')).to_be_hidden()
+        expect(page.locator('#notesCard')).to_be_hidden()
+        expect(page.locator('.reports-nav a[aria-current]')).to_have_text('Бюджет')
+        assert page.locator('#reportBox .articles').text_content() == native_table
+        assert 'План месяца' in native_table and 'Оплачено' in native_table
+        expect(page.locator('#reportBox .articles td[data-label="План месяца"]').first).to_be_visible()
+        expect(page.locator('#reportBox .articles td[data-label="Оплачено"]').first).to_be_visible()
+        assert page.locator('#reportBox .articles').evaluate('(table) => table.scrollWidth <= table.clientWidth')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.locator('#cut').fill('2026-10-09')
+        page.locator('#reportBtn').click()
+        expect(page.locator('#block-budget')).to_be_visible()
+        expect(page.locator('#reportBox')).to_contain_text('Не загружен ни один отчёт РСС')
+        expect(page.locator('#block-main')).to_be_hidden()
+        page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Сводка', exact=True).click()
+        expect(page.locator('#block-main')).to_be_visible()
         browser.close()
