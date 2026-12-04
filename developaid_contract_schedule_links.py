@@ -44,7 +44,10 @@ _KINDS = (
     ("site", "организация площадки", r"мобилизац|организаци\w*\s+строительн"),
 )
 _PART = ((r"надземн|выше\s+отм", "above"), (r"подземн|ниже\s+отм|автостоянк|паркинг", "below"))
-_BUILDING_LIST = re.compile(r"корпус\w*\s*((?:№?\s*\d+\s*(?:,|и)?\s*)+)", re.I)
+_BUILDING_LIST = re.compile(r"(?<!\w)корпус(?:ами|ах|ов|ом|а|у|е|ы)?(?![А-яЁё])\s*", re.I)
+_BUILDING_NUMBER = re.compile(r"(?:№\s*)?(\d+)(?:\s*[-−–—]\s*(\d+))?")
+_BUILDING_MORE = re.compile(r"\s*(?:,\s*(?:и\s*)?|и\s*)", re.I)
+_FLOOR_AFTER_NUMBER = re.compile(r"\s*(?:[-−–—]\s*)?(?:ого|го|ый|ой|й)?\s*этаж", re.I)
 _BUILDING_SHORT = re.compile(r"(?<![\wА-яЁё])К\s?(\d+)(?![\wА-яЁё])")
 _FLOOR = re.compile(r"(?<![-−–\d])(\d+)\s*-?\s*(?:ого|го|ый|ой|й)?\s+этаж", re.I)
 # Work of the whole site: a position and a line that both name no building belong together.
@@ -64,10 +67,35 @@ def kind(name):
 
 
 def buildings(name):
+    """Explicit corpus numbers, stopping before a floor qualified number.
+
+    A comma after «корпуса 1» can introduce «8–12 этажа корпуса 2», rather
+    than another corpus. A range immediately after the corpus noun does name
+    corpora; expand only short ascending ranges and keep other ranges literal.
+    """
     text = _text(name)
     found = set()
     for match in _BUILDING_LIST.finditer(text):
-        found |= {f"корпус {n}" for n in re.findall(r"\d+", match[1])}
+        cursor, numbers = match.end(), []
+        while number := _BUILDING_NUMBER.match(text, cursor):
+            if _FLOOR_AFTER_NUMBER.match(text, number.end()):
+                # The floor noun also qualifies a preceding numeric list.
+                # Only its first term was explicitly qualified as a corpus.
+                numbers = numbers[:1]
+                break
+            numbers.append(number.groups())
+            more = _BUILDING_MORE.match(text, number.end())
+            if not more:
+                break
+            cursor = more.end()
+        for first, last in numbers:
+            if last is None:
+                found.add(f"корпус {first}")
+            elif len(first) <= 6 and len(last) <= 6 and 0 <= int(last)-int(first) < 100:
+                found.update(f"корпус {n}" for n in range(int(first), int(last)+1))
+            else:
+                # Do not silently truncate or allocate an unbounded range.
+                found.add(f"корпус {first}-{last}")
     found |= {f"корпус {n}" for n in _BUILDING_SHORT.findall(text)}
     if re.search(r"автостоянк|паркинг", text, re.I):
         found.add("автостоянка")
