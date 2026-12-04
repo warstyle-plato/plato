@@ -49,6 +49,10 @@ class ContractFilesProblem(ValueError):
     """A controlled, safe message that may be returned to an authenticated user."""
 
 
+class _EstimateLayoutProblem(ContractFilesProblem):
+    """A resource refusal must not replace any retained active source."""
+
+
 class ParseRefreshRequired(ContractFilesProblem):
     """The bounded register must prepare its old derived reads separately."""
 
@@ -160,6 +164,8 @@ def _named_in_scan(record: dict, row: dict) -> bool:
 def _record(sha: str, filename: str, content: bytes, uploaded_at: str) -> dict:
     try:
         read = documents.read(content)
+    except documents.EstimateLayoutLimit as exc:
+        raise _EstimateLayoutProblem(str(exc)) from None
     except ValueError as exc:
         raise ContractFilesProblem(str(exc)) from None
     return {"sha256": sha, "filename": filename, "uploaded_at": uploaded_at,
@@ -420,7 +426,7 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
             if marker is not None:
                 fresh[provenance.FIELD] = marker
     except ContractFilesProblem as exc:
-        if cache_only:
+        if cache_only or isinstance(exc, _EstimateLayoutProblem):
             raise
         fresh = {**record, "reader": documents.READER_VERSION, "estimates": [], "schedule": None,
                  "warnings": [str(exc)]}

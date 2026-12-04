@@ -64,6 +64,9 @@ _ESTIMATE_TITLE = re.compile(r'Расч[её]т\s+договорной\s+сто�
 _SCHEDULE_TITLE = re.compile(r'График\s+производства', re.I)
 _SCOPES = (('на выполненные и принятые работы', 'accepted'), ('на завершение работ', 'remaining'))
 _ESTIMATE_COLUMNS = 10
+_ESTIMATE_LAYOUT_LIMITS = {'segments': 4096, 'topology_work': 250000, 'regions': 64,
+                           'words': 20000, 'region_word_work': 250000,
+                           'rows': 1024, 'columns': 128, 'cells': 65536, 'row_word_work': 250000}
 _TOTALS = ('итого', 'всего', 'по разделу')
 # Columns 5…9 of the estimate, named in the warning when the cell is printed but is no number.
 # A ГПР with money (a cost column, sums printed by months) gives the plan its dates only.
@@ -87,6 +90,20 @@ _ACT_COLUMN = 25.0
 
 class ContractHeaderAmbiguity(ValueError):
     """Skipped running headings disagree with the source's dated reference."""
+
+
+class EstimateLayoutLimit(ValueError):
+    """Refuse the current read before returning partial RDS/cache data."""
+    def __init__(self, kind, observed, limit):
+        self.kind, self.observed, self.limit = kind, observed, limit
+        super().__init__('Таблица РДС превышает предел безопасного разбора '
+                         f'({kind}: {observed}, предел {limit}). Разбор документа не выполнен.')
+
+
+def _estimate_layout_bound(kind, observed):
+    limit = _ESTIMATE_LAYOUT_LIMITS[kind]
+    if observed > limit:
+        raise EstimateLayoutLimit(kind, observed, limit)
 
 
 def _space(text):
@@ -327,13 +344,15 @@ def _fills(page):
 class _Grid:
     """Cells of one ruled table on one page; `columns` overrides the page's own rules."""
 
-    def __init__(self, page, columns=None, *, rules=None):
+    def __init__(self, page, columns=None, *, rules=None, estimate_limits=False):
         across, down = _rules(page) if rules is None else rules
         self.rules = across, down
         self.words = []
         self.verticals = _merge([x for x, y0, y1 in down if y1-y0 > 5])
         self.columns = list(columns or self.verticals)
         self.rows, self.cells = [], []
+        if estimate_limits:
+            _estimate_layout_bound('columns', max(len(self.columns)-1, 0))
         if len(self.columns) < 3:
             return
         first = (self.columns[0]+self.columns[1])/2
@@ -342,9 +361,15 @@ class _Grid:
         edge = [(y0, y1) for x, y0, y1 in down if abs(x-self.columns[0]) <= 2 and y1-y0 > 5]
         self.rows = _merge([y for y, x0, x1 in across if x0-0.5 <= first <= x1+0.5]
                            + ([min(y0 for y0, _ in edge), max(y1 for _, y1 in edge)] if edge else []))
+        if estimate_limits:
+            _estimate_layout_bound('rows', max(len(self.rows)-1, 0))
+            _estimate_layout_bound('cells', max(len(self.rows)-1, 0)*max(len(self.columns)-1, 0))
         if len(self.rows) < 2:
             return
         self.words = _words(page)
+        if estimate_limits:
+            _estimate_layout_bound('words', len(self.words))
+            _estimate_layout_bound('row_word_work', max(len(self.rows)-1, 0)*len(self.words))
         cells = {}
         for word in self.words:
             x, y = (word[0]+word[2])/2, (word[1]+word[3])/2
@@ -374,6 +399,8 @@ def _estimate_grid(page, columns=None):
     uses the already established column boundaries instead of inventing labels.
     """
     across, down = _rules(page)
+    _estimate_layout_bound('segments', len(across)+len(down))
+    _estimate_layout_bound('topology_work', len(across)*len(down))
     parent = list(range(len(across)+len(down)))
     def root(n):
         while parent[n] != n:
@@ -389,7 +416,10 @@ def _estimate_grid(page, columns=None):
         components.setdefault(root(n), ([], []))[0].append(segment)
     for n, segment in enumerate(down, len(across)):
         components.setdefault(root(n), ([], []))[1].append(segment)
+    _estimate_layout_bound('regions', len(components))
     words = _words(page)
+    _estimate_layout_bound('words', len(words))
+    _estimate_layout_bound('region_word_work', len(components)*len(words))
     candidates = []
     for hs, vs in components.values():
         if len(hs) < 2 or len(vs) < 3:
@@ -406,7 +436,8 @@ def _estimate_grid(page, columns=None):
             candidates.append((hs, vs))
     if len(candidates) > 1:
         return None  # Several independent labelled tables cannot be silently combined.
-    return _Grid(page, columns, rules=candidates[0]) if candidates else _Grid(page, columns)
+    return (_Grid(page, columns, rules=candidates[0], estimate_limits=True) if candidates else
+            _Grid(page, columns, estimate_limits=True))
 
 
 def _nine_estimate_header(grid, index):
@@ -2148,7 +2179,7 @@ def _read(document, data: bytes = b'') -> dict:
                             section=None, group=None, headings={}, untitled=None)
             out['estimates'].append(estimate)
             layout = bounds
-            _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules), bounds, header+1),
+            _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules, estimate_limits=True), bounds, header+1),
                            number, estimate, estimate['warnings'])
             continue
         if estimate is not None:
