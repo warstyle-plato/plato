@@ -36,16 +36,23 @@ def append_review_sheet(book, discoveries, *, text, number, problem):
         if characters > MAX_TEXT or visited > MAX_ROWS * 100:
             raise problem('Текст прочитанной РДС слишком большой для одного листа проверки.')
     sheet = book.create_sheet(TITLE)
+    written_text = 0
 
     def put(row, col, value, note=''):
-        cell = sheet.cell(row, col, text(value) if isinstance(value, str) else value)
+        nonlocal written_text
+        value = text(value) if isinstance(value, str) else value
+        note = text(note) if note else ''
+        written_text += (len(value) if isinstance(value, str) else 0) + len(note)
+        if written_text > MAX_TEXT:
+            raise problem('Текст листа проверки РДС слишком большой для одного файла.')
+        cell = sheet.cell(row, col, value)
         if isinstance(cell.value, str):
             cell.data_type = 's'
         cell.alignment = Alignment(vertical='top', wrap_text=True)
         if col >= 8 and col <= 14:
             cell.number_format = '#,##0.00'
         if note:
-            cell.comment = Comment(text(note), 'DevelopAid')
+            cell.comment = Comment(note, 'DevelopAid')
         return cell
 
     put(1, 1, NOTICE)

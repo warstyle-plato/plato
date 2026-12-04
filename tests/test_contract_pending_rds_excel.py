@@ -3,7 +3,7 @@ import copy
 import io
 
 import pytest
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 import developaid_contract_comparison_export as rds_export
 import developaid_contract_estimate_discovery as discovery
@@ -80,3 +80,13 @@ def test_pending_payload_changes_invalidate_bound_snapshot(kind):
     rebound = (rds_export.bind_snapshot if kind == 'rds' else gpr_export.bind_snapshot)(
         PROJECT, CUT, CONTRACT, cached, old['label'])
     assert rebound['revision'] != old['revision']
+
+
+def test_repeated_source_captions_cannot_amplify_output_text_past_the_budget():
+    record = owned_record(active=True, positions=300)
+    record['estimates'][0]['annex'] = '9' * 10000
+    preview = {'source': {'sha256': record['sha256'], 'filename': 'OWNED.pdf'},
+               'estimates': record['estimates']}
+    with pytest.raises(rds_export.ExportProblem, match='Текст листа'):
+        pending_export.append_review_sheet(Workbook(), [preview], text=rds_export._text,
+            number=rds_export._number, problem=rds_export.ExportProblem)
