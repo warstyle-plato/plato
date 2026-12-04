@@ -52,7 +52,7 @@ class BuildingScopeLexerTests(unittest.TestCase):
 
     def test_equivalent_explicit_scopes_link_without_phantom_floor_corpus(self):
         old = "Кладка стен корпусов 4, 12-16 этажа корпуса 5"
-        new = "Кладка стен корпусов 4-5, 1-16 этажа корпуса 5"
+        new = "Кладка стен корпусов 4-5, 12-16 этажа корпуса 5"
         result = proposed(old, new)
         self.assertEqual(result["status"], "proposed")
         self.assertEqual([row["code"] for row in result["lines"]], ["1.1"])
