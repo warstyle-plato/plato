@@ -131,6 +131,8 @@ def test_real_card_summary_visibly_separates_calendar_from_comparison(width, cal
         browser.locator('#contractsTab').click()
         browser.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-open').click()
         browser.locator('#contractCardSummary').wait_for(state='visible')
+        expect(browser.locator('#contractDocumentsMsg')).to_contain_text(
+            'Документы этого договора ещё не загружены.')
         # The real card renderer receives an OWNED fixture. No source or plan
         # is imported or confirmed, and no separate presentation logic is used.
         browser.evaluate('''([id, details]) => {
