@@ -668,6 +668,23 @@ def _edition(record: dict) -> tuple:
     return (1, agreement.get("date") or "", int(number) if number.isdigit() else 0)
 
 
+def _content_role(record: dict) -> frozenset[str] | None:
+    """Display-only: shared header identity does not make different annexes twins.
+
+    A scan's parts and header proposals never establish competing content.
+    Financial edition and source-choice rules deliberately do not use this.
+    """
+    if record.get("scan") or record.get("act"):
+        return None
+    roles = set()
+    if any(estimate.get("positions") for estimate in record.get("estimates") or []):
+        roles.add("estimate")
+    schedule = record.get("schedule") or {}
+    if schedule.get("lines") or schedule.get("corrections"):
+        roles.add("schedule")
+    return frozenset(roles) or None
+
+
 def _title(record: dict) -> str:
     agreement, contract, act = record.get("agreement"), record.get("contract"), record.get("act")
     if act:
@@ -876,9 +893,12 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         if not record.get("contract"):
             notes.append("Номер договора в документе не прочитан: документ привязан к договору по выбору "
                          "в карточке.")
-        # Of the acts of one number the later is in force (`acts_in_card.in_force`); other documents name twins.
+        # A contract, RDS and GPR may share edition identifiers while carrying
+        # different content. Only the same recognised role can be a twin;
+        # authoritative act/source/edition decisions remain elsewhere.
+        role = _content_role(record)
         twins = [r["filename"] for r in records if r is not record and _edition(r) == _edition(record)
-                 and not acts_in_card.number(record.get("act"))]
+                 and role and _content_role(r) == role]
         for found in (performed["replaced"], performed["copies"], performed["notes"]):
             if found.get(record["sha256"]):
                 notes.append(found[record["sha256"]])

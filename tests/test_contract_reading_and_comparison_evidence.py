@@ -35,7 +35,7 @@ def source_shape(*, rows, fact_rows, calculated=0, source_works=4):
 
 
 def assert_plan_read_without_fact(html):
-    assert 'Выполнение сопоставлено с ГПР для 0 из 4 работ.' in html
+    assert 'Количество работ в исходном ГПР: 4. Строк работ и поставок в расчёте: 0.' in html
     assert 'Это не означает нулевое выполнение.' in html
     assert 'В ГПР прочитаны календарные даты работ.' in html
     assert 'Физический факт по КС-6а к расчёту этого договора не подключён.' in html
@@ -53,7 +53,7 @@ def test_counterexample_rejects_the_old_ambiguous_counter():
     details = source_shape(rows=[{'start': '2026-03-01', 'finish': '2026-03-09'}],
                            fact_rows=[])
     mutated = page.MONITOR_PAGE.replace(
-        "'Выполнение сопоставлено с ГПР для '+c.calculated+' из '+c.source_works+' работ.'",
+        "'Количество работ в исходном ГПР: '+c.source_works+'. Строк работ и поставок в расчёте: '+c.calculated+'.'",
         "'В расчёте '+c.calculated+' из '+c.source_works+' работ ГПР.'",
     )
     assert mutated != page.MONITOR_PAGE
@@ -88,11 +88,32 @@ def test_a_measured_zero_keeps_its_matched_scope_and_financial_input_unchanged()
     details['control'].update(readiness=0, planned=100, fact=0)
     before = copy.deepcopy(details)
     html = render(details)
-    assert 'Выполнение сопоставлено с ГПР для 2 из 4 работ.' in html
-    assert 'Проценты относятся к этим работам.' in html
+    assert 'Количество работ в исходном ГПР: 4. Строк работ и поставок в расчёте: 2.' in html
+    assert 'Проценты относятся к этим работам.' not in html
     assert 'Это не означает нулевое выполнение.' not in html
     assert 'не подключён' not in html
     assert details == before
+
+
+def test_counted_lines_and_materials_are_not_claimed_as_known_source_work_execution():
+    details = source_shape(rows=[{'start': '2026-03-01', 'finish': '2026-03-09'}],
+                           fact_rows=[{'quantity': None}], calculated=5, source_works=35)
+    details['control']['coverage']['unknown'] = 35
+    details['control']['readiness'] = None
+    html = render(details)
+    assert 'Количество работ в исходном ГПР: 35. Строк работ и поставок в расчёте: 5.' in html
+    assert 'Есть работы или поставки без рассчитанного выполнения.' in html
+    assert '5 из 35' not in html and 'остальных' not in html
+    assert 'Проценты относятся' not in html and 'сопоставлено' not in html
+
+
+def test_material_lines_may_outnumber_source_works_without_erasing_known_inventory():
+    details = source_shape(rows=[{'start': '2026-03-01', 'finish': '2026-03-09'}],
+                           fact_rows=[], calculated=6, source_works=4)
+    details['control']['coverage']['unknown'] = 4
+    html = render(details)
+    assert 'Количество работ в исходном ГПР: 4. Строк работ и поставок в расчёте: 6.' in html
+    assert 'Полный состав работ по ГПР не подтверждён.' not in html
 
 
 @pytest.mark.parametrize('bad_date', [None, '', 'not-a-date', '2026-02-30', '2026-99-99'])
@@ -140,7 +161,7 @@ def test_real_card_summary_visibly_separates_calendar_from_comparison(width, cal
                 contractCardSummary(contractById(id, false), details);
         }''', [CONTRACT, details])
         block = browser.locator('#contractCardSummary')
-        expect(block).to_contain_text('Выполнение сопоставлено с ГПР для 0 из 4 работ.')
+        expect(block).to_contain_text('Количество работ в исходном ГПР: 4. Строк работ и поставок в расчёте: 0.')
         expect(block).to_contain_text('Это не означает нулевое выполнение.')
         expected = ('В ГПР прочитаны календарные даты работ.' if calendar_known
                     else 'Календарные даты работ ГПР пока не определены.')

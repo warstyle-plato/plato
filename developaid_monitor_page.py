@@ -1388,9 +1388,9 @@ function contractReadingEvidenceHtml(d){
 }
 function contractScheduleCoverageHtml(s,d){
  const c=s?.coverage;if(!c)return contractReadingEvidenceHtml(d);
- const known=c.source_known===true&&Number.isInteger(c.calculated)&&c.calculated>=0&&Number.isInteger(c.source_works)&&c.source_works>=c.calculated;
- let text=known?'Выполнение сопоставлено с ГПР для '+c.calculated+' из '+c.source_works+' работ.'+(c.calculated>0?' Проценты относятся к этим работам.':' Это не означает нулевое выполнение.'):'Полный состав работ по ГПР не подтверждён.';
- if(c.unknown)text+=' Выполнение остальных работ не определено.';
+ const known=c.source_known===true&&Number.isInteger(c.calculated)&&c.calculated>=0&&Number.isInteger(c.source_works)&&c.source_works>=0;
+ let text=known?'Количество работ в исходном ГПР: '+c.source_works+'. Строк работ и поставок в расчёте: '+c.calculated+'.'+(c.calculated===0?' Это не означает нулевое выполнение.':''):'Полный состав работ по ГПР не подтверждён.';
+ if(c.unknown)text+=' Есть работы или поставки без рассчитанного выполнения.';
  if(c.partial)text+=' Готовность всего договора пока не определена.';
  if(c.calculation_start)text+=' Расчёт с '+dt(c.calculation_start)+'.';
  if(c.prior_periods)text+=' Периоды КС до этой даты учтены отдельно: '+c.prior_periods+'.';
