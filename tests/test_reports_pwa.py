@@ -189,6 +189,10 @@ def test_budget_shows_the_existing_plan_fact_without_other_report_sections(clien
     built = _setup()
     complete_html = report.render_html(built)
     missing_html = report.render_html(report.build(PROJECT, 'week', '2026-10-09'))
+    with monkeypatch.context() as absent_plan:
+        absent_plan.setattr(report.monthly_budget, '_plan', lambda *args, **kwargs: None)
+        partial = report.build(PROJECT, 'week', '2026-10-18')
+        partial_html = report.render_html(partial)
     monkeypatch.setattr(main_registry.core, '_monitor_report_projects',
                         lambda: {'projects': [{'project': PROJECT}], 'sales_projects': []})
 
@@ -201,6 +205,8 @@ def test_budget_shows_the_existing_plan_fact_without_other_report_sections(clien
             html = missing_html if payload.get('end') == '2026-10-09' else complete_html
             if payload.get('end') == '2026-10-17':
                 html = complete_html.replace('>Оплачено</th>', '>Факт РСС</th>')
+            if payload.get('end') == '2026-10-16':
+                html = partial_html
             route.fulfill(status=200, content_type='application/json',
                           body=json.dumps({'html': html, 'pending': False}))
         page.route('**/monitor/report/build', result)
@@ -219,6 +225,8 @@ def test_budget_shows_the_existing_plan_fact_without_other_report_sections(clien
         expect(page.get_by_role('tab', name='Обзор', exact=True)).to_have_attribute('aria-selected', 'true')
         expect(page.locator('[data-budget-metric="plan"]')).to_have_text(expected_plan)
         expect(page.locator('[data-budget-metric="fact"]')).to_have_text(expected_fact)
+        page.locator('.budget-overview .budget-detail-source summary').click()
+        expect(page.locator('.budget-overview .budget-detail-source')).to_contain_text('Оплаты — из отчёта РСС')
         page.get_by_role('tab', name='По месяцам', exact=True).click()
         expect(page.locator('[data-budget-panel="months"]')).to_be_visible()
         assert page.locator('[data-budget-panel="months"] svg.chart').evaluate_all('(nodes) => nodes.map(node => node.outerHTML)') == native_month_charts
@@ -275,11 +283,16 @@ def test_budget_shows_the_existing_plan_fact_without_other_report_sections(clien
         expect(page.get_by_text('У этой таблицы другой состав столбцов. Показан полный вид исходного отчёта.')).to_be_visible()
         expect(page.locator('#reportBox .budget-row-open')).to_have_count(0)
         assert page.locator('#reportBox .articles td').all_text_contents() == native_cells
+        page.locator('#cut').fill('2026-10-16')
+        page.locator('#reportBtn').click()
+        page.get_by_role('tab', name='Обзор', exact=True).click()
+        expect(page.locator('.budget-overview-warning')).to_have_text(partial['budget']['reason'])
         page.locator('#cut').fill('2026-10-09')
         page.locator('#reportBtn').click()
         expect(page.locator('#block-budget')).to_be_visible()
         expect(page.locator('#reportBox')).to_contain_text('Не загружен ни один отчёт РСС')
         expect(page.locator('#block-main')).to_be_hidden()
+        expect(page.get_by_role('tab', name='По месяцам', exact=True)).to_be_disabled()
         page.get_by_role('navigation', name='Разделы приложения').get_by_role('link', name='Сводка', exact=True).click()
         expect(page.locator('#block-main')).to_be_visible()
         browser.close()
