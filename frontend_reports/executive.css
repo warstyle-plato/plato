@@ -51,6 +51,21 @@
 .executive-login .executive-button { justify-content: space-between; width: 100%; margin-top: 12px; }
 .executive-login .executive-button svg { width: 17px; height: 17px; }
 .executive-login-note { margin: 28px 0 0; color: var(--executive-muted); font-size: 11px; line-height: 1.8; }
+.executive-telegram-start { width: 100%; max-width: 360px; justify-content: space-between; }
+.executive-telegram-start svg, .executive-auth-challenge .executive-button svg { width: 17px; height: 17px; flex-shrink: 0; }
+.executive-auth-challenge { max-width: 360px; margin-top: 30px; padding-top: 24px; border-top: 1px solid var(--executive-line); }
+.executive-auth-challenge .executive-eyebrow { margin-bottom: 12px; font-size: 10px; }
+.executive-auth-challenge output { display: block; color: var(--executive-ink); font-size: 30px; line-height: 1.4; font-weight: 500; letter-spacing: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.executive-auth-challenge > p:not(.executive-eyebrow) { margin: 18px 0; color: var(--executive-muted); font-size: 12px; line-height: 1.8; }
+.executive-auth-challenge a.executive-button { color: #fff; text-decoration: none; }
+.executive-login .executive-message { color: var(--executive-muted); }
+.executive-login .executive-message.is-error { color: #8d3528; }
+.executive-auth-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; margin-top: 16px; }
+.executive-access-pending { max-width: 720px; padding: 72px 0 50px; }
+.executive-access-pending h1 { margin: 0 0 26px; padding: 0; color: var(--executive-ink); font-size: 44px; line-height: 1.15; font-weight: 500; letter-spacing: -1.2px; }
+.executive-access-pending .executive-account { padding: 20px 0; margin: 0 0 24px; border-top: 1px solid var(--executive-line); border-bottom: 1px solid var(--executive-line); color: var(--executive-muted); font-size: 13px; overflow-wrap: anywhere; }
+.executive-access-pending > p:not(.executive-eyebrow):not(.executive-account) { max-width: 600px; margin: 0; color: var(--executive-muted); font-size: 15px; line-height: 1.8; }
+.executive-access-pending .executive-auth-actions { margin-top: 28px; }
 .executive-message { max-width: 650px; margin: 12px 0 0; color: #8d3528; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
 .executive-message:empty { display: none; }
 .executive-context { display: grid; grid-template-columns: minmax(0, 1fr) 170px 180px; align-items: end; gap: 24px; margin: 0; padding: 28px 0; border-bottom: 1px solid var(--executive-line); }
@@ -198,6 +213,10 @@
   .executive-login h1 { margin-bottom: 25px; font-size: 52px; letter-spacing: -1.7px; }
   .executive-login-lead { margin-bottom: 32px; font-size: 13px; }
   .executive-login-note { margin-top: 25px; }
+  .executive-access-pending { padding: 46px 0 20px; }
+  .executive-access-pending h1 { font-size: 32px; letter-spacing: -.8px; }
+  .executive-access-pending > p:not(.executive-eyebrow):not(.executive-account) { font-size: 13px; }
+  .executive-access-pending .executive-account { font-size: 12px; }
   .executive-context { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 22px 0; gap: 14px; }
   .executive-project-field { grid-column: 1 / -1; }
   .executive-context .executive-project-field select { font-size: 16px; }

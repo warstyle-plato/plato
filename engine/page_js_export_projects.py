@@ -1563,13 +1563,34 @@ async function renderAccessAdmin(){
   (p.company?' · '+escapeHtml(p.company):'')+'</small></td><td>'+(p.free_used?'использован':'не использован')+
   '</td><td>'+((p.active_plots||[]).map(g=>escapeHtml(g.label)+' до '+accessDate(g.until)).join('<br>')||'—')+
   (Number(p.reserve||0)?'<br><small>в запасе: '+Number(p.reserve)+'</small>':'')+
-  '</td><td>'+(p.subscription_until&&p.subscription_until*1000>Date.now()?'до '+accessDate(p.subscription_until):'—')+'</td></tr>').join('');
+  '</td><td>'+(p.subscription_until&&p.subscription_until*1000>Date.now()?'до '+accessDate(p.subscription_until):'—')+
+  '</td><td><label style="display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px" title="'+escapeHtml((p.name||'Без имени')+' · ID '+String(p.chat))+'">'+
+  '<input type="checkbox" class="access-reports-checkbox" data-reports-chat="'+escapeHtml(String(p.chat))+'" data-reports-allowed="'+(p.reports_access&&p.reports_access.allowed===true?'true':'false')+'" '+
+  'aria-label="'+escapeHtml('Отчёты · просмотр: '+(p.name||'Без имени')+', ID '+String(p.chat))+'" '+
+  (p.reports_access&&p.reports_access.allowed===true?'checked ':'')+'style="width:18px;height:18px"></label>'+
+  '<span class="access-reports-status" role="status" style="display:block;font-size:11px;white-space:normal;max-width:220px"></span></td></tr>').join('');
  const payments=(data.payments||[]).map(r=>'<tr><td>'+accessDate(r.at)+'</td><td>ID '+r.chat+'</td><td>'+
   escapeHtml(r.label||'')+'</td><td>'+escapeHtml(r.note||'')+'</td></tr>').join('');
- box.innerHTML='<div class="scroll"><table><thead><tr><th>Пользователь</th><th>Бесплатный участок</th><th>Открытые участки</th><th>Подписка</th></tr></thead><tbody>'+
-  (people||'<tr><td colspan="4">Пока никого.</td></tr>')+'</tbody></table></div>'+
+ box.innerHTML='<div class="scroll"><table><thead><tr><th>Пользователь</th><th>Бесплатный участок</th><th>Открытые участки</th><th>Подписка</th><th>Отчёты · просмотр</th></tr></thead><tbody>'+
+  (people||'<tr><td colspan="5">Пока никого.</td></tr>')+'</tbody></table></div>'+
   '<div class="cab-sub">Оплаты</div><div class="scroll"><table><thead><tr><th>Дата</th><th>Кто</th><th>Что</th><th>Платёж</th></tr></thead><tbody>'+
   (payments||'<tr><td colspan="4">Оплат пока не было.</td></tr>')+'</tbody></table></div>';
+ box.querySelectorAll('.access-reports-checkbox').forEach(input=>{
+  let allowed=input.dataset.reportsAllowed==='true';
+  const chat=Number(input.dataset.reportsChat),status=input.closest('td').querySelector('.access-reports-status');
+  if(!Number.isSafeInteger(chat)||chat<=0){input.disabled=true;status.textContent='Не удалось подтвердить ID аккаунта.';return}
+  input.addEventListener('change',async()=>{
+   const requested=input.checked;
+   input.disabled=true;status.textContent='Сохраняем доступ…';
+   try{
+    const result=await accessAdminCall('/access/admin/reports',{chat,allowed:requested});
+    if(!result.reports_access||typeof result.reports_access.allowed!=='boolean')throw new Error('Сервер не подтвердил доступ к отчётам.');
+    allowed=result.reports_access.allowed;input.checked=allowed;input.dataset.reportsAllowed=String(allowed);
+    status.textContent=allowed?'Доступ к отчётам выдан.':'Доступ к отчётам закрыт.';
+   }catch(e){input.checked=allowed;status.textContent='Не удалось изменить доступ: '+String(e.message||e)}
+   finally{input.disabled=false}
+  });
+ });
 }
 // Демо-доступ по ссылке (клиенту, партнёру, ЮKassa): ссылка-приглашение со
 // сроком 1, 5 или 30 дней и разделами, которые она открывает; отзыв.

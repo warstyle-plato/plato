@@ -35,13 +35,24 @@
         <p class="executive-eyebrow">УПРАВЛЕНИЕ ПРОЕКТОМ</p>
         <h1 id="reportsLoginTitle">Проект<br>под рукой.</h1>
         <p class="executive-login-lead">Сводка, ГПР, бюджет,<br>продажи и рынок.</p>
-        <form id="reportsLoginForm">
-          <label for="reportsPassword">Пароль просмотра</label>
-          <input id="reportsPassword" name="password" type="password" autocomplete="current-password" required aria-describedby="reportsLoginMessage">
-          <button class="executive-button" id="reportsLoginSubmit" type="submit"><span id="reportsLoginLabel">Открыть отчёты</span><svg id="reportsLoginArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></button>
-        </form>
+        <button class="executive-button executive-telegram-start" id="reportsTelegramStart" type="button"><span id="reportsTelegramStartLabel">Войти через Telegram</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></button>
+        <div class="executive-auth-challenge" id="reportsAuthChallenge" hidden>
+          <p class="executive-eyebrow" id="reportsAuthCodeLabel">КОД ДЛЯ СВЕРКИ</p>
+          <output id="reportsAuthCode" aria-labelledby="reportsAuthCodeLabel"></output>
+          <p>Откройте бота и сверьте этот код с сообщением в Telegram. Подтвердите вход, затем вернитесь к отчётам.</p>
+          <a class="executive-button" id="reportsTelegramLink" target="_blank" rel="noopener noreferrer">Открыть Telegram<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+          <div class="executive-auth-actions"><button class="executive-text-button" id="reportsAuthClaim" type="button">Я подтвердил</button><button class="executive-text-button" id="reportsAuthCancel" type="button">Отменить вход</button></div>
+        </div>
         <p class="executive-message" id="reportsLoginMessage" role="status" aria-live="polite"></p>
-        <p class="executive-login-note">Доступ только для просмотра.<br>Отчёты и пароль не сохраняются в приложении.</p>
+        <button class="executive-text-button" id="reportsSessionRetry" type="button" hidden>Проверить вход</button>
+        <p class="executive-login-note">Доступ только для просмотра.<br>Аккаунты с доступом определяет администратор.</p>
+      </section>
+      <section class="executive-access-pending" id="reportsAccessPending" aria-labelledby="reportsAccessTitle" hidden>
+        <p class="executive-eyebrow">ДОСТУП К ОТЧЁТАМ</p>
+        <h1 id="reportsAccessTitle">Аккаунт подтверждён</h1>
+        <p class="executive-account" id="reportsAccountIdentity"></p>
+        <p id="reportsAccessMessage">Администратор ещё не выдал доступ к отчётам.</p>
+        <div class="executive-auth-actions"><button class="executive-button" id="reportsAccessCheck" type="button">Проверить доступ</button><button class="executive-text-button" id="reportsAccessLogout" type="button">Выйти</button></div>
       </section>
       <div id="reportsWorkspace" hidden>
         <form class="executive-context" id="reportsContext" aria-label="Общие параметры отчётов">

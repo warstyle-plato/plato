@@ -13,6 +13,22 @@
   let section = readSection();
   let financeView = readFinanceView(section);
   let authenticated = false;
+  let authorized = false;
+  let account;
+  let sessionExpiresAt;
+  let sessionRequest;
+  let sessionEpoch = 0;
+  let sessionDeadline;
+  let heartbeatTimer;
+  let authRequest;
+  let authEpoch = 0;
+  let authPollTimer;
+  let authExpiryTimer;
+  let challengeActive = false;
+  let challengeExpiresAt = 0;
+  let resumeAfterAuth = false;
+  let manualSignedOut = false;
+  let logoutPending = false;
   let bundle = null;
   let epoch = 0;
   let activeRequest;
@@ -136,33 +152,106 @@
     $('reportsLoadingMessage').textContent = '';
     $('reportsFailureMessage').textContent = '';
   }
-  function loginBusy(busy) {
-    $('reportsLoginLabel').textContent = busy ? 'Открываем…' : 'Открыть отчёты';
-    $('reportsLoginArrow').hidden = busy;
+  function clearChallenge() {
+    authEpoch += 1;
+    authRequest?.abort();
+    authRequest = undefined;
+    clearTimeout(authPollTimer);
+    clearTimeout(authExpiryTimer);
+    challengeActive = false;
+    challengeExpiresAt = 0;
+    resumeAfterAuth = false;
+    $('reportsAuthChallenge').hidden = true;
+    $('reportsAuthCode').textContent = '';
+    $('reportsTelegramLink').removeAttribute('href');
+    $('reportsTelegramStart').hidden = false;
+    $('reportsTelegramStart').disabled = false;
+    $('reportsTelegramStartLabel').textContent = 'Войти через Telegram';
+    $('reportsAuthClaim').disabled = false;
   }
-  function showLogin(message = '', configured = true) {
+  function cancelSessionCheck() {
+    sessionEpoch += 1;
+    sessionRequest?.abort();
+    sessionRequest = undefined;
+    clearTimeout(sessionDeadline);
+  }
+  function clearPrivateView() {
     invalidate();
-    clearTimeout(expiryTimer);
-    authenticated = false;
     requestedContext = undefined;
     clearResults();
     $('reportsProject').replaceChildren();
     $('reportsDate').value = '';
     $('reportsPeriod').value = 'week';
     $('reportsContextMessage').textContent = '';
-    $('reportsPassword').value = '';
-    $('reportsBoot').hidden = true;
     $('reportsWorkspace').hidden = true;
     $('reportsNavigation').hidden = true;
+    document.documentElement.classList.remove('reports-budget');
+  }
+  function setLoginMessage(message, error = false) {
+    $('reportsLoginMessage').textContent = message;
+    $('reportsLoginMessage').classList.toggle('is-error', error);
+  }
+  function showLogin(message = '', error = false) {
+    cancelSessionCheck();
+    clearTimeout(heartbeatTimer);
+    clearTimeout(expiryTimer);
+    clearChallenge();
+    authenticated = false;
+    authorized = false;
+    account = undefined;
+    sessionExpiresAt = undefined;
+    clearPrivateView();
+    $('reportsBoot').hidden = true;
+    $('reportsAccessPending').hidden = true;
+    $('reportsAccountIdentity').textContent = '';
+    $('reportsAccessMessage').textContent = '';
     $('reportsLogout').hidden = true;
     $('reportsLogin').hidden = false;
-    $('reportsLoginMessage').textContent = message;
-    $('reportsPassword').disabled = !configured;
-    $('reportsLoginSubmit').disabled = !configured;
-    loginBusy(false);
-    document.documentElement.classList.remove('reports-budget');
+    setLoginMessage(message, error);
+    $('reportsSessionRetry').hidden = true;
     document.title = 'DevelopAid · Отчёты';
     window.scrollTo({top: 0, behavior: 'instant'});
+  }
+  function displayAccount(value) {
+    $('reportsAccountIdentity').textContent = (value.name || 'Аккаунт Telegram') + ' · ID ' + value.id;
+  }
+  function showAccessPending(data, message = 'Администратор ещё не выдал доступ к отчётам.', title = 'Аккаунт подтверждён') {
+    clearChallenge();
+    clearPrivateView();
+    authenticated = true;
+    authorized = false;
+    account = {id: String(data.account.id), name: typeof data.account.name === 'string' ? data.account.name : ''};
+    sessionExpiresAt = data.expires_at;
+    if (!startExpiry(sessionExpiresAt)) return;
+    $('reportsBoot').hidden = true;
+    $('reportsLogin').hidden = true;
+    setLoginMessage('');
+    $('reportsAccessPending').hidden = false;
+    $('reportsAccessTitle').textContent = title;
+    $('reportsAccessMessage').textContent = message;
+    displayAccount(account);
+    $('reportsAccessCheck').disabled = false;
+    $('reportsLogout').hidden = false;
+    document.title = 'DevelopAid · Доступ к отчётам';
+    scheduleHeartbeat();
+  }
+  function blockPrivateSession(message) {
+    cancelSessionCheck();
+    if (authenticated && account) {
+      showAccessPending({account, expires_at: sessionExpiresAt}, message, 'Нужно проверить доступ');
+    } else {
+      showLogin(message, true);
+      $('reportsSessionRetry').hidden = false;
+    }
+  }
+  function handleAccessFailure(error) {
+    if (error.status !== 401 && error.status !== 403 && error.code !== 'not_configured' && error.code !== 'access_revoked' && error.code !== 'access_denied') return false;
+    if (error.status === 403 && authenticated && account) {
+      cancelSessionCheck();
+      showAccessPending({account, expires_at: sessionExpiresAt}, error.message);
+      checkSession();
+    } else showLogin(error.message, true);
+    return true;
   }
   async function api(path, {body, signal, raw = false} = {}) {
     const response = await fetch('/reports/api/' + path, {
@@ -230,7 +319,7 @@
     $('reportsCommentaryAnnouncement').textContent = 'Комментарий Платона готов.';
   }
   async function requestCommentary() {
-    if (!authenticated || !bundle) return;
+    if (!authenticated || !authorized || !bundle) return;
     if (commentaryResult && commentarySnapshotTicket === bundle.ticket) {
       $('reportsCommentary').scrollIntoView({block: 'start'});
       $('reportsCommentaryTitle').focus({preventScroll: true});
@@ -243,7 +332,7 @@
     const currentCommentary = commentaryEpoch;
     const controller = new AbortController();
     commentaryRequest = controller;
-    const isCurrent = () => authenticated && current === epoch && currentCommentary === commentaryEpoch
+    const isCurrent = () => authenticated && authorized && current === epoch && currentCommentary === commentaryEpoch
       && bundle === currentBundle && bundle?.ticket === currentBundle.ticket;
     $('reportsCommentary').hidden = false;
     $('reportsCommentaryAnnouncement').textContent = '';
@@ -286,7 +375,7 @@
       renderCommentary(model);
     } catch (error) {
       if (!isCurrent() || error.name === 'AbortError') return;
-      if (error.status === 401 || error.code === 'not_configured') { showLogin(error.message, error.code !== 'not_configured'); return; }
+      if (handleAccessFailure(error)) return;
       commentaryResult = undefined;
       commentarySnapshotTicket = undefined;
       $('reportsCommentaryStatus').classList.add('is-error');
@@ -314,102 +403,209 @@
   function errorMessage(error) {
     return error instanceof TypeError ? 'Нет связи с сервером. Проверьте подключение и повторите загрузку.' : error.message;
   }
-  function expired() { showLogin('Срок доступа истёк. Введите пароль ещё раз.'); }
+  function expired() { showLogin('Срок входа истёк. Войдите через Telegram ещё раз.', true); }
   function startExpiry(expiresAt) {
     clearTimeout(expiryTimer);
-    if (!Number.isFinite(expiresAt)) return;
+    if (!Number.isFinite(expiresAt)) return false;
     const milliseconds = expiresAt < 1e12 ? expiresAt * 1000 : expiresAt;
-    expiryTimer = setTimeout(expired, Math.max(0, Math.min(milliseconds - Date.now(), 2147483647)));
+    const remaining = milliseconds - Date.now();
+    if (remaining <= 0) { expired(); return false; }
+    expiryTimer = setTimeout(() => startExpiry(expiresAt), Math.min(remaining, 2147483647));
+    return true;
+  }
+  function scheduleHeartbeat() {
+    clearTimeout(heartbeatTimer);
+    if (authenticated && !document.hidden && navigator.onLine) heartbeatTimer = setTimeout(() => checkSession(), 30000);
   }
   function adoptSession(data) {
-    if (!data.authenticated || !/^\d{4}-\d{2}-\d{2}$/.test(data.today) || !Array.isArray(data.projects)) {
-      throw new Error('Сервер вернул неполные параметры доступа. Обновите страницу.');
+    const identity = data.account;
+    if (data.authenticated !== true || typeof data.authorized !== 'boolean' || !identity
+      || !['string', 'number'].includes(typeof identity.id) || !String(identity.id) || !Number.isFinite(data.expires_at)) {
+      throw new Error('Сервер вернул неполные параметры входа. Проверьте вход ещё раз.');
     }
+    if (!data.authorized) { showAccessPending(data); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.today) || !Array.isArray(data.projects)) {
+      throw new Error('Сервер не подтвердил список доступных отчётов. Повторите проверку доступа.');
+    }
+    const projects = data.projects.filter((item) => item && typeof item.project === 'string' && item.project);
+    const previousProject = $('reportsProject').value;
+    const reuse = authenticated && authorized && account?.id === String(identity.id)
+      && projects.some((item) => item.project === previousProject) && requestedContext !== undefined;
+    if (!reuse) clearPrivateView();
+    clearChallenge();
     authenticated = true;
+    authorized = true;
+    account = {id: String(identity.id), name: typeof identity.name === 'string' ? identity.name : ''};
+    sessionExpiresAt = data.expires_at;
+    if (!startExpiry(sessionExpiresAt)) return;
     $('reportsProject').replaceChildren();
-    for (const item of data.projects) {
-      if (!item || typeof item.project !== 'string' || !item.project) continue;
-      const option = document.createElement('option');
-      option.value = item.project;
-      option.textContent = item.project;
+    for (const item of projects) {
+      const option = document.createElement('option'); option.value = item.project; option.textContent = item.project;
       $('reportsProject').append(option);
     }
-    $('reportsDate').value = data.today;
-    $('reportsPeriod').value = 'week';
+    if (reuse) $('reportsProject').value = previousProject;
+    else { $('reportsDate').value = data.today; $('reportsPeriod').value = 'week'; }
     $('reportsBoot').hidden = true;
     $('reportsLogin').hidden = true;
-    $('reportsLoginMessage').textContent = '';
+    setLoginMessage('');
+    $('reportsAccessPending').hidden = true;
+    $('reportsAccountIdentity').textContent = '';
+    $('reportsAccessMessage').textContent = '';
     $('reportsWorkspace').hidden = false;
     $('reportsNavigation').hidden = false;
     $('reportsLogout').hidden = false;
-    startExpiry(data.expires_at);
+    $('reportsAccessCheck').disabled = false;
     selectSection(section, {finance: financeView});
-    if (!$('reportsProject').options.length) {
-      $('reportsContextMessage').textContent = 'Пока нет доступных проектов для просмотра.';
-      $('reportsRefresh').disabled = true;
-      return;
-    }
+    scheduleHeartbeat();
+    if (!projects.length) { $('reportsContextMessage').textContent = 'Пока нет доступных проектов для просмотра.'; $('reportsRefresh').disabled = true; return; }
     $('reportsRefresh').disabled = false;
-    loadCurrent();
+    if (!reuse) loadCurrent();
   }
-  async function checkSession() {
-    const current = invalidate();
-    const controller = new AbortController();
-    activeRequest = controller;
+  async function checkSession({block = false, explicit = false} = {}) {
+    if (logoutPending || (manualSignedOut && !explicit)) return;
+    if (explicit) manualSignedOut = false;
+    if (document.hidden) return;
+    if (!navigator.onLine) { blockPrivateSession('Нет подключения. Чтобы открыть отчёты, нужно проверить доступ на сервере.'); return; }
+    if (authRequest && challengeActive) { resumeAfterAuth = true; return; }
+    if (block && authenticated) { $('reportsWorkspace').hidden = true; $('reportsNavigation').hidden = true; if (authorized) $('reportsBoot').hidden = false; }
+    if (sessionRequest) return;
+    clearTimeout(authPollTimer);
+    const current = ++sessionEpoch;
+    const controller = new AbortController(); sessionRequest = controller;
+    let timedOut = false;
+    $('reportsAccessCheck').disabled = true;
+    sessionDeadline = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
     try {
       const data = await api('session', {signal: controller.signal});
-      if (current !== epoch) return;
+      if (current !== sessionEpoch) return;
       adoptSession(data);
     } catch (error) {
-      if (current !== epoch || error.name === 'AbortError') return;
-      if (error.code === 'not_configured') showLogin(error.message, false);
-      else if (error.status === 401) showLogin();
-      else showLogin(errorMessage(error));
+      if (current !== sessionEpoch || (error.name === 'AbortError' && !timedOut)) return;
+      if (error.status === 401 || error.code === 'access_revoked') {
+        showLogin(error.code === 'access_revoked' ? error.message : '', error.code === 'access_revoked');
+        if (error.code !== 'access_revoked') restorePendingAuth();
+      } else blockPrivateSession(timedOut ? 'Не удалось вовремя проверить доступ. Проверьте подключение и повторите проверку.' : errorMessage(error));
+    } finally {
+      if (current === sessionEpoch) { sessionRequest = undefined; clearTimeout(sessionDeadline); $('reportsAccessCheck').disabled = false; scheduleHeartbeat(); }
     }
   }
-  $('reportsLoginForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (!$('reportsLoginForm').reportValidity()) return;
-    const password = $('reportsPassword').value;
-    const current = invalidate();
-    const controller = new AbortController();
-    activeRequest = controller;
-    $('reportsLoginSubmit').disabled = true;
-    loginBusy(true);
-    $('reportsLoginMessage').textContent = '';
+  function scheduleClaim(delay = 2000) {
+    clearTimeout(authPollTimer);
+    if (challengeActive && !document.hidden && navigator.onLine) authPollTimer = setTimeout(claimAuth, delay);
+  }
+  function challengeExpiry() {
+    clearTimeout(authExpiryTimer);
+    const remaining = challengeExpiresAt - Date.now();
+    if (remaining <= 0) { showLogin('Время подтверждения истекло. Начните вход через Telegram ещё раз.', true); return; }
+    authExpiryTimer = setTimeout(challengeExpiry, Math.min(remaining, 2147483647));
+  }
+  function adoptChallenge(data) {
+    let link;
+    try { link = new URL(data.link); } catch (_) { throw new Error('Сервер не вернул ссылку для входа. Попробуйте ещё раз.'); }
+    if (link.protocol !== 'https:' || !['t.me', 'telegram.me'].includes(link.hostname) || link.username || link.password
+      || typeof data.display_code !== 'string' || !data.display_code || !Number.isFinite(data.ttl_seconds) || data.ttl_seconds <= 0) {
+      throw new Error('Сервер вернул неполные параметры входа через Telegram. Попробуйте ещё раз.');
+    }
+    challengeActive = true;
+    challengeExpiresAt = Date.now() + data.ttl_seconds * 1000;
+    $('reportsBoot').hidden = true;
+    $('reportsLogin').hidden = false;
+    $('reportsTelegramStart').hidden = true;
+    $('reportsAuthChallenge').hidden = false;
+    $('reportsAuthCode').textContent = data.display_code;
+    $('reportsTelegramLink').href = link.href;
+    setLoginMessage('Ждём подтверждения в Telegram.');
+    challengeExpiry();
+    scheduleClaim();
+  }
+  async function restorePendingAuth() {
+    const current = authEpoch;
+    const controller = new AbortController(); authRequest = controller;
+    $('reportsTelegramStart').disabled = true;
     try {
-      const request = api('login', {body: {password}, signal: controller.signal});
-      $('reportsPassword').value = '';
-      await request;
-      if (current !== epoch) return;
-      const data = await api('session', {signal: controller.signal});
-      if (current !== epoch) return;
-      adoptSession(data);
+      const data = await api('auth/pending', {signal: controller.signal});
+      if (current !== authEpoch) return;
+      adoptChallenge(data);
     } catch (error) {
-      if (current !== epoch || error.name === 'AbortError') return;
-      showLogin(errorMessage(error), error.code !== 'not_configured');
-      if (error.code !== 'not_configured') $('reportsPassword').focus();
+      if (current !== authEpoch || error.name === 'AbortError') return;
+      if (error.status === 410) setLoginMessage('Время подтверждения истекло. Начните вход через Telegram ещё раз.', true);
+      else if (error.status !== 404) setLoginMessage(errorMessage(error), true);
     } finally {
-      if (current === epoch) {
-        $('reportsPassword').value = '';
-        $('reportsLoginSubmit').disabled = false;
-        loginBusy(false);
+      if (current === authEpoch) { authRequest = undefined; $('reportsTelegramStart').disabled = false; }
+    }
+  }
+  async function startAuth() {
+    if (logoutPending) return;
+    manualSignedOut = false;
+    showLogin();
+    const current = authEpoch;
+    const controller = new AbortController(); authRequest = controller;
+    $('reportsTelegramStart').disabled = true;
+    $('reportsTelegramStartLabel').textContent = 'Готовим вход…';
+    try {
+      const data = await api('auth/start', {body: {}, signal: controller.signal});
+      if (current !== authEpoch) return;
+      adoptChallenge(data);
+    } catch (error) {
+      if (current === authEpoch && error.name !== 'AbortError') setLoginMessage(errorMessage(error), true);
+    } finally {
+      if (current === authEpoch) { authRequest = undefined; $('reportsTelegramStart').disabled = false; $('reportsTelegramStartLabel').textContent = 'Войти через Telegram'; }
+    }
+  }
+  async function claimAuth() {
+    clearTimeout(authPollTimer);
+    if (!challengeActive || authRequest || sessionRequest || document.hidden || !navigator.onLine) return;
+    if (Date.now() >= challengeExpiresAt) { challengeExpiry(); return; }
+    const current = authEpoch;
+    const controller = new AbortController(); authRequest = controller;
+    $('reportsAuthClaim').disabled = true;
+    let delay = 2000;
+    try {
+      const data = await api('auth/claim', {body: {}, signal: controller.signal});
+      if (current !== authEpoch) return;
+      if (data.ready === true) { clearChallenge(); if (!document.hidden) checkSession({block: true}); return; }
+      if (data.ready !== false) throw new Error('Не удалось подтвердить вход. Повторите проверку.');
+      setLoginMessage('Подтвердите вход в боте. Затем нажмите «Я подтвердил» или вернитесь к приложению.');
+    } catch (error) {
+      if (current !== authEpoch || error.name === 'AbortError') return;
+      if ([401, 404, 410].includes(error.status)) { showLogin(error.message, true); return; }
+      setLoginMessage(errorMessage(error), true); delay = 5000;
+    } finally {
+      if (current === authEpoch) {
+        authRequest = undefined; $('reportsAuthClaim').disabled = false;
+        if (resumeAfterAuth && !document.hidden) { resumeAfterAuth = false; checkSession({block: true}); }
+        else scheduleClaim(delay);
       }
     }
-  });
-  $('reportsLogout').addEventListener('click', async () => {
+  }
+  async function cancelAuth() {
+    manualSignedOut = true;
+    showLogin();
+    const current = authEpoch;
+    const controller = new AbortController(); authRequest = controller;
+    $('reportsTelegramStart').disabled = true;
+    try { await api('auth/cancel', {body: {}, signal: controller.signal}); }
+    catch (error) { if (current === authEpoch && error.name !== 'AbortError') setLoginMessage(errorMessage(error), true); }
+    finally { if (current === authEpoch) { authRequest = undefined; $('reportsTelegramStart').disabled = false; } }
+  }
+  async function logout() {
+    if (logoutPending) return;
+    logoutPending = true;
+    manualSignedOut = true;
     showLogin('Вы вышли из просмотра отчётов.');
-    const current = epoch;
-    // Hide private results before waiting for the server to close the cookie session.
-    $('reportsLoginSubmit').disabled = true;
+    const current = authEpoch;
+    $('reportsTelegramStart').disabled = true;
     try { await api('logout', {body: {}}); }
-    catch (error) {
-      if (current !== epoch) return;
-      if (error.code === 'not_configured') showLogin(error.message, false);
-      else $('reportsLoginMessage').textContent = 'Отчёты закрыты на этом экране. Не удалось завершить сеанс на сервере: ' + errorMessage(error);
-    }
-    finally { if (current === epoch) $('reportsLoginSubmit').disabled = false; }
-  });
+    catch (error) { if (current === authEpoch) setLoginMessage('Отчёты закрыты на этом экране. Не удалось завершить сеанс на сервере: ' + errorMessage(error), true); }
+    finally { logoutPending = false; if (current === authEpoch) $('reportsTelegramStart').disabled = false; }
+  }
+  $('reportsTelegramStart').addEventListener('click', startAuth);
+  $('reportsAuthClaim').addEventListener('click', claimAuth);
+  $('reportsAuthCancel').addEventListener('click', cancelAuth);
+  $('reportsAccessCheck').addEventListener('click', () => checkSession({block: true, explicit: true}));
+  $('reportsSessionRetry').addEventListener('click', () => checkSession({block: true, explicit: true}));
+  $('reportsLogout').addEventListener('click', logout);
+  $('reportsAccessLogout').addEventListener('click', logout);
   function sourceDate(value, withTime = false) {
     if (typeof value !== 'string' && typeof value !== 'number') return '';
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('.');
@@ -455,7 +651,7 @@
   }
   $('reportsFinanceBack').addEventListener('click', () => selectSection('budget', {history: true, scroll: true, focus: true}));
   $('reportsFinanceDownload').addEventListener('click', async () => {
-    if (!authenticated || !bundle || bundle.finance_model?.download_available !== true) return;
+    if (!authenticated || !authorized || !bundle || bundle.finance_model?.download_available !== true) return;
     cancelFinanceDownload();
     const current = epoch;
     const currentBundle = bundle;
@@ -485,7 +681,7 @@
       financeRevokeTimer = setTimeout(() => { URL.revokeObjectURL(url); if (financeBlobUrl === url) financeBlobUrl = undefined; }, 1000);
     } catch (error) {
       if (current !== epoch || downloadEpoch !== financeRequestEpoch || error.name === 'AbortError') return;
-      if (error.status === 401 || error.code === 'not_configured') { showLogin(error.message, error.code !== 'not_configured'); return; }
+      if (handleAccessFailure(error)) return;
       needsRefresh = error.status === 409;
       $('reportsFinanceMessage').classList.add('is-error');
       $('reportsFinanceMessage').textContent = needsRefresh ? error.message + ' Обновите результаты и попробуйте ещё раз.' : errorMessage(error);
@@ -534,7 +730,7 @@
     selectSection(section, {finance: financeView});
   }
   async function loadCurrent(force = true) {
-    if (!authenticated) return;
+    if (!authenticated || !authorized) return;
     const project = $('reportsProject').value;
     const date = $('reportsDate').value;
     const period = $('reportsPeriod').value;
@@ -570,7 +766,7 @@
       renderBundle(data);
     } catch (error) {
       if (current !== epoch || error.name === 'AbortError') return;
-      if (error.status === 401 || error.code === 'not_configured') { showLogin(error.message, error.code !== 'not_configured'); return; }
+      if (handleAccessFailure(error)) return;
       clearResults();
       $('reportsFailureMessage').textContent = errorMessage(error);
       $('reportsFailure').hidden = false;
@@ -590,7 +786,7 @@
     event.preventDefault();
     if (section !== link.dataset.section || financeView) selectSection(link.dataset.section, {history: true, scroll: true});
   });
-  $('reportsHome').addEventListener('click', (event) => { if (authenticated) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
+  $('reportsHome').addEventListener('click', (event) => { if (authenticated && authorized) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
   $('reportsResults').addEventListener('click', (event) => {
     const finance = event.target.closest('[data-executive-finance-open]');
     if (finance && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -615,7 +811,14 @@
     selectSection('budget', {finance: true, history: true, scroll: true, focus: true});
   });
   window.addEventListener('popstate', () => { const key = readSection(); selectSection(key, {finance: readFinanceView(key), scroll: true}); });
-  window.addEventListener('pageshow', (event) => { if (event.persisted) { showLogin(); $('reportsBoot').hidden = false; $('reportsLogin').hidden = true; checkSession(); } });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) { clearPrivateView(); checkSession({block: true}); } });
+  window.addEventListener('focus', () => { if (!document.hidden) checkSession({block: true}); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearTimeout(heartbeatTimer); clearTimeout(authPollTimer); cancelSessionCheck();
+      if (authenticated) { $('reportsWorkspace').hidden = true; $('reportsNavigation').hidden = true; }
+    } else checkSession({block: true});
+  });
   window.history.replaceState(null, '', '/reports/?section=' + section + (financeView ? '&detail=finance' : ''));
   selectSection(section, {finance: financeView});
 
@@ -624,8 +827,12 @@
     $('reportsConnection').classList.toggle('is-offline', !online);
     $('reportsConnection').replaceChildren(Object.assign(document.createElement('span'), {ariaHidden: 'true'}), document.createTextNode(online ? 'Есть подключение' : 'Нет подключения'));
     $('reportsOffline').hidden = online;
+    if (!online) {
+      clearTimeout(heartbeatTimer); clearTimeout(authPollTimer);
+      if (authenticated) blockPrivateSession('Нет подключения. Для просмотра отчётов нужно проверить доступ на сервере.');
+    }
   }
-  window.addEventListener('online', connection);
+  window.addEventListener('online', () => { connection(); checkSession({block: true}); });
   window.addEventListener('offline', connection);
   connection();
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
