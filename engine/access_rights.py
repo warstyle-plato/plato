@@ -900,6 +900,10 @@ def _access_offer() -> dict[str, Any]:
 def _reports_account_permission(chat: int) -> dict[str, Any]:
     """An independent read-only application grant, never a paid/admin grant."""
     import developaid_reports_access as reports_access
+    # The native registry also contains bot groups; they are not personal
+    # identities for the reports application and must not break the whole list.
+    if not reports_access.is_personal_account(chat):
+        return {"allowed": False}
     reader = getattr(reports_access, "account_permission", None)
     value = reader(chat) if callable(reader) else {}
     result = {"allowed": value.get("allowed") is True}
@@ -1055,9 +1059,9 @@ def access_admin_reports(req: ReportsAccessRequest) -> dict[str, Any]:
     if forwarded is not None:
         return forwarded
     admin = _access_admin(req)
-    if req.chat <= 0 or _access_known_user(req.chat) is None:
-        raise HTTPException(status_code=400, detail="Выберите аккаунт, который уже входил через бота.")
     import developaid_reports_access as reports_access
+    if not reports_access.is_personal_account(req.chat) or _access_known_user(req.chat) is None:
+        raise HTTPException(status_code=400, detail="Выберите аккаунт, который уже входил через бота.")
     setter = getattr(reports_access, "set_account_permission", None)
     if not callable(setter):
         raise HTTPException(status_code=503, detail="Выдача доступа к отчётам пока недоступна.")

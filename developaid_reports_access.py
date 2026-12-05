@@ -45,8 +45,12 @@ def _prepare(path: Path):
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
 
 
+def is_personal_account(chat) -> bool:
+    return type(chat) is int and 0 < chat < 2**63
+
+
 def _chat(chat):
-    if type(chat) is not int or not 0 < chat < 2**63:
+    if not is_personal_account(chat):
         raise AccessProblem(422, 'account_invalid', 'Выберите подтверждённый Telegram-аккаунт.')
     return chat
 

@@ -155,6 +155,29 @@ def test_admin_checkbox_only_updates_reports_permission_not_paid_or_editor_right
     assert not native.admin_key_allowed('viewer-password')
 
 
+@pytest.mark.parametrize('non_personal_chat', [-10051001000, 2**63])
+def test_real_reports_reader_does_not_break_native_overview_for_non_personal_chats(
+        native, monkeypatch, tmp_path, non_personal_chat):
+    monkeypatch.setenv('DEVELOPAID_REPORTS_DIR', str(tmp_path / 'reports'))
+    native.users_touch(CHAT, name='Учебный руководитель')
+    native.users_touch(non_personal_chat, name='Учебная запись другого типа')
+    reports_access.set_account_permission(CHAT, True, by=ADMIN)
+    before = native.access_status(CHAT)
+    client = TestClient(native.app, raise_server_exceptions=False)
+    response = client.post('/access/admin/overview', json={'key': KEY})
+    assert response.status_code == 200
+    people = {person['chat']: person for person in response.json()['people']}
+    assert people[CHAT]['reports_access']['allowed'] is True
+    assert people[non_personal_chat]['reports_access'] == {'allowed': False}
+    assert native.access_status(CHAT) == before
+    # Overview adapts a mixed native registry; the personal identity API stays strict.
+    with pytest.raises(reports_access.AccessProblem):
+        reports_access.account_permission(non_personal_chat)
+    assert client.post('/access/admin/reports', json={
+        'key': KEY, 'chat': non_personal_chat, 'allowed': True}).status_code == 400
+    assert not (reports_access.directory() / 'people' / f'{non_personal_chat}.json').exists()
+
+
 def test_ordinary_identity_or_viewer_cookie_cannot_check_their_own_box(native, grants):
     client,writes=grants
     ordinary=native._telegram_session(CHAT,[])
