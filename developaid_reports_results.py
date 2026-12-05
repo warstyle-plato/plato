@@ -97,6 +97,20 @@ def sections(report: dict) -> dict:
         else:
             cover = ''
         content = _fragment(html.fragments_fromstring(cover) + chosen) if cover else _fragment(chosen)
+        if key == 'budget':
+            # This one fixed in-app destination is added after source HTML has
+            # been sanitized; uploaded links never acquire this capability.
+            node = html.fragment_fromstring(content, create_parent='div')
+            for tile in node.xpath('.//div[contains(concat(" ",normalize-space(@class)," ")," tile ")]'):
+                label = tile.xpath('./div[@class="k"]')
+                values = tile.xpath('./div[@class="v"]')
+                if label and label[0].text_content().strip().startswith('Утверждённый бюджет') and values:
+                    link = etree.SubElement(values[0], 'a', {
+                        'data-executive-finance-open': '',
+                        'href': '/reports/?section=budget&detail=finance',
+                        'aria-label': 'Открыть утверждённую финмодель'})
+                    link.text, values[0].text = values[0].text, None
+            content = ''.join(html.tostring(n, encoding='unicode') for n in node)
         if key == 'report':
             content = content.replace(escape(report_renderer.LEGAL_EMPTY), 'Споры в реестр пока не внесены.')
             content = content.replace(escape(report_renderer.LEGAL_UNCHECKED),

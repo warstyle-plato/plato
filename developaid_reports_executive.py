@@ -20,6 +20,7 @@ import developaid_management_report_jobs as jobs
 import developaid_monitor_ledgers as ledgers
 import developaid_reports_access as access
 import developaid_reports_results as presentation
+import developaid_reports_finance as finance
 from request_body import json_object
 
 PRIVATE = {'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
@@ -135,14 +136,26 @@ def install(app, core) -> None:
 
     def build_snapshot(project, date, period, context):
         ledgers.validate_snapshot_job_context(context)
+        finance_pin = finance.source_pin(project)
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             market_future = pool.submit(market_result, project)
             report = management.build(project, period, date)
             sections = presentation.sections(report)
             sections['market'] = market_future.result()
+        try:
+            finance_model = finance.snapshot(project, date, report, expected_pin=finance_pin)
+        except jobs.JobProblem:
+            raise
+        except Exception:
+            # A workbook failure must not disclose source payloads or suppress
+            # the other prepared sections. The absent FM remains explicit.
+            finance_model = finance.missing('Свод финмодели сейчас недоступен. Остальные результаты проекта доступны.')
+        if finance.source_pin(project) != finance_pin:
+            raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
         ledgers.validate_snapshot_job_context(context)
         return jsonable_encoder({'project': project, 'date': date, 'period': period,
-                                 'built_at': report['built']['at'], 'sections': sections})
+                                 'built_at': report['built']['at'], 'sections': sections,
+                                 'finance_model': finance_model})
 
     @router.post('/api/snapshot', include_in_schema=False)
     async def snapshot(request: Request):
@@ -176,6 +189,21 @@ def install(app, core) -> None:
         result = await run_in_threadpool(store().poll, value['ticket'], identity['owner'], PROFILE)
         actor(request)
         return JSONResponse(result, status_code=202 if result['pending'] else 200)
+
+    @router.post('/api/finance/file', include_in_schema=False)
+    async def finance_file(request: Request):
+        same_origin(request)
+        identity = actor(request)
+        value = await payload(request, {'ticket'})
+        if type(value['ticket']) is not str:
+            raise HTTPException(422, 'Обновите данные проекта.')
+        # A ticket is only a selector; the live viewer identity, native owner
+        # binding, expiry and source generation are checked on every download.
+        result = await run_in_threadpool(store().poll, value['ticket'], identity['owner'], PROFILE)
+        raw = await run_in_threadpool(finance.file_for_result, result)
+        actor(request)
+        return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        headers={'Content-Disposition': 'attachment; filename="Finmodel.xlsx"'})
 
     @router.get('/access', response_class=HTMLResponse, include_in_schema=False)
     def access_page():
