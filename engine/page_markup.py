@@ -1007,7 +1007,12 @@ PAGE += r"""</head>
     <div class="cab-panel" data-panel="admin" hidden>
       <!-- Администрирование доступа — только администраторам (решает сервер). -->
       <div id="accessAdminBox" class="cab-card" style="display:none">
-        <div class="cab-title">Администрирование доступа</div>
+        <section class="reports-access-admin" aria-labelledby="reportsAdminTitle">
+          <h3 class="cab-title" id="reportsAdminTitle">Доступ к отчётам</h3>
+          <p class="cab-muted">Отмеченные аккаунты видят все отчёты без редактирования.</p>
+          <div id="reportsAdminList"></div>
+        </section>
+        <div class="cab-sub">Доступ к расчётам</div>
         <!-- Подписи стоят над полями, а не подсказкой внутри: подсказка исчезала
              после ввода, и по заполненной форме нельзя было понять, кому и что
              выдаётся (замечание владельца, 22.10.2026). -->

@@ -1545,39 +1545,61 @@ async function payForAccess(kind,where){
 // Администрирование: люди, оплаты и ручная выдача доступа. Решает сервер
 // (`/access/admin/*`): страница только показывает то, что он разрешил.
 async function accessAdminCall(path,body){
- const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify(Object.assign({session:activeSession(),key:projectsAdminKey},body||{}))});
- const data=await response.json();
- if(!response.ok)throw new Error(serverDetail(data)||'Запрос не выполнен');
+ let response,data;
+ try{response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(Object.assign({session:activeSession(),key:projectsAdminKey},body||{}))})}
+ catch(e){throw new Error('Не удалось связаться с сервером. Проверьте подключение и повторите запрос.')}
+ try{data=await response.json()}
+ catch(e){throw new Error(response.ok?'Сервер вернул непонятный ответ. Повторите запрос.':
+  'Сервер не смог выполнить запрос. Повторите позже. (HTTP '+response.status+')')}
+ if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('Сервер вернул непонятный ответ. Повторите запрос.');
+ if(!response.ok)throw new Error(serverDetail(data)||'Сервер не смог выполнить запрос. (HTTP '+response.status+')');
  return data;
 }
 async function renderAccessAdmin(){
- const box=document.getElementById('accessAdminList');
- if(!box)return;
+ const box=document.getElementById('accessAdminList'),reports=document.getElementById('reportsAdminList'),
+  recipients=document.getElementById('grantChat');
+ if(!box||!reports)return;
  box.textContent='Загружаю…';
+ reports.innerHTML='<p role="status">Загружаем аккаунты…</p>';
+ if(recipients)recipients.disabled=true;
  let data;
  try{data=await accessAdminCall('/access/admin/overview')}
- catch(e){box.innerHTML='<span class="import-error">'+escapeHtml(String(e.message||e))+'</span>';return}
+ catch(e){
+  reports.innerHTML='<p class="import-error" role="status">Не удалось загрузить аккаунты. '+escapeHtml(String(e.message||e))+'</p>'+
+   '<button class="btn" type="button">Повторить загрузку</button>';
+  reports.querySelector('button').addEventListener('click',renderAccessAdmin);
+  box.textContent='Текущие доступы не загружены.';
+  if(recipients)recipients.innerHTML='<option value="">Не удалось загрузить аккаунты</option>';
+  return;
+ }
  fillGrantRecipients(data.people||[]);
+ if(recipients)recipients.disabled=false;
+ const accounts=(data.people||[]).filter(p=>Number.isSafeInteger(Number(p.chat))&&Number(p.chat)>0);
+ reports.innerHTML=accounts.length?'<ul class="reports-access-list">'+accounts.map(p=>
+  '<li class="reports-access-person" data-reports-person="'+escapeHtml(String(p.chat))+'">'+
+  '<div class="reports-access-name"><strong>'+escapeHtml(p.name||'Без имени')+'</strong><small>ID '+escapeHtml(String(p.chat))+
+  (p.company?' · '+escapeHtml(p.company):'')+'</small></div>'+
+  '<label class="reports-access-toggle"><input type="checkbox" class="access-reports-checkbox" data-reports-chat="'+escapeHtml(String(p.chat))+'" '+
+  'data-reports-allowed="'+(p.reports_access&&p.reports_access.allowed===true?'true':'false')+'" '+
+  'aria-label="'+escapeHtml('Просмотр отчётов: '+(p.name||'Без имени')+', ID '+String(p.chat))+'" '+
+  (p.reports_access&&p.reports_access.allowed===true?'checked ':'')+'><span>Просмотр отчётов</span></label>'+
+  '<span class="access-reports-status" role="status" aria-live="polite"></span></li>').join('')+'</ul>':
+  '<p class="cab-muted">Личных аккаунтов пока нет. Попросите человека сначала войти через Telegram.</p>';
  const people=(data.people||[]).map(p=>'<tr><td>'+escapeHtml(p.name||'—')+'<br><small>ID '+p.chat+
   (p.company?' · '+escapeHtml(p.company):'')+'</small></td><td>'+(p.free_used?'использован':'не использован')+
   '</td><td>'+((p.active_plots||[]).map(g=>escapeHtml(g.label)+' до '+accessDate(g.until)).join('<br>')||'—')+
   (Number(p.reserve||0)?'<br><small>в запасе: '+Number(p.reserve)+'</small>':'')+
-  '</td><td>'+(p.subscription_until&&p.subscription_until*1000>Date.now()?'до '+accessDate(p.subscription_until):'—')+
-  '</td><td><label style="display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px" title="'+escapeHtml((p.name||'Без имени')+' · ID '+String(p.chat))+'">'+
-  '<input type="checkbox" class="access-reports-checkbox" data-reports-chat="'+escapeHtml(String(p.chat))+'" data-reports-allowed="'+(p.reports_access&&p.reports_access.allowed===true?'true':'false')+'" '+
-  'aria-label="'+escapeHtml('Отчёты · просмотр: '+(p.name||'Без имени')+', ID '+String(p.chat))+'" '+
-  (p.reports_access&&p.reports_access.allowed===true?'checked ':'')+'style="width:18px;height:18px"></label>'+
-  '<span class="access-reports-status" role="status" style="display:block;font-size:11px;white-space:normal;max-width:220px"></span></td></tr>').join('');
+  '</td><td>'+(p.subscription_until&&p.subscription_until*1000>Date.now()?'до '+accessDate(p.subscription_until):'—')+'</td></tr>').join('');
  const payments=(data.payments||[]).map(r=>'<tr><td>'+accessDate(r.at)+'</td><td>ID '+r.chat+'</td><td>'+
   escapeHtml(r.label||'')+'</td><td>'+escapeHtml(r.note||'')+'</td></tr>').join('');
- box.innerHTML='<div class="scroll"><table><thead><tr><th>Пользователь</th><th>Бесплатный участок</th><th>Открытые участки</th><th>Подписка</th><th>Отчёты · просмотр</th></tr></thead><tbody>'+
-  (people||'<tr><td colspan="5">Пока никого.</td></tr>')+'</tbody></table></div>'+
+ box.innerHTML='<div class="scroll"><table><thead><tr><th>Пользователь</th><th>Бесплатный участок</th><th>Открытые участки</th><th>Подписка</th></tr></thead><tbody>'+
+  (people||'<tr><td colspan="4">Пока никого.</td></tr>')+'</tbody></table></div>'+
   '<div class="cab-sub">Оплаты</div><div class="scroll"><table><thead><tr><th>Дата</th><th>Кто</th><th>Что</th><th>Платёж</th></tr></thead><tbody>'+
   (payments||'<tr><td colspan="4">Оплат пока не было.</td></tr>')+'</tbody></table></div>';
- box.querySelectorAll('.access-reports-checkbox').forEach(input=>{
+ reports.querySelectorAll('.access-reports-checkbox').forEach(input=>{
   let allowed=input.dataset.reportsAllowed==='true';
-  const chat=Number(input.dataset.reportsChat),status=input.closest('td').querySelector('.access-reports-status');
+  const chat=Number(input.dataset.reportsChat),status=input.closest('.reports-access-person').querySelector('.access-reports-status');
   if(!Number.isSafeInteger(chat)||chat<=0){input.disabled=true;status.textContent='Не удалось подтвердить ID аккаунта.';return}
   input.addEventListener('change',async()=>{
    const requested=input.checked;

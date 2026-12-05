@@ -213,6 +213,64 @@ def test_mobile_viewer_preloads_all_sections_once_and_keeps_budget_source(snapsh
         browser.close()
 
 
+@pytest.mark.parametrize('width', [320, 390, 768, 1440])
+def test_complete_native_cover_and_local_table_scroll_in_every_section(snapshot_app, monkeypatch, tmp_path, width):
+    import developaid_management_report as report
+    import developaid_reports_executive as executive
+    import browser_launch
+    from playwright.sync_api import sync_playwright, expect
+    from tests.test_reports_admin_ui import _https
+    app, calls, built, project = snapshot_app
+    native = report.render_html(built)
+    expected_cells = ['Учебная колонка ' + str(i) for i in range(8)] + ['УЧЕБНЫЕ_ДАННЫЕ_' + str(i) for i in range(8)]
+    def wide_table(key):
+        return ('<table class="rg-matrix" data-wide-section="' + key +
+                '" style="width:1600px;min-width:1600px"><thead><tr>' +
+                ''.join('<th>' + value + '</th>' for value in expected_cells[:8]) +
+                '</tr></thead><tbody><tr>' + ''.join('<td>' + value + '</td>' for value in expected_cells[8:]) +
+                '</tr></tbody></table>')
+    original_sections = executive.presentation.sections
+    def sections(value):
+        result = original_sections(value)
+        for key in result:
+            result[key]['html'] += wide_table(key)
+        return result
+    original_market = executive.presentation.market
+    monkeypatch.setattr(executive.presentation, 'sections', sections)
+    monkeypatch.setattr(executive.presentation, 'market', lambda value: original_market(value) + wide_table('market'))
+    with _https(app, tmp_path) as base, sync_playwright() as pw:
+        browser = browser_launch.launch(pw, args=['--no-sandbox', '--ignore-certificate-errors'])
+        page = browser.new_page(viewport={'width': width, 'height': 900}, ignore_https_errors=True, locale='ru-RU')
+        _sign_in(page, base, expect)
+        expected_cover = page.evaluate('''source => Array.from(new DOMParser().parseFromString(source, 'text/html')
+            .querySelectorAll('[data-executive-block="cover"] .tile'), tile => ({
+                text: tile.textContent, tone: tile.className}))''', native)
+        actual_cover = page.locator('#reportsContent-report [data-executive-block="cover"] .tile').evaluate_all(
+            'tiles => tiles.map(tile => ({text: tile.textContent, tone: tile.className}))')
+        assert actual_cover == expected_cover and len(actual_cover) > 3
+        for key in ('report', 'gpr', 'budget', 'sales', 'market'):
+            page.locator('#reportsNavigation a[data-section="' + key + '"]').click()
+            page.locator('#reportsPanel-' + key + ' details').evaluate_all('nodes => nodes.forEach(node => node.open = true)')
+            table = page.locator('[data-wide-section="' + key + '"]')
+            expect(table).to_be_visible()
+            assert table.locator('th,td').all_text_contents() == expected_cells
+            measured = table.evaluate('''table => {
+                const viewport = table.parentElement;
+                const bounds = viewport.getBoundingClientRect();
+                viewport.scrollLeft = viewport.scrollWidth;
+                return {local: viewport.classList.contains('executive-table-scroll'),
+                    scrolls: viewport.scrollLeft > 0, whole: bounds.left >= 0 && bounds.right <= innerWidth + 1,
+                    pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+                    noPagePan: scrollX === 0};
+            }''')
+            assert all(measured.values()), {'width': width, 'section': key, **measured}
+        page.locator('#reportsNavigation a[data-section="report"]').click()
+        page.locator('#reportsContent-report [data-executive-finance-open]').click()
+        expect(page.locator('#reportsFinanceModel')).to_be_visible()
+        assert len(calls) == 1
+        browser.close()
+
+
 def test_worker_never_stores_authenticated_results_and_offline_forgets_them(snapshot_app):
     from playwright.sync_api import sync_playwright,expect
     import browser_launch

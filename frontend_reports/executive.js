@@ -700,6 +700,18 @@
       }
     }
   });
+  function containReportTables(root) {
+    for (const table of root.querySelectorAll('table')) {
+      if (table.parentElement.classList.contains('executive-table-scroll')) continue;
+      const viewport = document.createElement('div');
+      viewport.className = 'executive-table-scroll';
+      viewport.tabIndex = 0;
+      viewport.setAttribute('role', 'region');
+      viewport.setAttribute('aria-label', table.caption?.textContent.trim() || 'Таблица отчёта, прокрутка по горизонтали');
+      table.before(viewport);
+      viewport.append(table);
+    }
+  }
   function renderBundle(data) {
     bundle = data;
     for (const key of sections.keys()) {
@@ -723,6 +735,8 @@
     renderFinanceModel(bundle.finance_model);
     for (const table of $('reportBox').querySelectorAll('table.articles')) window.setupReportsBudgetTable?.(table);
     window.setupReportsBudgetDashboard?.($('reportBox'));
+    // Keep filters and source notes outside the table's scrolling viewport.
+    containReportTables($('reportsResults'));
     // Reset only after real panels exist; clicking the old empty navigation
     // during logout makes the native helper fall back to the articles panel.
     if ($('reportBox').querySelector('[data-budget-panel="overview"]')) {

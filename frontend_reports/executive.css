@@ -107,7 +107,7 @@
 .executive-commentary-sources { display: flex; align-items: center; flex-wrap: wrap; gap: 0 22px; margin-top: 10px; }
 .executive-commentary-sources a { display: inline-flex; align-items: center; min-height: 40px; max-width: 100%; color: var(--executive-ink); font-size: 11px; line-height: 1.8; text-underline-offset: 4px; overflow-wrap: anywhere; }
 .executive-panel { min-width: 0; animation: executive-reveal .18s ease-out; }
-.executive-content { min-width: 0; font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.executive-content { min-width: 0; max-width: 100%; font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
 .executive-content > :first-child { margin-top: 0; }
 .executive-content h1, .executive-content h2 { color: var(--executive-ink); font-weight: 500; }
 .executive-content h2, .executive-content h2.block { margin: 36px 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--executive-line); font-size: 23px; line-height: 1.35; letter-spacing: -.5px; }
@@ -123,8 +123,12 @@
 .executive-content .tile.bad .v { color: #b42318; }
 .executive-content .tile.good { border-bottom-color: #2e7d32; }
 .executive-content .tile.missing .v { color: var(--executive-muted); font-size: 16px; line-height: 1.6; letter-spacing: 0; }
-.executive-content table { max-width: 100%; font-size: 12px; line-height: 1.6; }
-.executive-content table:not(.budget-table):not(.contract-performance):not(.rg-matrix) { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.executive-content table { font-size: 12px; line-height: 1.6; }
+.executive-table-scroll { display: block; width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.executive-table-scroll:focus-visible { outline: 2px solid var(--executive-ink); outline-offset: -2px; }
+.executive-content .executive-table-scroll > table { display: table; width: 100%; min-width: 100%; max-width: none; overflow: visible; }
+.reports-budget #reportBox .executive-table-scroll > table.budget-table[data-budget-view] { display: table; table-layout: auto; max-width: none; overflow: visible; }
+.reports-budget #reportBox .executive-table-scroll > table.budget-table[data-budget-view="full"] { width: max-content; }
 .executive-content :is(th, td) { padding: 10px 8px; border-bottom-color: #e4e4e4; }
 .executive-content th { background: #f5f5f5; color: var(--executive-muted); font-size: 11px; font-weight: 500; }
 .executive-content :is(.dependency-timeline, .corpus-gpr-source, .work-contract-scroll, .credit-table-scroll, .contract-performance-scroll) { max-width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -294,6 +298,7 @@
   .executive-layout { max-width: none; padding: 0; }
   .executive-panel { animation: none; }
   .executive-content table { overflow: visible; }
+  .executive-table-scroll { overflow: visible; max-width: none; }
   .executive-finance-actions, .executive-finance-open { display: none !important; }
   .executive-section-actions, #reportsCommentaryRetry { display: none !important; }
 }
