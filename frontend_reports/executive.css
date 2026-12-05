@@ -121,6 +121,16 @@
 .executive-finance-actions .executive-button svg { width: 17px; height: 17px; flex-shrink: 0; }
 .executive-finance-message { margin: -8px 0 24px; color: var(--executive-muted); }
 .executive-finance-message.is-error { color: #8d3528; }
+.executive-finance-intro { max-width: 800px; margin: 0 0 26px; color: var(--executive-muted); font-size: 13px; line-height: 1.8; }
+.executive-finance-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 32px; border-top: 1px solid var(--executive-line); }
+.executive-finance-metric { min-width: 0; padding: 26px 28px 26px 0; border-bottom: 1px solid var(--executive-line); }
+.executive-finance-metric > .executive-eyebrow { margin: 0 0 15px; font-size: 10px; line-height: 1.7; letter-spacing: .5px; text-transform: uppercase; }
+.executive-finance-value { margin: 0 0 14px; color: var(--executive-ink); font-size: clamp(28px, 3.2vw, 40px); line-height: 1.25; font-weight: 500; letter-spacing: -1.2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.executive-finance-note { max-width: 340px; margin: 0; color: var(--executive-muted); font-size: 11px; line-height: 1.8; }
+.executive-finance-efficiency > p { max-width: 800px; margin: 0 0 24px; color: var(--executive-muted); font-size: 12px; line-height: 1.8; }
+.executive-finance-efficiency .executive-finance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0; }
+.executive-finance-efficiency .executive-finance-metric > .executive-eyebrow { min-height: 3.4em; }
+.executive-finance-efficiency .executive-finance-value { font-size: 30px; letter-spacing: -.8px; }
 .executive-finance-source { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.3fr); gap: 20px 28px; padding: 24px 0 0; margin: 36px 0 0; border-top: 1px solid var(--executive-line); }
 .executive-finance-source > div { min-width: 0; }
 .executive-finance-source dt { color: var(--executive-muted); font-size: 10px; line-height: 1.7; }
@@ -194,6 +204,13 @@
   .executive-content figure.chart { margin: 24px 0; padding-top: 22px; }
   .executive-content :is(th, td) { padding: 9px 6px; }
   .reports-budget .budget-sections { margin-bottom: 24px; }
+  .executive-finance-intro { margin-bottom: 22px; font-size: 12px; }
+  .executive-finance-grid { grid-template-columns: minmax(0, 1fr); margin-bottom: 28px; }
+  .executive-finance-metric { padding: 22px 0; }
+  .executive-finance-metric > .executive-eyebrow { margin-bottom: 12px; }
+  .executive-finance-value { margin-bottom: 12px; font-size: 32px; letter-spacing: -.9px; }
+  .executive-finance-efficiency .executive-finance-grid { column-gap: 18px; }
+  .executive-finance-efficiency .executive-finance-value { font-size: 24px; letter-spacing: -.6px; }
   .executive-finance-source { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .executive-footer { margin-top: 38px; padding: 24px 0; }
   .executive-nav { padding-left: 6px; padding-right: 6px; }
@@ -208,6 +225,8 @@
   .executive-section-heading h1 { font-size: 26px; }
   .executive-finance-actions { gap: 12px; }
   .executive-finance-actions .executive-button { width: 100%; }
+  .executive-finance-efficiency .executive-finance-grid { grid-template-columns: minmax(0, 1fr); }
+  .executive-finance-efficiency .executive-finance-metric > .executive-eyebrow { min-height: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .executive-spinner, .executive-panel { animation: none; }
