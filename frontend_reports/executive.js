@@ -272,7 +272,8 @@
     }
     node.dataset.state = model?.state || 'missing';
     const source = model?.source;
-    for (const [label, value] of [['Исходный файл', source?.file], ['Данные на дату', sourceDate(source?.data_date)], ['Загружен', sourceDate(source?.uploaded_at, true)]]) {
+    for (const [label, value] of [['Исходный файл', source?.file], ['Данные на дату', sourceDate(source?.data_date)
+      || (model?.state === 'ok' ? 'Дата не указана. Соответствие выбранному срезу не подтверждено.' : '')], ['Загружен', sourceDate(source?.uploaded_at, true)]]) {
       if (typeof value !== 'string' || !value) continue;
       const row = document.createElement('div');
       const name = document.createElement('dt'); name.textContent = label;

@@ -75,6 +75,18 @@ def snapshot_app(client,monkeypatch,tmp_path):
     monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
     monkeypatch.setenv('DATA_DIR',str(tmp_path/'data'))
     built = _setup()
+    # Real FM reader and file endpoint run behind the real cookie/session API.
+    # This fixture keeps the summary and external market provider synthetic.
+    from tests.test_reports_finance import book
+    import hashlib, json
+    model = book()
+    for selected in (PROJECT, 'Второй учебный'):
+        path = monitor._project_dir(selected) / 'baseline' / 'finance.xlsx'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(model)
+        path.with_name('finance_meta.json').write_text(json.dumps({
+            'file_name': 'Учебная финмодель.xlsx', 'taken_at': '2026-10-01',
+            'uploaded_at': '2026-10-02T12:00:00+03:00', 'source_sha256': hashlib.sha256(model).hexdigest()}))
     calls=[]
     def build(project,period,date):
         calls.append((project,period,date))
@@ -195,4 +207,51 @@ def test_worker_never_stores_authenticated_results_and_offline_forgets_them(snap
         expect(page.locator('#reportsResults')).to_be_hidden()
         expect(page.locator('#reportsConnection')).to_contain_text('Нет подключения')
         expect(page.locator('#reportsResults')).not_to_contain_text('PRIVATE_EXECUTIVE_MARKER_6')
+        browser.close()
+
+
+def test_finance_tile_opens_preloaded_native_model_and_owned_excel(snapshot_app):
+    import hashlib
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright,expect
+    import browser_launch
+    import developaid_monitor as monitor
+    from tests.browser import serve
+    app,calls,_,project=snapshot_app
+    original=(monitor._project_dir(project)/'baseline'/'finance.xlsx').read_bytes()
+    with serve(app,18765) as base,sync_playwright() as p:
+        browser=browser_launch.launch(p,args=['--no-sandbox'])
+        page=browser.new_page(viewport={'width':320,'height':750})
+        _sign_in(page,base,expect)
+        requests=[]
+        page.on('request',lambda r:requests.append(r.url) if '/reports/api/' in r.url else None)
+        page.get_by_role('link',name='Бюджет',exact=True).click()
+        tile=page.locator('#reportBox [data-executive-finance-open]')
+        expect(tile).to_have_count(1)
+        tile.focus();page.keyboard.press('Enter')
+        expect(page.locator('#reportsFinanceModel')).to_be_visible()
+        expect(page.locator('#reportsSectionTitle')).to_have_text('Утверждённая финмодель')
+        expect(page.locator('#reportsFinanceContent [data-finance-metric=profit]')).to_contain_text('−15 250 ₽')
+        expect(page.locator('#reportsFinanceSource')).to_contain_text('01.10.2026')
+        expect(page.locator('#reportsNavigation a')).to_have_count(5)
+        page.get_by_text('Эффективность модели',exact=True).click()
+        expect(page.locator('[data-finance-metric=irr_equity]')).to_contain_text('17,2%')
+        assert not requests and len(calls)==1
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.get_by_role('button',name='К бюджету',exact=True).click()
+        expect(tile).to_be_focused()
+        page.go_back()
+        expect(page.locator('#reportsFinanceModel')).to_be_visible()
+        assert not requests
+        with page.expect_download() as downloaded:
+            page.get_by_role('button',name='Открыть файл Excel',exact=True).click()
+        download=downloaded.value
+        assert download.suggested_filename=='Учебная финмодель.xlsx'
+        assert hashlib.sha256(Path(download.path()).read_bytes()).digest()==hashlib.sha256(original).digest()
+        assert len(requests)==1 and requests[0].endswith('/reports/api/finance/file')
+        assert not page.evaluate('localStorage.length || sessionStorage.length')
+        page.get_by_role('button',name='Выйти',exact=True).click()
+        expect(page.locator('#reportsLogin')).to_be_visible()
+        expect(page.locator('#reportsFinanceContent')).to_be_empty()
+        expect(page.locator('#reportsFinanceSource')).to_be_empty()
         browser.close()
