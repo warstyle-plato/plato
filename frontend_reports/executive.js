@@ -221,7 +221,8 @@
       row.append(number, body);
       list.append(row);
     }
-    $('reportsCommentaryMeta').textContent = 'По проекту целиком · ' + sourceDate(model.built_at, true) + ' · Москва';
+    $('reportsCommentaryMeta').textContent = 'По ключевым показателям · срез ' + sourceDate(bundle.date)
+      + ' · разбор от ' + sourceDate(model.built_at, true) + ' · Москва';
     $('reportsCommentaryStatus').hidden = true;
     $('reportsCommentaryRetry').hidden = true;
     $('reportsCommentaryItems').hidden = false;
@@ -249,11 +250,11 @@
     $('reportsCommentary').setAttribute('aria-busy', 'true');
     $('reportsCommentaryItems').replaceChildren();
     $('reportsCommentaryItems').hidden = true;
-    $('reportsCommentaryMeta').textContent = 'По проекту целиком';
+    $('reportsCommentaryMeta').textContent = 'По сводке и ключевым показателям проекта';
     $('reportsCommentaryStatus').hidden = false;
     $('reportsCommentaryStatus').classList.remove('is-error');
     $('reportsCommentarySpinner').hidden = false;
-    $('reportsCommentaryMessage').textContent = 'Платон готовит разбор всего проекта. Отчётами можно пользоваться, пока он работает.';
+    $('reportsCommentaryMessage').textContent = 'Платон комментирует готовые показатели. Отчётами можно пользоваться, пока он работает.';
     $('reportsCommentaryRetry').hidden = true;
     $('reportsCommentaryButton').disabled = true;
     $('reportsCommentaryButton').setAttribute('aria-busy', 'true');

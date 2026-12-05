@@ -255,3 +255,38 @@ def test_finance_tile_opens_preloaded_native_model_and_owned_excel(snapshot_app)
         expect(page.locator('#reportsFinanceContent')).to_be_empty()
         expect(page.locator('#reportsFinanceSource')).to_be_empty()
         browser.close()
+
+
+def test_platon_button_uses_ready_snapshot_once_and_clears_with_context(snapshot_app,monkeypatch):
+    from playwright.sync_api import sync_playwright,expect
+    import browser_launch
+    from tests.browser import serve
+    from tests.test_reports_commentary import stub_model
+    app,*_=snapshot_app
+    model_calls=stub_model(monkeypatch)
+    with serve(app,18766) as base,sync_playwright() as p:
+        browser=browser_launch.launch(p,args=['--no-sandbox'])
+        page=browser.new_page(viewport={'width':320,'height':750})
+        _sign_in(page,base,expect)
+        expect(page.locator('#reportsCommentary')).to_be_hidden()
+        assert not model_calls
+        page.get_by_role('button',name='Комментарий Платона',exact=True).click()
+        expect(page.locator('#reportsCommentaryItems')).to_be_visible(timeout=15000)
+        expect(page.locator('#reportsCommentaryItems h3')).to_have_text('Проверить обеспечение финансирования')
+        expect(page.locator('#reportsCommentaryMeta')).to_contain_text('срез 18.10.2026')
+        expect(page.locator('#reportsCommentaryItems .executive-commentary-action')).to_contain_text('Попросите команду подтвердить источник покрытия.')
+        page.locator('#reportsCommentaryItems a').filter(has_text='Бюджет').click()
+        expect(page.locator('#reportsPanel-budget')).to_be_visible()
+        page.get_by_role('button',name='Комментарий Платона',exact=True).click()
+        assert len(model_calls)==1
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert not page.evaluate('localStorage.length || sessionStorage.length')
+        page.locator('#reportsDate').fill('2026-10-17');page.locator('#reportsDate').dispatch_event('change')
+        expect(page.locator('#reportsCommentary')).to_be_hidden()
+        expect(page.locator('#reportsCommentaryItems')).to_be_empty()
+        expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+        assert len(model_calls)==1
+        page.get_by_role('button',name='Выйти',exact=True).click()
+        expect(page.locator('#reportsLogin')).to_be_visible()
+        expect(page.locator('#reportsCommentaryItems')).to_be_empty()
+        browser.close()

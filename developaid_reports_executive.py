@@ -21,6 +21,7 @@ import developaid_monitor_ledgers as ledgers
 import developaid_reports_access as access
 import developaid_reports_results as presentation
 import developaid_reports_finance as finance
+import developaid_reports_commentary as commentary
 from request_body import json_object
 
 PRIVATE = {'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
@@ -155,7 +156,8 @@ def install(app, core) -> None:
         ledgers.validate_snapshot_job_context(context)
         return jsonable_encoder({'project': project, 'date': date, 'period': period,
                                  'built_at': report['built']['at'], 'sections': sections,
-                                 'finance_model': finance_model})
+                                 'finance_model': finance_model, 'finance_pin': finance_pin,
+                                 'commentary_findings': commentary.native_findings(report)})
 
     @router.post('/api/snapshot', include_in_schema=False)
     async def snapshot(request: Request):
@@ -228,6 +230,7 @@ def install(app, core) -> None:
         await run_in_threadpool(access.configure, password)
         return {'ok': True}
 
+    commentary.install(router, core, actor, store, payload, same_origin, PROFILE)
     app.include_router(router)
     app.add_middleware(LegacyReportsRedirect)
 
