@@ -5350,7 +5350,7 @@ def render_html(report: dict[str, Any]) -> str:
     out.append(_funding_depth_html(report))
     out.append(_schedule_html(report.get("funding_schedule") or {}) + "</section>")
 
-    out.append("<section data-executive-block='credit'>" + _block_heading("credit"))
+    out.append("<div class='keep' data-executive-block='credit'>" + _block_heading("credit"))
     # Главное — простая таблица (владелец, 27.10.2026); подробный расчёт того же
     # прогноза (проценты, отсрочка, раскрытие, допущения) — свёрнутым под ней.
     # Одним куском: заголовок раздела держится вместе с первым куском под ним.
@@ -5360,7 +5360,7 @@ def render_html(report: dict[str, Any]) -> str:
         parts.append("<details class='credit-more'><summary>Как посчитано: проценты, "
                      "отсрочка, раскрытие эскроу и допущения</summary>"
                      + credit_repayment.render_html(block) + "</details>")
-    out.append("\n".join(parts) + "</section>")
+    out.append("\n".join(parts) + "</div>")
 
     block = report.get("budget") or {}
     out.append('<section data-executive-block="budget"><section data-budget-panel="articles">')

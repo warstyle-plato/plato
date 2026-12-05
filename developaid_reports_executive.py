@@ -84,6 +84,8 @@ class LegacyReportsRedirect:
 
 
 def install(app, core) -> None:
+    if getattr(app.state, '_reports_executive_installed', False):
+        return
     router = APIRouter(prefix='/reports', route_class=PrivateRoute)
     def actor(request):
         return access.require(request.cookies.get(access.COOKIE, ''))
@@ -232,7 +234,15 @@ def install(app, core) -> None:
 
     commentary.install(router, core, actor, store, payload, same_origin, PROFILE)
     app.include_router(router)
-    app.add_middleware(LegacyReportsRedirect)
+    # Registry imports can attach these routes after the shared core has
+    # already served a request. Wrap only the legacy route apps; adding global
+    # middleware here is both unnecessary and illegal after ASGI startup.
+    for route in app.router.routes:
+        if (getattr(route, 'path', None) in {'/report', '/monitor', '/cabinet/sales', '/cabinet/market'}
+                and not getattr(route, '_reports_redirect_installed', False)):
+            route.app = LegacyReportsRedirect(route.app)
+            route._reports_redirect_installed = True
+    app.state._reports_executive_installed = True
 
 
 ACCESS_PAGE = '''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Доступ руководителя · DevelopAid</title>

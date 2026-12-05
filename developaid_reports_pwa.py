@@ -98,6 +98,8 @@ def index(version: str) -> str:
 
 
 def install(app: FastAPI, core) -> None:
+    if getattr(app.state, '_reports_pwa_installed', False):
+        return
     @app.get('/reports', include_in_schema=False)
     @app.get('/reports/', include_in_schema=False)
     def reports_index() -> HTMLResponse:
@@ -152,3 +154,4 @@ def install(app: FastAPI, core) -> None:
 
     from developaid_reports_executive import install as install_executive
     install_executive(app, core)
+    app.state._reports_pwa_installed = True
