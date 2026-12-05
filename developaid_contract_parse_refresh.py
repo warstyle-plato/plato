@@ -99,6 +99,12 @@ def _plan(project, cut, context, groups, read, source_context):
                 schedule = record.get('schedule')
                 if schedule is not None and type(schedule) is not dict:
                     raise files.ContractFilesProblem('Сохранённый компонент ГПР повреждён.')
+                pending = record.get('gpr_pending')
+                if pending is not None and type(pending) is not bool:
+                    raise files.ContractFilesProblem('Признак ожидания проверки ГПР не подтверждён.')
+                if any((schedule or {}).get(k) is not None and type(schedule[k]) is not int
+                       for k in ('reader_version', 'relative_interval_reader_version')):
+                    raise files.ContractFilesProblem('Тип версии компонента ГПР не подтверждён.')
                 descriptors[key] = {'raw_id': key[0], 'document_sha256': key[1],
                     'metadata_sha256': document['metadata']['sha256'], 'reader': reader,
                     'refresh_kind': 'components' if reader == documents.READER_VERSION else 'global',
@@ -111,7 +117,7 @@ def _plan(project, cut, context, groups, read, source_context):
                         'lines': len((schedule or {}).get('lines') or []),
                         'reader': (schedule or {}).get('reader_version'),
                         'relative_reader': (schedule or {}).get('relative_interval_reader_version'),
-                        'pending_present': 'gpr_pending' in record, 'pending': record.get('gpr_pending')},
+                        'pending_present': 'gpr_pending' in record, 'pending': pending},
                     'approved_price_priority': key == price_key or descriptors.get(key, {}).get('approved_price_priority') is True}
                 # Preserve the full human-approved preimage before upgrading
                 # any unrelated document in the same source-selection group.

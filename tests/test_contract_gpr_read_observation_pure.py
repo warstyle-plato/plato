@@ -115,3 +115,85 @@ def test_pure_false_projection_and_header_text_overflow_refuse(monkeypatch):
     book=Workbook();monkeypatch.setattr(pending,'MAX_TEXT',1)
     with pytest.raises(export.ExportProblem):pending.append_gpr_review_sheet(book,gpr.read_observation_previews([record]),text=export._text,number=export._number,problem=export.ExportProblem)
     assert pending.GPR_TITLE not in book.sheetnames
+
+
+@pytest.mark.parametrize('page',[True,{'OWNED':1},9999,0,2,False])
+def test_original_resealed_page_negatives_refuse_before_consumers(page):
+    old,parsed=values();record={**old,gpr.READ_OBSERVATION:gpr.observe_read(old,parsed)}
+    record[gpr.READ_OBSERVATION]['candidate']['schedule']['lines'][0]['page']=page
+    record[gpr.READ_OBSERVATION]['candidate_sha256']=gpr._read_hash(record[gpr.READ_OBSERVATION]['candidate'])
+    with pytest.raises(gpr.ReadObservationProblem):gpr.read_observation_current(record)
+    parsed['schedule']['lines'][0]['page']=page
+    with pytest.raises(gpr.ReadObservationProblem):gpr.observe_read(old,parsed)
+
+
+@pytest.mark.parametrize('present',[True,False])
+def test_optional_unknown_page_stays_unknown_without_losing_zero(present):
+    old,parsed=values()
+    if present:parsed['schedule']['lines'][0]['page']=None
+    else:parsed['schedule']['lines'][0].pop('page')
+    marker=gpr.observe_read(old,parsed);line=marker['candidate']['schedule']['lines'][0]
+    assert ('page'in line)is present and line.get('page')is None and line['quantity']==0
+    assert gpr.read_observation_current({**old,gpr.READ_OBSERVATION:marker})
+
+
+def test_original_10001_line_builder_refuses_before_deepcopy_or_hash(monkeypatch):
+    old,big=values()
+    big['schedule']['lines']=[copy.deepcopy(big['schedule']['lines'][0])for _ in range(gpr.READ_MAX_LINES+1)]
+    copied=[];real_copy=copy.deepcopy
+    def trap(value,*args,**kwargs):
+        if value is big['schedule']:
+            copied.append(True);raise RuntimeError('OWNED_candidate_copy_before_bound')
+        return real_copy(value,*args,**kwargs)
+    monkeypatch.setattr(copy,'deepcopy',trap)
+    monkeypatch.setattr(gpr,'_read_hash',lambda *args:pytest.fail('Hash before preflight'))
+    with pytest.raises(gpr.ReadObservationProblem):gpr.observe_read(old,big)
+    assert copied==[]
+
+
+def test_original_unpaired_surrogate_has_typed_lossless_refusal():
+    old,bad=values();bad['schedule']['lines'][0]['name']='OWNED\ud800'
+    with pytest.raises(gpr.ReadObservationProblem):gpr.observe_read(old,bad)
+    assert ord(bad['schedule']['lines'][0]['name'][-1])==0xd800
+
+
+@pytest.mark.parametrize('key,value',[('schedule',[{}]),('schedule','OWNED'),('estimate_layout',['OWNED'])])
+def test_original_builder_shapes_fail_typed_before_copy(key,value,monkeypatch):
+    old,parsed=values();parsed[key]=value
+    monkeypatch.setattr(copy,'deepcopy',lambda *a,**k:pytest.fail('Copy before shape gate'))
+    with pytest.raises(gpr.ReadObservationProblem):gpr.observe_read(old,parsed)
+
+
+@pytest.mark.parametrize('which',['old','parsed','stored'])
+@pytest.mark.parametrize('act',[False,{}])
+def test_original_false_empty_act_classes_cannot_be_read_current(which,act):
+    old,parsed=values()
+    if which=='stored':
+        marker=gpr.observe_read(old,parsed);old['act']=act
+        marker['read_source_preimage_sha256']=gpr._read_hash(gpr.read_source_preimage(old))
+        with pytest.raises(gpr.ReadObservationProblem):gpr.read_observation_current({**old,gpr.READ_OBSERVATION:marker})
+    else:
+        (old if which=='old'else parsed)['act']=act
+        with pytest.raises(gpr.ReadObservationProblem):gpr.observe_read(old,parsed)
+
+
+@pytest.mark.parametrize('field,value,reader',[
+    ('gpr_pending',{'amount':12345,'quote':'OWNED source quote'},18),
+    ('gpr_pending',['OWNED'],18),('gpr_pending','OWNED',18),('gpr_pending',0,18),
+    ('reader_version',{'amount':12345,'quote':'OWNED source quote'},17),
+    ('relative_interval_reader_version',True,17)])
+def test_original_descriptor_scalar_boundary_refuses_instead_of_echo(field,value,reader,monkeypatch):
+    old,_=values();old['reader']=reader
+    if field=='gpr_pending':old[field]=value
+    else:old['schedule'][field]=value
+    raw=json.dumps(old).encode();sha=old['sha256'];rid='b'*64;pair=(rid,'c'*64)
+    class Held:
+        def inventory(self):return self
+        def read(self,path):return raw
+    inventory={'cards':[{'raw_id':rid,'documents':[{'document_sha256':sha,
+        'metadata':{'sha256':hashlib.sha256(raw).hexdigest()}}]}]}
+    monkeypatch.setattr(preparation.identity,'metadata_inventory',lambda *a,**k:inventory)
+    monkeypatch.setattr(preparation.identity,'_safe_path',lambda *parts:Path('/OWNED_METADATA').joinpath(*parts[1:]))
+    monkeypatch.setattr(preparation.store,'project_scope',lambda project:'d'*64)
+    with pytest.raises(files.ContractFilesProblem):
+        preparation._plan('OWNED','2026-01-03',SimpleNamespace(head='e'*64,active_events={}),[(pair,True)],Held(),{})

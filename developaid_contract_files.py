@@ -169,6 +169,20 @@ def _named_in_scan(record: dict, row: dict) -> bool:
 def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False) -> dict:
     try:
         read = documents.read(content, native_only=True) if native_only else documents.read(content)
+        if native_only and (type(read) is not dict or read.get('scan') is not None or read.get('act') is not None):
+            raise ContractFilesProblem('Новый разбор не является нативным документом без акта; прежний источник сохранён.')
+        if native_only:
+            import developaid_contract_gpr as gpr
+            layout = read.get('estimate_layout')
+            if type(layout) is not dict:
+                raise ContractFilesProblem('Полнота нового нативного разбора не подтверждена.')
+            candidate = {key: read.get(key) for key in ('schedule', 'contract', 'agreement', 'signature_evidence')}
+            coverage = {key: layout.get(key) for key in
+                        ('source_pdf_sha256', 'page_count', 'pages_inspected', 'coverage', 'method')}
+            try:
+                gpr._preflight_read_payload(candidate, coverage, {'sha256': sha, 'pages': read.get('pages')})
+            except gpr.ReadObservationProblem as exc:
+                raise ContractFilesProblem(str(exc)) from None
     except documents.EstimateLayoutLimit as exc:
         raise _EstimateLayoutProblem(str(exc)) from None
     except ValueError as exc:
@@ -413,6 +427,8 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
     protected_before = None
     if cache_only:
         import developaid_contract_gpr as gpr
+        if record.get('scan') is not None or record.get('act') is not None:
+            raise ContractFilesProblem('Обновление нативного компонента не меняет скан или акт.')
         try:
             protected_before = (gpr._read_bytes(gpr.retained_source(record)),
                                 gpr._read_bytes(gpr.retained_schedule(record)))
@@ -482,10 +498,15 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
                  "warnings": [str(exc)]}
     if cache_only:
         import developaid_contract_gpr as gpr
-        if protected_before != (gpr._read_bytes(gpr.retained_source(fresh)),
-                                gpr._read_bytes(gpr.retained_schedule(fresh))):
+        try:
+            protected_after = (gpr._read_bytes(gpr.retained_source(fresh)),
+                               gpr._read_bytes(gpr.retained_schedule(fresh)))
+            written_size = len(json.dumps(fresh, ensure_ascii=False, allow_nan=False).encode())
+        except (gpr.ReadObservationProblem, ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as exc:
+            raise ContractFilesProblem('Метаданные компонента не сериализуются без потери символов; прежний разбор сохранён.') from exc
+        if protected_before != protected_after:
             raise ContractFilesProblem('Действующий источник изменился при обновлении компонента; прежний разбор сохранён.')
-        if len(json.dumps(fresh, ensure_ascii=False, allow_nan=False).encode()) > 4*1024*1024:
+        if written_size > 4*1024*1024:
             raise ContractFilesProblem('Метаданные документа превышают 4 МиБ; прежний разбор сохранён.')
     if _stage:
         return fresh
