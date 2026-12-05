@@ -92,20 +92,9 @@ def enhance(page: str, current: str) -> str:
 
 
 def index(version: str) -> str:
-    cards = []
-    for number, (key, href, _label, title, access) in enumerate(SECTIONS, 1):
-        note = ('План по БДДС, фактические оплаты по РСС и отклонения по статьям и месяцам.'
-                if key == 'budget' else str(_DESTINATIONS[href]['note']))
-        cards.append(
-            f'<a class="report-card report-card-{key}" href="{escape(app_url(href), quote=True)}">'
-            f'<div class="report-card-top"><span class="report-icon">{icon(key)}</span>'
-            f'<span class="report-number">0{number}</span></div>'
-            f'<h2>{escape(title)}</h2><p>{escape(note)}</p>'
-            f'<div class="report-card-bottom"><span>{escape(access)}</span>'
-            f'<span class="report-arrow" aria-hidden="true">{icon("arrow")}</span></div></a>')
-    page = (FRONTEND / 'index.html').read_text(encoding='utf-8')
-    return enhance(page.replace('__REPORT_CARDS__', ''.join(cards))
-                   .replace('__REPORT_VERSION__', escape(version)), 'home')
+    from developaid_management_report import REPORT_STYLE
+    page = (FRONTEND / 'executive.html').read_text(encoding='utf-8')
+    return page.replace('__REPORT_VERSION__', escape(version)).replace('__REPORT_STYLE__', REPORT_STYLE)
 
 
 def install(app: FastAPI, core) -> None:
@@ -126,7 +115,7 @@ def install(app: FastAPI, core) -> None:
                        'type': 'image/png', 'purpose': 'any'} for size in (192, 512)]
                      + [{'src': '/reports/icons/maskable-512.png', 'sizes': '512x512',
                          'type': 'image/png', 'purpose': 'maskable'}],
-            'shortcuts': [{'name': title, 'url': app_url(href)}
+            'shortcuts': [{'name': title, 'url': '/reports/?section=' + key}
                           for _key, href, _label, title, _access in SECTIONS],
         }
         return Response(json.dumps(manifest, ensure_ascii=False),
@@ -136,6 +125,7 @@ def install(app: FastAPI, core) -> None:
     def reports_asset(name: str) -> FileResponse:
         types = {'app.js': 'application/javascript', 'app.css': 'text/css',
                  'workspace.css': 'text/css',
+                 'executive.js': 'application/javascript', 'executive.css': 'text/css',
                  'budget.js': 'application/javascript', 'budget.css': 'text/css',
                  'offline.html': 'text/html'}
         if name not in types:
@@ -153,9 +143,12 @@ def install(app: FastAPI, core) -> None:
     def reports_worker() -> Response:
         # Asset changes also invalidate a local build before the release assigns VERSION.
         digest = hashlib.sha256()
-        for name in ('index.html', 'app.js', 'app.css', 'workspace.css', 'budget.js', 'budget.css', 'offline.html', 'sw.js'):
+        for name in ('executive.html', 'executive.js', 'executive.css', 'app.js', 'app.css', 'workspace.css', 'budget.js', 'budget.css', 'offline.html', 'sw.js'):
             digest.update((FRONTEND / name).read_bytes())
         source = (FRONTEND / 'sw.js').read_text(encoding='utf-8')
         source = source.replace('__REPORTS_BUILD__', json.dumps(core.VERSION + '-' + digest.hexdigest()[:12]))
         return Response(source, media_type='application/javascript',
                         headers={**_NO_CACHE, 'Service-Worker-Allowed': '/'})
+
+    from developaid_reports_executive import install as install_executive
+    install_executive(app, core)

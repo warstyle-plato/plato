@@ -5,6 +5,10 @@
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const inApp = section === 'home' || standalone || new URLSearchParams(location.search).get('app') === 'reports'
     || (location.pathname === '/cabinet/login' && ['sales', 'market'].includes(section));
+  if (inApp && ['report', 'gpr', 'budget', 'sales', 'market'].includes(section)) {
+    location.replace('/reports/?section=' + section);
+    return;
+  }
   if (inApp) {
     document.documentElement.classList.add('reports-mode');
     document.querySelector('.reports-nav')?.removeAttribute('hidden');
