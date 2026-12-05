@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const sections = new Map([
-    ['report', ['Сводка руководству', 'Главное о проекте и вопросы, требующие внимания.']],
+    ['report', ['Обзор проекта', 'Главное о проекте и вопросы, требующие внимания.']],
     ['gpr', ['График производства работ', 'Сроки, ход строительства и отклонения от плана.']],
     ['budget', ['Бюджет: план и факт', 'План, фактические оплаты и история по месяцам.']],
     ['sales', ['Отчёт о продажах', 'Результаты продаж и динамика проекта.']],
@@ -69,6 +69,9 @@
     $('reportsSectionNumber').textContent = String(Array.from(sections.keys()).indexOf(key) + 1).padStart(2, '0') + ' / 05';
     document.title = 'DevelopAid · ' + $('reportsSectionTitle').textContent;
     for (const id of sections.keys()) $('reportsPanel-' + id).hidden = id !== key;
+    $('reportsProjectSelection').hidden = key !== 'report';
+    $('reportsProjectCurrent').hidden = key === 'report';
+    $('reportsProjectName').textContent = $('reportsProject').value;
     $('reportsBudgetContent').hidden = financeView;
     $('reportsFinanceModel').hidden = !financeView;
     for (const link of $('reportsNavigation').querySelectorAll('a')) {
@@ -136,6 +139,7 @@
     $('reportBox').querySelector('.budget-filters button[aria-pressed="true"]')?.click();
     window.hideReportsBudgetNavigation?.();
     for (const key of sections.keys()) content(key).replaceChildren();
+    $('reportsProjectName').textContent = '';
     for (const key of sections.keys()) delete content(key).dataset.state;
     $('reportsFinanceContent').replaceChildren();
     delete $('reportsFinanceContent').dataset.state;
@@ -444,7 +448,10 @@
       $('reportsProject').append(option);
     }
     if (reuse) $('reportsProject').value = previousProject;
-    else { $('reportsDate').value = data.today; $('reportsPeriod').value = 'week'; }
+    else {
+      if (typeof data.selected_project === 'string' && projects.some((item) => item.project === data.selected_project)) $('reportsProject').value = data.selected_project;
+      $('reportsDate').value = data.today; $('reportsPeriod').value = 'week';
+    }
     $('reportsBoot').hidden = true;
     $('reportsLogin').hidden = true;
     setLoginMessage('');
@@ -787,6 +794,7 @@
     if (section !== link.dataset.section || financeView) selectSection(link.dataset.section, {history: true, scroll: true});
   });
   $('reportsHome').addEventListener('click', (event) => { if (authenticated && authorized) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
+  $('reportsChangeProject').addEventListener('click', () => { selectSection('report', {history: true, scroll: true}); $('reportsProject').focus(); });
   $('reportsResults').addEventListener('click', (event) => {
     const finance = event.target.closest('[data-executive-finance-open]');
     if (finance && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {

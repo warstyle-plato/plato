@@ -151,6 +151,10 @@
 .reports-budget .budget-chart-scroll { overflow-x: auto; }
 .executive-finance-open { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; margin: 22px 0 0; color: var(--executive-ink); font-size: 13px; line-height: 1.7; text-underline-offset: 5px; }
 .executive-finance-open svg { flex-shrink: 0; width: 17px; height: 17px; }
+.executive-project-label { display: block; margin-bottom: 8px; color: var(--executive-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
+.executive-project-current > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; }
+.executive-project-current strong { min-width: 0; font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.executive-project-current .executive-text-button { flex-shrink: 0; font-size: 12px; }
 .executive-content a[data-executive-finance-open] { text-decoration-thickness: 1px; text-underline-offset: 5px; }
 .executive-content [data-executive-finance-open][role="button"] { cursor: pointer; }
 .executive-finance-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 0 0 24px; margin: 0 0 28px; border-bottom: 1px solid var(--executive-line); }

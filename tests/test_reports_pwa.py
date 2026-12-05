@@ -155,7 +155,7 @@ def test_mobile_viewer_preloads_all_sections_once_and_keeps_budget_source(snapsh
         expect(page.locator('#reportsContent-report #block-build')).to_have_count(0)
         for forbidden in ('#notesCard','#legalFiles','#mergeCard','#photoCard','form[action="/cabinet/login"]'):
             expect(page.locator(forbidden)).to_have_count(0)
-        for name in ('ГПР','Бюджет','Продажи','Рынок','Сводка'):
+        for name in ('ГПР','Бюджет','Продажи','Рынок','Обзор'):
             page.get_by_role('navigation',name='Разделы отчётов').get_by_role('link',name=name,exact=True).click()
         assert len(calls)==1
         page.get_by_role('link',name='Бюджет',exact=True).click()
@@ -189,15 +189,26 @@ def test_mobile_viewer_preloads_all_sections_once_and_keeps_budget_source(snapsh
         page.get_by_role('tab',name='Статьи',exact=True).click()
         expect(page.get_by_text('У этой таблицы другой состав столбцов. Показан полный вид исходного отчёта.')).to_be_visible(timeout=20000)
         assert page.locator('#reportBox table.articles td').all_text_contents()==native_cells
+        page.get_by_role('button',name='Сменить проект',exact=True).click()
+        expect(page.locator('#reportsSectionTitle')).to_have_text('Обзор проекта')
         page.locator('#reportsProject').select_option('Второй учебный')
         expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
         expect(page.locator('#reportsProject')).to_have_value('Второй учебный')
         assert len(calls)==3
+        page.get_by_role('link',name='Рынок',exact=True).click()
+        expect(page.locator('#reportsProjectSelection')).to_be_hidden()
+        expect(page.locator('#reportsProjectName')).to_have_text('Второй учебный')
+        page.reload()
+        expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+        expect(page.locator('#reportsProjectName')).to_have_text('Второй учебный')
+        expect(page.locator('#reportsDate')).to_have_value('2026-10-18')
+        assert len(calls)==4 and calls[-1][0]=='Второй учебный'
         assert not page.evaluate('localStorage.length || sessionStorage.length')
         page.get_by_role('button',name='Выйти',exact=True).click()
         expect(page.locator('#reportsLogin')).to_be_visible()
         expect(page.locator('#reportsResults')).to_be_hidden()
         expect(page.locator('#reportsResults')).not_to_contain_text('PRIVATE_EXECUTIVE_MARKER_6')
+        expect(page.locator('#reportsProjectName')).to_be_empty()
         assert page.request.get(base+'/reports/api/session').status==401
         browser.close()
 

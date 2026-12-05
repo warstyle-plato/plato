@@ -180,6 +180,18 @@ def test_auth_origins_schema_body_limits_and_shared_rate_limit(client):
     assert other.post('/reports/api/auth/start', json={}).status_code == 429
 
 
+def test_production_https_origin_survives_tls_proxy_without_trusting_forwarded_headers(client):
+    proxy = TestClient(client.app, base_url='http://developaid.ru')
+    assert proxy.post('/reports/api/auth/start', headers={'Origin': 'https://developaid.ru'}, json={}).status_code == 200
+    assert proxy.post('/reports/api/auth/start', headers={'Origin': 'http://developaid.ru'}, json={}).status_code == 403
+    assert proxy.post('/reports/api/auth/start', headers={'Origin': 'https://other.invalid'}, json={}).status_code == 403
+    assert proxy.post('/reports/api/auth/start', headers={
+        'Origin': 'https://developaid.ru', 'Sec-Fetch-Site': 'cross-site'}, json={}).status_code == 403
+    assert client.post('/reports/api/auth/start', headers={
+        'Origin': 'https://developaid.ru', 'X-Forwarded-Host': 'developaid.ru',
+        'X-Forwarded-Proto': 'https'}, json={}).status_code == 403
+
+
 def test_login_has_no_third_party_counter(client, monkeypatch):
     import yandex_metrika
     monkeypatch.setenv(yandex_metrika.ENV_NAME, '12345678')
@@ -243,3 +255,15 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
     assert other.post('/reports/api/result', json={'ticket': ticket}).status_code == 404
     assert client.post('/reports/api/result', json={'ticket': ticket}).status_code == 200
     assert len(calls) == 2
+    assert client.get('/reports/api/session').json()['selected_project'] == 'Учебный проект'
+    assert client.post('/reports/api/logout', json={}).status_code == 204
+    login(client)
+    assert client.get('/reports/api/session').json()['selected_project'] == 'Учебный проект'
+    other = TestClient(client.app, base_url='https://testserver')
+    login(other, chat=USER + 1, allow=False)
+    assert 'selected_project' not in other.get('/reports/api/session').json()
+    access.set_account_permission(USER + 1, True, by=ADMIN_ID)
+    assert other.get('/reports/api/session').json()['selected_project'] == ''
+    import main_registry
+    monkeypatch.setattr(main_registry.core, '_monitor_report_projects', lambda: {'projects': [], 'sales_projects': []})
+    assert client.get('/reports/api/session').json()['selected_project'] == ''

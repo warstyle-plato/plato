@@ -22,7 +22,7 @@
   <a class="executive-skip" href="#main">Перейти к отчёту</a>
   <div class="executive-layout">
     <header class="executive-header">
-      <a class="executive-brand" id="reportsHome" href="/reports/" aria-label="DevelopAid — сводка">DevelopAid<small>ОТЧЁТЫ</small></a>
+      <a class="executive-brand" id="reportsHome" href="/reports/" aria-label="DevelopAid — обзор проекта">DevelopAid<small>ОТЧЁТЫ</small></a>
       <div class="executive-header-actions">
         <span class="executive-connection" id="reportsConnection" role="status"><span aria-hidden="true"></span>Есть подключение</span>
         <button class="executive-text-button" id="reportsInstall" type="button" aria-label="Установить приложение"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span>Установить</span></button>
@@ -56,13 +56,14 @@
       </section>
       <div id="reportsWorkspace" hidden>
         <form class="executive-context" id="reportsContext" aria-label="Общие параметры отчётов">
-          <div class="executive-project-field"><label for="reportsProject">Проект</label><select id="reportsProject"></select></div>
+          <div class="executive-project-field" id="reportsProjectSelection"><label for="reportsProject">Проект</label><select id="reportsProject"></select></div>
+          <div class="executive-project-field executive-project-current" id="reportsProjectCurrent" hidden><span class="executive-project-label">Проект</span><div><strong id="reportsProjectName"></strong><button class="executive-text-button" id="reportsChangeProject" type="button">Сменить проект</button></div></div>
           <div><label for="reportsDate">На дату</label><input id="reportsDate" type="date" required></div>
           <div><label for="reportsPeriod">Период сводки</label><select id="reportsPeriod"><option value="week">За неделю</option><option value="month">За месяц</option></select></div>
         </form>
         <p class="executive-message" id="reportsContextMessage" role="status" aria-live="polite"></p>
         <div class="executive-section-heading">
-          <div><p class="executive-eyebrow" id="reportsSectionNumber">01 / 05</p><h1 id="reportsSectionTitle" tabindex="-1">Сводка руководству</h1><p class="executive-section-description" id="reportsSectionDescription">Главное о проекте и вопросы, требующие внимания.</p></div>
+          <div><p class="executive-eyebrow" id="reportsSectionNumber">01 / 05</p><h1 id="reportsSectionTitle" tabindex="-1">Обзор проекта</h1><p class="executive-section-description" id="reportsSectionDescription">Главное о проекте и вопросы, требующие внимания.</p></div>
           <div class="executive-section-actions"><button class="executive-text-button executive-commentary-button" id="reportsCommentaryButton" type="button" aria-controls="reportsCommentary" hidden disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 4h16v12H9l-5 4V4Z"/><path d="M8 8h8M8 12h5"/></svg><span id="reportsCommentaryButtonLabel">Комментарий Платона</span></button><button class="executive-text-button executive-refresh" id="reportsRefresh" type="button" aria-label="Обновить все отчёты проекта"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.2 8a7 7 0 0 1 11.6-3L20 8M4 16l3.2 3A7 7 0 0 0 18.8 16"/></svg><span>Обновить</span></button></div>
         </div>
         <div class="executive-loading" id="reportsLoading" role="status" aria-live="polite" hidden><span class="executive-spinner" aria-hidden="true"></span><div><h2>Собираем отчёты проекта</h2><p id="reportsLoadingMessage">Загружаем сводку, ГПР, бюджет, продажи и рынок.</p><p class="executive-loading-note">Все разделы появятся вместе. После загрузки между ними можно переключаться сразу.</p></div></div>
@@ -95,7 +96,7 @@
     <footer class="executive-footer"><span>DevelopAid</span><span>Версия __REPORT_VERSION__</span></footer>
   </div>
   <nav class="executive-nav" id="reportsNavigation" aria-label="Разделы отчётов" hidden>
-    <a href="/reports/?section=report" data-section="report" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span>Сводка</span></a>
+    <a href="/reports/?section=report" data-section="report" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span>Обзор</span></a>
     <a href="/reports/?section=gpr" data-section="gpr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 3v18h17M8 6h7M8 11h11M8 16h5"/></svg><span>ГПР</span></a>
     <a href="/reports/?section=budget" data-section="budget"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 8h14M10 8v13M13 12h3M13 16h3M7 12h1M7 16h1"/></svg><span>Бюджет</span></a>
     <a href="/reports/?section=sales" data-section="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 3v18h17M7 16l4-5 4 2 6-8M17 5h4v4"/></svg><span>Продажи</span></a>

@@ -34,6 +34,10 @@ def today() -> str:
 def same_origin(request: Request) -> None:
     origin = request.headers.get('origin')
     expected = str(request.base_url).rstrip('/')
+    # TLS terminates at the production nginx before the Docker HTTP port.
+    # Pin that public HTTPS origin; never trust a client-forwarded scheme.
+    if expected == 'http://developaid.ru':
+        expected = 'https://developaid.ru'
     if (origin and origin != expected) or request.headers.get('sec-fetch-site') == 'cross-site':
         raise HTTPException(403, 'Откройте приложение на его собственном адресе.')
 
@@ -92,7 +96,11 @@ def install(app, core) -> None:
                   'account': {'id': identity['chat'], 'name': name},
                   'expires_at': identity['expires_at'], 'readonly': True}
         if identity['allowed']:
-            result.update(today=today(), projects=project_list())
+            projects = project_list()
+            selected = access.selected_project(identity['chat'])
+            result.update(today=today(), projects=projects,
+                          selected_project=selected if selected in {p['project'] for p in projects} else '')
+            actor(request)
         return result
     def store():
         return jobs.Store(access.directory() / 'jobs', context_validator=ledgers.validate_snapshot_job_context)
@@ -212,6 +220,7 @@ def install(app, core) -> None:
             if dt.date.fromisoformat(date).isoformat() != date or date > today(): raise ValueError()
         except ValueError:
             raise HTTPException(422, 'Выберите существующую дату не позднее сегодняшней.') from None
+        await run_in_threadpool(access.remember_project, identity, project)
         context = await run_in_threadpool(ledgers.snapshot_job_context, project)
         result = await run_in_threadpool(
             lambda: store().start(identity['owner'], PROFILE, value,

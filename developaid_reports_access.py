@@ -69,6 +69,26 @@ def account_permission(chat: int, root: Path | None = None):
     return {'allowed': value.get('allowed') is True, 'updated_at': value.get('updated_at')}
 
 
+def selected_project(chat: int, root: Path | None = None):
+    value = _person(_chat(chat), root or directory()).get('selected_project')
+    return value if type(value) is str and len(value) <= 200 else ''
+
+
+def remember_project(identity: dict, project: str, root: Path | None = None):
+    """An account preference, separate from project data and grant generation."""
+    if type(project) is not str or not project or len(project) > 200:
+        raise AccessProblem(422, 'project_invalid', 'Выберите проект.')
+    root = root or directory()
+    path = _person_path(identity['chat'], root)
+    with locked(path):
+        value = _person(identity['chat'], root)
+        if not value.get('allowed') or value.get('generation') != identity['generation']:
+            raise AccessProblem(401, 'access_revoked', 'Доступ к приложению отозван.')
+        if value.get('selected_project') != project:
+            value['selected_project'] = project
+            write_json(path, value)
+
+
 def _ensure_person(chat, root):
     path = _person_path(chat, root)
     _prepare(path.parent)

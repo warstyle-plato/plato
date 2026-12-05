@@ -5272,7 +5272,7 @@ def render_html(report: dict[str, Any]) -> str:
                           note='На выбранную дату нет подтверждённого прогноза окончания работ. Плановая дата не заменяет прогноз.',
                           tone='missing', group='gpr_readiness', gpr_role='forecast'))
     out.append("<section data-executive-block='cover'>" + _tiles_html(cover, tiles_footnote(report)) + "</section>")
-    out.append("<section data-executive-block='main'>" + _block_heading("main") + "<ul class='findings'>")
+    findings_html = []
     for item in report.get("findings") or []:
         # Detailed GPR/source and alternate scope conclusions belong in Monitor.
         if item.get('topic') in {'Стройка', 'Срок', 'Корпуса', 'Натуральный факт', 'Отстающие работы'}:
@@ -5280,9 +5280,11 @@ def render_html(report: dict[str, Any]) -> str:
         tone = f" {item['tone']}" if item.get("tone") else ""
         source = (f" <span class='source'>Источник: {esc(item['source'])}.</span>"
                   if item.get("source") else "")
-        out.append(f"<li class='finding{tone}' data-report-topic='{esc(item['topic'], quote=True)}'><b>{esc(item['topic'])}.</b> "
-                   f"{esc(item['text'])}{source}</li>")
-    out.append("</ul></section>")
+        findings_html.append(f"<li class='finding{tone}' data-report-topic='{esc(item['topic'], quote=True)}'><b>{esc(item['topic'])}.</b> "
+                             f"{esc(item['text'])}{source}</li>")
+    out.append("<section data-executive-block='main'>" +
+               (_block_heading("main") + "<ul class='findings'>" + ''.join(findings_html) + "</ul>"
+                if findings_html else '') + "</section>")
 
     out.append("<section data-executive-block='gpr'>" + _block_heading("build"))
     out.append(_gantt_html(report) + "</section>")

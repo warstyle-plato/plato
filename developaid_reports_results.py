@@ -52,6 +52,9 @@ def _clean(root) -> None:
     for node in root.xpath('.//li[@data-report-topic]'):
         if node.get('data-report-topic') in DEDICATED_TOPICS:
             node.drop_tree()
+    for node in root.xpath('.//section[@data-executive-block="main"]'):
+        if not node.xpath('.//li[@data-report-topic]'):
+            node.drop_tree()
 
 
 def _fragment(nodes) -> str:
