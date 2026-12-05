@@ -46,7 +46,9 @@ def _gated_routes() -> list[tuple[str, str]]:
     out = []
     for route in core.app.routes:
         path = getattr(route, "path", "")
-        if not (path.startswith("/monitor") or path.startswith("/report")):
+        # /reports is the public installation shell, a separate URL segment.
+        # Keep discovering every current and future /report/* data route.
+        if not (path.startswith("/monitor") or path == "/report" or path.startswith("/report/")):
             continue
         if path in SHELLS or path.startswith(NOT_MANAGEMENT):
             continue
@@ -252,6 +254,7 @@ def test_the_routes_are_found_from_the_app():
     for must in ("/monitor/view", "/monitor/report", "/monitor/report.pdf",
                  "/monitor/legal/export", "/monitor/crew", "/monitor/report/mailing"):
         assert must in paths, must
+    assert not any(path == "/reports" or path.startswith("/reports/") for path in paths)
     assert len(ROUTES) >= 40, ROUTES
 
 

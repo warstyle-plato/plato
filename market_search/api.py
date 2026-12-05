@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from request_body import json_object
+from developaid_reports_pwa import enhance as enhance_reports
 
 from . import bnmap
 from . import bnmap_ui
@@ -336,12 +337,14 @@ def install(app: FastAPI) -> MarketDiscoveryService:
 
     def _cabinet_view(request: Request, view: str) -> HTMLResponse:
         """Тот же кабинет, другой его вид. Вход проверяется тем же способом."""
+        reports_section = 'sales' if view == 'sales' else 'market'
         # Ключ, демо-ссылка с разделом «Рынок» или отказ с причиной.
         refused = cabinet_module.page_gate(request)
         if refused:
-            return HTMLResponse(refused[1], status_code=refused[0])
-        return HTMLResponse(cabinet_module.cabinet_page(view),
-                            headers={"Cache-Control": "no-store, must-revalidate"})
+            return HTMLResponse(enhance_reports(refused[1], reports_section),
+                                status_code=refused[0], headers={'Cache-Control': 'private, no-store'})
+        return HTMLResponse(enhance_reports(cabinet_module.cabinet_page(view), reports_section),
+                            headers={"Cache-Control": "private, no-store, must-revalidate"})
 
     @app.get("/cabinet/sales", response_class=HTMLResponse)
     async def cabinet_sales_page(request: Request) -> HTMLResponse:
@@ -385,13 +388,23 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         # Тело разбираем руками: `Form(...)` в Starlette тянет python-multipart,
         # и ставить зависимость в образ ради одного поля не стоит.
         raw = (await request.body()).decode("utf-8", errors="replace")
-        key = (parse_qs(raw).get("key") or [""])[0]
+        fields = parse_qs(raw)
+        key = (fields.get("key") or [""])[0]
+        # A PWA login returns to its selected report, with an explicit allowlist.
+        # No arbitrary redirects, credentials or user-provided URLs enter it.
+        target = (fields.get('next') or [''])[0]
+        allowed = {'/cabinet/sales?app=reports': 'sales',
+                   '/cabinet/market?app=reports': 'market'}
+        reports_section = allowed.get(target)
         if not cabinet_module.key_accepted(key):
             # Задержки и счётчиков здесь нет нарочно: ключ один, и подбор его
             # по сети упирается в длину, а не в скорость ответа. Что именно не
             # так — не уточняем.
-            return HTMLResponse(cabinet_module.login_page("Ключ не подошёл."), status_code=401)
-        response = RedirectResponse("/cabinet", status_code=303)
+            page = cabinet_module.login_page("Ключ не подошёл.")
+            return HTMLResponse(enhance_reports(page, reports_section) if reports_section else page,
+                                status_code=401, headers={'Cache-Control': 'private, no-store'})
+        response = RedirectResponse(target if reports_section else "/cabinet", status_code=303,
+                                    headers={'Cache-Control': 'private, no-store'})
         cabinet_module.set_cookie(response, key)
         return response
 

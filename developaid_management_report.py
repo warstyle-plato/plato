@@ -4277,23 +4277,24 @@ def _budget_articles_html(table: dict[str, Any]) -> str:
             continue
         single = chapter["key"] == "service"
         if not single:
-            rows.append(("chapter", cells(chapter["total"], f"<b>{esc(chapter['label'])}</b>")))
+            rows.append(("chapter", cells(chapter["total"], f"<b>{esc(chapter['label'])}</b>"), False))
         for row in chapter["rows"]:
             if row.get("plan") is None and not row["fact"]:
                 continue
             tone = "over" if row["key"] in over else ("left" if row["key"] == left else "")
             label = esc(row["label"]) if single else "&nbsp;&nbsp;" + esc(row["label"])
-            rows.append((tone, cells(row, label, row.get("rss", ""))))
-    rows.append(("total", cells(table["total"], f"<b>{esc(table['total']['label'])}</b>")))
+            rows.append((tone, cells(row, label, row.get("rss", "")), False))
+    rows.append(("total", cells(table["total"], f"<b>{esc(table['total']['label'])}</b>"), not bool(whole)))
     if whole:
         for chapter in table["chapters"]:
             if chapter["key"] in _BELOW_TOTAL:
                 row = chapter["total"]
-                rows.append(("", cells(row, esc(row["label"]), row.get("rss", ""))))
-        rows.append(("total", cells(whole, f"<b>{esc(whole['label'])}</b>")))
+                rows.append(("", cells(row, esc(row["label"]), row.get("rss", "")), False))
+        rows.append(("total", cells(whole, f"<b>{esc(whole['label'])}</b>"), True))
     head = ["Статья бюджета", "Коды РСС", "План месяца", "Оплачено", "Осталось", "Выполнено"]
-    body = "".join(f"<tr class='{tone}'>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>"
-                   for tone, row in rows)
+    body = "".join(f"<tr class='{tone}'" + (" data-budget-total='true'" if total else "")
+                   + ">" + "".join(f"<td>{c}</td>" for c in row) + "</tr>"
+                   for tone, row, total in rows)
     out = [f"<table class='articles'>{_row(head, True)}{body}</table>"]
     notes = ["Красным — статьи с перерасходом, жёлтым — статья с самым большим "
              "неоплаченным остатком."]
@@ -4898,7 +4899,7 @@ def _plan_sources_words(trend: list[dict[str, Any]]) -> str:
 
 def _budget_depth_html(block: dict[str, Any], end: datetime.date) -> str:
     esc = html.escape
-    out = []
+    out = ['<section data-budget-panel="overview">']
     forecast = _budget_forecast(block, end)
     if forecast:
         out.append("<h3>Прогноз освоения до конца месяца по нынешнему темпу</h3>")
@@ -4906,6 +4907,7 @@ def _budget_depth_html(block: dict[str, Any], end: datetime.date) -> str:
                            "Против плана"], [
             [esc(row["label"]), _rub(row["plan"]), _rub(row["fact"]), _rub(row["forecast"]),
              ("+" if row["gap"] >= 0 else "") + _rub(row["gap"])] for row in forecast]))
+    out.append('</section><section data-budget-panel="months">')
     trend = block.get("trend") or []
     if any(point["fact"]["construction"] or point["plan"]["construction"] for point in trend):
         def money(value: float | None, gap: str) -> str:
@@ -4981,6 +4983,7 @@ def _budget_depth_html(block: dict[str, Any], end: datetime.date) -> str:
                       else "") + "</p>")
     elif articles.get("reason"):
         out.append(f"<p class='note'>Отклонения по статьям бюджета: {esc(articles['reason'])}.</p>")
+    out.append('</section><section data-budget-panel="articles">')
     if block.get("by_article"):
         out.append("<h3>Оплачено с начала месяца по статьям РСС</h3>")
         shown = block["by_article"][:10]
@@ -5002,6 +5005,7 @@ def _budget_depth_html(block: dict[str, Any], end: datetime.date) -> str:
         if paid > top + 0.5:
             body.append(["Все остальные получатели", _rub(paid - top)])
         out.append(_table(["Контрагент", "Оплачено"], body))
+    out.append('</section>')
     return "\n".join(out)
 
 
@@ -5359,6 +5363,7 @@ def render_html(report: dict[str, Any]) -> str:
     out.append("\n".join(parts))
 
     block = report.get("budget") or {}
+    out.append('<section data-budget-panel="articles">')
     if block.get("state") in {"ok", "partial"}:
         month = _date(block["month"])
         elapsed = _month_elapsed(month, _date(report["end"]))
@@ -5376,7 +5381,8 @@ def render_html(report: dict[str, Any]) -> str:
         out.append(_block_heading("budget"))
         out.append(missing(block))
 
-    out.append(_budget_chart(report.get("budget") or {}))
+    out.append('</section>')
+    out.append('<section data-budget-panel="overview">' + _budget_chart(report.get("budget") or {}) + '</section>')
     if (report.get("budget") or {}).get("state") in {"ok", "partial"}:
         out.append(_budget_depth_html(report["budget"], _date(report["end"])))
 
