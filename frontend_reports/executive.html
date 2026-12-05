@@ -51,7 +51,7 @@
         </form>
         <p class="executive-message" id="reportsContextMessage" role="status" aria-live="polite"></p>
         <div class="executive-section-heading">
-          <div><p class="executive-eyebrow" id="reportsSectionNumber">01 / 05</p><h1 id="reportsSectionTitle">Сводка руководству</h1><p class="executive-section-description" id="reportsSectionDescription">Главное о проекте и вопросы, требующие внимания.</p></div>
+          <div><p class="executive-eyebrow" id="reportsSectionNumber">01 / 05</p><h1 id="reportsSectionTitle" tabindex="-1">Сводка руководству</h1><p class="executive-section-description" id="reportsSectionDescription">Главное о проекте и вопросы, требующие внимания.</p></div>
           <button class="executive-text-button executive-refresh" id="reportsRefresh" type="button" aria-label="Обновить все отчёты проекта"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.2 8a7 7 0 0 1 11.6-3L20 8M4 16l3.2 3A7 7 0 0 0 18.8 16"/></svg><span>Обновить</span></button>
         </div>
         <div class="executive-loading" id="reportsLoading" role="status" aria-live="polite" hidden><span class="executive-spinner" aria-hidden="true"></span><div><h2>Собираем отчёты проекта</h2><p id="reportsLoadingMessage">Загружаем сводку, ГПР, бюджет, продажи и рынок.</p><p class="executive-loading-note">Все разделы появятся вместе. После загрузки между ними можно переключаться сразу.</p></div></div>
@@ -60,7 +60,15 @@
           <p class="executive-freshness" id="reportsFreshness"></p>
           <section class="executive-panel" id="reportsPanel-report" aria-labelledby="reportsSectionTitle"><div class="executive-content" id="reportsContent-report"></div></section>
           <section class="executive-panel" id="reportsPanel-gpr" aria-labelledby="reportsSectionTitle" hidden><div class="executive-content" id="reportsContent-gpr"></div></section>
-          <section class="executive-panel" id="reportsPanel-budget" aria-labelledby="reportsSectionTitle" hidden><div class="executive-content" id="reportBox"></div></section>
+          <section class="executive-panel" id="reportsPanel-budget" aria-labelledby="reportsSectionTitle" hidden>
+            <div id="reportsBudgetContent"><div class="executive-content" id="reportBox"></div><a class="executive-finance-open" id="reportsFinanceOpen" data-executive-finance-open href="/reports/?section=budget&amp;detail=finance" hidden>Открыть утверждённую финмодель<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
+            <div id="reportsFinanceModel" aria-labelledby="reportsSectionTitle" hidden>
+              <div class="executive-finance-actions"><button class="executive-text-button" id="reportsFinanceBack" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14"/></svg>К бюджету</button><button class="executive-button" id="reportsFinanceDownload" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span id="reportsFinanceDownloadLabel">Открыть файл Excel</span></button></div>
+              <p class="executive-message executive-finance-message" id="reportsFinanceMessage" role="status" aria-live="polite"></p>
+              <div class="executive-content" id="reportsFinanceContent"></div>
+              <dl class="executive-finance-source" id="reportsFinanceSource" aria-label="Источник финмодели" hidden></dl>
+            </div>
+          </section>
           <section class="executive-panel" id="reportsPanel-sales" aria-labelledby="reportsSectionTitle" hidden><div class="executive-content" id="reportsContent-sales"></div></section>
           <section class="executive-panel" id="reportsPanel-market" aria-labelledby="reportsSectionTitle" hidden><div class="executive-content" id="reportsContent-market"></div></section>
         </div>

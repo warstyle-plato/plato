@@ -11,41 +11,69 @@
   const $ = (id) => document.getElementById(id);
   const content = (key) => $(key === 'budget' ? 'reportBox' : 'reportsContent-' + key);
   let section = readSection();
+  let financeView = readFinanceView(section);
   let authenticated = false;
   let bundle = null;
   let epoch = 0;
   let activeRequest;
   let expiryTimer;
   let requestedContext;
+  let financeRequest;
+  let financeRequestEpoch = 0;
+  let financeBlobUrl;
+  let financeRevokeTimer;
 
   function readSection() {
     const key = new URLSearchParams(location.search).get('section');
     return sections.has(key) ? key : 'report';
   }
-  function selectSection(key, {history = false, scroll = false} = {}) {
+  function readFinanceView(key) {
+    return key === 'budget' && new URLSearchParams(location.search).get('detail') === 'finance';
+  }
+  function selectSection(key, {finance = false, history = false, scroll = false, focus = false} = {}) {
     if (!sections.has(key)) return;
     section = key;
+    financeView = key === 'budget' && finance;
     window.closeReportsBudgetDetail?.();
     document.documentElement.classList.toggle('reports-budget', key === 'budget');
-    $('reportsSectionTitle').textContent = sections.get(key)[0];
-    $('reportsSectionDescription').textContent = sections.get(key)[1];
+    $('reportsSectionTitle').textContent = financeView ? 'Утверждённая финмодель' : sections.get(key)[0];
+    $('reportsSectionDescription').textContent = financeView ? 'Короткий свод утверждённой модели и её исходный файл.' : sections.get(key)[1];
     $('reportsSectionNumber').textContent = String(Array.from(sections.keys()).indexOf(key) + 1).padStart(2, '0') + ' / 05';
-    document.title = 'DevelopAid · ' + sections.get(key)[0];
+    document.title = 'DevelopAid · ' + $('reportsSectionTitle').textContent;
     for (const id of sections.keys()) $('reportsPanel-' + id).hidden = id !== key;
+    $('reportsBudgetContent').hidden = financeView;
+    $('reportsFinanceModel').hidden = !financeView;
     for (const link of $('reportsNavigation').querySelectorAll('a')) {
       if (link.dataset.section === key) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
-    if (history) window.history.pushState(null, '', '/reports/?section=' + key);
+    if (history) window.history.pushState(null, '', '/reports/?section=' + key + (financeView ? '&detail=finance' : ''));
     if (scroll) window.scrollTo({top: 0, behavior: 'instant'});
+    if (focus) {
+      const target = financeView ? $('reportsSectionTitle')
+        : $('reportBox').querySelector('[data-executive-finance-open]') || $('reportsFinanceOpen');
+      target.focus({preventScroll: financeView});
+    }
+  }
+  function cancelFinanceDownload() {
+    financeRequestEpoch += 1;
+    financeRequest?.abort();
+    financeRequest = undefined;
+    clearTimeout(financeRevokeTimer);
+    if (financeBlobUrl) URL.revokeObjectURL(financeBlobUrl);
+    financeBlobUrl = undefined;
+    $('reportsFinanceDownload').disabled = false;
+    $('reportsFinanceDownloadLabel').textContent = 'Открыть файл Excel';
   }
   function invalidate() {
     epoch += 1;
     activeRequest?.abort();
     activeRequest = undefined;
+    cancelFinanceDownload();
     return epoch;
   }
   function clearResults() {
+    cancelFinanceDownload();
     bundle = null;
     window.closeReportsBudgetDetail?.();
     const search = $('reportBox').querySelector('.budget-filters input');
@@ -55,6 +83,14 @@
     window.hideReportsBudgetNavigation?.();
     for (const key of sections.keys()) content(key).replaceChildren();
     for (const key of sections.keys()) delete content(key).dataset.state;
+    $('reportsFinanceContent').replaceChildren();
+    delete $('reportsFinanceContent').dataset.state;
+    $('reportsFinanceSource').replaceChildren();
+    $('reportsFinanceSource').hidden = true;
+    $('reportsFinanceMessage').textContent = '';
+    $('reportsFinanceMessage').classList.remove('is-error');
+    $('reportsFinanceDownload').hidden = true;
+    $('reportsFinanceOpen').hidden = true;
     $('reportsFreshness').textContent = '';
     $('reportsResults').hidden = true;
     $('reportsLoading').hidden = true;
@@ -90,12 +126,13 @@
     document.title = 'DevelopAid · Отчёты';
     window.scrollTo({top: 0, behavior: 'instant'});
   }
-  async function api(path, {body, signal} = {}) {
+  async function api(path, {body, signal, raw = false} = {}) {
     const response = await fetch('/reports/api/' + path, {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal,
-      headers: body === undefined ? {Accept: 'application/json'} : {'Content-Type': 'application/json', Accept: 'application/json'},
+      headers: body === undefined ? {Accept: 'application/json'} : {'Content-Type': 'application/json', Accept: raw ? 'application/octet-stream' : 'application/json'},
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     });
+    if (response.ok && raw) return response;
     const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(typeof data.detail === 'string' ? data.detail : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
@@ -145,7 +182,7 @@
     $('reportsNavigation').hidden = false;
     $('reportsLogout').hidden = false;
     startExpiry(data.expires_at);
-    selectSection(section);
+    selectSection(section, {finance: financeView});
     if (!$('reportsProject').options.length) {
       $('reportsContextMessage').textContent = 'Пока нет доступных проектов для просмотра.';
       $('reportsRefresh').disabled = true;
@@ -212,6 +249,92 @@
     }
     finally { if (current === epoch) $('reportsLoginSubmit').disabled = false; }
   });
+  function sourceDate(value, withTime = false) {
+    if (typeof value !== 'string' && typeof value !== 'number') return '';
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('.');
+    const date = new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
+    if (!Number.isFinite(date.getTime())) return String(value);
+    return new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric',
+      ...(withTime ? {hour: '2-digit', minute: '2-digit'} : {}), timeZone: 'Europe/Moscow'}).format(date);
+  }
+  function renderFinanceModel(model) {
+    const node = $('reportsFinanceContent');
+    if (typeof model?.html === 'string' && model.html.trim()) node.innerHTML = model.html;
+    else {
+      const empty = document.createElement('div');
+      empty.className = 'executive-empty';
+      const title = document.createElement('h2');
+      title.textContent = 'Финмодель пока недоступна';
+      const message = document.createElement('p');
+      message.textContent = 'В этой сборке нет готового свода утверждённой финмодели.';
+      empty.append(title, message);
+      node.append(empty);
+    }
+    node.dataset.state = model?.state || 'missing';
+    const source = model?.source;
+    for (const [label, value] of [['Исходный файл', source?.file], ['Данные на дату', sourceDate(source?.data_date)], ['Загружен', sourceDate(source?.uploaded_at, true)]]) {
+      if (typeof value !== 'string' || !value) continue;
+      const row = document.createElement('div');
+      const name = document.createElement('dt'); name.textContent = label;
+      const text = document.createElement('dd'); text.textContent = value;
+      row.append(name, text);
+      $('reportsFinanceSource').append(row);
+    }
+    $('reportsFinanceSource').hidden = !$('reportsFinanceSource').children.length;
+    $('reportsFinanceDownload').hidden = model?.download_available !== true;
+    $('reportsFinanceOpen').hidden = !!$('reportBox').querySelector('[data-executive-finance-open]');
+    for (const trigger of $('reportsResults').querySelectorAll('[data-executive-finance-open]')) {
+      trigger.setAttribute('aria-controls', 'reportsFinanceModel');
+      if (!trigger.hasAttribute('aria-label')) trigger.setAttribute('aria-label', trigger === $('reportsFinanceOpen')
+        ? 'Открыть утверждённую финмодель' : 'Открыть утверждённую финмодель: ' + trigger.textContent.trim());
+      if (trigger.matches('a')) trigger.href = '/reports/?section=budget&detail=finance';
+      else if (!trigger.matches('button')) { trigger.setAttribute('role', 'button'); trigger.tabIndex = 0; }
+    }
+  }
+  $('reportsFinanceBack').addEventListener('click', () => selectSection('budget', {history: true, scroll: true, focus: true}));
+  $('reportsFinanceDownload').addEventListener('click', async () => {
+    if (!authenticated || !bundle || bundle.finance_model?.download_available !== true) return;
+    cancelFinanceDownload();
+    const current = epoch;
+    const currentBundle = bundle;
+    const downloadEpoch = financeRequestEpoch;
+    const controller = new AbortController();
+    financeRequest = controller;
+    let needsRefresh = false;
+    $('reportsFinanceMessage').textContent = '';
+    $('reportsFinanceMessage').classList.remove('is-error');
+    $('reportsFinanceDownload').disabled = true;
+    $('reportsFinanceDownloadLabel').textContent = 'Открываем файл…';
+    try {
+      const response = await api('finance/file', {body: {ticket: currentBundle.ticket}, signal: controller.signal, raw: true});
+      const blob = await response.blob();
+      if (current !== epoch || downloadEpoch !== financeRequestEpoch || currentBundle !== bundle) return;
+      const url = URL.createObjectURL(blob);
+      financeBlobUrl = url;
+      const link = document.createElement('a');
+      link.href = url;
+      const originalName = typeof currentBundle.finance_model.source?.file === 'string' ? currentBundle.finance_model.source.file.split(/[\\/]/).pop() : '';
+      link.download = originalName?.replace(/[\x00-\x1f<>:"|?*]/g, '_') || 'Утверждённая финмодель.xlsx';
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      $('reportsFinanceMessage').textContent = 'Файл передан браузеру. Его можно открыть в Excel.';
+      financeRevokeTimer = setTimeout(() => { URL.revokeObjectURL(url); if (financeBlobUrl === url) financeBlobUrl = undefined; }, 1000);
+    } catch (error) {
+      if (current !== epoch || downloadEpoch !== financeRequestEpoch || error.name === 'AbortError') return;
+      if (error.status === 401 || error.code === 'not_configured') { showLogin(error.message, error.code !== 'not_configured'); return; }
+      needsRefresh = error.status === 409;
+      $('reportsFinanceMessage').classList.add('is-error');
+      $('reportsFinanceMessage').textContent = needsRefresh ? error.message + ' Обновите результаты и попробуйте ещё раз.' : errorMessage(error);
+    } finally {
+      if (current === epoch && downloadEpoch === financeRequestEpoch) {
+        financeRequest = undefined;
+        $('reportsFinanceDownload').disabled = needsRefresh;
+        $('reportsFinanceDownloadLabel').textContent = 'Открыть файл Excel';
+      }
+    }
+  });
   function renderBundle(data) {
     bundle = data;
     for (const key of sections.keys()) {
@@ -232,13 +355,14 @@
       }
       node.dataset.state = item?.state || 'missing';
     }
+    renderFinanceModel(bundle.finance_model);
     for (const table of $('reportBox').querySelectorAll('table.articles')) window.setupReportsBudgetTable?.(table);
     window.setupReportsBudgetDashboard?.($('reportBox'));
     const built = typeof data.built_at === 'number' ? new Date(data.built_at < 1e12 ? data.built_at * 1000 : data.built_at) : new Date(data.built_at);
     $('reportsFreshness').textContent = Number.isFinite(built.getTime()) ? 'Собрано ' + new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'}).format(built) + ' · Москва' : 'Результаты загружены';
     $('reportsLoading').hidden = true;
     $('reportsResults').hidden = false;
-    selectSection(section);
+    selectSection(section, {finance: financeView});
   }
   async function loadCurrent(force = true) {
     if (!authenticated) return;
@@ -293,24 +417,36 @@
     const link = event.target.closest('a[data-section]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (section !== link.dataset.section) selectSection(link.dataset.section, {history: true, scroll: true});
+    if (section !== link.dataset.section || financeView) selectSection(link.dataset.section, {history: true, scroll: true});
   });
   $('reportsHome').addEventListener('click', (event) => { if (authenticated) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
   $('reportsResults').addEventListener('click', (event) => {
+    const finance = event.target.closest('[data-executive-finance-open]');
+    if (finance && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      selectSection('budget', {finance: true, history: true, scroll: true, focus: true});
+      return;
+    }
     const link = event.target.closest('a[href]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const url = new URL(link.href, location.href);
     const key = url.searchParams.get('section');
     if (url.origin === location.origin && url.pathname === '/reports/' && sections.has(key)) {
       event.preventDefault();
-      selectSection(key, {history: true, scroll: true});
+      selectSection(key, {finance: key === 'budget' && url.searchParams.get('detail') === 'finance', history: true, scroll: true});
       if (url.hash) document.getElementById(url.hash.slice(1))?.scrollIntoView();
     }
   });
-  window.addEventListener('popstate', () => selectSection(readSection(), {scroll: true}));
+  $('reportsResults').addEventListener('keydown', (event) => {
+    const trigger = event.target.closest('[data-executive-finance-open][role="button"]');
+    if (!trigger || !['Enter', ' '].includes(event.key)) return;
+    event.preventDefault();
+    selectSection('budget', {finance: true, history: true, scroll: true, focus: true});
+  });
+  window.addEventListener('popstate', () => { const key = readSection(); selectSection(key, {finance: readFinanceView(key), scroll: true}); });
   window.addEventListener('pageshow', (event) => { if (event.persisted) { showLogin(); $('reportsBoot').hidden = false; $('reportsLogin').hidden = true; checkSession(); } });
-  window.history.replaceState(null, '', '/reports/?section=' + section);
-  selectSection(section);
+  window.history.replaceState(null, '', '/reports/?section=' + section + (financeView ? '&detail=finance' : ''));
+  selectSection(section, {finance: financeView});
 
   function connection() {
     const online = navigator.onLine;
