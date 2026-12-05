@@ -131,6 +131,13 @@ def _preflight_read_payload(candidate, coverage, record):
                     or any(line.get(k) is not None and (type(line[k]) is not str or day(line[k]) is None)
                            for k in ('start', 'finish'))):
                 raise ReadObservationProblem('Значения строки найденного ГПР не подтверждены.')
+            if line.get('quantity') is not None:
+                try:
+                    finite_quantity = math.isfinite(line['quantity'])
+                except OverflowError as exc:
+                    raise ReadObservationProblem('Количество в новом ГПР не подтверждено.') from exc
+                if not finite_quantity:
+                    raise ReadObservationProblem('Количество в новом ГПР не подтверждено.')
         for key, installed in (('reader_version', GPR_READER_VERSION),
                                ('relative_interval_reader_version', RELATIVE_GPR_READER_VERSION)):
             if key in schedule and (type(schedule[key]) is not int or not 0 < schedule[key] <= installed):

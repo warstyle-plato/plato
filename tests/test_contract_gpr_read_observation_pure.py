@@ -157,6 +157,30 @@ def test_original_unpaired_surrogate_has_typed_lossless_refusal():
     assert ord(bad['schedule']['lines'][0]['name'][-1])==0xd800
 
 
+def test_original_huge_quantity_refuses_before_copy_hash_and_appendix(monkeypatch):
+    old,parsed=values();record={**old,gpr.READ_OBSERVATION:gpr.observe_read(old,parsed)}
+    parsed['schedule']['lines'][0]['quantity']=10**400
+    record[gpr.READ_OBSERVATION]['candidate']['schedule']['lines'][0]['quantity']=10**400
+    record[gpr.READ_OBSERVATION]['candidate_sha256']=gpr._read_hash(record[gpr.READ_OBSERVATION]['candidate'])
+    monkeypatch.setattr(copy,'deepcopy',lambda *a,**k:pytest.fail('Copy before numeric gate'))
+    monkeypatch.setattr(gpr,'_read_hash',lambda *a,**k:pytest.fail('Hash before numeric gate'))
+    with pytest.raises(gpr.ReadObservationProblem):gpr.observe_read(old,parsed)
+    with pytest.raises(gpr.ReadObservationProblem):gpr.read_observation_current(record)
+    assert parsed['schedule']['lines'][0]['quantity']==10**400
+
+
+@pytest.mark.parametrize('quantity',[None,0,17,2.5])
+def test_finite_quantity_keeps_original_type_value_and_literal_sheet(quantity):
+    old,parsed=values();parsed['schedule']['lines'][0]['quantity']=quantity
+    record={**old,gpr.READ_OBSERVATION:gpr.observe_read(old,parsed)}
+    retained=record[gpr.READ_OBSERVATION]['candidate']['schedule']['lines'][0]['quantity']
+    assert type(retained)is type(quantity)and retained==quantity
+    assert gpr.read_observation_current(record)
+    book=Workbook();pending.append_gpr_review_sheet(book,gpr.read_observation_previews([record]),
+        text=export._text,number=export._number,problem=export.ExportProblem)
+    assert book[pending.GPR_TITLE].cell(3,6).value==quantity
+
+
 @pytest.mark.parametrize('key,value',[('schedule',[{}]),('schedule','OWNED'),('estimate_layout',['OWNED'])])
 def test_original_builder_shapes_fail_typed_before_copy(key,value,monkeypatch):
     old,parsed=values();parsed[key]=value
