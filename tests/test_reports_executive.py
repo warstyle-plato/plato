@@ -1,10 +1,12 @@
-"""A viewer is a separate identity, including on the server and after rotation."""
+"""A verified Telegram account and an explicit reports flag are both required."""
 from __future__ import annotations
 
-import copy
 import json
-from pathlib import Path
+import hashlib
 import time
+import concurrent.futures
+import threading
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from lxml import html
@@ -14,139 +16,174 @@ import developaid_reports_access as access
 import developaid_reports_results as results
 
 ADMIN = 'executive-administrator-test'
-VIEW = 'executive-view-only-test'
+VIEW = 'obsolete-view-password-test'
 MARKET = 'executive-market-test'
+USER = 610001
+ADMIN_ID = 610099
 
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv('DEVELOPAID_ADMIN_KEY', ADMIN)
     monkeypatch.setenv('MARKET_CABINET_KEY', MARKET)
+    monkeypatch.setenv('DEVELOPAID_ADMIN_IDS', str(ADMIN_ID))
+    monkeypatch.setenv('TELEGRAM_BOT_TOKEN', 'synthetic-executive-bot-token')
+    monkeypatch.setenv('TELEGRAM_BOT_USERNAME', 'developaid_test_bot')
     monkeypatch.setenv('DEVELOPAID_REPORTS_DIR', str(tmp_path / 'reports'))
     import main_registry
+    import developaid_monitor as monitor
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path / 'monitor')
+    monkeypatch.setattr(main_registry.core, '_PROJECTS_DIR', tmp_path / 'projects')
+    monkeypatch.setattr(main_registry.core, '_MO_CALC_API_URL', '')
     monkeypatch.setattr(main_registry.core, '_monitor_report_projects', lambda: {
         'projects': [{'project': 'Учебный проект'}], 'sales_projects': []})
     return TestClient(main_registry.app, base_url='https://testserver')
 
 
-def configure(client, password=VIEW):
-    return client.post('/reports/admin/access', headers={'X-Developaid-Admin-Key': ADMIN},
-                       json={'password': password, 'confirmation': password})
+def begin_and_confirm(client, chat=USER):
+    import main_registry
+    started = client.post('/reports/api/auth/start', json={})
+    assert started.status_code == 200, started.text
+    data = started.json()
+    assert set(data) == {'link', 'display_code', 'ttl_seconds'}
+    code = parse_qs(urlsplit(data['link']).query)['start'][0].removeprefix('login_')
+    confirmed = client.post('/auth/telegram/confirm', json={
+        'code': code, 'chat_id': chat, 'name': 'Учебный руководитель',
+        'sign': main_registry.core._web_login_sign(code, chat)})
+    assert confirmed.status_code == 200, confirmed.text
+    return started, code
 
 
-def login(client):
-    assert configure(client).status_code == 200
-    response = client.post('/reports/api/login', json={'password': VIEW})
-    assert response.status_code == 200, response.text
-    return response
+def login(client, chat=USER, allow=True):
+    begin_and_confirm(client, chat)
+    claimed = client.post('/reports/api/auth/claim', json={})
+    assert claimed.status_code == 200 and claimed.json()['ready']
+    if allow:
+        granted = client.post('/access/admin/reports', json={'key': ADMIN, 'chat': chat, 'allowed': True})
+        assert granted.status_code == 200, granted.text
+        assert client.get('/reports/api/session').json()['authorized'] is True
+    return claimed
 
 
-def test_unconfigured_and_missing_cookie_are_closed(client):
+def test_missing_identity_is_closed_without_project_disclosure(client):
     response = client.get('/reports/api/session')
-    assert response.status_code == 503
-    assert response.json()['code'] == 'not_configured'
-    assert 'Учебный проект' not in response.text
-    assert configure(client).status_code == 200
-    response = client.get('/reports/api/session')
-    assert response.status_code == 401
-    assert 'Учебный проект' not in response.text
+    assert response.status_code == 401 and 'Учебный проект' not in response.text
     assert 'no-store' in response.headers['cache-control']
 
 
-def test_setup_requires_current_admin_before_reading_body(client):
-    for headers in ({}, {'X-Developaid-Admin-Key': VIEW}, {'X-Market-Key': MARKET}):
-        response = client.post('/reports/admin/access', headers=headers, content='not JSON')
-        assert response.status_code == 403
-        assert not access.configured()
-    assert configure(client).status_code == 200
-    config = json.loads((access.directory() / 'access.json').read_text())
-    assert config['password_hash'] != VIEW and VIEW not in json.dumps(config)
-    assert (access.directory() / 'access.json').stat().st_mode & 0o777 == 0o600
+def test_telegram_challenge_is_browser_bound_and_never_issues_general_session(client):
+    started, code = begin_and_confirm(client)
+    header = started.headers['set-cookie']
+    assert all(flag in header for flag in ('HttpOnly', 'Secure', 'SameSite=strict', 'Path=/reports'))
+    assert 'session' not in started.json()
+    other = TestClient(client.app, base_url='https://testserver')
+    assert other.post('/reports/api/auth/claim', json={}).status_code == 404
+    assert client.post('/auth/telegram/claim', json={'code': code}).status_code == 403
+    resumed = client.get('/reports/api/auth/pending')
+    assert resumed.status_code == 200 and resumed.json()['display_code'] == started.json()['display_code']
+    claimed = client.post('/reports/api/auth/claim', json={})
+    assert claimed.status_code == 200 and claimed.json()['ready']
+    assert 'session' not in claimed.json() and 'chat_id' not in claimed.json()
+    assert client.post('/reports/api/auth/claim', json={}).status_code == 404
 
 
-@pytest.mark.parametrize('bad', [ADMIN, MARKET, ' ' + ADMIN + ' ', '\t' + ADMIN + '\n',
-                                ' ' + MARKET + ' ', 'short', 'x' * 257, None, {'secret': 'do-not-echo'}])
-def test_setup_rejects_reused_or_invalid_password_without_echo(client, bad):
-    response = configure(client, bad)
-    assert response.status_code == 422
-    assert 'do-not-echo' not in response.text and ADMIN not in response.text and MARKET not in response.text
-    assert not access.configured()
-
-
-def test_cookie_is_readonly_private_and_logout_revokes_it(client):
-    response = login(client)
-    cookie_header = response.headers['set-cookie']
-    for flag in ('HttpOnly', 'Secure', 'SameSite=strict', 'Path=/reports'):
-        assert flag in cookie_header
-    cookie = client.cookies.get(access.COOKIE)
+def test_pending_account_has_no_results_until_admin_checkbox_and_needs_no_new_login(client):
+    login(client, allow=False)
     response = client.get('/reports/api/session')
-    assert response.status_code == 200
-    assert response.json()['readonly'] is True
-    assert response.json()['projects'] == [{'project': 'Учебный проект'}]
-    assert 'no-store' in response.headers['cache-control']
-    assert 'market_cabinet' not in client.cookies
-    # Neither the viewer password nor its cookie is an administrator identity.
-    refused = client.post('/monitor/notes', json={'project': 'Учебный проект', 'key': VIEW})
-    assert refused.status_code == 403
-    refused = client.post('/reports/admin/access', json={'password': VIEW, 'confirmation': VIEW})
-    assert refused.status_code == 403
-    assert client.post('/reports/api/logout').status_code == 204
-    client.cookies.set(access.COOKIE, cookie, path='/reports')
-    assert client.get('/reports/api/session').status_code == 401
+    assert response.json()['authenticated'] is True and response.json()['authorized'] is False
+    assert response.json()['account']['id'] == USER and 'projects' not in response.json()
+    assert client.post('/reports/api/snapshot', json={}).status_code == 403
+    assert client.post('/access/admin/reports', json={'chat': USER, 'allowed': True}).status_code == 403
+    granted = client.post('/access/admin/reports', json={'key': ADMIN, 'chat': USER, 'allowed': True})
+    assert granted.status_code == 200 and granted.json()['reports_access']['allowed']
+    assert client.get('/reports/api/session').json()['projects'] == [{'project': 'Учебный проект'}]
+    assert client.post('/monitor/notes', json={'project': 'Учебный проект', 'key': VIEW}).status_code == 403
 
 
-def test_rotation_and_expiry_apply_to_other_workers(client, monkeypatch):
+def test_revoke_applies_to_other_workers_and_regrant_never_revives_old_cookie(client):
     login(client)
     cookie = client.cookies.get(access.COOKIE)
     other = TestClient(client.app, base_url='https://testserver')
     other.cookies.set(access.COOKIE, cookie, path='/reports')
-    assert other.get('/reports/api/session').status_code == 200
-    assert configure(client, VIEW + '-rotated').status_code == 200
+    assert other.get('/reports/api/session').json()['authorized']
+    assert client.post('/access/admin/reports', json={'key': ADMIN, 'chat': USER, 'allowed': False}).status_code == 200
     assert other.get('/reports/api/session').status_code == 401
-    assert client.post('/reports/api/login', json={'password': VIEW}).status_code == 401
-    assert client.post('/reports/api/login', json={'password': VIEW + '-rotated'}).status_code == 200
+    assert client.post('/access/admin/reports', json={'key': ADMIN, 'chat': USER, 'allowed': True}).status_code == 200
+    assert other.get('/reports/api/session').status_code == 401
+    login(other)
+    assert other.get('/reports/api/session').json()['authorized']
+
+
+@pytest.mark.parametrize('operation', ['/reports/api/logout', '/reports/api/auth/cancel', '/reports/api/auth/start'])
+def test_late_claim_response_cannot_restore_login_after_cancel(client, monkeypatch, operation):
+    import main_registry
+    access.set_account_permission(USER, True, by=ADMIN_ID)
+    begin_and_confirm(client)
+    other = TestClient(client.app, base_url='https://testserver')
+    other.cookies.set(access.CHALLENGE_COOKIE, client.cookies.get(access.CHALLENGE_COOKIE), path='/reports')
+    consumed, resume = threading.Event(), threading.Event()
+    native_claim = main_registry.core._reports_login_claim
+    def held(*args):
+        value = native_claim(*args)
+        consumed.set()
+        assert resume.wait(5)
+        return value
+    monkeypatch.setattr(main_registry.core, '_reports_login_claim', held)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        late = pool.submit(client.post, '/reports/api/auth/claim', json={})
+        assert consumed.wait(5)
+        canceled = pool.submit(other.post, operation, json={})
+        resume.set()
+        response = late.result(timeout=5)
+        assert response.status_code == 200 and response.json()['ready']
+        assert canceled.result(timeout=5).status_code in {200, 204}
+    # Even a delayed HTTP Set-Cookie is now just a revoked selector.
+    assert client.cookies.get(access.COOKIE)
+    assert client.get('/reports/api/session').status_code == 401
+
+
+def test_cookie_is_readonly_private_and_logout_revokes_it(client, monkeypatch):
+    claimed = login(client)
+    assert all(flag in claimed.headers['set-cookie'] for flag in ('HttpOnly', 'Secure', 'SameSite=strict', 'Path=/reports'))
+    cookie = client.cookies.get(access.COOKIE)
+    assert client.post('/reports/api/logout', json={}).status_code == 204
+    client.cookies.set(access.COOKIE, cookie, path='/reports')
+    assert client.get('/reports/api/session').status_code == 401
+    login(client)
     now = time.time()
     monkeypatch.setattr(access.time, 'time', lambda: now + access.SESSION_SECONDS + 1)
     assert client.get('/reports/api/session').status_code == 401
 
 
-def test_rate_limit_is_shared_and_secret_bodies_are_bounded(client):
-    assert configure(client).status_code == 200
-    response = client.post('/reports/api/login', content='{"password":"' + 'x' * 20000 + '"}')
-    assert response.status_code == 413 and 'x' * 10 not in response.text
+def test_password_paths_cannot_bypass_personal_permissions(client):
+    root = access.directory(); root.mkdir(parents=True)
+    root.joinpath('access.json').write_text(json.dumps({'password_hash': '0'*64, 'salt':'1'*64,
+        'generation':'2'*32,'iterations':600000,'version':1}))
+    old_cookie='A'*43
+    sessions=root/'sessions';sessions.mkdir()
+    sessions.joinpath(hashlib.sha256(old_cookie.encode()).hexdigest()+'.json').write_text(json.dumps({
+        'scope':access.SCOPE,'generation':'2'*32,'expires':int(time.time())+86400}))
+    client.cookies.set(access.COOKIE,old_cookie,path='/reports')
+    assert client.post('/reports/api/login', json={'password': VIEW}).status_code == 410
+    assert client.post('/reports/admin/access', headers={'X-Developaid-Admin-Key': ADMIN}, json={'password': VIEW}).status_code == 410
+    assert client.get('/reports/api/session').status_code == 401
+
+
+def test_auth_origins_schema_body_limits_and_shared_rate_limit(client):
+    assert client.post('/reports/api/auth/start', headers={'Origin': 'https://other.invalid'}, json={}).status_code == 403
+    assert client.post('/reports/api/auth/start', json={'chat': USER}).status_code == 422
+    response = client.post('/reports/api/auth/start', content='{"private":"' + 'x'*20000 + '"}')
+    assert response.status_code == 413 and 'x'*10 not in response.text
     for _ in range(20):
-        assert client.post('/reports/api/login', json={'password': 'wrong'}).status_code == 401
+        assert client.post('/reports/api/auth/start', json={}).status_code == 200
     other = TestClient(client.app, base_url='https://testserver')
-    assert other.post('/reports/api/login', json={'password': 'wrong'}).status_code == 429
+    assert other.post('/reports/api/auth/start', json={}).status_code == 429
 
 
-def test_cross_origin_and_forged_roles_are_rejected(client):
-    assert configure(client).status_code == 200
-    assert client.post('/reports/api/login', headers={'Origin': 'https://other.invalid'}, json={'password': VIEW}).status_code == 403
-    assert client.post('/reports/api/login', json={'password': VIEW, 'role': 'admin'}).status_code == 422
-    assert client.post('/reports/api/login', json={'password': VIEW}, headers={'Origin': 'https://testserver'}).status_code == 200
-    assert client.post('/reports/api/logout', headers={'Origin': 'null'}).status_code == 403
-    assert client.get('/reports/api/session').status_code == 200
-
-
-def test_no_third_party_scripts_on_password_pages(client, monkeypatch):
+def test_login_has_no_third_party_counter(client, monkeypatch):
     import yandex_metrika
     monkeypatch.setenv(yandex_metrika.ENV_NAME, '12345678')
-    page = client.get('/reports/access')
-    assert page.status_code == 200
-    assert 'mc.yandex' not in page.text
-    assert 'no-store' in page.headers['cache-control']
-
-
-def test_invalid_unicode_password_has_private_anonymous_errors(client):
-    response = client.post('/reports/admin/access', headers={'X-Developaid-Admin-Key': ADMIN, 'Content-Type': 'application/json'},
-                           content='{"password":"long-secret-\\ud800","confirmation":"long-secret-\\ud800"}')
-    assert response.status_code == 422
-    assert 'long-secret' not in response.text and 'no-store' in response.headers['cache-control']
-    assert configure(client).status_code == 200
-    response = client.post('/reports/api/login',headers={'Content-Type':'application/json'},content='{"password":"long-secret-\\ud800"}')
-    assert response.status_code == 401
-    assert 'long-secret' not in response.text and 'no-store' in response.headers['cache-control']
+    assert 'mc.yandex' not in client.get('/reports/').text
 
 
 def test_native_sections_keep_numbers_and_remove_editor_topics(monkeypatch, tmp_path):
@@ -202,7 +239,7 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
     assert set(response.json()['sections']) == {'report','gpr','budget','sales','market'}
     assert len(calls) == 2
     other = TestClient(client.app, base_url='https://testserver')
-    assert other.post('/reports/api/login', json={'password': VIEW}).status_code == 200
+    login(other)
     assert other.post('/reports/api/result', json={'ticket': ticket}).status_code == 404
     assert client.post('/reports/api/result', json={'ticket': ticket}).status_code == 200
     assert len(calls) == 2

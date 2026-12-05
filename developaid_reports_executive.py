@@ -3,17 +3,15 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime as dt
-from html import escape
-import hmac
-import os
 from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
+from starlette.routing import Match
 
 import developaid_management_report as management
 import developaid_management_report_jobs as jobs
@@ -68,19 +66,14 @@ class PrivateRoute(APIRoute):
         return route
 
 
-class LegacyReportsRedirect:
+class LegacyReportsRedirect(APIRoute):
     """Existing installed shortcuts lead to the viewer, never editor pages."""
-    def __init__(self, app): self.app = app
-    async def __call__(self, scope, receive, send):
-        targets = {'/report': 'report', '/monitor': 'gpr', '/cabinet/sales': 'sales', '/cabinet/market': 'market'}
+    def matches(self, scope):
         query = parse_qs(scope.get('query_string', b'').decode('utf-8', errors='replace'))
         if (scope.get('type') == 'http' and scope.get('method') == 'GET'
-                and scope.get('path') in targets and query.get('app') == ['reports']):
-            section = 'budget' if scope['path'] == '/report' and query.get('view') == ['budget'] else targets[scope['path']]
-            response = RedirectResponse('/reports/?section=' + section, status_code=307, headers=PRIVATE)
-            await response(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
+                and query.get('app') == ['reports']):
+            return super().matches(scope)
+        return Match.NONE, {}
 
 
 def install(app, core) -> None:
@@ -92,9 +85,15 @@ def install(app, core) -> None:
     def project_list():
         return [{'project': item['project']} for item in core._monitor_report_projects()['projects']]
     def session_info(request):
-        identity = actor(request)
-        return {'authenticated': True, 'today': today(), 'projects': project_list(),
-                'expires_at': identity['expires_at'], 'readonly': True}
+        identity = access.identity(request.cookies.get(access.COOKIE, ''))
+        profile = core.profile_read(identity['chat']) or {}
+        name = str(profile.get('name') or profile.get('telegram_name') or '').encode('utf-8', 'replace').decode()[:80]
+        result = {'authenticated': True, 'authorized': identity['allowed'],
+                  'account': {'id': identity['chat'], 'name': name},
+                  'expires_at': identity['expires_at'], 'readonly': True}
+        if identity['allowed']:
+            result.update(today=today(), projects=project_list())
+        return result
     def store():
         return jobs.Store(access.directory() / 'jobs', context_validator=ledgers.validate_snapshot_job_context)
 
@@ -102,22 +101,60 @@ def install(app, core) -> None:
     def session(request: Request):
         return session_info(request)
 
-    @router.post('/api/login', include_in_schema=False)
-    async def login(request: Request):
+    def public_challenge(value):
+        return {'link': value['link'], 'display_code': value['display_code'],
+                'ttl_seconds': max(0, value['expires'] - int(access.time.time()))}
+
+    @router.post('/api/auth/start', include_in_schema=False)
+    async def auth_start(request: Request):
         same_origin(request)
-        value = await payload(request, {'password'})
-        cookie, expires = await run_in_threadpool(access.login, value['password'], request.client.host if request.client else '')
-        response = JSONResponse({'ok': True, 'expires_at': expires})
-        response.set_cookie(access.COOKIE, cookie, max_age=access.SESSION_SECONDS,
+        await payload(request, set())
+        await run_in_threadpool(access.cancel, core, request.cookies.get(access.CHALLENGE_COOKIE, ''))
+        proof, value = await run_in_threadpool(access.start, core, request.client.host if request.client else '')
+        response = JSONResponse(public_challenge(value))
+        # The proof also fences late claim responses at logout. The native
+        # confirmation still expires after five minutes, independently.
+        response.set_cookie(access.CHALLENGE_COOKIE, proof, max_age=access.SESSION_SECONDS,
                             path='/reports', secure=True, httponly=True, samesite='strict')
         return response
 
+    @router.get('/api/auth/pending', include_in_schema=False)
+    def auth_pending(request: Request):
+        return public_challenge(access.pending(request.cookies.get(access.CHALLENGE_COOKIE, '')))
+
+    @router.post('/api/auth/claim', include_in_schema=False)
+    async def auth_claim(request: Request):
+        same_origin(request)
+        await payload(request, set())
+        value, cookie = await run_in_threadpool(access.claim, core, request.cookies.get(access.CHALLENGE_COOKIE, ''))
+        response = JSONResponse(value)
+        if cookie:
+            response.set_cookie(access.COOKIE, cookie, max_age=access.SESSION_SECONDS,
+                                path='/reports', secure=True, httponly=True, samesite='strict')
+        return response
+
+    @router.post('/api/auth/cancel', include_in_schema=False)
+    async def auth_cancel(request: Request):
+        same_origin(request)
+        await payload(request, set())
+        await run_in_threadpool(access.cancel, core, request.cookies.get(access.CHALLENGE_COOKIE, ''))
+        response = Response(status_code=204)
+        response.delete_cookie(access.CHALLENGE_COOKIE, path='/reports', secure=True, httponly=True, samesite='strict')
+        return response
+
+    @router.post('/api/login', include_in_schema=False)
+    def password_login_removed(request: Request):
+        same_origin(request)
+        raise HTTPException(410, 'Для входа подтвердите аккаунт через Telegram.')
+
     @router.post('/api/logout', include_in_schema=False)
-    def logout(request: Request):
+    async def logout(request: Request):
         same_origin(request)
         access.logout(request.cookies.get(access.COOKIE, ''))
+        await run_in_threadpool(access.cancel, core, request.cookies.get(access.CHALLENGE_COOKIE, ''))
         response = Response(status_code=204)
         response.delete_cookie(access.COOKIE, path='/reports', secure=True, httponly=True, samesite='strict')
+        response.delete_cookie(access.CHALLENGE_COOKIE, path='/reports', secure=True, httponly=True, samesite='strict')
         return response
 
     def market_result(project):
@@ -209,46 +246,27 @@ def install(app, core) -> None:
         return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         headers={'Content-Disposition': 'attachment; filename="Finmodel.xlsx"'})
 
-    @router.get('/access', response_class=HTMLResponse, include_in_schema=False)
+    @router.get('/access', include_in_schema=False)
     def access_page():
-        return HTMLResponse(ACCESS_PAGE)
+        return RedirectResponse('/reports/', status_code=307)
 
     @router.post('/admin/access', include_in_schema=False)
-    async def configure_access(request: Request):
+    def configure_access_removed(request: Request):
         same_origin(request)
-        await run_in_threadpool(access.rate_limit, 'admin:' + (request.client.host if request.client else ''))
-        key = request.headers.get(core.ADMIN_KEY_HEADER, '')
-        if not key or not core.admin_key_allowed(key):
-            raise HTTPException(403, 'Настраивать доступ может только администратор с действующим ключом.')
-        value = await payload(request, {'password', 'confirmation'})
-        password = value['password']
-        if type(password) is not str or password != value['confirmation']:
-            raise HTTPException(422, 'Пароль и подтверждение должны совпадать.')
-        access.password_bytes(password, new=True)
-        # A viewer must never learn a password that is also an editor key.
-        for existing in (os.getenv('DEVELOPAID_ADMIN_KEY', '').strip(), os.getenv('MARKET_CABINET_KEY', '').strip()):
-            if existing and hmac.compare_digest(password.strip().encode(), existing.encode()):
-                raise HTTPException(422, 'Задайте отдельный пароль, который отличается от действующих ключей.')
-        await run_in_threadpool(access.configure, password)
-        return {'ok': True}
+        raise HTTPException(410, 'Доступ к приложению выдаётся аккаунтам в разделе «Администрирование».')
 
     commentary.install(router, core, actor, store, payload, same_origin, PROFILE)
     app.include_router(router)
-    # Registry imports can attach these routes after the shared core has
-    # already served a request. Wrap only the legacy route apps; adding global
-    # middleware here is both unnecessary and illegal after ASGI startup.
-    for route in app.router.routes:
-        if (getattr(route, 'path', None) in {'/report', '/monitor', '/cabinet/sales', '/cabinet/market'}
-                and not getattr(route, '_reports_redirect_installed', False)):
-            route.app = LegacyReportsRedirect(route.app)
-            route._reports_redirect_installed = True
+    # Conditional routes work before and after the shared core starts, and
+    # before the cabinet routes are attached later by the registry. Ordinary
+    # native requests do not match these routes at all; writes retain gates.
+    shortcuts = APIRouter(route_class=LegacyReportsRedirect)
+    def shortcut(request: Request):
+        targets = {'/report': 'report', '/monitor': 'gpr', '/cabinet/sales': 'sales', '/cabinet/market': 'market'}
+        section = ('budget' if request.url.path == '/report' and request.query_params.get('view') == 'budget'
+                   else targets[request.url.path])
+        return RedirectResponse('/reports/?section=' + section, status_code=307, headers=PRIVATE)
+    for path in ('/report', '/monitor', '/cabinet/sales', '/cabinet/market'):
+        shortcuts.add_api_route(path, shortcut, methods=['GET'], include_in_schema=False)
+    app.router.routes[0:0] = shortcuts.routes
     app.state._reports_executive_installed = True
-
-
-ACCESS_PAGE = '''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Доступ руководителя · DevelopAid</title>
-<style>body{margin:0;padding:40px 24px;font:16px/1.6 -apple-system,BlinkMacSystemFont,Arial,sans-serif;color:#171a20;background:#fff}main{max-width:480px;margin:auto}h1{font-size:30px;font-weight:500}label{display:block;margin:22px 0 8px}input,button{box-sizing:border-box;width:100%;min-height:48px;padding:12px;font:inherit;border:1px solid #bbb;border-radius:4px}button{margin-top:24px;color:white;background:#171a20;border-color:#171a20}p{color:#5c5e62}a{color:inherit}#message{white-space:pre-line}</style></head>
-<body><main><p>DEVELOPAID</p><h1>Доступ руководителя</h1><p>Здесь администратор задаёт отдельный пароль только для просмотра всех отчётов. Смена пароля завершит все прежние сеансы руководителей.</p>
-<form id="accessForm"><label for="admin">Текущий ключ администратора</label><input id="admin" type="password" autocomplete="off" required>
-<label for="password">Новый пароль просмотра</label><input id="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required>
-<label for="confirmation">Повторите пароль просмотра</label><input id="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="256" required><button>Сохранить пароль просмотра</button></form><p id="message" role="status"></p><p><a href="/reports/">Открыть отчёты</a></p></main>
-<script>document.getElementById('accessForm').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button'),message=document.getElementById('message');button.disabled=true;message.textContent='Сохраняю пароль…';try{const r=await fetch('/reports/admin/access',{method:'POST',headers:{'Content-Type':'application/json','x-developaid-admin-key':document.getElementById('admin').value},body:JSON.stringify({password:document.getElementById('password').value,confirmation:document.getElementById('confirmation').value})});const d=await r.json();message.textContent=r.ok?'Пароль просмотра сохранён. Все прежние сеансы завершены.':d.detail||'Не удалось сохранить пароль.';}catch{message.textContent='Не удалось связаться с сервером. Повторите позже.';}finally{form.reset();button.disabled=false;}});</script></body></html>'''

@@ -128,7 +128,7 @@ def test_finance_card_keeps_value_label_and_qualifier_in_one_statement():
 def test_other_sessions_cannot_generate_or_poll_ones_commentary(client,prepared,monkeypatch):
     calls=stub_model(monkeypatch)
     other=TestClient(client.app,base_url='https://testserver')
-    assert other.post('/reports/api/login',json={'password':VIEW}).status_code==200
+    login(other)
     assert other.post('/reports/api/commentary',json={'ticket':prepared['ticket']}).status_code==404
     assert not calls
     started=client.post('/reports/api/commentary',json={'ticket':prepared['ticket']})

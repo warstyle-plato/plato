@@ -155,7 +155,7 @@ def test_viewer_download_needs_owned_ready_ticket_and_live_session(client, monke
     assert client.post('/reports/api/finance/file',json={'ticket':ticket,'path':'/etc/passwd'}).status_code==422
     assert client.post('/reports/api/finance/file',json={'ticket':ticket},headers={'Origin':'https://other.invalid'}).status_code==403
     other=TestClient(client.app,base_url='https://testserver')
-    assert other.post('/reports/api/login',json={'password':VIEW}).status_code==200
+    login(other)
     assert other.post('/reports/api/finance/file',json={'ticket':ticket}).status_code==404
     path.write_bytes(book(missing=True))
     assert client.post('/reports/api/finance/file',json={'ticket':ticket}).status_code==409

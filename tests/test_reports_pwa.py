@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 from io import BytesIO
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +13,7 @@ import developaid_reports_access as access
 from developaid_reports_pwa import SECTIONS, app_url
 
 VIEW = 'pwa-viewer-test-password'
+USER = 610001
 
 
 @pytest.fixture
@@ -20,7 +21,11 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv('MARKET_CABINET_KEY', 'pwa-market-test-password')
     monkeypatch.setenv('DEVELOPAID_ADMIN_KEY', 'pwa-admin-test-password')
     monkeypatch.setenv('DEVELOPAID_REPORTS_DIR', str(tmp_path / 'reports'))
+    monkeypatch.setenv('TELEGRAM_BOT_TOKEN', 'synthetic-pwa-bot-token')
+    monkeypatch.setenv('TELEGRAM_BOT_USERNAME', 'developaid_test_bot')
     import main_registry
+    monkeypatch.setattr(main_registry.core,'_PROJECTS_DIR',tmp_path/'projects')
+    monkeypatch.setattr(main_registry.core,'_MO_CALC_API_URL','')
     return TestClient(main_registry.app, base_url='https://testserver')
 
 
@@ -38,7 +43,8 @@ def test_installation_metadata_points_to_the_viewer(client):
         icon = Image.open(BytesIO(response.content))
         assert 'x'.join(map(str, icon.size)) == entry['sizes']
     page = client.get('/reports/')
-    assert page.status_code == 200 and 'Пароль просмотра' in page.text
+    assert page.status_code == 200 and 'Войти через Telegram' in page.text
+    assert 'id="reportsPassword"' not in page.text
     for secret in ('pwa-admin-test-password','pwa-market-test-password',VIEW):
         assert secret not in page.text
 
@@ -108,17 +114,28 @@ def snapshot_app(client,monkeypatch,tmp_path):
         def build_report(self,project,**kwargs):
             return {'subject':{'project_id':'1','project_name':project},'retrieved_at':'2026-10-18','blocks':[]}
     monkeypatch.setattr(client.app.state,'market_discovery_service',Market(),raising=False)
-    access.configure(VIEW)
+    main_registry.core.users_touch(USER,surface='telegram',name='Учебный руководитель')
+    granted=client.post('/access/admin/reports',json={
+        'key':'pwa-admin-test-password','chat':USER,'allowed':True})
+    assert granted.status_code==200
     return client.app,calls,built,PROJECT
 
 
 def _sign_in(page,base,expect):
+    import main_registry
     page.goto(base+'/reports/')
     expect(page.locator('#reportsLogin')).to_be_visible()
-    page.locator('#reportsPassword').fill(VIEW)
-    page.get_by_role('button',name='Открыть отчёты',exact=True).click()
+    page.get_by_role('button',name='Войти через Telegram',exact=True).click()
+    expect(page.locator('#reportsTelegramLink')).to_be_visible()
+    code=parse_qs(urlparse(page.locator('#reportsTelegramLink').get_attribute('href')).query)['start'][0].removeprefix('login_')
+    response=page.request.post(base+'/auth/telegram/confirm',data={
+        'code':code,'chat_id':USER,'name':'Учебный руководитель',
+        'sign':main_registry.core._web_login_sign(code,USER)})
+    assert response.status==200
+    page.get_by_role('button',name='Я подтвердил',exact=True).click()
     expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
-    expect(page.locator('#reportsPassword')).to_have_value('')
+    expect(page.locator('#reportsPassword')).to_have_count(0)
+    assert not page.evaluate('localStorage.length || sessionStorage.length')
 
 
 def test_mobile_viewer_preloads_all_sections_once_and_keeps_budget_source(snapshot_app):
@@ -289,4 +306,43 @@ def test_platon_button_uses_ready_snapshot_once_and_clears_with_context(snapshot
         page.get_by_role('button',name='Выйти',exact=True).click()
         expect(page.locator('#reportsLogin')).to_be_visible()
         expect(page.locator('#reportsCommentaryItems')).to_be_empty()
+        browser.close()
+
+
+def test_telegram_account_waits_for_admin_checkbox_and_revocation_clears_open_app(snapshot_app):
+    import main_registry
+    from playwright.sync_api import sync_playwright,expect
+    import browser_launch
+    from tests.browser import serve
+    app,calls,*_=snapshot_app
+    access.set_account_permission(USER,False,by=0)
+    with serve(app,18767) as base,sync_playwright() as p:
+        browser=browser_launch.launch(p,args=['--no-sandbox'])
+        page=browser.new_page(viewport={'width':390,'height':844})
+        page.goto(base+'/reports/')
+        page.get_by_role('button',name='Войти через Telegram',exact=True).click()
+        expect(page.locator('#reportsTelegramLink')).to_be_visible()
+        code=parse_qs(urlparse(page.locator('#reportsTelegramLink').get_attribute('href')).query)['start'][0].removeprefix('login_')
+        assert page.request.post(base+'/auth/telegram/confirm',data={
+            'code':code,'chat_id':USER,'name':'Учебный руководитель',
+            'sign':main_registry.core._web_login_sign(code,USER)}).status==200
+        page.get_by_role('button',name='Я подтвердил',exact=True).click()
+        expect(page.locator('#reportsAccessPending')).to_be_visible()
+        expect(page.locator('#reportsProject option')).to_have_count(0)
+        assert not calls
+        granted=page.request.post(base+'/access/admin/reports',data={
+            'key':'pwa-admin-test-password','chat':USER,'allowed':True})
+        assert granted.status==200
+        page.get_by_role('button',name='Проверить доступ',exact=True).click()
+        expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+        assert len(calls)==1
+        assert page.request.post(base+'/access/admin/reports',data={
+            'key':'pwa-admin-test-password','chat':USER,'allowed':False}).status==200
+        page.evaluate('window.dispatchEvent(new Event("focus"))')
+        expect(page.locator('#reportsLogin')).to_be_visible()
+        expect(page.locator('#reportsResults')).to_be_hidden()
+        expect(page.locator('#reportsProject option')).to_have_count(0)
+        expect(page.locator('#reportsFinanceContent')).to_be_empty()
+        expect(page.locator('#reportsCommentaryItems')).to_be_empty()
+        assert not page.evaluate('localStorage.length || sessionStorage.length')
         browser.close()
