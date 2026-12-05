@@ -2212,6 +2212,70 @@ def _web_login_record(code: str) -> tuple[Path, dict[str, Any]]:
     return path, record
 
 
+def _reports_login_binding(binding_sha256: str) -> str:
+    if type(binding_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", binding_sha256):
+        raise HTTPException(status_code=400, detail="Подтверждение браузера недействительно.")
+    return binding_sha256
+
+
+def _reports_login_start(binding_sha256: str) -> dict[str, Any]:
+    """Use the bot's native challenge, restricted to this reports browser.
+
+    This helper is server-only. A reports challenge cannot issue the site's
+    general Telegram session, even when its link/code becomes visible.
+    """
+    from agent_access import write_json as reports_write_json
+    binding = _reports_login_binding(binding_sha256)
+    if not _telegram_token():
+        raise HTTPException(status_code=503, detail="Вход через Telegram не настроен.")
+    if _projects_remote_url("/auth/telegram/start"):
+        raise HTTPException(status_code=503, detail="Откройте отчёты на основном адресе DevelopAid.")
+    username = _web_login_bot_username()
+    if not username:
+        raise HTTPException(status_code=503, detail="Вход через бота сейчас недоступен.")
+    code = hashlib.sha256(os.urandom(32)).hexdigest()[:12]
+    path = _web_login_path(code)
+    reports_write_json(path, {"created": time.time(), "purpose": "reports", "binding_sha256": binding})
+    return {"code": code, "link": f"https://t.me/{username}?start=login_{code}",
+            "display_code": _web_login_display(code), "ttl_seconds": _WEB_LOGIN_TTL_SECONDS}
+
+
+def _reports_login_record(code: str, binding_sha256: str) -> tuple[Path, dict[str, Any]]:
+    binding = _reports_login_binding(binding_sha256)
+    path, record = _web_login_record(code)
+    if record.get("purpose") != "reports" or not hmac.compare_digest(
+            str(record.get("binding_sha256") or "").encode("utf-8"), binding.encode("ascii")):
+        raise HTTPException(status_code=403, detail="Вход относится к другому браузеру.")
+    return path, record
+
+
+def _reports_login_claim(code: str, binding_sha256: str) -> dict[str, Any]:
+    """Consume only a bound reports challenge; no general-purpose session."""
+    from site_chat_access import locked as reports_locked
+    path = _web_login_path(code)
+    with reports_locked(path):
+        path, record = _reports_login_record(code, binding_sha256)
+        chat = record.get("chat_id")
+        if type(chat) is not int or chat <= 0:
+            return {"ready": False}
+        path.unlink()
+    # A confirmed, not-yet-authorized person must appear in administration.
+    users_touch(chat, surface="reports", kind="login", name=str(record.get("telegram_name") or "")[:80])
+    return {"ready": True, "chat_id": chat}
+
+
+def _reports_login_cancel(code: str, binding_sha256: str) -> None:
+    """Best-effort cleanup can never cancel the site's or another browser's login."""
+    from site_chat_access import locked as reports_locked
+    try:
+        path = _web_login_path(code)
+        with reports_locked(path):
+            path, _ = _reports_login_record(code, binding_sha256)
+            path.unlink(missing_ok=True)
+    except HTTPException:
+        return
+
+
 def _web_login_confirm(code: str, chat_id: int, name: str = "") -> dict[str, Any]:
     """Связывает код с chat_id. Зовётся ботом — локально или через ядро.
 
@@ -2225,13 +2289,22 @@ def _web_login_confirm(code: str, chat_id: int, name: str = "") -> dict[str, Any
             {"code": code, "chat_id": int(chat_id), "name": str(name or ""),
              "sign": _web_login_sign(code, chat_id)},
             30.0)
-    path, record = _web_login_record(code)
-    record["chat_id"] = int(chat_id)
-    record["confirmed"] = time.time()
+    from site_chat_access import locked as reports_locked
+    from agent_access import write_json as reports_write_json
+    path = _web_login_path(code)
+    with reports_locked(path):
+        path, record = _web_login_record(code)
+        if record.get("purpose") == "reports":
+            if chat_id <= 0:
+                raise HTTPException(status_code=400, detail="Подтвердите вход личным аккаунтом Telegram.")
+            confirmed_chat = record.get("chat_id")
+            if confirmed_chat and confirmed_chat != int(chat_id):
+                raise HTTPException(status_code=409, detail="Этот вход уже подтверждён другим аккаунтом.")
+            record["telegram_name"] = str(name or "")[:80]
+        record["chat_id"] = int(chat_id)
+        record["confirmed"] = time.time()
+        reports_write_json(path, record)
     _profile_remember_telegram_name(int(chat_id), name)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record), encoding="utf-8")
-    temporary.replace(path)
     return {"ok": True}
 
 
@@ -2255,11 +2328,16 @@ def web_login_claim(req: WebLoginClaimRequest) -> dict[str, Any]:
     remote = _projects_remote_url("/auth/telegram/claim")
     if remote:
         return _core_post(remote, {"code": req.code}, 30.0)
-    path, record = _web_login_record(req.code)
-    chat_id = int(record.get("chat_id") or 0)
-    if not chat_id:
-        return {"ready": False}
-    path.unlink(missing_ok=True)
+    from site_chat_access import locked as reports_locked
+    path = _web_login_path(req.code)
+    with reports_locked(path):
+        path, record = _web_login_record(req.code)
+        if record.get("purpose") == "reports":
+            raise HTTPException(status_code=403, detail="Этот вход предназначен только для приложения отчётов.")
+        chat_id = int(record.get("chat_id") or 0)
+        if not chat_id:
+            return {"ready": False}
+        path.unlink(missing_ok=True)
     session = _telegram_session(chat_id, [], lifetime_seconds=_WEB_LOGIN_SESSION_SECONDS)
     profile = profile_read(chat_id)
     return {"ready": True, "session": session, "chat_id": chat_id,

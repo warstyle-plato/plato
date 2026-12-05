@@ -3,10 +3,11 @@
 const CACHE = 'developaid-reports-' + __REPORTS_BUILD__;
 const SHELL = ['/reports/', '/reports/assets/app.js', '/reports/assets/app.css',
   '/reports/assets/workspace.css',
+  '/reports/assets/executive.js', '/reports/assets/executive.css',
   '/reports/assets/budget.js', '/reports/assets/budget.css',
   '/reports/assets/offline.html', '/reports/manifest.webmanifest',
   '/reports/icons/icon-192.png', '/reports/icons/icon-512.png', '/reports/icons/maskable-512.png'];
-const PAGES = new Set(['/report', '/monitor', '/cabinet/sales', '/cabinet/market']);
+const PAGES = new Set(['/reports', '/reports/', '/report', '/monitor', '/cabinet/sales', '/cabinet/market']);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then(async (cache) => {

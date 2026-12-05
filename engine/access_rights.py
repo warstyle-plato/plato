@@ -897,6 +897,17 @@ def _access_offer() -> dict[str, Any]:
     return offer
 
 
+def _reports_account_permission(chat: int) -> dict[str, Any]:
+    """An independent read-only application grant, never a paid/admin grant."""
+    import developaid_reports_access as reports_access
+    reader = getattr(reports_access, "account_permission", None)
+    value = reader(chat) if callable(reader) else {}
+    result = {"allowed": value.get("allowed") is True}
+    if type(value.get("updated_at")) in (str, int, float):
+        result["updated_at"] = value["updated_at"]
+    return result
+
+
 @app.post("/access/me")
 def access_me(req: AccessRequest) -> dict[str, Any]:
     """Кабинет: мои участки, подписка, остаток бесплатных — и условия."""
@@ -983,12 +994,80 @@ def access_admin_overview(req: AccessRequest) -> dict[str, Any]:
                              for g in grants if float(g.get("until") or 0) > now],
             "subscription_until": (record.get("subscription") or {}).get("until"),
             "reserve": len(record.get("reserve") or []),
+            "reports_access": _reports_account_permission(chat),
         })
     journal = access_journal_read(300)
     payments = [row for row in journal if row.get("event") in {"grant", "reserve"}
                 and row.get("payment_id")]
     return {"people": people[:500], "payments": payments[-100:][::-1],
             "journal": journal[-100:][::-1], "terms": access_terms()}
+
+
+from pydantic import ConfigDict as _ReportsConfigDict, StrictBool as _ReportsStrictBool, StrictInt as _ReportsStrictInt
+from fastapi import APIRouter as _ReportsAdminRouter
+from fastapi.routing import APIRoute as _ReportsAdminRouteBase
+from fastapi.exceptions import RequestValidationError as _ReportsRequestValidationError
+
+
+class _ReportsAdminRoute(_ReportsAdminRouteBase):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+        async def route(request):
+            try:
+                # Bound the credential-bearing body before Pydantic parses it.
+                # Preserve the bytes in Starlette's ordinary body cache for
+                # the native handler; refusal never includes the body values.
+                raw = bytearray()
+                async for chunk in request.stream():
+                    if len(raw) + len(chunk) > 16 * 1024:
+                        raise HTTPException(status_code=413, detail="Тело запроса превышает допустимый размер.")
+                    raw.extend(chunk)
+                request._body = bytes(raw)
+                response = await handle(request)
+            except HTTPException as error:
+                response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
+            except _ReportsRequestValidationError:
+                response = JSONResponse({"detail": "Проверьте аккаунт и состояние доступа."}, status_code=422)
+            except UnicodeError:
+                response = JSONResponse({"detail": "Раздел доступен только администраторам DevelopAid."}, status_code=403)
+            except OSError:
+                response = JSONResponse({"detail": "Не удалось сохранить доступ. Повторите позже."}, status_code=503)
+            response.headers.update({"Cache-Control": "private, no-store", "Vary": "Cookie",
+                                     "X-Content-Type-Options": "nosniff"})
+            return response
+        return route
+
+
+class ReportsAccessRequest(BaseModel):
+    model_config = _ReportsConfigDict(extra="forbid")
+    session: str = ""
+    key: str = ""
+    chat: _ReportsStrictInt
+    allowed: _ReportsStrictBool
+
+
+_reports_admin_router = _ReportsAdminRouter(route_class=_ReportsAdminRoute)
+
+
+@_reports_admin_router.post("/access/admin/reports", include_in_schema=False)
+def access_admin_reports(req: ReportsAccessRequest) -> dict[str, Any]:
+    forwarded = _access_forward("/access/admin/reports", req)
+    if forwarded is not None:
+        return forwarded
+    admin = _access_admin(req)
+    if req.chat <= 0 or _access_known_user(req.chat) is None:
+        raise HTTPException(status_code=400, detail="Выберите аккаунт, который уже входил через бота.")
+    import developaid_reports_access as reports_access
+    setter = getattr(reports_access, "set_account_permission", None)
+    if not callable(setter):
+        raise HTTPException(status_code=503, detail="Выдача доступа к отчётам пока недоступна.")
+    setter(req.chat, req.allowed, by=admin)
+    _access_journal({"at": round(time.time(), 3), "event": "reports_access", "chat": req.chat,
+                     "admin": admin, "allowed": req.allowed})
+    return {"ok": True, "chat": req.chat, "reports_access": _reports_account_permission(req.chat)}
+
+
+app.include_router(_reports_admin_router)
 
 
 @app.post("/access/admin/grant")
