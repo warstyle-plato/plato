@@ -22,6 +22,18 @@
   let financeRequestEpoch = 0;
   let financeBlobUrl;
   let financeRevokeTimer;
+  let commentaryRequest;
+  let commentaryEpoch = 0;
+  let commentaryResult;
+  let commentarySnapshotTicket;
+  const commentarySources = new Map([
+    ['report', ['Сводка', '/reports/?section=report#reportsPanel-report']],
+    ['gpr', ['ГПР', '/reports/?section=gpr#reportsPanel-gpr']],
+    ['budget', ['Бюджет', '/reports/?section=budget#reportsPanel-budget']],
+    ['sales', ['Продажи', '/reports/?section=sales#reportsPanel-sales']],
+    ['market', ['Рынок', '/reports/?section=market#reportsPanel-market']],
+    ['finance', ['Финмодель', '/reports/?section=budget&detail=finance#reportsFinanceModel']],
+  ]);
 
   function readSection() {
     const key = new URLSearchParams(location.search).get('section');
@@ -65,21 +77,47 @@
     $('reportsFinanceDownload').disabled = false;
     $('reportsFinanceDownloadLabel').textContent = 'Открыть файл Excel';
   }
+  function cancelCommentary() {
+    commentaryEpoch += 1;
+    commentaryRequest?.abort();
+    commentaryRequest = undefined;
+  }
+  function clearCommentary() {
+    cancelCommentary();
+    commentaryResult = undefined;
+    commentarySnapshotTicket = undefined;
+    $('reportsCommentary').hidden = true;
+    $('reportsCommentary').removeAttribute('aria-busy');
+    $('reportsCommentaryItems').replaceChildren();
+    $('reportsCommentaryItems').hidden = true;
+    $('reportsCommentaryMessage').textContent = '';
+    $('reportsCommentaryAnnouncement').textContent = '';
+    $('reportsCommentaryMeta').textContent = '';
+    $('reportsCommentaryStatus').hidden = false;
+    $('reportsCommentaryStatus').classList.remove('is-error');
+    $('reportsCommentarySpinner').hidden = true;
+    $('reportsCommentaryRetry').hidden = true;
+    $('reportsCommentaryButton').hidden = true;
+    $('reportsCommentaryButton').disabled = true;
+    $('reportsCommentaryButton').removeAttribute('aria-busy');
+    $('reportsCommentaryButtonLabel').textContent = 'Комментарий Платона';
+  }
   function invalidate() {
     epoch += 1;
     activeRequest?.abort();
     activeRequest = undefined;
     cancelFinanceDownload();
+    cancelCommentary();
     return epoch;
   }
   function clearResults() {
     cancelFinanceDownload();
+    clearCommentary();
     bundle = null;
     window.closeReportsBudgetDetail?.();
     const search = $('reportBox').querySelector('.budget-filters input');
     if (search) { search.value = ''; search.dispatchEvent(new Event('input', {bubbles: true})); }
     $('reportBox').querySelector('.budget-filters button[aria-pressed="true"]')?.click();
-    $('reportsPanel-budget').querySelector('#budget-section-overview')?.click();
     window.hideReportsBudgetNavigation?.();
     for (const key of sections.keys()) content(key).replaceChildren();
     for (const key of sections.keys()) delete content(key).dataset.state;
@@ -141,6 +179,128 @@
       throw error;
     }
     return data;
+  }
+  function renderCommentary(model) {
+    const list = $('reportsCommentaryItems');
+    list.replaceChildren();
+    for (const [index, item] of model.items.entries()) {
+      const row = document.createElement('li');
+      row.className = 'executive-commentary-item';
+      if (item.priority === 'attention') row.classList.add('is-attention');
+      const number = document.createElement('span');
+      number.className = 'executive-commentary-number';
+      number.textContent = String(index + 1).padStart(2, '0');
+      number.setAttribute('aria-hidden', 'true');
+      const body = document.createElement('div');
+      if (item.priority === 'attention') {
+        const priority = document.createElement('p');
+        priority.className = 'executive-commentary-priority';
+        priority.textContent = 'Требует внимания';
+        body.append(priority);
+      }
+      const title = document.createElement('h3'); title.textContent = item.title;
+      const observation = document.createElement('p'); observation.textContent = item.observation;
+      const action = document.createElement('p');
+      action.className = 'executive-commentary-action';
+      const label = document.createElement('span'); label.textContent = 'Что сделать';
+      action.append(label, document.createTextNode(item.action));
+      body.append(title, observation, action);
+      const links = document.createElement('div');
+      links.className = 'executive-commentary-sources';
+      const included = new Set();
+      for (const source of item.sources) {
+        if (!source || !commentarySources.has(source.id) || included.has(source.id)) continue;
+        included.add(source.id);
+        const [text, href] = commentarySources.get(source.id);
+        const link = document.createElement('a');
+        link.textContent = text;
+        link.href = href;
+        links.append(link);
+      }
+      if (links.children.length) body.append(links);
+      row.append(number, body);
+      list.append(row);
+    }
+    $('reportsCommentaryMeta').textContent = 'По проекту целиком · ' + sourceDate(model.built_at, true) + ' · Москва';
+    $('reportsCommentaryStatus').hidden = true;
+    $('reportsCommentaryRetry').hidden = true;
+    $('reportsCommentaryItems').hidden = false;
+    $('reportsCommentary').hidden = false;
+    $('reportsCommentaryAnnouncement').textContent = 'Комментарий Платона готов.';
+  }
+  async function requestCommentary() {
+    if (!authenticated || !bundle) return;
+    if (commentaryResult && commentarySnapshotTicket === bundle.ticket) {
+      $('reportsCommentary').scrollIntoView({block: 'start'});
+      $('reportsCommentaryTitle').focus({preventScroll: true});
+      return;
+    }
+    if (commentaryRequest) return;
+    cancelCommentary();
+    const current = epoch;
+    const currentBundle = bundle;
+    const currentCommentary = commentaryEpoch;
+    const controller = new AbortController();
+    commentaryRequest = controller;
+    const isCurrent = () => authenticated && current === epoch && currentCommentary === commentaryEpoch
+      && bundle === currentBundle && bundle?.ticket === currentBundle.ticket;
+    $('reportsCommentary').hidden = false;
+    $('reportsCommentaryAnnouncement').textContent = '';
+    $('reportsCommentary').setAttribute('aria-busy', 'true');
+    $('reportsCommentaryItems').replaceChildren();
+    $('reportsCommentaryItems').hidden = true;
+    $('reportsCommentaryMeta').textContent = 'По проекту целиком';
+    $('reportsCommentaryStatus').hidden = false;
+    $('reportsCommentaryStatus').classList.remove('is-error');
+    $('reportsCommentarySpinner').hidden = false;
+    $('reportsCommentaryMessage').textContent = 'Платон готовит разбор всего проекта. Отчётами можно пользоваться, пока он работает.';
+    $('reportsCommentaryRetry').hidden = true;
+    $('reportsCommentaryButton').disabled = true;
+    $('reportsCommentaryButton').setAttribute('aria-busy', 'true');
+    $('reportsCommentaryButtonLabel').textContent = 'Платон разбирает…';
+    try {
+      let data = await api('commentary', {body: {ticket: currentBundle.ticket}, signal: controller.signal});
+      if (!isCurrent()) return;
+      const ticket = data.ticket;
+      const boundToSnapshot = (required = true) => data.ticket === ticket
+        && (data.snapshot_ticket === currentBundle.ticket || (!required && data.snapshot_ticket === undefined));
+      if (typeof ticket !== 'string' || !ticket || !boundToSnapshot()) throw new Error('Сервер не подтвердил разбор выбранного снимка. Повторите разбор.');
+      while (data.pending) {
+        await waitForResult(controller.signal);
+        data = await api('commentary/result', {body: {ticket}, signal: controller.signal});
+        if (!isCurrent()) return;
+        if (!boundToSnapshot(data.pending !== true)) throw new Error('Разбор не соответствует текущим результатам. Повторите разбор.');
+      }
+      const model = data.commentary;
+      if (data.pending !== false || !boundToSnapshot() || data.project !== currentBundle.project || data.date !== currentBundle.date
+        || data.period !== currentBundle.period || model?.state !== 'ok' || typeof model.built_at !== 'string'
+        || !Number.isFinite(new Date(model.built_at).getTime()) || !Array.isArray(model.items)
+        || model.items.length < 1 || model.items.length > 5 || model.items.some((item) => !item
+          || !['title', 'observation', 'action'].every((field) => typeof item[field] === 'string' && item[field].trim())
+          || !['normal', 'attention'].includes(item.priority) || !Array.isArray(item.sources))) {
+        throw new Error('Сервер вернул неполный разбор. Повторите попытку.');
+      }
+      commentaryResult = model;
+      commentarySnapshotTicket = currentBundle.ticket;
+      renderCommentary(model);
+    } catch (error) {
+      if (!isCurrent() || error.name === 'AbortError') return;
+      if (error.status === 401 || error.code === 'not_configured') { showLogin(error.message, error.code !== 'not_configured'); return; }
+      commentaryResult = undefined;
+      commentarySnapshotTicket = undefined;
+      $('reportsCommentaryStatus').classList.add('is-error');
+      $('reportsCommentaryMessage').textContent = errorMessage(error);
+      $('reportsCommentaryRetry').hidden = false;
+    } finally {
+      if (isCurrent()) {
+        commentaryRequest = undefined;
+        $('reportsCommentarySpinner').hidden = true;
+        $('reportsCommentary').removeAttribute('aria-busy');
+        $('reportsCommentaryButton').disabled = false;
+        $('reportsCommentaryButton').removeAttribute('aria-busy');
+        $('reportsCommentaryButtonLabel').textContent = 'Комментарий Платона';
+      }
+    }
   }
   function waitForResult(signal) {
     return new Promise((resolve, reject) => {
@@ -359,10 +519,17 @@
     renderFinanceModel(bundle.finance_model);
     for (const table of $('reportBox').querySelectorAll('table.articles')) window.setupReportsBudgetTable?.(table);
     window.setupReportsBudgetDashboard?.($('reportBox'));
+    // Reset only after real panels exist; clicking the old empty navigation
+    // during logout makes the native helper fall back to the articles panel.
+    if ($('reportBox').querySelector('[data-budget-panel="overview"]')) {
+      $('reportsPanel-budget').querySelector('#budget-section-overview:not(:disabled)')?.click();
+    }
     const built = typeof data.built_at === 'number' ? new Date(data.built_at < 1e12 ? data.built_at * 1000 : data.built_at) : new Date(data.built_at);
     $('reportsFreshness').textContent = Number.isFinite(built.getTime()) ? 'Собрано ' + new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'}).format(built) + ' · Москва' : 'Результаты загружены';
     $('reportsLoading').hidden = true;
     $('reportsResults').hidden = false;
+    $('reportsCommentaryButton').hidden = false;
+    $('reportsCommentaryButton').disabled = false;
     selectSection(section, {finance: financeView});
   }
   async function loadCurrent(force = true) {
@@ -414,6 +581,8 @@
   for (const id of ['reportsProject', 'reportsDate', 'reportsPeriod']) $(id).addEventListener('change', () => loadCurrent(false));
   $('reportsRefresh').addEventListener('click', loadCurrent);
   $('reportsRetry').addEventListener('click', loadCurrent);
+  $('reportsCommentaryButton').addEventListener('click', requestCommentary);
+  $('reportsCommentaryRetry').addEventListener('click', requestCommentary);
   $('reportsNavigation').addEventListener('click', (event) => {
     const link = event.target.closest('a[data-section]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
