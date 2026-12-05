@@ -14,6 +14,63 @@ NOTICE = ('Прочитано из исходного документа. Ожи
           'В действующий расчёт эти данные не включены. Показаны напечатанные значения '
           'без пересчёта по количеству и цене. Пустая ячейка означает неизвестное значение.')
 
+GPR_TITLE = 'ГПР — новый разбор'
+
+
+def append_gpr_review_sheet(book, observations, *, text, number, problem):
+    """The pending parser interpretation is never the active workbook schedule."""
+    if not observations:
+        return
+    import json
+    import developaid_contract_gpr as gpr
+    try:
+        gpr._read_bytes(observations)
+    except gpr.ReadObservationProblem as exc:
+        raise problem(str(exc)) from None
+    count = sum(max(1, len((o['candidate']['schedule'] or {}).get('lines') or [])) for o in observations)
+    if count > MAX_ROWS:
+        raise problem('Новый разбор ГПР превышает предел листа проверки.')
+    labels = ('Источник PDF', 'Страница PDF', '№', 'Работа из нового разбора', 'Ед. изм.',
+              'Количество', 'Граница начала по разбору', 'Граница окончания по разбору', 'Исходные интервалы', 'Основание')
+    notice = ('Новый разбор ожидает проверки. Действующий ГПР и расчёт сохранены. '
+              'Эти строки не включены в план, факт и прогноз. Пропуск означает неизвестное значение.')
+    used = len(notice)+sum(map(len, labels))
+    if used > MAX_TEXT:
+        raise problem('Текст нового ГПР превышает предел листа проверки.')
+    sheet = book.create_sheet(GPR_TITLE)
+    sheet.append([notice])
+    sheet.append(list(labels))
+    for observation in observations:
+        source = observation['source']
+        schedule = observation['candidate']['schedule'] or {}
+        for line in schedule.get('lines') or [None]:
+            note = 'Ожидает проверки источника; не принят в расчёт'
+            if schedule.get('assumption'):
+                note += '. Основа границ: '+str(schedule['assumption'])
+            values = [source.get('filename') or source['sha256'], (line or {}).get('page'),
+                (line or {}).get('code'), (line or {}).get('name') if line is not None else
+                'Новый разбор не распознал прежний ГПР. Действующий график сохранён.',
+                (line or {}).get('unit'), number((line or {}).get('quantity')),
+                (line or {}).get('start'), (line or {}).get('finish'),
+                json.dumps({k: line[k] for k in ('segments', 'relative_segments', 'duration_printed', 'date_precision', 'dates_from')
+                    if k in line}, ensure_ascii=False) if line is not None else None, note]
+            comment = json.dumps({'source_pdf_sha256': source['sha256'],
+                'active_schedule_sha256': observation['active_schedule_sha256'],
+                'candidate_sha256': observation['candidate_sha256'], 'financial_adoption': False}, ensure_ascii=False)
+            used += sum(len(text(v)) for v in values if isinstance(v, str))+len(comment)
+            if used > MAX_TEXT:
+                raise problem('Текст нового ГПР превышает предел листа проверки.')
+            sheet.append([text(v) if isinstance(v, str) else v for v in values])
+            for cell in sheet[sheet.max_row]:
+                if isinstance(cell.value, str):
+                    cell.data_type = 's'
+                cell.alignment = Alignment(vertical='top', wrap_text=True)
+            sheet.cell(sheet.max_row, 1).comment = Comment(comment, 'DevelopAid')
+    for col in range(1, len(labels)+1):
+        sheet.column_dimensions[get_column_letter(col)].width = 48 if col in (1, 4, 9, 10) else 18
+    sheet.freeze_panes = 'A3'
+    sheet.print_title_rows = '1:2'
+
 
 def append_review_sheet(book, discoveries, *, text, number, problem):
     if not discoveries:

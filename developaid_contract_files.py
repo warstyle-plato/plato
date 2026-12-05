@@ -166,9 +166,23 @@ def _named_in_scan(record: dict, row: dict) -> bool:
     return bool(expected) and expected in _contract_number((record.get("scan") or {}).get("text"))
 
 
-def _record(sha: str, filename: str, content: bytes, uploaded_at: str) -> dict:
+def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False) -> dict:
     try:
-        read = documents.read(content)
+        read = documents.read(content, native_only=True) if native_only else documents.read(content)
+        if native_only and (type(read) is not dict or read.get('scan') is not None or read.get('act') is not None):
+            raise ContractFilesProblem('Новый разбор не является нативным документом без акта; прежний источник сохранён.')
+        if native_only:
+            import developaid_contract_gpr as gpr
+            layout = read.get('estimate_layout')
+            if type(layout) is not dict:
+                raise ContractFilesProblem('Полнота нового нативного разбора не подтверждена.')
+            candidate = {key: read.get(key) for key in ('schedule', 'contract', 'agreement', 'signature_evidence')}
+            coverage = {key: layout.get(key) for key in
+                        ('source_pdf_sha256', 'page_count', 'pages_inspected', 'coverage', 'method')}
+            try:
+                gpr._preflight_read_payload(candidate, coverage, {'sha256': sha, 'pages': read.get('pages')})
+            except gpr.ReadObservationProblem as exc:
+                raise ContractFilesProblem(str(exc)) from None
     except documents.EstimateLayoutLimit as exc:
         raise _EstimateLayoutProblem(str(exc)) from None
     except ValueError as exc:
@@ -323,13 +337,18 @@ def _stored(path: Path) -> dict:
 
 def _component_refresh_fields(record: dict) -> set[str]:
     fields = set()
+    import developaid_contract_gpr as gpr
+    try:
+        observed = gpr.read_observation_current(record)
+    except gpr.ReadObservationProblem as exc:
+        raise _EstimateDiscoveryProblem(str(exc)) from None
     schedule = record.get('schedule')
     if documents.relative_interval_cache(schedule):
         version = schedule.get('relative_interval_reader_version')
         if type(version) is int and version > documents.RELATIVE_GPR_READER_VERSION:
             raise ContractFilesProblem('Версия разбора относительного ГПР новее установленной. '
                                        'Документ не изменён; требуется проверка версии приложения.')
-        if not (type(version) is int and version == documents.RELATIVE_GPR_READER_VERSION):
+        if not observed and not (type(version) is int and version == documents.RELATIVE_GPR_READER_VERSION):
             fields.add('schedule')
     if isinstance(schedule, dict) and schedule.get('assumption') in (
             documents.CHART_DATES_ASSUMPTION, documents.CHART_INTERVALS_ASSUMPTION):
@@ -337,7 +356,7 @@ def _component_refresh_fields(record: dict) -> set[str]:
         if type(version) is int and version > documents.GPR_READER_VERSION:
             raise ContractFilesProblem('Версия разбора ГПР новее установленной. '
                                        'Документ не изменён; требуется проверка версии приложения.')
-        if not (type(version) is int and version == documents.GPR_READER_VERSION):
+        if not observed and not (type(version) is int and version == documents.GPR_READER_VERSION):
             fields.add('schedule')
     import developaid_contract_estimate_composition as composition
     try:
@@ -402,7 +421,19 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
     import developaid_contract_ownership as ownership
     ownership.require_unpinned_refresh(folder.name)
     path, pdf = folder / f"{sha}.json", folder / f"{sha}.pdf"
+    if record.get('reader') == documents.READER_VERSION and type(record.get('reader')) is not int:
+        raise ContractFilesProblem('Тип версии сохранённого разбора не подтверждён.')
     cache_only = record.get('reader') == documents.READER_VERSION
+    protected_before = None
+    if cache_only:
+        import developaid_contract_gpr as gpr
+        if record.get('scan') is not None or record.get('act') is not None:
+            raise ContractFilesProblem('Обновление нативного компонента не меняет скан или акт.')
+        try:
+            protected_before = (gpr._read_bytes(gpr.retained_source(record)),
+                                gpr._read_bytes(gpr.retained_schedule(record)))
+        except gpr.ReadObservationProblem as exc:
+            raise _EstimateDiscoveryProblem(str(exc)) from None
     component_fields = _component_refresh_fields(record)
     cache_fields = component_fields if cache_only else set()
     if not pdf.exists():
@@ -414,13 +445,19 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
         raw = verified_bytes if verified_bytes is not None else namespace.read_bytes(pdf, MAX_BYTES)
         if raw is None or hashlib.sha256(raw).hexdigest() != sha:
             raise ContractFilesProblem('Исходный PDF не соответствует сохранённому SHA256; разбор не использован.')
-        parsed = _record(sha, record.get("filename", ""), raw, record.get("uploaded_at", ""))
+        parsed = _record(sha, record.get("filename", ""), raw, record.get("uploaded_at", ""), native_only=cache_only)
         fresh = parsed
         if cache_only:
             # Only scoped derived components change. Keep the exact
             # approved price/terms evidence and any reader-continuity witness.
             fresh = {**record, **{key:parsed.get(key) for key in cache_fields
-                if key not in {'estimates', 'estimate_composition', 'estimate_layout', 'estimate_discovery'}}}
+                if key not in {'schedule', 'estimates', 'estimate_composition', 'estimate_layout', 'estimate_discovery'}}}
+            if 'schedule' in cache_fields:
+                import developaid_contract_gpr as gpr
+                try:
+                    fresh[gpr.READ_OBSERVATION] = gpr.observe_read(record, parsed)
+                except gpr.ReadObservationProblem as exc:
+                    raise _EstimateDiscoveryProblem(str(exc)) from None
         if record.get('scan') is None and not record.get('act') and (not cache_only or
                 cache_fields.intersection({'estimates', 'estimate_composition', 'estimate_layout'})):
             import developaid_contract_estimate_composition as composition
@@ -459,6 +496,18 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
             raise
         fresh = {**record, "reader": documents.READER_VERSION, "estimates": [], "schedule": None,
                  "warnings": [str(exc)]}
+    if cache_only:
+        import developaid_contract_gpr as gpr
+        try:
+            protected_after = (gpr._read_bytes(gpr.retained_source(fresh)),
+                               gpr._read_bytes(gpr.retained_schedule(fresh)))
+            written_size = len(json.dumps(fresh, ensure_ascii=False, allow_nan=False).encode())
+        except (gpr.ReadObservationProblem, ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as exc:
+            raise ContractFilesProblem('Метаданные компонента не сериализуются без потери символов; прежний разбор сохранён.') from exc
+        if protected_before != protected_after:
+            raise ContractFilesProblem('Действующий источник изменился при обновлении компонента; прежний разбор сохранён.')
+        if written_size > 4*1024*1024:
+            raise ContractFilesProblem('Метаданные документа превышают 4 МиБ; прежний разбор сохранён.')
     if _stage:
         return fresh
     _publish_reread(path, fresh, expected_metadata_sha256, _metadata_read)
@@ -908,9 +957,11 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                               "plan": plan.build([], cut), "fact": _fact([], None, acts, cut, performed),
                               "performed": performed}, acts, cut)
     every = _all_records(folders)
+    import developaid_contract_gpr as gpr
     try:
         estimate_previews = estimate_discovery.previews(every)
-    except estimate_discovery.DiscoveryProblem as exc:
+        gpr_read_previews = gpr.read_observation_previews(every)
+    except (estimate_discovery.DiscoveryProblem, gpr.ReadObservationProblem) as exc:
         raise _EstimateDiscoveryProblem(str(exc)) from None
     import developaid_contract_gpr as gpr
     history = sorted((event for folder in folders for event in gpr.events(folder)),
@@ -967,6 +1018,7 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                           "performed": performed, "scan_table_limitation": scan_table_limitation},
                          acts, cut)
     result['gpr'] = gpr.view(project, contract_id, records, folders, cut)
+    result['gpr']['read_observations'] = gpr_read_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
     return result

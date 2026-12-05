@@ -106,6 +106,9 @@ def bind_snapshot(project, cut, contract_id, result, label):
     discoveries = estimate_discovery.visible_previews(result)
     if discoveries:
         context['estimate_discoveries'] = discoveries
+    observations = gpr.visible_read_observations(result)
+    if observations:
+        context['gpr_read_observations'] = observations
     return {**context, 'available': True, 'revision': gpr.digest({**context, 'gpr': state,
         'rds': result.get('rds_comparison'), 'canonical': {key: result.get(key) for key in
             ('documents', 'plan', 'fact', 'price', 'terms', 'comparison', 'control')}})}
