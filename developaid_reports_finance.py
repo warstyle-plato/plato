@@ -34,7 +34,10 @@ def _norm(value):
 
 
 def _number(value):
-    return float(value) if type(value) in (int, float) and math.isfinite(value) else None
+    try:
+        return float(value) if type(value) in (int, float) and math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def _metadata_digest(meta):
@@ -86,13 +89,17 @@ def saved_metrics(raw: bytes, baseline: dict) -> list[dict]:
             rows = [r for r in grid[header + 1:] if len(r) > 3 and _norm(r[3].value) == _norm(source_label)]
             cell = rows[0][total] if len(rows) == 1 and len(rows[0]) > total else None
             value = _number(cell.value) if cell is not None else None
-            if kind == 'percent' and cell is not None and '%' not in cell.number_format:
+            percentage_unconfirmed = kind == 'percent' and cell is not None and '%' not in cell.number_format
+            if percentage_unconfirmed:
                 value = None  # A bare number does not establish a percentage unit.
+            if kind == 'money' and value is not None:
+                value = _number(value * scale)
             metrics.append({'key': key, 'label': label, 'kind': kind,
-                            'value': value * scale if kind == 'money' and value is not None else value,
+                            'value': value,
                             'cell': getattr(cell, 'coordinate', None),
                             'source_label': source_label,
                             'reason': ('В модели несколько строк с таким итогом.' if len(rows) > 1 else
+                                       'Процентная единица показателя в модели не подтверждена.' if percentage_unconfirmed else
                                        'Значение не сохранено в загруженной модели.') if value is None else ''})
         return metrics
     finally:
@@ -157,8 +164,12 @@ def snapshot(project, cut, report, *, expected_pin=None):
     before = source_pin(project) if expected_pin is None else expected_pin
     baseline = dashboard._finance_for_cut(project, cut)
     if not baseline.get('known') or baseline.get('kind') != 'finmodel':
-        return missing('Утверждённая финмодель на выбранную дату не подтверждена. '
-                       'Текущая версия не подменяет исторические данные.')
+        if baseline.get('raw_saved_baseline'):
+            return missing('Загруженная версия финмодели позже выбранной даты. '
+                           'Её итоги не подтверждают историческое состояние проекта.')
+        if baseline.get('unit_evidence'):
+            return missing('Денежные единицы финмодели не подтверждены. Её суммы пока нельзя показать однозначно.')
+        return missing('Свод утверждённой финмодели выбранного проекта сейчас недоступен.')
     digest = (baseline.get('budget_composition') or {}).get('source_sha256')
     if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
         return missing('Не удалось подтвердить версию загруженной финмодели.')
