@@ -61,6 +61,7 @@ def build(listed: dict, cut: str, source_sha256: str | None = None) -> dict:
     current = next((e for e in listed['plan'].get('editions') or [] if e.get('in_force')), None)
     reason = (current or {}).get('note') or canonical.get('note') or listed['fact'].get('note') or ''
     result = {'cut': cut, 'lines': [], 'total': canonical.get('total'), 'forecast': canonical.get('forecast'),
+              'money': canonical.get('money'),
               'reason': reason, 'source': canonical.get('source'), 'source_note': canonical.get('source_note') or '',
               'edition': current and {key: current.get(key) for key in ('title','date','estimate','schedule','start','start_source')},
               'plan_summary': current and {key: current.get(key) for key in ('planned','total','auto','overdue','outside','start','accepted','accepted_without_amount','without_amount')},

@@ -152,7 +152,8 @@ def test_the_table_shows_lag_deviation_and_forecast_in_plain_words(card, width):
         more.locator('#contractExecution > summary').click()
         more.locator('#contractComparisonMethodology > details > summary').click()
         expect(more.locator('.contract-comparison-money')).to_have_text(
-            'Денежный план и факт, включая материалы: план 10 000 ₽, факт 5 500 ₽, отклонение −4 500 ₽.')
+            'Учтённая стоимость сопоставленных периодов: план 10 000 ₽, факт 5 500 ₽, отклонение −4 500 ₽. '
+            'Учтены только сопоставленные периоды. Эти суммы не показывают физическую готовность.')
         assert more.locator('#contractCardSummary [data-label="Прогноз окончания"] .risktext').count()==0
         assert first.locator('.contract-compare-status.risktext').evaluate(color)!=row.evaluate(color)
         assert red!=row.evaluate(color)

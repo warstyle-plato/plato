@@ -576,6 +576,10 @@ def build(listed: dict) -> dict:
             row.update(number=position.get('number'), name=position.get('name'), unit=position.get('unit'),
                        estimate=estimate_index, index=index, source_sha256=source_shas[estimate_index], comments=comments,
                        contract_quantity=position.get('quantity'))
+            if (binding or {}).get('scope_diagnostic'):
+                # The same unknown scope is visible beside the link and in
+                # the exported position's source comment; amounts stay intact.
+                comments['name'] = binding['scope_diagnostic']
             if estimate.get('source_document'):
                 row['source_estimate_index'] = estimate['source_document']['estimate_index']
                 row['source_document'] = {**estimate['source_document'],

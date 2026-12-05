@@ -79,6 +79,50 @@ def require_unpinned_refresh(raw_id):
         raise OwnershipProblem('Исходные привязки изменились после проверки документов. Обновите реестр.')
 
 
+def presentation_metadata(project, cut, path, cap):
+    """Reuse a pinned resolver's exact bytes only for this operation's GPR view.
+
+    This never reads or extends a cache. Choices, edits, downloads and the
+    uncached final ownership seal keep their own fresh native reads.
+    """
+    context = _CONTEXT.get()
+    if context is None or project.strip() != context.project or cut != context.cut:
+        return None
+    import developaid_contract_identity_store as store
+    path = Path(path)
+    raw_id, sha = path.parent.name, path.stem
+    if (store.project_root(project) != context.root or not store.HASH.fullmatch(raw_id)
+            or not store.HASH.fullmatch(sha)
+            or path != context.root/'contract_documents'/raw_id/(sha+'.json')):
+        return None
+    pair = context.pairs.get(raw_id)
+    if pair not in context.binding_pins or context.resolver_metadata is None:
+        return None
+    metadata = context.resolver_metadata.metadata
+    bindings = context.source_cache.get(('bindings', pair))
+    if path not in metadata or bindings is None:
+        return None
+    if store.digest(bindings) != context.binding_pins[pair]:
+        raise OwnershipProblem('Исходные привязки изменились во время чтения. Обновите реестр.')
+    cards = [card for card in bindings.get('cards') or [] if card.get('raw_id') == raw_id]
+    if len(cards) != 1:
+        return None
+    documents = [document for document in cards[0].get('documents') or []
+                 if document.get('document_sha256') == sha]
+    if len(documents) != 1:
+        return None
+    proof = documents[0].get('metadata') or {}
+    raw = metadata[path]
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise OwnershipProblem('Происхождение метаданных карточки не подтверждено. Обновите реестр.')
+    if (proof.get('present') is not True or type(proof.get('bytes')) is not int
+            or not isinstance(raw, bytes) or len(raw) != proof['bytes'] or len(raw) > cap
+            or hashlib.sha256(raw).hexdigest() != proof.get('sha256')):
+        raise OwnershipProblem('Сохранённые метаданные не совпали с проверенными привязками. Обновите реестр.')
+    return raw
+
+
 class ReadContext:
     def __init__(self, project, cut):
         import developaid_contract_identity_store as store

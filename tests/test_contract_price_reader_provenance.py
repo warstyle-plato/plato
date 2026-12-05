@@ -476,7 +476,12 @@ def test_reader18_keeps_price_component_when_unrelated_rds_metadata_is_discovere
     for _ in range(2):
         assert current_row()['source_correction']['fresh']
     fresh = files._stored(folder/(sha+'.json'))
-    assert fresh['estimates'] != old['estimates']
+    # This injected observation has no source table or pages. It cannot become
+    # an active RDS, and must not disturb the independently approved price.
+    assert fresh['estimates'] == old['estimates']
+    assert fresh['estimate_discovery']['state'] == 'pending'
+    assert fresh['estimate_discovery']['financial_adoption'] is False
+    assert fresh['estimate_discovery']['payload']['estimates'] != old['estimates']
     assert provenance.component(fresh) == provenance.component(old)
     assert fresh[provenance.FIELD]['event_id'] == event['event_id']
     assert not (fresh.get('schedule') or {}).get('lines')

@@ -35,14 +35,16 @@ import datetime as dt
 import re
 import hashlib
 from math import ceil, floor, fsum
+import developaid_contract_estimate_discovery as estimate_discovery
 
 # Raise when reading changes: stored documents are then read again from their PDF.
 READER_VERSION = 18
 # Schedule geometry has its own cache epoch; it cannot change the approved
 # contract/price/terms reader or its historical provenance witness.
-GPR_READER_VERSION = 1
+GPR_READER_VERSION = 2
 RELATIVE_GPR_READER_VERSION = 2
 ESTIMATE_READER_VERSION = 3
+ESTIMATE_LAYOUT_READER_VERSION = estimate_discovery.READER_VERSION
 MONTHS = {'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4, 'май': 5, 'июнь': 6, 'июль': 7,
           'август': 8, 'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12}
 _CODE = re.compile(r'^\d+(?:\.\d+)*\.?$')
@@ -64,6 +66,9 @@ _ESTIMATE_TITLE = re.compile(r'Расч[её]т\s+договорной\s+сто�
 _SCHEDULE_TITLE = re.compile(r'График\s+производства', re.I)
 _SCOPES = (('на выполненные и принятые работы', 'accepted'), ('на завершение работ', 'remaining'))
 _ESTIMATE_COLUMNS = 10
+_ESTIMATE_LAYOUT_LIMITS = {'segments': 4096, 'topology_work': 250000, 'regions': 64,
+                           'words': 20000, 'region_word_work': 250000,
+                           'rows': 1024, 'columns': 128, 'cells': 65536, 'row_word_work': 250000}
 _TOTALS = ('итого', 'всего', 'по разделу')
 # Columns 5…9 of the estimate, named in the warning when the cell is printed but is no number.
 # A ГПР with money (a cost column, sums printed by months) gives the plan its dates only.
@@ -87,6 +92,20 @@ _ACT_COLUMN = 25.0
 
 class ContractHeaderAmbiguity(ValueError):
     """Skipped running headings disagree with the source's dated reference."""
+
+
+class EstimateLayoutLimit(ValueError):
+    """Refuse the current read before returning partial RDS/cache data."""
+    def __init__(self, kind, observed, limit):
+        self.kind, self.observed, self.limit = kind, observed, limit
+        super().__init__('Таблица РДС превышает предел безопасного разбора '
+                         f'({kind}: {observed}, предел {limit}). Разбор документа не выполнен.')
+
+
+def _estimate_layout_bound(kind, observed):
+    limit = _ESTIMATE_LAYOUT_LIMITS[kind]
+    if observed > limit:
+        raise EstimateLayoutLimit(kind, observed, limit)
 
 
 def _space(text):
@@ -209,6 +228,58 @@ def _rules(page):
     return across, down
 
 
+def _chart_right_border(page, right, header_bottom):
+    """One overlapping line/paint border is not an extra calendar column.
+
+    Merge same-colour paint intervals once. Repeated PDF drawing items must
+    not create one match per stroke/paint pair or repeat that matching work.
+    """
+    strokes, paints = [], []
+    for drawing in page.get_drawings():
+        opacity = lambda key: drawing.get(key, 1.0)
+        visible = lambda key: type(opacity(key)) in (int, float) and 0 < opacity(key) <= 1
+        for item in drawing['items']:
+            if item[0] == 'l' and visible('stroke_opacity'):
+                a, b = item[1], item[2]
+                color = drawing.get('color')
+                if (abs(a.x-b.x) < 0.5 and abs(a.y-b.y) > 2
+                        and min(a.y,b.y) < header_bottom-1 <= max(a.y,b.y)
+                        and color is not None and abs(a.x-right) <= _TOLERANCE):
+                    strokes.append((a.x, tuple(color)))
+            elif item[0] == 're' and drawing.get('fill') is not None and visible('fill_opacity'):
+                r = item[1]
+                if (0 < r.width < 1.5 and r.height > 2 and r.y0 < header_bottom-1 <= r.y1
+                        and r.x0 <= right <= r.x1+_TOLERANCE):
+                    paints.append((tuple(drawing['fill']), r.x0, r.x1))
+    # Native drawing colours are numeric tuples. Sorting avoids both Cartesian
+    # pair matching and a hash table on source-controlled colour values.
+    colors, bands = [], []
+    for color, left, end in sorted(paints):
+        if not colors or colors[-1] != color:
+            colors.append(color)
+            bands.append(([left], [end]))
+        else:
+            starts, ends = bands[-1]
+            if left <= ends[-1]:
+                ends[-1] = max(ends[-1], end)
+            else:
+                starts.append(left)
+                ends.append(end)
+    best, distance = right, None
+    # Original stroke order owns ties, just as min() over the former matches.
+    for x, color in strokes:
+        group = bisect.bisect_left(colors, color)
+        if group == len(colors) or colors[group] != color:
+            continue
+        starts, ends = bands[group]
+        at = bisect.bisect_right(starts, x)-1
+        if at >= 0 and x <= ends[at]:
+            found = abs(x-right)
+            if distance is None or found < distance:
+                best, distance = x, found
+    return best
+
+
 def _words(page):
     """Words of the page without the signature stamps laid over the table.
 
@@ -275,11 +346,15 @@ def _fills(page):
 class _Grid:
     """Cells of one ruled table on one page; `columns` overrides the page's own rules."""
 
-    def __init__(self, page, columns=None):
-        across, down = _rules(page)
+    def __init__(self, page, columns=None, *, rules=None, estimate_limits=False):
+        across, down = _rules(page) if rules is None else rules
+        self.rules = across, down
+        self.words = []
         self.verticals = _merge([x for x, y0, y1 in down if y1-y0 > 5])
         self.columns = list(columns or self.verticals)
         self.rows, self.cells = [], []
+        if estimate_limits:
+            _estimate_layout_bound('columns', max(len(self.columns)-1, 0))
         if len(self.columns) < 3:
             return
         first = (self.columns[0]+self.columns[1])/2
@@ -288,10 +363,17 @@ class _Grid:
         edge = [(y0, y1) for x, y0, y1 in down if abs(x-self.columns[0]) <= 2 and y1-y0 > 5]
         self.rows = _merge([y for y, x0, x1 in across if x0-0.5 <= first <= x1+0.5]
                            + ([min(y0 for y0, _ in edge), max(y1 for _, y1 in edge)] if edge else []))
+        if estimate_limits:
+            _estimate_layout_bound('rows', max(len(self.rows)-1, 0))
+            _estimate_layout_bound('cells', max(len(self.rows)-1, 0)*max(len(self.columns)-1, 0))
         if len(self.rows) < 2:
             return
+        self.words = _words(page)
+        if estimate_limits:
+            _estimate_layout_bound('words', len(self.words))
+            _estimate_layout_bound('row_word_work', max(len(self.rows)-1, 0)*len(self.words))
         cells = {}
-        for word in _words(page):
+        for word in self.words:
             x, y = (word[0]+word[2])/2, (word[1]+word[3])/2
             row, column = bisect.bisect(self.rows, y)-1, bisect.bisect(self.columns, x)-1
             if 0 <= row < len(self.rows)-1 and 0 <= column < len(self.columns)-1:
@@ -312,6 +394,121 @@ def _labels(cells):
             and low[2].startswith('ед') and low[3].startswith('кол'))
 
 
+def _estimate_grid(page, columns=None):
+    """The ruled component supported by an estimate header, not a disjoint stamp.
+
+    Colour and the page's leftmost line are not table ownership. A continuation
+    uses the already established column boundaries instead of inventing labels.
+    """
+    across, down = _rules(page)
+    _estimate_layout_bound('segments', len(across)+len(down))
+    _estimate_layout_bound('topology_work', len(across)*len(down))
+    parent = list(range(len(across)+len(down)))
+    def root(n):
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+    for h, (y, left, right) in enumerate(across):
+        for v, (x, top, bottom) in enumerate(down):
+            if left-.8 <= x <= right+.8 and top-.8 <= y <= bottom+.8:
+                parent[root(len(across)+v)] = root(h)
+    components = {}
+    for n, segment in enumerate(across):
+        components.setdefault(root(n), ([], []))[0].append(segment)
+    for n, segment in enumerate(down, len(across)):
+        components.setdefault(root(n), ([], []))[1].append(segment)
+    _estimate_layout_bound('regions', len(components))
+    words = _words(page)
+    _estimate_layout_bound('words', len(words))
+    _estimate_layout_bound('region_word_work', len(components)*len(words))
+    candidates = []
+    for hs, vs in components.values():
+        if len(hs) < 2 or len(vs) < 3:
+            continue
+        left, right = min(h[1] for h in hs), max(h[2] for h in hs)
+        top, bottom = min(v[1] for v in vs), max(v[2] for v in vs)
+        text = ' '.join(w[4].lower() for w in words
+                        if left <= (w[0]+w[2])/2 <= right and top <= (w[1]+w[3])/2 <= bottom)
+        labels = ('№', 'наименован', 'ед', 'кол', 'цен')
+        supported = (all(any(abs(x-bound) <= 2 for x, _, _ in vs) for bound in columns)
+                     if columns else all(label in text for label in labels) and
+                     any(label in text for label in ('стоим', 'сумм')))
+        if supported:
+            candidates.append((hs, vs))
+    if len(candidates) > 1:
+        return None  # Several independent labelled tables cannot be silently combined.
+    return (_Grid(page, columns, rules=candidates[0], estimate_limits=True) if candidates else
+            _Grid(page, columns, estimate_limits=True))
+
+
+def _nine_estimate_header(grid, index):
+    """Four metadata, two component prices and three component amounts, explicitly labelled."""
+    if len(grid.columns) != 10:
+        return False
+    row = [_space(cell).lower() for cell in grid.cells[index]]
+    if not (len(row) == 9 and row[0].startswith('№') and row[1].startswith('наименован')
+            and row[2].startswith('ед') and row[3].startswith('кол')):
+        return False
+    top, bottom = grid.band(index)
+    words = [w for w in grid.words if top <= (w[1]+w[3])/2 <= bottom
+             and grid.columns[0] <= (w[0]+w[2])/2 <= grid.columns[-1]]
+    for label, first, last, expected in (
+            ('цен', 4, 6, ('материал', 'работа')),
+            ('стоим', 6, 9, ('материал', 'работа', 'всего'))):
+        anchors = [w for w in words if w[4].lower().startswith(label)]
+        if len(anchors) != 1:
+            return False
+        anchor, = anchors
+        x, y = (anchor[0]+anchor[2])/2, (anchor[1]+anchor[3])/2
+        boundaries = sorted({vx for vx, a, b in grid.rules[1] if a-.8 <= y <= b+.8})
+        left = max((vx for vx in boundaries if vx <= x), default=None)
+        right = min((vx for vx in boundaries if vx > x), default=None)
+        if left is None or right is None or abs(left-grid.columns[first]) > .8 or \
+                abs(right-grid.columns[last]) > .8:
+            return False
+        for column, role in zip(range(first, last), expected):
+            leaves = [w for w in words if grid.columns[column] < (w[0]+w[2])/2 < grid.columns[column+1]
+                      and (w[1]+w[3])/2 > y and w[4].lower() in ('материал', 'работа', 'всего')]
+            if len(leaves) != 1 or leaves[0][4].lower() != role:
+                return False
+    return True
+
+
+def _estimate_cells(grid, bounds, first=0):
+    """Nine printed roles, preserving physical merged captions and a blank total price.
+
+    Only the name cell or a total caption can absorb text from its physically
+    merged span. Numeric roles never concatenate into an invented quantity or
+    price. Even a partial interior rule is evidence against merging across it.
+    """
+    if len(bounds) != 10:
+        return grid.cells[first:]
+    result = []
+    for index in range(first, len(grid.cells)):
+        row = list(grid.cells[index])
+        top, bottom = grid.band(index)
+        edges = [0]+[i for i in range(1, 9) if any(abs(x-bounds[i]) <= .8 and
+            max(a, top+.8) < min(b, bottom-.8) for x, a, b in grid.rules[1])]+[9]
+        for begin, end in zip(edges, edges[1:]):
+            if end-begin < 2 or begin not in (0, 1):
+                continue
+            if begin == 1 and (row[2].strip() and _amount(row[3]) is not None or
+                    any(_amount(row[k]) is not None for k in range(max(end, 3), 9))):
+                # The labelled roles already contain typed work metadata or
+                # separate numeric evidence (including zero). A missing stroke
+                # cannot turn that work into a caption and erase its fields.
+                continue
+            words = sorted((w for w in grid.words if top <= (w[1]+w[3])/2 < bottom and
+                bounds[begin] <= (w[0]+w[2])/2 < bounds[end]), key=lambda w: (w[5], w[6], w[7]))
+            text = _space(' '.join(w[4] for w in words))
+            if not re.search(r'[A-Za-zА-Яа-яЁё]', text) or begin == 0 and not text.lower().startswith(_TOTALS):
+                continue
+            row[begin:end] = [text]+['']*(end-begin-1)
+        result.append(row[:6]+['']+row[6:])
+    return result
+
+
 def _estimate_header(grid):
     """Row of the column numbers 1…10, or else of the column names, and the rules bounding those ten columns.
 
@@ -330,6 +527,9 @@ def _estimate_header(grid):
         above = ' '.join(' '.join(cell for column, cell in enumerate(r) if filled[2][0] <= column < filled[4][0])
                          for r in grid.cells[:index]).lower()
         return index, bounds, 'ед' in above and 'кол' in above
+    for index, _ in rows:
+        if _nine_estimate_header(grid, index):
+            return index, list(grid.columns), True
     return None, None, False
 
 
@@ -470,7 +670,7 @@ def _resolve_zero_heading(state, row, page_number, row_number, warnings):
                                   'child': {'number': number, 'page': page_number, 'row': row_number}}})
 
 
-def _estimate_rows(cells, page_number, state, warnings):
+def _estimate_rows(cells, page_number, state, warnings, *, retain_notes=False):
     numbers = [str(n) for n in range(1, _ESTIMATE_COLUMNS+1)]
     for row_number, row in enumerate(cells, 1):
         if not any(c.strip() for c in row):
@@ -495,7 +695,13 @@ def _estimate_rows(cells, page_number, state, warnings):
             label = right_label
         # A note under the table may be numbered «1. 2. 3. Примечание: …»; a continuation page repeats the header,
         # in words or as the row of column numbers.
-        if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()) or _labels(row) or \
+        if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()):
+            if retain_notes:
+                state.setdefault('source_notes', []).append({'page': page_number,
+                    'quote': _space(' '.join(row)), 'cells': list(row[:10]),
+                    'state': 'untyped_source_note'})
+            continue
+        if _labels(row) or \
                 [_space(c) for c in row[:_ESTIMATE_COLUMNS]] == numbers:
             continue
         _resolve_zero_heading(state, row, page_number, row_number, warnings)
@@ -1176,8 +1382,10 @@ def _dated_bar_page(page, page_number, schedule):
         # A footer/signature frame can cross the calendar horizontally but
         # does not divide its header. Only rules reaching the header's lower
         # edge can bound calendar columns, including a column with no label.
-        physical = _merge([x for x,y0,y1 in down if y0 < bottom-1 <= y1
-                           and grid.columns[0]-1 <= x <= right+1] + [right])
+        physical = [x for x,y0,y1 in down if y0 < bottom-1 <= y1
+                    and grid.columns[0]-1 <= x <= right+1]
+        right = _chart_right_border(page, right, bottom)
+        physical = _merge(physical + [right])
         if len(physical) < first+2:
             continue
         header_grid = _Grid(page, physical)
@@ -1962,11 +2170,14 @@ def _read(document, data: bytes = b'') -> dict:
                 continue
             mentioned.add('schedule')
         if _ESTIMATE_TITLE.search(text):
-            grid = _Grid(page)
-            header, bounds, labelled = _estimate_header(grid)
+            grid = _estimate_grid(page)
+            header, bounds, labelled = _estimate_header(grid) if grid is not None else (None, None, False)
             if header is None or not labelled:
                 # A page of the contract text names the annex; only a ruled table is a broken estimate.
-                if len(grid.columns) > _ESTIMATE_COLUMNS:
+                if grid is None:
+                    out['warnings'].append(f'Стр. {number}: несколько отдельных таблиц содержат графы РДС. '
+                                           'Границы расчёта неоднозначны; позиции не объединены.')
+                elif len(grid.columns) > _ESTIMATE_COLUMNS:
                     out['warnings'].append(f'Стр. {number}: в расчёте договорной стоимости не распознаны графы '
                                            '(номер, наименование, единица, количество, цены, стоимость).')
                 mentioned.add('estimate')
@@ -1976,14 +2187,19 @@ def _read(document, data: bytes = b'') -> dict:
                             section=None, group=None, headings={}, untitled=None)
             out['estimates'].append(estimate)
             layout = bounds
-            _estimate_rows(_Grid(page, bounds).cells[header+1:], number, estimate, estimate['warnings'])
+            _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules, estimate_limits=True), bounds, header+1),
+                           number, estimate, estimate['warnings'], retain_notes=len(bounds) == 10)
             continue
         if estimate is not None:
-            grid = _Grid(page)
-            if _continues(grid, layout):
+            grid = _estimate_grid(page, layout)
+            if grid is not None and _continues(grid, layout):
                 estimate['pages'].append(number)
-                _estimate_rows(_Grid(page, layout).cells, number, estimate, estimate['warnings'])
+                _estimate_rows(_estimate_cells(grid, layout), number, estimate, estimate['warnings'],
+                               retain_notes=len(layout) == 10)
                 continue
+            if grid is None:
+                out['warnings'].append(f'Стр. {number}: несколько отдельных таблиц могут продолжать РДС. '
+                                       'Продолжение расчёта не выбрано.')
             estimate = None
     for item in out['estimates']:
         pending = item.pop('_zero_heading_pending', None)
@@ -2050,4 +2266,8 @@ def _read(document, data: bytes = b'') -> dict:
             and not out['terms']['changes_deadline'] and not out['price']['changes_price']:
         out['warnings'].append('В документе нет таблиц расчёта договорной стоимости и графика производства работ: '
                                'он их не меняет, или таблицы не распознаны.')
+    out['estimate_layout'] = estimate_discovery.native_coverage(data, len(texts),
+        [i for i, text in enumerate(texts, 1) if _ESTIMATE_TITLE.search(text)],
+        [page for estimate in out['estimates'] for page in estimate['pages']],
+        ESTIMATE_READER_VERSION, composition.READER_VERSION)
     return out

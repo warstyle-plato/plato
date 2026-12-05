@@ -62,12 +62,14 @@ def source_key(record):
             'edition': {'kind': 'agreement' if record.get('agreement') else 'contract', **identity}}
 
 
-def guard(folders):
+def guard(folders, *, _presentation=None):
     """Current native metadata and source inventory, including anchor history.
 
     Relative paths and metadata bytes bind the card; absolute private paths
     never leave this process. The actual selected PDF is hash-verified at
     download, rather than trusting a timestamp as document identity.
+    Only the presentation call may reuse this operation's pinned resolver
+    bytes. Edit/download checks and the final seal always read afresh.
     """
     from developaid_contract_files import ContractFilesProblem, MAX_BYTES
     import developaid_contract_identity_store as namespace
@@ -77,7 +79,12 @@ def guard(folders):
             raise ContractFilesProblem('Происхождение источников ГПР не подтверждено.')
         for path in sorted(folder.glob('*.json')):
             if re.fullmatch(r'[0-9a-f]{64}\.json', path.name) or path.name in {EVENTS, 'links.json'}:
-                raw = namespace.read_bytes(path, 4*1024*1024)
+                raw = None
+                if _presentation is not None and re.fullmatch(r'[0-9a-f]{64}\.json', path.name):
+                    import developaid_contract_ownership as ownership
+                    raw = ownership.presentation_metadata(*_presentation, path, 4*1024*1024)
+                if raw is None:
+                    raw = namespace.read_bytes(path, 4*1024*1024)
                 if raw is None:
                     raise ContractFilesProblem('Состав источников ГПР изменился во время чтения.')
                 inventory.append([folder.name, path.name, hashlib.sha256(raw).hexdigest()])
@@ -385,7 +392,7 @@ def view(project, contract_id, records, folders, cut):
                                    'полосы ГПР не подтверждают оплату аванса или подписание акта. '
                                    'Правила исчисления срока требуют проверки по документу.'})
     return {'schema': SCHEMA, 'project': project, 'contract_id': contract_id, 'cut': cut,
-            'guard': guard(folders), 'source': selected, 'schedule': schedule,
+            'guard': guard(folders, _presentation=(project, cut)), 'source': selected, 'schedule': schedule,
             'preview': preview,
             'activation_candidate_set': [record.get('_gpr_candidate_witness') or _candidate(record) for record in candidates],
             'conditions': conditions,

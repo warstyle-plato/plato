@@ -18,6 +18,7 @@ import developaid_contract_gpr as gpr
 import developaid_contract_comparison_export as rds_export
 import developaid_contract_workforce as workforce
 import developaid_contract_gpr_reporting as reporting
+import developaid_contract_estimate_discovery as estimate_discovery
 from developaid_contract_rds import LAYOUT
 
 SCHEMA = 'contract-gpr-performance-xlsx-v14'
@@ -102,6 +103,9 @@ def bind_snapshot(project, cut, contract_id, result, label):
             'schedule_sha256': gpr.digest(schedule), 'candidate': candidate})
     if result.get('source_correction'):
         context['source_correction'] = result['source_correction']
+    discoveries = estimate_discovery.visible_previews(result)
+    if discoveries:
+        context['estimate_discoveries'] = discoveries
     return {**context, 'available': True, 'revision': gpr.digest({**context, 'gpr': state,
         'rds': result.get('rds_comparison'), 'canonical': {key: result.get(key) for key in
             ('documents', 'plan', 'fact', 'price', 'terms', 'comparison', 'control')}})}

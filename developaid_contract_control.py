@@ -36,11 +36,12 @@ contract: it does not move the project РНВ (6А).
 from __future__ import annotations
 
 import datetime as dt
+import math
 
 import developaid_contract_plan as plan
 from developaid_monitor_statement_union import _unit
 
-CALCULATION_REVISION = 'contract-gpr-source-material-components-v11'
+CALCULATION_REVISION = 'contract-gpr-source-material-components-v12'
 BOOK_READ_ADMISSION_REVISION = CALCULATION_REVISION+'-book-seal-v2'
 
 
@@ -238,7 +239,7 @@ def _component(rows, amount_key, lines, day, start):
     return result
 
 
-def _operation_rows(line, got, day, start, physical_groups):
+def _operation_rows(line, got, day, start, physical_groups, qualification=None):
     """Measure each indexed operation; their areas never become the parent's physical area."""
     operations = line.get('operations')
     if not operations:
@@ -267,6 +268,10 @@ def _operation_rows(line, got, day, start, physical_groups):
         quantity = known * part['share'] if known is not None else None
         observed = facts.get(part['key']) or {}
         actual = observed.get('quantity', 0.0) if ('position_facts' in got or got.get('fact') == 0) else None
+        proofs = [p for p in (qualification or {}).get('positions') or [] if p['key'] == part['key']]
+        if proofs and (not all(p['known'] for p in proofs) or
+                       not observed and not all(p['accepted_work_quantity'] == 0 for p in proofs)):
+            actual = None
         natural = quantity is not None and quantity > 0 and bool(part.get('unit'))
         if natural and actual is not None:
             ready = actual / quantity
@@ -293,6 +298,33 @@ def _operation_rows(line, got, day, start, physical_groups):
     return {'group': group, 'lines': result}
 
 
+def _qualified_money_zero(current, fact, cut):
+    proof = fact.get('money_zero_qualification') or {}
+    if (proof.get('schema') != 'ks6a-linked-money-zero-v1' or proof.get('cut') != cut
+            or proof.get('source') != fact.get('source') or proof.get('source') != 'ks6a'
+            or not current.get('sha256') or proof.get('edition_sha256') != current['sha256']
+            or proof.get('estimate_sha256') != current.get('estimate_sha256')):
+        return False
+    codes = {line['code'] for line in current['lines']}
+    bindings = {}
+    for position in current.get('position_links') or []:
+        if position.get('status') in ('proposed', 'confirmed'):
+            for target in position.get('lines') or []:
+                if target['code'] in codes and target.get('share'):
+                    bindings.setdefault(target['code'], set()).add((position.get('estimate'), position['key']))
+    for row in proof.get('lines') or []:
+        expected = bindings.get(row['code']) or set()
+        positions = row.get('positions') or []
+        if (row['code'] in codes and expected and positions
+                and {(p.get('estimate'), p.get('key')) for p in positions} == expected
+                and all(p.get('known') is True and p.get('money_known') is True
+                    and type(p.get('accepted_work_quantity')) in (int, float)
+                    and p['accepted_work_quantity'] == 0
+                    and p.get('state') in ('confirmed_zero', 'before_first_dated_period') for p in positions)):
+            return True
+    return False
+
+
 def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str, cut: str) -> dict:
     """Natural plan and fact, percentages, lag, overdue and forecast of the edition in force on `cut`."""
     result = {"cut": cut, "assumption": ASSUMPTION, "weights": WEIGHTS, "note": "", "total": None, "lines": [],
@@ -314,6 +346,8 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
     day = _day(cut)
     start = _day(current["start"]) if current.get("start") else None
     done_by_code = {x["code"]: x for x in fact.get("lines") or []}
+    qualified = ({x['code']: x for x in (fact.get('work_qualification') or {}).get('lines') or []}
+                 if fact.get('source') == 'ks6a' else {})
     finishes = []
     work_lines = [line for line in current['lines'] if not line.get('supply_only')]
     material_facts=done_by_code
@@ -322,19 +356,31 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
             'material_positions_unknown':True} for line in current['lines']}
     result['materials'] = _materials(current['lines'], material_facts, day, start)
     for line in work_lines:
-        got = done_by_code.get(line["code"]) or {"fact": 0.0, "work_fact": 0.0, "material_fact": 0.0,
+        qualification = qualified.get(line['code'])
+        zero_proved = bool(qualification and qualification['known'] and
+            all(p['accepted_work_quantity'] == 0 for p in qualification['positions']))
+        absent = (0.0 if not qualification or zero_proved and qualification['money_known'] else None)
+        got = done_by_code.get(line["code"]) or {"fact": absent, "work_fact": absent, "material_fact": 0.0,
                                                 "volumes": [], "last": None, "complete": False}
+        allocated = {p['key'] for p in got.get('position_facts') or []}
+        allocation_unknown = bool(qualification and (
+            line['code'] not in done_by_code and not zero_proved or
+            any(p['known'] and p['accepted_work_quantity'] > 0 and p['key'] not in allocated
+                for p in qualification['positions'])))
         begin, finish = _span(line, start)
         curve = lambda d, line=line: plan.done(line, d, start)
         due = line["planned"] / line["amount"] if line["amount"] else 0.0
         work_amount = line.get('work_amount', line['amount'])
         work_fact = got.get('work_fact', got['fact'] if 'work_amount' not in line else None)
         volume = _volume(line, due, got["volumes"], work_fact)
-        if got.get('quantity_incomplete'):
+        physical_unknown = allocation_unknown or bool(qualification and not qualification['known'])
+        if got.get('quantity_incomplete') or physical_unknown:
             volume = _volume(line, due, [], 0.0)
             if volume:
                 volume.update(fact=None, behind=None, deviation=None)
-        unknown = bool(got.get('quantity_incomplete')) or not volume and (work_amount is None or work_fact is None)
+        unknown = (bool(got.get('quantity_incomplete')) or allocation_unknown or
+            physical_unknown and (volume is not None or not qualification['money_known']) or
+            not volume and (work_amount is None or work_fact is None))
         if volume and not unknown:
             ready, tol = volume["fact"] / volume["quantity"], _SHARE
         elif unknown:
@@ -357,7 +403,11 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
                "percent": _ratio(ready, due) - 1 if not unknown and due > tol else None,
                "state": state, "lag_days": lag, "ahead_days": ahead,
                "overdue_days": None if unknown else (day - finish).days if state != "done" and day > finish else 0,
-               **({'reason': ' '.join(got.get('reasons') or [])} if unknown else {}),
+               **({'reason': ' '.join(dict.fromkeys([*(got.get('reasons') or []),
+                   *(['Объёмы КС не распределены в эту строку ГПР; факт и прогноз по ней не определены.']
+                     if allocation_unknown else []),
+                   *(p['reason'] for p in (qualification or {}).get('positions') or [] if not p['known'])]))}
+                  if unknown else {}),
                "behind_amount": (0.0 if finished else max(work_amount * (due-ready), 0.0)
                                  if work_amount is not None and not unknown else None),
                "volume": volume,
@@ -367,7 +417,7 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
                "late_days": (finished - finish).days if finished else 0,
                "shortfall": (max(line["amount"] - got["fact"], 0.0) if got['fact'] is not None else None)
                              if finished else 0.0}
-        operations = _operation_rows(line, got, day, start, fact.get('physical_groups') or [])
+        operations = _operation_rows(line, got, day, start, fact.get('physical_groups') or [], qualification)
         if operations:
             row['operations'] = operations
         result["lines"].append(row)
@@ -391,6 +441,21 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
         line.get('material_amount',0) is None or line.get('work_amount',line['amount']) < 0 or
         line.get('material_amount',0) < 0 or abs(line.get('work_amount',line['amount']) +
             line.get('material_amount',0) - line['amount']) > _ROUND for line in current['lines'])
+    amounts = [r['fact'] for r in fact.get('lines') or []
+               if r['code'] in {line['code'] for line in current['lines']}]
+    # Accounted priced money and whole physical readiness have different
+    # evidence boundaries. An unrelated unread work must not hide a genuine
+    # dated amount, while an empty accumulator is not evidence of money zero.
+    dated_money = bool(amounts) or _qualified_money_zero(current, fact, cut)
+    money_known = (fact.get('source') != 'ks6a' or dated_money and
+        type(fact.get('total')) in (int, float) and math.isfinite(fact['total']))
+    total_fact = (sum(amounts) if money_known and all(
+        type(v) in (int, float) and math.isfinite(v) for v in amounts) else None)
+    result['money'] = {'planned': current['planned'], 'fact': total_fact,
+        'deviation': total_fact-current['planned'] if total_fact is not None else None,
+        'scope': 'accounted_matched_periods',
+        'partial': composition_unknown or any(r['readiness'] is None for r in rows)
+                   or bool(result['left_out'].get('count'))}
     if composition_unknown or any(r['work_amount'] is None or r['readiness'] is None for r in rows) or any(
             r['amount'] is None or r['readiness'] is None for r in result['materials']):
         result['note'] = ('Готовность сопоставленных работ не рассчитана: для части работ КС-6а не подтверждены даты или объёмы.'
@@ -415,9 +480,6 @@ def _build(planned: dict, fact: dict, deadline: str | None, deadline_label: str,
     tol = _ROUND / whole if whole else 1.0
     all_done = all(r["state"] == "done" for r in rows + result['materials'])
     state, lag, ahead, _ = _measure(curve, ready, due, first, last, day, tol, all_done)
-    amounts = [r['fact'] for r in fact.get('lines') or []
-               if r['code'] in {line['code'] for line in current['lines']}]
-    total_fact = None if any(v is None for v in amounts) else sum(amounts)
     result["total"] = {"amount": current['total'], "planned": current["planned"], "fact": total_fact,
                        "work_amount": work_whole, "work_planned": work_planned,
                        "deviation": total_fact - current["planned"] if total_fact is not None else None,

@@ -177,8 +177,10 @@ def test_the_card_reports_lag_volume_and_the_threat_to_the_schedule_end(card):  
 
 
 def test_the_register_deadline_is_the_limit_and_a_ks_without_work_yet_is_a_zero_fact(card):  # noqa: F811
+    slab_zero = _item('1.2', 'Устройство плит перекрытия',
+        (0, 0, '2026-02-01', '2026-02-03'), source={'filename': 'КС-6а.xlsx', 'row': 30})
     row = {**ROW, "deadline": "2026-02-10", "deadline_source": {"label": "Срок из источника"},
-           "physical_items": [_item("1.1", "Устройство стен", (0.25, 2000, "2026-02-05", "2026-02-06"))]}
+           "physical_items": [_item("1.1", "Устройство стен", (0.25, 2000, "2026-02-05", "2026-02-06")), slab_zero]}
     got = files.listing("Учебный", CONTRACT, "2026-02-04", fact.acts(row))
     # Работа есть, но её период закончился после среза: факт ноль, а не «нет данных».
     assert got["fact"]["note"] == "" and got["fact"]["total"] == 0.0 and got["fact"]["after_cut"] == 1
@@ -187,7 +189,7 @@ def test_the_register_deadline_is_the_limit_and_a_ks_without_work_yet_is_a_zero_
         "2026-02-10", "Срок из источника", False)
     assert got["control"]["total"]["fact"] == 0.0 and got["control"]["total"]["lag_days"] == 4
     # Работа в КС-6а есть, но выполнения по ней ещё не было: это тоже ноль, а не «нет данных».
-    idle = {**ROW, "physical_items": [{**_item("1.1", "Устройство стен"), "completed_quantity": 0.0}]}
+    idle = {**ROW, "physical_items": [_item("1.1", "Устройство стен", (0, 0, "2026-02-01", "2026-02-03"))]}
     got = files.listing("Учебный", CONTRACT, "2026-02-04", fact.acts(idle))
     assert got["fact"]["note"] == "" and got["fact"]["total"] == 0.0
     empty = files.listing("Учебный", CONTRACT, "2026-02-04", fact.acts({**ROW, "physical_items": []}))
@@ -276,7 +278,8 @@ def test_the_card_reports_the_lag_and_the_threat_in_plain_words(card, width):  #
         expect(unknown.locator('[data-label="Факт"]')).to_contain_text('Неизвестно')
         report.locator('.contract-methodology > summary').click()
         expect(report.locator('.contract-comparison-money')).to_have_text(
-            'Денежный план и факт, включая материалы: план 10 000 ₽, факт 5 500 ₽, отклонение −4 500 ₽.')
+            'Учтённая стоимость сопоставленных периодов: план 10 000 ₽, факт 5 500 ₽, отклонение −4 500 ₽. '
+            'Учтены только сопоставленные периоды. Эти суммы не показывают физическую готовность.')
         expect(report.locator('.contract-fact-audit')).to_contain_text('В расчёте нет позиции')
         expect(report.locator('.contract-methodology')).to_contain_text('не меняет срок ввода проекта')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth') and not errors

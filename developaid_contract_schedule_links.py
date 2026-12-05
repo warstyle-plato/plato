@@ -44,9 +44,18 @@ _KINDS = (
     ("site", "организация площадки", r"мобилизац|организаци\w*\s+строительн"),
 )
 _PART = ((r"надземн|выше\s+отм", "above"), (r"подземн|ниже\s+отм|автостоянк|паркинг", "below"))
-_BUILDING_LIST = re.compile(r"корпус\w*\s*((?:№?\s*\d+\s*(?:,|и)?\s*)+)", re.I)
+_BUILDING_LIST = re.compile(r"(?<!\w)корпус(?:ами|ах|ов|ом|а|у|е|ы)?(?![А-яЁё])\s*", re.I)
+_BUILDING_NUMBER = re.compile(r"(?:№\s*)?(\d+)(?:\s*[-−–—]\s*(\d+))?")
+_BUILDING_MORE = re.compile(r"\s*(?:,\s*(?:и\s*)?|и\s*)", re.I)
+_FLOOR_AFTER_NUMBER = re.compile(r"\s*(?:[-−–—]\s*)?(?:ого|го|ый|ой|й)?\s*этаж", re.I)
 _BUILDING_SHORT = re.compile(r"(?<![\wА-яЁё])К\s?(\d+)(?![\wА-яЁё])")
 _FLOOR = re.compile(r"(?<![-−–\d])(\d+)\s*-?\s*(?:ого|го|ый|ой|й)?\s+этаж", re.I)
+_FLOOR_NUMBER = r"\d+(?:\s*[-−–—]\s*\d+)?(?:\s*[-−–—]?\s*(?:ого|го|ый|ой|й))?"
+_FLOOR_WORD = r"этаж(?:ами|ах|ам|ей|ом|а|е|и)?(?![А-яЁё])"
+_FLOOR_SCOPE = re.compile(r"(?<![\w−–—-])(" + _FLOOR_NUMBER + r"(?:\s*(?:,|и)\s*" +
+                          _FLOOR_NUMBER + r")*)\s*(" + _FLOOR_WORD + r")\s*", re.I)
+_FLOOR_SCOPE_AFTER_NOUN = re.compile(r"(" + _FLOOR_WORD + r")\s*(" + _FLOOR_NUMBER +
+                                   r"(?:\s*(?:,|и)\s*" + _FLOOR_NUMBER + r")*)\s*", re.I)
 # Work of the whole site: a position and a line that both name no building belong together.
 _SITE_WIDE = {"site"}
 _SIDE = {"above": "надземной", "below": "подземной"}
@@ -63,11 +72,41 @@ def kind(name):
     return next(((key, label) for key, label, pattern in _KINDS if re.search(pattern, low)), (None, None))
 
 
+def _corpus_list(text, cursor):
+    numbers, found = [], set()
+    while number := _BUILDING_NUMBER.match(text, cursor):
+        if numbers and _FLOOR_AFTER_NUMBER.match(text, number.end()):
+            # The floor noun also qualifies a preceding numeric list.
+            # Only its first term was explicitly qualified as a corpus.
+            numbers = numbers[:1]
+            break
+        numbers.append(number.groups())
+        more = _BUILDING_MORE.match(text, number.end())
+        if not more:
+            break
+        cursor = more.end()
+    for first, last in numbers:
+        if last is None:
+            found.add(f"корпус {first}")
+        elif len(first) <= 6 and len(last) <= 6 and 0 <= int(last)-int(first) < 100:
+            found.update(f"корпус {n}" for n in range(int(first), int(last)+1))
+        else:
+            # Do not silently truncate or allocate an unbounded range.
+            found.add(f"корпус {first}-{last}")
+    return found
+
+
 def buildings(name):
+    """Explicit corpus numbers, stopping before a floor qualified number.
+
+    A comma after «корпуса 1» can introduce «8–12 этажа корпуса 2», rather
+    than another corpus. A range immediately after the corpus noun does name
+    corpora; expand only short ascending ranges and keep other ranges literal.
+    """
     text = _text(name)
     found = set()
     for match in _BUILDING_LIST.finditer(text):
-        found |= {f"корпус {n}" for n in re.findall(r"\d+", match[1])}
+        found.update(_corpus_list(text, match.end()))
     found |= {f"корпус {n}" for n in _BUILDING_SHORT.findall(text)}
     if re.search(r"автостоянк|паркинг", text, re.I):
         found.add("автостоянка")
@@ -81,6 +120,99 @@ def part(name):
 
 def floors(name):
     return {int(n) for n in _FLOOR.findall(_text(name))}
+
+
+def _floor_scope(names, inherited):
+    """First explicit floor statement, by corpus; unread wording stays unknown.
+
+    This guard does not change the broad kind/duration allocation rule. It
+    prevents an exact printed-number match from overriding different floors
+    explicitly named by the two documents.
+    """
+    for name in names:
+        text = _text(name)
+        words = list(re.finditer(_FLOOR_WORD, text, re.I))
+        if not words:
+            continue
+        after_noun = list(_FLOOR_SCOPE_AFTER_NOUN.finditer(text))
+        noun_starts = {match.start(1) for match in after_noun}
+        mentions = [(match[2], match.start(1), match.end(), match.start(2), False) for match in after_noun]
+        mentions.extend((match[1], match.start(2), match.end(), match.start(1), True)
+                        for match in _FLOOR_SCOPE.finditer(text) if match.start(2) not in noun_starts)
+        intervals, unknown = {}, False
+        for word in words:
+            if not any(word_start == word.start() for _, word_start, _, _, _ in mentions):
+                unknown = True
+        for literal, _, end, number_start, before_noun in mentions:
+            numbers = re.split(r"\s*(?:,|и)\s*", literal, flags=re.I)
+            # «Корпуса 4, 12–16 этажа» starts with an object number.
+            if before_noun and any(prefix.end() == number_start
+                                   for prefix in _BUILDING_LIST.finditer(text, 0, number_start)):
+                numbers = numbers[1:]
+            corpus = _BUILDING_LIST.match(text, end)
+            places = _corpus_list(text, corpus.end()) if corpus else inherited
+            if not numbers or not places or any("-" in place for place in places):
+                unknown = True
+                continue
+            if not corpus and len(places) != 1:
+                unknown = True
+                continue
+            for number in numbers:
+                plain = re.sub(r"\s*[-−–—]?\s*(?:ого|го|ый|ой|й)$", "", number, flags=re.I)
+                parsed = _BUILDING_NUMBER.fullmatch(plain)
+                if not parsed or any(len(n) > 6 for n in parsed.groups() if n is not None):
+                    unknown = True
+                    continue
+                first, last = parsed.groups()
+                begin, end = int(first), int(last or first)
+                if end < begin:
+                    unknown = True
+                    continue
+                for place in places:
+                    intervals.setdefault(place, []).append((begin, end))
+        normalized = {}
+        for place, values in intervals.items():
+            merged = []
+            for begin, end in sorted(values):
+                if merged and begin <= merged[-1][1] + 1:
+                    merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+                else:
+                    merged.append((begin, end))
+            normalized[place] = merged
+        return {"known": bool(normalized) and not unknown, "by_corpus": normalized}
+    return None
+
+
+def _floor_scope_label(scope):
+    return "; ".join(place + ": " + ", ".join(str(begin) if begin == end else f"{begin}–{end}"
+                    for begin, end in ranges) for place, ranges in sorted(scope["by_corpus"].items()))
+
+
+def _floor_scope_reason(position, schedule, code):
+    if position is None and schedule is None:
+        return ""
+    if ((position is not None and not position["known"])
+            or (schedule is not None and not schedule["known"])):
+        return (f"Строка графика {code} совпадает по номеру и названию, но состав этажей не сопоставлен: "
+                "в одном из документов запись этажей не прочитана полностью. Проверьте исходники.")
+    if position is None or schedule is None:
+        return ""
+    if position["by_corpus"] != schedule["by_corpus"]:
+        return (f"Строка графика {code} совпадает по номеру и названию, но состав этажей различается: "
+                f"в графике «{_floor_scope_label(schedule)}», в расчёте «{_floor_scope_label(position)}». "
+                "Проверьте объём работ и график этой редакции.")
+    return ""
+
+
+def _floor_scope_diagnostic(position, schedule):
+    if (position is None) == (schedule is None):
+        return ""
+    explicit = position or schedule
+    if not explicit["known"]:
+        return ""
+    source = "расчёте" if position is not None else "графике"
+    return (f"Состав этажей указан только в {source}: {_floor_scope_label(explicit)}. "
+            "Второй документ отдельный состав этажей не задаёт; соответствие этажей отдельно не подтверждено.")
 
 
 def _first(read, *names):
@@ -256,8 +388,10 @@ def _line_signs(lines):
             code = by_code[code].get("parent")
         # A schedule by buildings names the building in an unnumbered title over its lines.
         chain.append(line.get("section"))
-        signs.append({"line": line, "kind": kind(line["name"])[0], "buildings": _first(buildings, *chain) or set(),
+        where = _first(buildings, *chain) or set()
+        signs.append({"line": line, "kind": kind(line["name"])[0], "buildings": where,
                       "part": _first(part, *chain), "floors": floors(line["name"]),
+                      "floor_scope": _floor_scope(chain, where),
                       # A heading named by the numbering but absent from the schedule (4.1 without 4).
                       "missing": code})
     return signs
@@ -307,6 +441,10 @@ def propose(estimate, schedule, *, agreement=False):
         if same:
             line = same[0]["line"]
             there = same[0]["buildings"]
+            own_floors = _floor_scope(names, where)
+            diagnostic = _floor_scope_diagnostic(own_floors, same[0]["floor_scope"])
+            if diagnostic:
+                item["scope_diagnostic"] = diagnostic
             copies = len(numbered)
             if copies > 1:
                 # Owner's decision А: the owner picks the line; the line named alike is only ticked in advance.
@@ -329,6 +467,8 @@ def propose(estimate, schedule, *, agreement=False):
                 item["reason"] = (f"Строка графика {line['code']} совпадает с позицией по номеру и названию, но в "
                                   f"графике она относится к {_SIDE[same[0]['part']]} части, а в расчёте позиция стоит "
                                   f"в {_SIDE[side]} части.")
+            elif floor_reason := _floor_scope_reason(own_floors, same[0]["floor_scope"], line["code"]):
+                item["reason"] = floor_reason
             elif not (line.get("start") and line.get("finish")):
                 item["reason"] = f"У строки графика {line['code']} нет дат начала и окончания."
             elif _days(line) <= 0:

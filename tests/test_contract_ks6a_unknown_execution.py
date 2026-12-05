@@ -34,10 +34,12 @@ def unread(*, number='1', movements=(15,), total=None, material_only=False, spli
 
 
 def known(number='2', quantity=0):
-    return {'position': number, 'name': 'Вторая работа', 'unit': 'м2', 'plan_quantity': 100,
-        'completed_quantity': quantity, 'periods': [{'label': 'январь', 'date_start': '2026-01-01',
-            'date_end': '2026-01-28', 'quantity': quantity, 'amount': quantity*100}]
-        if quantity else []}
+    return {'position': number, 'name': 'Монтаж' if number == '1' else 'Вторая работа',
+        'unit': 'м2', 'plan_quantity': 100, 'completed_quantity': quantity,
+        'reported_completed_quantity': quantity,
+        'periods': [{'label': 'январь', 'date_start': '2026-01-01',
+            'date_end': '2026-01-28', 'quantity': quantity, 'amount': quantity*100,
+            'source': {'sheet': 'Учебная КС-6а', 'row': int(number) + 10}}]}
 
 
 def calculate(*items, edition=None):
@@ -97,10 +99,15 @@ def test_true_zero_without_unread_remains_zero():
 
 
 @pytest.mark.parametrize('split', [True, False])
-def test_only_explicit_zero_work_component_can_remain_zero_with_undated_material(split):
-    measured, observed, _ = calculate(unread(movements=(0,), total=0, material_only=True, split=split), known())
+def test_undated_work_cash_zero_does_not_confirm_physical_zero_with_material_delivery(split):
+    source = unread(movements=(0,), total=0, material_only=True, split=split)
+    before = copy.deepcopy(source)
+    measured, observed, _ = calculate(source, known())
     first = next(row for row in observed['lines'] if row['code'] == '1')
-    assert first['readiness'] == (0 if split else None)
+    assert first['readiness'] is first['volume']['fact'] is first['forecast_finish'] is None
+    assert first['work_fact'] == (0 if split else None)
+    assert measured['rds_unread'][0]['work_zero_proved'] is split
+    assert source == before and source['undated_periods'][0]['material_quantity'] == 5
 
 
 def test_cancelling_undated_movements_do_not_prove_zero_execution_at_cut():

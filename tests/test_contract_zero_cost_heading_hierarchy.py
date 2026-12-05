@@ -104,18 +104,20 @@ def test_legacy_orphan_or_foreign_parent_refreshes_even_with_checked_overall_tot
     estimate['reader_version']=version
     estimate['totals']=[{'kind':'overall','checked':True,'amount':300}]
     record={'reader':18,'estimates':[estimate]}
-    assert files._component_refresh_fields(record)=={'estimates'}
+    assert files._component_refresh_fields(record)=={'estimates','estimate_layout'}
     assert files._requires_refresh(record)
     estimate['reader_version']=3
-    assert not files._requires_refresh(record)
+    # Hierarchy is current; the separate, previously absent full-layout
+    # observation still needs its first source-bound pass.
+    assert files._component_refresh_fields(record)=={'estimate_layout'}
 
 
 def test_current_consistent_or_unnumbered_parents_are_not_hierarchy_refresh_targets():
     estimate=parsed([heading(),work()]);estimate['reader_version']=2
     estimate['totals']=[{'kind':'overall','checked':True,'amount':300}]
-    assert not files._requires_refresh({'reader':18,'estimates':[estimate]})
+    assert files._component_refresh_fields({'reader':18,'estimates':[estimate]})=={'estimate_layout'}
     estimate['positions'][0]['group']={'number':'','name':'Учебный корпус'}
-    assert not files._requires_refresh({'reader':18,'estimates':[estimate]})
+    assert files._component_refresh_fields({'reader':18,'estimates':[estimate]})=={'estimate_layout'}
 
 
 def test_future_estimate_epoch_is_refused_even_when_no_refresh_would_be_required():
@@ -125,7 +127,7 @@ def test_future_estimate_epoch_is_refused_even_when_no_refresh_would_be_required
         files._requires_refresh({'reader':18,'estimates':[estimate]})
 
 
-def test_scoped_refresh_is_idempotent_and_preserves_every_non_estimate_field(tmp_path,monkeypatch):
+def test_unprinted_cached_total_stays_legacy_while_new_source_observation_is_pending(tmp_path,monkeypatch):
     raw=estimate_pdf(first=[heading(),work()],second=[],stamp=False)
     sha=hashlib.sha256(raw).hexdigest();record=files._record(sha,'synthetic.pdf',raw,'2026-01-01')
     record.update(price={'evidence':{'keep':'exact'}},terms={'manual':'untouched'},
@@ -142,8 +144,16 @@ def test_scoped_refresh_is_idempotent_and_preserves_every_non_estimate_field(tmp
     fresh=files._current(folder,sha);after=path.read_bytes()
     assert files._current(folder,sha)==fresh and path.read_bytes()==after
     assert len(calls)==1 and calls[0]==raw
-    assert fresh['estimates'][0]['positions'][0]['group']['number']=='8'
-    assert {k:v for k,v in fresh.items()if k!='estimates'}=={k:v for k,v in record.items()if k!='estimates'}
+    # There is no printed overall in second=[]: the synthetic checked total
+    # above cannot be combined with a freshly repaired parent as a new verified
+    # financial source. Preserve the legacy scope and show the contradiction.
+    assert fresh['estimates']==record['estimates']
+    candidate=fresh['estimate_discovery']['payload']['estimates'][0]
+    assert candidate['positions'][0]['group']['number']=='8' and candidate['totals']==[]
+    assert fresh['estimate_discovery']['financial_adoption']is False
+    assert any('прежние данные'in w for w in fresh['estimate_discovery']['warnings'])
+    assert {k:v for k,v in fresh.items()if k not in ('estimate_layout','estimate_discovery')}=={
+        k:v for k,v in record.items()if k not in ('estimate_layout','estimate_discovery')}
     assert documents.READER_VERSION==18
 
 

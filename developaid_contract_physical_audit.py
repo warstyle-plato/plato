@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import copy
 import datetime as dt
+from collections import Counter
 from developaid_contract_fact import match
 from developaid_monitor_statement_union import _unit
 
@@ -17,6 +18,56 @@ def _matched_sources(current, fact):
         yield item, evidence, match(evidence, current.get('estimates') or [])
 
 
+def _cutoff_periods(current, fact, cut):
+    """Index selected future evidence; absence and raw cumulative zero never enter."""
+    rows = fact.get('cutoff_source_periods') or []
+    if not rows or fact.get('note'):
+        return {}
+    blocked = {(r.get('estimate'), r.get('index')) for r in fact.get('rds_unread') or []}
+    for row in fact.get('review') or []:
+        at = match(row, current.get('estimates') or [])
+        if not isinstance(at, str):
+            blocked.add(at[:2])
+    found = {}
+    for row in rows:
+        at = row.get('estimate'), row.get('index')
+        found.setdefault(at, []).append(row)
+    def future(row):
+        try:
+            end = dt.date.fromisoformat(row['end'])
+            return (row.get('eligible') is True and end > dt.date.fromisoformat(cut)
+                    and (not row.get('start') or dt.date.fromisoformat(row['start']) <= end))
+        except (ValueError, TypeError, KeyError):
+            return False
+    catalog = {}
+    for row in fact.get('cutoff_source_catalog') or []:
+        catalog.setdefault((row.get('estimate'), row.get('index')), []).append(row)
+    selected = {}
+    for row in fact.get('cutoff_selected_periods') or []:
+        selected.setdefault(row.get('signature'), []).append(row)
+    start = current.get('start')
+    def outside_scope(row):
+        try:
+            end = dt.date.fromisoformat(row['end'])
+            return (row.get('dated') is True and
+                    (end > dt.date.fromisoformat(cut) or start and end < dt.date.fromisoformat(start)))
+        except (ValueError, TypeError, KeyError):
+            return False
+    result = {}
+    for at, rows in found.items():
+        raw = catalog.get(at) or []
+        required = [s for row in raw for s in row['signatures']]
+        if (at in blocked or not raw or not required or not all(isinstance(s, str) for s in required)
+                or not all(future(r) for r in rows)):
+            continue
+        counts = Counter(required)
+        if (any(len(selected.get(s) or []) != count for s, count in counts.items()) or
+                not all(outside_scope(row) for s in counts for row in selected[s])):
+            continue
+        result[at] = {'periods': rows, 'covered_source_rows': len(raw)}
+    return result
+
+
 def prepare(current, fact, cut):
     """One audit callable for one immutable RDS build; never a shared cache.
 
@@ -24,22 +75,71 @@ def prepare(current, fact, cut):
     no precomputed identities, and every new build binds a fresh full catalog
     and source snapshot. Keep preparation lazy for a table with no leaf rows.
     """
-    matched = None
+    matched, cutoff = None, None
     def audit(position, identity, observed, binding):
-        nonlocal matched
+        nonlocal matched, cutoff
         if matched is None:
             matched = tuple(_matched_sources(current, fact))
-        return _position_audit(position, identity, current, fact, observed, binding, cut, matched)
+            cutoff = _cutoff_periods(current, fact, cut)
+        return _position_audit(position, identity, current, fact, observed, binding, cut, matched, cutoff)
     return audit
 
 
 def position_audit(position, identity, current, fact, observed, binding, cut):
     """Standalone audit retains the original uncached native matching path."""
     return _position_audit(position, identity, current, fact, observed, binding, cut,
-                           _matched_sources(current, fact))
+                           _matched_sources(current, fact), _cutoff_periods(current, fact, cut))
 
 
-def _position_audit(position, identity, current, fact, observed, binding, cut, matched):
+def qualify_schedule(current, fact, cut):
+    """Qualify KS-6a work evidence once, before canonical schedule control.
+
+    Cash stays in its existing accumulators. A cumulative source number is
+    not an accepted physical increment, including when that number is zero.
+    Keep every RDS identity even when several rows share a position key.
+    """
+    from developaid_contract_schedule_links import position_key
+    audit = prepare(current, fact, cut)
+    observed = {}
+    for row in fact.get('rds_positions') or []:
+        observed.setdefault((row['estimate'], row['index']), []).append(row)
+    lines = {}
+    for e, estimate in enumerate(current.get('estimates') or []):
+        if estimate.get('scope') == 'accepted':
+            continue
+        bindings = {}
+        for binding in (estimate.get('links') or {}).get('positions') or []:
+            if binding.get('status') in ('proposed', 'confirmed'):
+                bindings.setdefault(binding.get('key'), []).append(binding)
+        for i, position in enumerate(estimate.get('positions') or []):
+            key = position_key(position)
+            for binding in bindings.get(key) or []:
+                work = binding.get('work_amount', (position.get('amount') or {}).get('work'))
+                material = binding.get('material_amount', (position.get('amount') or {}).get('material'))
+                if work == 0 and material not in (None, 0):
+                    continue  # A supply-only RDS component is not installation.
+                candidates = observed.get((e, i)) or []
+                own = candidates[0] if len(candidates) == 1 else None
+                proof = audit(position, (e, i), own, binding)
+                known = numeric(proof['accepted_work_quantity'])
+                money_known = bool(own and own.get('work_observed') and
+                                   own.get('periods') and numeric(own.get('work_amount')))
+                if proof['state'] == 'before_first_dated_period':
+                    money_known = proof['cutoff_money_known']
+                qualified = {'key': key, 'estimate': e, 'index': i,
+                    'known': known, 'money_known': money_known,
+                    'accepted_work_quantity': proof['accepted_work_quantity'],
+                    'state': proof['state'], 'reason': proof['reason']}
+                for target in binding.get('lines') or []:
+                    if target.get('share'):
+                        lines.setdefault(target['code'], []).append(qualified)
+    return {'schema': 'ks6a-work-qualification-v1', 'lines': [
+        {'code': code, 'known': all(p['known'] for p in positions),
+         'money_known': all(p['money_known'] for p in positions), 'positions': positions}
+        for code, positions in lines.items()]}
+
+
+def _position_audit(position, identity, current, fact, observed, binding, cut, matched, cutoff):
     sources, rejected = [], []
     for item, evidence, linked in matched:
         if isinstance(linked, str):
@@ -77,8 +177,25 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
                 and isinstance(event.get('source'), dict) and event['source']):
             accepted_events.append(copy.deepcopy(event))
     linked_sources = [source for source in sources if source['match_status'] == 'linked']
+    details = [row.get('reason') for row in fact.get('rds_unread') or []
+               if (row.get('estimate'),row.get('index')) == identity and row.get('reason')]
+    coverage = (cutoff or {}).get(identity) or {}
+    periods = coverage.get('periods') or []
+    from developaid_contract_schedule_links import position_key
+    # This is the existing period-end cutoff rule, not a fictional dated zero
+    # event or a claim that the cumulative source contains an accepted zero.
+    cutoff_zero = bool(not known and observed is None and periods and linked_sources
+                       and not rejected and not details
+                       and coverage.get('covered_source_rows') == len(linked_sources)
+                       and all(p.get('key') == position_key(position) for p in periods)
+                       and all(s['period_count'] > 0 for s in linked_sources))
     derived_zero = quantity == 0 and any('нулевой суммой' in basis.lower() for x in linked_sources for basis in x['quantity_bases'])
-    if known and derived_zero:
+    if cutoff_zero:
+        known, quantity, state = True, 0.0, 'before_first_dated_period'
+        reason = ('Пригодные датированные периоды этой позиции заканчиваются после среза. '
+                  'По принятому правилу окончания периода накопленный объём на срез равен нулю; '
+                  'новый период или дата выполнения не добавлены.')
+    elif known and derived_zero:
         state = 'accounted_zero_physical_unknown'
         reason = ('По КС учтено 0 работ: ноль выведен из нулевой стоимости компонента, а ячейка объёма пуста. '
                   'Это не подтверждённый физический ноль на площадке. Поставка известна отдельно; физический объём требует подтверждения.')
@@ -103,8 +220,6 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
         state, reason = 'processing_or_component_gap', ' '.join(observed.get('reasons') or []) or 'Запись есть, но компонент работ не определён.'
     else:
         state, reason = 'source_missing', 'Исходная строка КС для этой позиции не найдена.'
-    details = [row.get('reason') for row in fact.get('rds_unread') or []
-               if (row.get('estimate'),row.get('index')) == identity and row.get('reason')]
     if details:
         reason += ' '+ '; '.join(dict.fromkeys(details))
     estimates = current.get('estimates') or []
@@ -115,5 +230,7 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
         'accepted_work_quantity':quantity, 'accounted_work_quantity':(observed or {}).get('work_quantity'), 'accepted_material_quantity':(observed or {}).get('material_quantity'),
         'accepted_sources':(observed or {}).get('sources') or [],
         'accepted_events':accepted_events if known else [],
+        **({'cutoff_money_known':all(p['money_known'] for p in periods),
+            'cutoff_source_periods':copy.deepcopy(periods)} if cutoff_zero else {}),
         'gpr_binding':binding, 'conversion':'1:1' if known else None,
         'schedule_reason':(binding or {}).get('reason') or ''}

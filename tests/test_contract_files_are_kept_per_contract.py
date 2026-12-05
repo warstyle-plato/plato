@@ -67,6 +67,26 @@ def test_two_files_of_one_edition_are_both_kept_and_named(store):
     assert "ещё и файлом «ДС4.pdf»" in second["warnings"][0]
 
 
+def test_cost_and_schedule_annexes_of_the_same_edition_do_not_require_choosing_one(store):
+    files.store("Учебный", ROW, "Расчёт.pdf", estimate_pdf())
+    files.store("Учебный", ROW, "График.pdf", schedule_pdf(title=TITLE))
+    listed = files.listing("Учебный", CONTRACT)["documents"]
+    assert len(listed) == 2
+    assert files._edition(listed[0]) == files._edition(listed[1])
+    assert {files._content_role(record) for record in listed} == {
+        frozenset({"estimate"}), frozenset({"schedule"})}
+    assert all("какой из файлов действующий" not in warning
+               for record in listed for warning in record["warnings"])
+
+
+def test_scan_parts_and_header_only_files_do_not_establish_a_competing_content_role():
+    raw = {"contract": {"number": "12-ТСТ", "date": "2025-09-01"}}
+    assert files._content_role(raw) is None
+    for scan in ({"confirmed_at": "2026-03-01T10:00:00+00:00"}, {"confirmed_at": None}):
+        assert files._content_role({**raw, "scan": scan,
+                                    "estimates": [{"positions": [{"number": "1"}]}]}) is None
+
+
 def test_a_newer_reader_reads_the_kept_pdf_again(store, monkeypatch):
     files.store("Учебный", ROW, "ДС4.pdf", estimate_pdf())
     calls = []

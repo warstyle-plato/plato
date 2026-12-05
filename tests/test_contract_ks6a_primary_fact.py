@@ -133,8 +133,13 @@ def test_confirmation_note_opens_the_existing_upload_picker_without_blocking_the
     from test_monitor_cumulative_controls import browser_page
     from tests.test_contract_card_confirms_and_chooses_links import CONTRACT, _serve
     from tests.test_contract_fact_dates_ks6_periods_by_acts import _row, WALLS
+    from tests.test_contract_fact_prices_ks_by_the_edition import _item
 
-    row = _row(WALLS, summary=[('1', '2026-01-31', 2000), ('2', '2026-02-03', 4000)])
+    # The whole matched-plan percentage also needs source evidence for the
+    # other linked position; its absence is not a physical zero.
+    slab_zero = _item('1.2', 'Устройство плит перекрытия',
+        (0, 0, '2026-02-01', '2026-02-03'), source={'filename': 'КС-6а.xlsx', 'row': 20})
+    row = _row(WALLS, slab_zero, summary=[('1', '2026-01-31', 2000), ('2', '2026-02-03', 4000)])
     with browser_page(width) as (page, _, errors):
         _serve(page, [], cut='2026-02-04', acts=fact.acts(row))
         page.locator('#contractsTab').click()
