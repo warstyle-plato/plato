@@ -10,11 +10,6 @@ from lxml import etree, html
 
 import developaid_management_report as report_renderer
 
-SUMMARY_TILES = {
-    'Рабочих в среднем в день', 'Выбрано у банка', 'Остаток лимита банка',
-    'Потребность в допфинансировании', 'Потребность в допфинансировании банка',
-    'Дефицит на достройку', 'Хватит ли эскроу на погашение кредита',
-}
 BUDGET_TILES = {'Утверждённый бюджет', 'Лимит банка', 'Оплачено с начала проекта',
                 'Осталось по смете после всех оплат'}
 DEDICATED_TOPICS = {'Стройка', 'Срок', 'Корпуса', 'Натуральный факт', 'Отстающие работы',
@@ -70,7 +65,7 @@ def sections(report: dict) -> dict:
     source = html.fragment_fromstring(report_renderer.render_html(report), create_parent='div')
     blocks = {node.get('data-executive-block'): node
               for node in source.xpath('./*[@data-executive-block]')}
-    if not set(sum((list(v) for v in GROUPS.values()), [])).issubset(blocks):
+    if not set(sum((list(v) for v in GROUPS.values()), [])).union({'cover'}).issubset(blocks):
         raise ValueError('Executive report presentation boundaries are missing')
     cards = report_renderer.tiles(report)
     result = {}
@@ -90,8 +85,9 @@ def sections(report: dict) -> dict:
                     summary = etree.SubElement(details, 'summary'); summary.text = title
                     details.append(topic)
                     chosen[index] = details
-            cover = report_renderer._tiles_html([c for c in cards if c['label'] in SUMMARY_TILES],
-                                                report_renderer.tiles_footnote(report))
+            # The overview keeps the complete authoritative cover, including
+            # every value, qualification and signal in the renderer's order.
+            cover = html.tostring(blocks['cover'], encoding='unicode')
         elif key == 'budget':
             cover = ('<section data-budget-panel="overview">' +
                      report_renderer._tiles_html([c for c in cards if c['label'] in BUDGET_TILES]) + '</section>')
@@ -100,7 +96,7 @@ def sections(report: dict) -> dict:
         else:
             cover = ''
         content = _fragment(html.fragments_fromstring(cover) + chosen) if cover else _fragment(chosen)
-        if key == 'budget':
+        if key in {'report', 'budget'}:
             # This one fixed in-app destination is added after source HTML has
             # been sanitized; uploaded links never acquire this capability.
             node = html.fragment_fromstring(content, create_parent='div')
