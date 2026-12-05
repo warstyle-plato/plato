@@ -132,6 +132,14 @@ MARKET_LABELS = {
     'installment': 'Рассрочка', 'same_class': 'Тот же класс', 'same_kind': 'Тот же вид жилья',
     'pace_reference': 'Период сравнения', 'peer_count': 'Соседей с данными',
     'peer_total': 'Соседей в выборке', 'kind': 'Вид жилья', 'known': 'Известно',
+    'banks': 'Банки', 'banks_deals': 'Ипотечных сделок', 'deals': 'Сделок',
+    'company_pct': 'Юридические лица, %', 'person_pct': 'Физические лица, %',
+    'resale_deals': 'Переуступок', 'mortgage_median_pct': 'Медианная доля ипотеки, %',
+    'programs': 'Программы рассрочки', 'down_payment_pct': 'Первый взнос, %',
+    'term_months': 'Срок, месяцев', 'keys_before_payment': 'Ключи до полной оплаты',
+    'price_terms': 'Условия цены рассрочки', 'offering': 'Предлагают рассрочку',
+    'down_payment': 'Первый взнос', 'term': 'Срок',
+    'vs_down_payment_pct': 'Отличие первого взноса, %', 'vs_term_pct': 'Отличие срока, %',
 }
 
 
@@ -144,15 +152,20 @@ def _value(value) -> str:
     return str(value)
 
 
-def _market_values(value: dict, prefix: str = '') -> list[tuple[str, str]]:
+def _market_values(value: dict, prefix: str = '', *, names: bool = False) -> list[tuple[str, str]]:
     rows = []
     for key, item in value.items():
         if key == 'title': continue
-        label = MARKET_LABELS.get(key)
+        label = MARKET_LABELS.get(key) or (str(key) if names else None)
         if isinstance(item, dict):
             nested_title = item.get('title') or label
             if nested_title:
-                rows.extend(_market_values(item, prefix + str(nested_title) + ' · '))
+                rows.extend(_market_values(item, prefix + str(nested_title) + ' · ',
+                                           names=key in {'banks', 'rooms', 'price_terms'}))
+        elif label and isinstance(item, list):
+            for entry in item:
+                if isinstance(entry, dict): rows.extend(_market_values(entry, prefix + label + ' · '))
+                elif isinstance(entry, str): rows.append((prefix + label, entry))
         elif label and (isinstance(item, (str, int, float, bool)) or item is None):
             rows.append((prefix + label, _value(item)))
     return rows
@@ -167,6 +180,12 @@ def market(data: dict) -> str:
            '. При выборе прошлой даты проекта рынок показывает свою фактическую дату, а не исторический срез.</p>']
     for key in ('headline', 'text'):
         if analysis.get(key): out.append('<p>' + escape(str(analysis[key])) + '</p>')
+    rows = [('Наш проект', subject.get('metrics') or {})] + [
+        (str(p.get('name') or 'Проект сравнения'), p) for p in data.get('peers') or []]
+    for field, title, unit in (('price_per_sqm', 'Цена метра: проект и окружение', '₽/м²'),
+                               ('units_per_month', 'Темп продаж: проект и окружение', 'лотов/мес')):
+        out.append(report_renderer.charts.bar_chart(title, [name for name, _ in rows],
+            [{'name': unit, 'values': [row.get(field) for _, row in rows]}], unit, digits=1))
     for block in data.get('blocks') or []:
         out.append('<section class="market-result"><h3>' + escape(str(block.get('title') or 'Результат')) + '</h3>')
         finding = (analysis.get('blocks') or {}).get(block.get('code')) or {}

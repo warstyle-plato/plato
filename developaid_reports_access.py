@@ -59,14 +59,24 @@ def _prepare(root: Path) -> None:
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
 
+def password_bytes(password, *, new: bool = False) -> bytes:
+    status, code, detail = ((422, 'password_invalid', 'Задайте отдельный пароль длиной от 12 до 256 символов.')
+                            if new else (401, 'unauthorized', 'Пароль не подошёл.'))
+    if type(password) is not str or not (12 if new else 1) <= len(password) <= 256:
+        raise AccessProblem(status, code, detail)
+    try:
+        return password.encode('utf-8')
+    except UnicodeError:
+        raise AccessProblem(status, code, detail) from None
+
+
 def configure(password: str, root: Path | None = None) -> None:
     """The caller must first admit the current administrator, including setup."""
-    if type(password) is not str or not 12 <= len(password) <= 256:
-        raise AccessProblem(422, 'password_invalid', 'Задайте отдельный пароль длиной от 12 до 256 символов.')
+    encoded = password_bytes(password, new=True)
     root = root or directory()
     _prepare(root)
     salt = secrets.token_bytes(32)
-    digest = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, ITERATIONS).hex()
+    digest = hashlib.pbkdf2_hmac('sha256', encoded, salt, ITERATIONS).hex()
     with locked(root / 'access.json'):
         write_json(root / 'access.json', {'version': 1, 'iterations': ITERATIONS,
                    'salt': salt.hex(), 'password_hash': digest,
@@ -100,9 +110,8 @@ def login(password: str, client: str, root: Path | None = None) -> tuple[str, in
         config = _config(root)
         if not config:
             raise AccessProblem(503, 'not_configured', 'Пароль просмотра пока не задан. Попросите администратора настроить доступ.')
-        if type(password) is not str or not 1 <= len(password) <= 256:
-            raise AccessProblem(401, 'unauthorized', 'Пароль не подошёл.')
-        digest = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), bytes.fromhex(config['salt']), ITERATIONS).hex()
+        encoded = password_bytes(password)
+        digest = hashlib.pbkdf2_hmac('sha256', encoded, bytes.fromhex(config['salt']), ITERATIONS).hex()
         if not hmac.compare_digest(digest, config['password_hash']):
             raise AccessProblem(401, 'unauthorized', 'Пароль не подошёл.')
         cookie = secrets.token_urlsafe(32)

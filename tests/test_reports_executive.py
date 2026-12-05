@@ -64,7 +64,8 @@ def test_setup_requires_current_admin_before_reading_body(client):
     assert (access.directory() / 'access.json').stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize('bad', [ADMIN, MARKET, 'short', 'x' * 257, None, {'secret': 'do-not-echo'}])
+@pytest.mark.parametrize('bad', [ADMIN, MARKET, ' ' + ADMIN + ' ', '\t' + ADMIN + '\n',
+                                ' ' + MARKET + ' ', 'short', 'x' * 257, None, {'secret': 'do-not-echo'}])
 def test_setup_rejects_reused_or_invalid_password_without_echo(client, bad):
     response = configure(client, bad)
     assert response.status_code == 422
@@ -129,11 +130,23 @@ def test_cross_origin_and_forged_roles_are_rejected(client):
 
 
 def test_no_third_party_scripts_on_password_pages(client, monkeypatch):
-    monkeypatch.setenv('YANDEX_METRIKA_ID', '12345678')
+    import yandex_metrika
+    monkeypatch.setenv(yandex_metrika.ENV_NAME, '12345678')
     page = client.get('/reports/access')
     assert page.status_code == 200
     assert 'mc.yandex' not in page.text
     assert 'no-store' in page.headers['cache-control']
+
+
+def test_invalid_unicode_password_has_private_anonymous_errors(client):
+    response = client.post('/reports/admin/access', headers={'X-Developaid-Admin-Key': ADMIN, 'Content-Type': 'application/json'},
+                           content='{"password":"long-secret-\\ud800","confirmation":"long-secret-\\ud800"}')
+    assert response.status_code == 422
+    assert 'long-secret' not in response.text and 'no-store' in response.headers['cache-control']
+    assert configure(client).status_code == 200
+    response = client.post('/reports/api/login',headers={'Content-Type':'application/json'},content='{"password":"long-secret-\\ud800"}')
+    assert response.status_code == 401
+    assert 'long-secret' not in response.text and 'no-store' in response.headers['cache-control']
 
 
 def test_native_sections_keep_numbers_and_remove_editor_topics(monkeypatch, tmp_path):
@@ -176,7 +189,7 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
         def build_report(self, project, **kwargs):
             calls.append(('market', project))
             return {'subject': {'project_id': '1', 'project_name': project}, 'blocks': []}
-    monkeypatch.setattr(client.app.state, 'market_discovery_service', Market())
+    monkeypatch.setattr(client.app.state, 'market_discovery_service', Market(), raising=False)
     started = client.post('/reports/api/snapshot', json={'project': 'Учебный проект', 'date': executive.today(), 'period': 'week'})
     assert started.status_code == 202, started.text
     ticket = started.json()['ticket']

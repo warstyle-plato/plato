@@ -116,7 +116,7 @@ def install(app: FastAPI, core) -> None:
                      + [{'src': '/reports/icons/maskable-512.png', 'sizes': '512x512',
                          'type': 'image/png', 'purpose': 'maskable'}],
             'shortcuts': [{'name': title, 'url': '/reports/?section=' + key}
-                          for _key, href, _label, title, _access in SECTIONS],
+                          for key, _href, _label, title, _access in SECTIONS],
         }
         return Response(json.dumps(manifest, ensure_ascii=False),
                         media_type='application/manifest+json', headers=_NO_CACHE)

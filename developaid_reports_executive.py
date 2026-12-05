@@ -192,9 +192,10 @@ def install(app, core) -> None:
         password = value['password']
         if type(password) is not str or password != value['confirmation']:
             raise HTTPException(422, 'Пароль и подтверждение должны совпадать.')
+        access.password_bytes(password, new=True)
         # A viewer must never learn a password that is also an editor key.
         for existing in (os.getenv('DEVELOPAID_ADMIN_KEY', '').strip(), os.getenv('MARKET_CABINET_KEY', '').strip()):
-            if existing and hmac.compare_digest(password.encode(), existing.encode()):
+            if existing and hmac.compare_digest(password.strip().encode(), existing.encode()):
                 raise HTTPException(422, 'Задайте отдельный пароль, который отличается от действующих ключей.')
         await run_in_threadpool(access.configure, password)
         return {'ok': True}
