@@ -17,6 +17,209 @@ import stat
 
 SCHEMA = 'contract-gpr-calendar-v1'
 EVENTS = 'gpr-events.json'
+READ_OBSERVATION = 'gpr_read_observation'
+READ_SCHEMA = 'contract-gpr-read-observation-v1'
+READ_VERSION = 1
+READ_MAX_BYTES = 4 * 1024 * 1024
+READ_MAX_NODES = 100_000
+READ_MAX_LINES = 10_000
+READ_MAX_TEXT = 2 * 1024 * 1024
+_READ_SOURCE_FIELDS = ('reader', 'sha256', 'pages', 'contract', 'agreement', 'act', 'price', 'terms',
+    'scan', 'removed_at', 'signature_evidence', 'gpr_pending', 'gpr_discovery', 'price_reader_provenance')
+
+
+class ReadObservationProblem(ValueError):
+    pass
+
+
+def _read_bytes(value):
+    """Bound untrusted cached proposals before copying/encoding or publication."""
+    pending, nodes, characters = [(value, 0)], 0, 0
+    while pending:
+        item, depth = pending.pop()
+        nodes += 1
+        if nodes > READ_MAX_NODES or depth > 32:
+            raise ReadObservationProblem('Новый разбор ГПР превышает предел структуры.')
+        if type(item) is dict:
+            if len(item) > READ_MAX_NODES or any(type(k) is not str for k in item):
+                raise ReadObservationProblem('Структура нового разбора ГПР не подтверждена.')
+            characters += sum(len(k) for k in item)
+            pending.extend((v, depth+1) for v in item.values())
+        elif type(item) is list:
+            if len(item) > READ_MAX_NODES:
+                raise ReadObservationProblem('Новый разбор ГПР превышает предел структуры.')
+            pending.extend((v, depth+1) for v in item)
+        elif type(item) is str:
+            characters += len(item)
+        elif item is not None and type(item) not in (int, float, bool):
+            raise ReadObservationProblem('Значения нового разбора ГПР не подтверждены.')
+        elif type(item) is int and item.bit_length() > 4096 or type(item) is float and not math.isfinite(item):
+            raise ReadObservationProblem('Число в новом разборе ГПР не подтверждено.')
+        if characters > READ_MAX_TEXT:
+            raise ReadObservationProblem('Текст нового разбора ГПР превышает предел.')
+    raw = json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+    if len(raw) > READ_MAX_BYTES:
+        raise ReadObservationProblem('Метаданные нового разбора ГПР превышают 4 МиБ.')
+    return raw
+
+
+def _read_hash(value):
+    return hashlib.sha256(_read_bytes(value)).hexdigest()
+
+
+def retained_source(record):
+    """Presence is part of the operand: missing is not null, false or zero."""
+    return {k: {'present': k in record, 'value': record.get(k)} for k in _READ_SOURCE_FIELDS}
+
+
+def retained_schedule(record):
+    return {'present': 'schedule' in record, 'value': record.get('schedule')}
+
+
+def read_source_preimage(record):
+    """Withdrawal changes eligibility, never the PDF's parser-read content."""
+    return {k: v for k, v in retained_source(record).items() if k != 'removed_at'}
+
+
+def _read_schedule_versions(record):
+    from developaid_contract_documents import READER_VERSION, GPR_READER_VERSION, RELATIVE_GPR_READER_VERSION
+    if type(record.get('reader')) is not int or record['reader'] != READER_VERSION:
+        return  # Global-reader migration remains a separate policy.
+    schedule = record.get('schedule')
+    if schedule is not None and type(schedule) is not dict:
+        raise ReadObservationProblem('Сохранённый ГПР повреждён; источник не изменён.')
+    for key, installed in (('reader_version', GPR_READER_VERSION),
+                           ('relative_interval_reader_version', RELATIVE_GPR_READER_VERSION)):
+        value = (schedule or {}).get(key)
+        if value is not None and (type(value) is not int or value < 0 or value > installed):
+            raise ReadObservationProblem('Версия сохранённого компонента ГПР не поддерживается.')
+
+
+def _read_observation(record, *, active=True):
+    from developaid_contract_documents import READER_VERSION, GPR_READER_VERSION, RELATIVE_GPR_READER_VERSION, MAX_PAGES
+    value = record.get(READ_OBSERVATION)
+    if READ_OBSERVATION not in record:
+        return None
+    keys = {'schema', 'reader_version', 'source_pdf_sha256', 'read_source_preimage_sha256', 'active_schedule_sha256',
+        'parser_reader', 'gpr_reader', 'relative_gpr_reader', 'coverage', 'candidate_state', 'candidate',
+        'candidate_sha256', 'state', 'financial_adoption', 'excluded_from_active_calculation'}
+    if type(value) is not dict or set(value) != keys:
+        raise ReadObservationProblem('Сохранённое наблюдение ГПР повреждено; источник не изменён.')
+    if type(record.get('reader')) is not int or record['reader'] != READER_VERSION:
+        raise ReadObservationProblem('Наблюдение не подтверждает общую миграцию версии документа.')
+    _read_schedule_versions(record)
+    _read_bytes(value)
+    versions = (('reader_version', READ_VERSION), ('parser_reader', READER_VERSION),
+                ('gpr_reader', GPR_READER_VERSION), ('relative_gpr_reader', RELATIVE_GPR_READER_VERSION))
+    for key, installed in versions:
+        if type(value[key]) is not int or value[key] <= 0 or value[key] > installed:
+            raise ReadObservationProblem('Версия наблюдения ГПР не поддерживается; источник не изменён.')
+    hashes = ('source_pdf_sha256', 'read_source_preimage_sha256', 'active_schedule_sha256', 'candidate_sha256')
+    if any(type(value[k]) is not str or re.fullmatch('[a-f0-9]{64}', value[k]) is None for k in hashes):
+        raise ReadObservationProblem('Исходник наблюдения ГПР не подтверждён.')
+    candidate, coverage = value['candidate'], value['coverage']
+    if (value['schema'] != READ_SCHEMA or value['state'] != 'pending_source_review'
+            or value['financial_adoption'] is not False or value['excluded_from_active_calculation'] is not True
+            or type(candidate) is not dict or set(candidate) != {'schedule', 'contract', 'agreement', 'signature_evidence'}
+            or any(candidate[k] is not None and type(candidate[k]) is not dict
+                   for k in ('contract', 'agreement', 'signature_evidence'))
+            or candidate['schedule'] is not None and (type(candidate['schedule']) is not dict
+                or type(candidate['schedule'].get('lines')) is not list
+                or len(candidate['schedule']['lines']) > READ_MAX_LINES)
+            or value['candidate_sha256'] != _read_hash(candidate)
+            or value['candidate_state'] != ('recognized' if (candidate['schedule'] or {}).get('lines') else 'not_recognized')):
+        raise ReadObservationProblem('Найденный ГПР не подтверждён как отдельное предложение.')
+    if candidate['schedule'] is not None:
+        if any(type(line) is not dict for line in candidate['schedule']['lines']):
+            raise ReadObservationProblem('Строки найденного ГПР не подтверждены.')
+        for line in candidate['schedule']['lines']:
+            if (any(line.get(k) is not None and type(line[k]) is not str for k in ('code', 'name', 'unit'))
+                    or line.get('quantity') is not None and type(line['quantity']) not in (int, float)
+                    or any(line.get(k) is not None and (type(line[k]) is not str or day(line[k]) is None)
+                           for k in ('start', 'finish'))):
+                raise ReadObservationProblem('Значения строки найденного ГПР не подтверждены.')
+        for key, installed in (('reader_version', GPR_READER_VERSION),
+                               ('relative_interval_reader_version', RELATIVE_GPR_READER_VERSION)):
+            if key in candidate['schedule'] and (type(candidate['schedule'][key]) is not int
+                    or not 0 < candidate['schedule'][key] <= installed):
+                raise ReadObservationProblem('Версия найденного ГПР не поддерживается.')
+    count = record.get('pages')
+    if (type(count) is not int or not 0 < count <= MAX_PAGES or type(coverage) is not dict
+            or set(coverage) != {'source_pdf_sha256', 'page_count', 'pages_inspected', 'coverage', 'method'}
+            or coverage['source_pdf_sha256'] != record.get('sha256') or type(coverage['page_count']) is not int
+            or coverage['page_count'] != count or type(coverage['pages_inspected']) is not list
+            or any(type(n) is not int for n in coverage['pages_inspected'])
+            or coverage['pages_inspected'] != list(range(1, count+1))
+            or coverage['coverage'] != 'full_native_document' or coverage['method'] != 'native_text_and_rules'
+            or value['source_pdf_sha256'] != record.get('sha256')
+            or value['read_source_preimage_sha256'] != _read_hash(read_source_preimage(record))
+            or active and value['active_schedule_sha256'] != _read_hash(retained_schedule(record))):
+        raise ReadObservationProblem('Наблюдение ГПР относится к другому действующему источнику.')
+    return value
+
+
+def read_observation_current(record):
+    _read_schedule_versions(record)
+    value = _read_observation(record)
+    if value is None:
+        return False
+    from developaid_contract_documents import READER_VERSION, GPR_READER_VERSION, RELATIVE_GPR_READER_VERSION
+    return all(value[k] == version for k, version in (('reader_version', READ_VERSION),
+        ('parser_reader', READER_VERSION), ('gpr_reader', GPR_READER_VERSION),
+        ('relative_gpr_reader', RELATIVE_GPR_READER_VERSION)))
+
+
+def observe_read(old, parsed):
+    import developaid_contract_documents as documents
+    if (type(old.get('reader')) is not int or old['reader'] != documents.READER_VERSION
+            or type(parsed.get('reader')) is not int or parsed['reader'] != documents.READER_VERSION
+            or old.get('sha256') != parsed.get('sha256') or old.get('pages') != parsed.get('pages')
+            or type(old.get('pages')) is not int or type(parsed.get('pages')) is not int
+            or old.get('scan') is not None or parsed.get('scan') is not None
+            or old.get('act') or parsed.get('act')):
+        raise ReadObservationProblem('Нативный компонент ГПР не подтверждён; прежний график сохранён.')
+    layout = parsed.get('estimate_layout') or {}
+    coverage = {k: copy.deepcopy(layout.get(k)) for k in
+                ('source_pdf_sha256', 'page_count', 'pages_inspected', 'coverage', 'method')}
+    candidate = {k: copy.deepcopy(parsed.get(k)) for k in ('schedule', 'contract', 'agreement', 'signature_evidence')}
+    value = {'schema': READ_SCHEMA, 'reader_version': READ_VERSION, 'source_pdf_sha256': old['sha256'],
+        'read_source_preimage_sha256': _read_hash(read_source_preimage(old)),
+        'active_schedule_sha256': _read_hash(retained_schedule(old)),
+        'parser_reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
+        'relative_gpr_reader': documents.RELATIVE_GPR_READER_VERSION, 'coverage': coverage,
+        'candidate_state': 'recognized' if (candidate['schedule'] or {}).get('lines') else 'not_recognized',
+        'candidate': candidate, 'candidate_sha256': _read_hash(candidate), 'state': 'pending_source_review',
+        'financial_adoption': False, 'excluded_from_active_calculation': True}
+    _read_observation({**old, READ_OBSERVATION: value})
+    prior = _read_observation(old)
+    if prior is not None:
+        if _read_bytes(prior) != _read_bytes(value):
+            raise ReadObservationProblem('Найденный ГПР отличается от сохранённого предложения; оно не заменено.')
+        return copy.deepcopy(prior)
+    return value
+
+
+def read_observation_previews(records, *, active=True):
+    result = []
+    for record in records:
+        if record.get('removed_at'):
+            continue
+        value = _read_observation(record, active=active)
+        if value is not None:
+            result.append({'source': {'sha256': record['sha256'], 'filename': record.get('filename') or '',
+                'pages': value['coverage']['pages_inspected']}, **copy.deepcopy(value)})
+    _read_bytes(result)
+    return result
+
+
+def visible_read_observations(result):
+    # Listing alone verifies raw active hashes before calendar/anchor display overlays.
+    # Export receives those overlays and rebinds the exact stored sibling/source.
+    values = read_observation_previews(result.get('documents') or [], active=False)
+    shown = (result.get('gpr') or {}).get('read_observations', [])
+    if type(shown) is not list or _read_bytes(values) != _read_bytes(shown):
+        raise ReadObservationProblem('Показанное предложение ГПР изменилось; откройте карточку заново.')
+    return values
 
 
 def digest(value):

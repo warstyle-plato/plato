@@ -72,7 +72,9 @@ def _corpus(project, cut):
 
 
 def _plan(project, cut, context, groups, read, source_context):
-    inventories, stale_by_key = [], {}
+    inventories, stale_by_key, descriptors = [], {}, {}
+    import developaid_contract_gpr as gpr
+    import developaid_contract_price_provenance as provenance
     for members, correction in groups:
         inventory = identity.metadata_inventory(project, list(members), correction=correction, _read=read.inventory())
         inventories.append({'members': members, 'correction': correction, 'bindings': inventory})
@@ -94,6 +96,23 @@ def _plan(project, cut, context, groups, read, source_context):
                 if isinstance(reader, bool) or not isinstance(reader, int) or not 0 < reader <= documents.READER_VERSION:
                     raise files.ContractFilesProblem('Версия сохранённого разбора не поддерживается. '
                                                      'Документ не изменён; требуется проверка его версии.')
+                schedule = record.get('schedule')
+                if schedule is not None and type(schedule) is not dict:
+                    raise files.ContractFilesProblem('Сохранённый компонент ГПР повреждён.')
+                descriptors[key] = {'raw_id': key[0], 'document_sha256': key[1],
+                    'metadata_sha256': document['metadata']['sha256'], 'reader': reader,
+                    'refresh_kind': 'components' if reader == documents.READER_VERSION else 'global',
+                    'components': sorted(files._component_refresh_fields(record)),
+                    'protected_source_sha256': gpr._read_hash(gpr.retained_source(record)),
+                    'active_schedule_sha256': gpr._read_hash(gpr.retained_schedule(record)),
+                    'price_component_sha256': store.digest(provenance.component(record)),
+                    'signature_sha256': store.digest(record.get('signature_evidence')),
+                    'schedule': {'present': 'schedule' in record,
+                        'lines': len((schedule or {}).get('lines') or []),
+                        'reader': (schedule or {}).get('reader_version'),
+                        'relative_reader': (schedule or {}).get('relative_interval_reader_version'),
+                        'pending_present': 'gpr_pending' in record, 'pending': record.get('gpr_pending')},
+                    'approved_price_priority': key == price_key or descriptors.get(key, {}).get('approved_price_priority') is True}
                 # Preserve the full human-approved preimage before upgrading
                 # any unrelated document in the same source-selection group.
                 target = (0 if key == price_key else 1, key, members, correction)
@@ -107,11 +126,20 @@ def _plan(project, cut, context, groups, read, source_context):
     guard = store.digest({'project_scope': store.project_scope(project), 'cut': cut,
         'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
         'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
+        'gpr_read_observation_schema': gpr.READ_SCHEMA, 'gpr_read_observation_reader': gpr.READ_VERSION,
         'estimate_composition_reader': composition.READER_VERSION,
         'estimate_reader': documents.ESTIMATE_READER_VERSION,
         'estimate_layout_reader': documents.ESTIMATE_LAYOUT_READER_VERSION,
         'source_context': source_context, 'groups': inventories})
-    return guard, stale, inventories
+    details = [descriptors[item[1]] for item in stale]
+    counts = {'total': len(details), 'global': sum(d['refresh_kind'] == 'global' for d in details),
+              'components': {}, 'recognized_not_pending_schedules': sum(
+                  d['schedule']['lines'] > 0 and not d['schedule']['pending'] for d in details)}
+    for descriptor in details:
+        for field in descriptor['components']:
+            counts['components'][field] = counts['components'].get(field, 0)+1
+    return guard, stale, inventories, {'documents': details, 'counts': counts,
+        'component_counts_overlap': True}
 
 
 def _sealed(inventories, own_writes, *, after=False):
@@ -156,7 +184,7 @@ def prepare(project: str, cut: str, expected_guard: str = '') -> dict:
             for identifier in sorted({identifier for pair, _ in groups for identifier in pair}):
                 locks.enter_context(files._locked(identity._safe_path(project, 'contract_documents', identifier)))
             before_read = proof.phase()
-            guard, stale, before = _plan(project, cut, context, groups, before_read, source_context)
+            guard, stale, before, details = _plan(project, cut, context, groups, before_read, source_context)
             if expected_guard and expected_guard != guard:
                 raise PreparationChanged('Источники или документы изменились после начала обновления. '
                                          'Обновите договоры; уже прочитанные документы сохранены.')
@@ -170,12 +198,16 @@ def prepare(project: str, cut: str, expected_guard: str = '') -> dict:
                     selected_documents=frozenset({key}), _proof_budget=proof, _future_price_passes=1) or {}
                 processed = 1
                 previous_count = len(stale)
-                guard, stale, after = _plan(project, cut, context, groups, after_read, source_context)
+                guard, stale, after, details = _plan(project, cut, context, groups, after_read, source_context)
                 if (len(stale) != previous_count-1 or set(own_writes) != {key}
                         or _sealed(before, own_writes) != _sealed(after, own_writes, after=True)):
                     raise PreparationChanged('Состав обновляемых документов изменился. Обновите договоры.')
             if store.load(project)['head'] != context.head or _corpus(project, cut) != source_context:
                 raise PreparationChanged('Источники изменились во время обновления документов. Обновите договоры.')
             store.assert_namespace(project)
-            return {'guard': guard, 'remaining': len(stale), 'processed': processed,
-                    'limit': identity.MAX_FILES, 'reader': documents.READER_VERSION, 'done': not stale}
+            result = {'guard': guard, 'remaining': len(stale), 'processed': processed,
+                    'limit': identity.MAX_FILES, 'reader': documents.READER_VERSION, 'done': not stale,
+                    'metadata_plan': details}
+            if len(details['documents']) > identity.MAX_FILES or len(store.canonical(result)) > 16*1024*1024:
+                raise files.ContractFilesProblem('Результат подготовки документов превышает допустимый размер.')
+            return result
