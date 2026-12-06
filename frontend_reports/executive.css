@@ -302,3 +302,7 @@
   .executive-finance-actions, .executive-finance-open { display: none !important; }
   .executive-section-actions, #reportsCommentaryRetry { display: none !important; }
 }
+
+#reportsProjectCurrent{margin:0 0 1rem}
+#reportsProgress{width:min(100%,24rem);accent-color:currentColor}
+#reportsProgressText{font-variant-numeric:tabular-nums}

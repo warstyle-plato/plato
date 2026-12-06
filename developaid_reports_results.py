@@ -185,30 +185,6 @@ def _market_values(value: dict, prefix: str = '', *, names: bool = False) -> lis
 
 
 def market(data: dict) -> str:
-    """Display ready native market metrics; never derive a comparison here."""
-    subject = data.get('subject') or {}
-    analysis = data.get('analysis') or {}
-    out = ['<h2>Рынок проекта</h2>', '<p>' + escape(str(subject.get('project_name') or subject.get('query') or '')) + '</p>',
-           '<p class="source">Актуальный срез рыночного источника: ' + escape(str(data.get('retrieved_at') or 'дата не указана')) +
-           '. При выборе прошлой даты проекта рынок показывает свою фактическую дату, а не исторический срез.</p>']
-    for key in ('headline', 'text'):
-        if analysis.get(key): out.append('<p>' + escape(str(analysis[key])) + '</p>')
-    rows = [('Наш проект', subject.get('metrics') or {})] + [
-        (str(p.get('name') or 'Проект сравнения'), p) for p in data.get('peers') or []]
-    for field, title, unit in (('price_per_sqm', 'Цена метра: проект и окружение', '₽/м²'),
-                               ('units_per_month', 'Темп продаж: проект и окружение', 'лотов/мес')):
-        out.append(report_renderer.charts.bar_chart(title, [name for name, _ in rows],
-            [{'name': unit, 'values': [row.get(field) for _, row in rows]}], unit, digits=1))
-    for block in data.get('blocks') or []:
-        out.append('<section class="market-result"><h3>' + escape(str(block.get('title') or 'Результат')) + '</h3>')
-        finding = (analysis.get('blocks') or {}).get(block.get('code')) or {}
-        if finding.get('text'): out.append('<p>' + escape(str(finding['text'])) + '</p>')
-        for key, title in (('subject', 'Наш проект'), ('peers', 'Сопоставимые проекты'), ('city', 'Город и класс')):
-            rows = _market_values(block.get(key) or {})
-            if rows:
-                out.append('<h4>' + title + '</h4><table><tbody>' + ''.join(
-                    '<tr><th>' + escape(label) + '</th><td>' + escape(value) + '</td></tr>' for label, value in rows) + '</tbody></table>')
-        for note in block.get('notes') or []:
-            out.append('<p class="source">' + escape(str(note)) + '</p>')
-        out.append('</section>')
-    return ''.join(out)
+    """A read-only snapshot rendered by the exact native Cabinet report."""
+    from market_search.market_snapshot import frame
+    return frame(data)

@@ -69,8 +69,8 @@
     $('reportsSectionNumber').textContent = String(Array.from(sections.keys()).indexOf(key) + 1).padStart(2, '0') + ' / 05';
     document.title = 'DevelopAid · ' + $('reportsSectionTitle').textContent;
     for (const id of sections.keys()) $('reportsPanel-' + id).hidden = id !== key;
-    $('reportsProjectSelection').hidden = key !== 'report';
-    $('reportsProjectCurrent').hidden = key === 'report';
+    $('reportsContext').hidden = !!bundle || !!activeRequest;
+    $('reportsProjectCurrent').hidden = !bundle;
     $('reportsProjectName').textContent = $('reportsProject').value;
     $('reportsBudgetContent').hidden = financeView;
     $('reportsFinanceModel').hidden = !financeView;
@@ -129,6 +129,10 @@
     cancelCommentary();
     return epoch;
   }
+  function setProgress(value) {
+    $('reportsProgress').value = value;
+    $('reportsProgressText').textContent = String(value) + '%';
+  }
   function clearResults() {
     cancelFinanceDownload();
     clearCommentary();
@@ -150,6 +154,11 @@
     $('reportsFinanceDownload').hidden = true;
     $('reportsFinanceOpen').hidden = true;
     $('reportsFreshness').textContent = '';
+    $('reportsContext').hidden = false;
+    $('reportsProjectCurrent').hidden = true;
+    $('reportsSectionHeading').hidden = true;
+    $('reportsNavigation').hidden = true;
+    setProgress(0);
     $('reportsResults').hidden = true;
     $('reportsLoading').hidden = true;
     $('reportsFailure').hidden = true;
@@ -434,7 +443,7 @@
     const projects = data.projects.filter((item) => item && typeof item.project === 'string' && item.project);
     const previousProject = $('reportsProject').value;
     const reuse = authenticated && authorized && account?.id === String(identity.id)
-      && projects.some((item) => item.project === previousProject) && requestedContext !== undefined;
+      && (!previousProject || projects.some((item) => item.project === previousProject));
     if (!reuse) clearPrivateView();
     clearChallenge();
     authenticated = true;
@@ -442,15 +451,17 @@
     account = {id: String(identity.id), name: typeof identity.name === 'string' ? identity.name : ''};
     sessionExpiresAt = data.expires_at;
     if (!startExpiry(sessionExpiresAt)) return;
-    $('reportsProject').replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = ''; placeholder.textContent = 'Выберите проект'; placeholder.disabled = true;
+    $('reportsProject').replaceChildren(placeholder);
     for (const item of projects) {
       const option = document.createElement('option'); option.value = item.project; option.textContent = item.project;
       $('reportsProject').append(option);
     }
     if (reuse) $('reportsProject').value = previousProject;
     else {
-      if (typeof data.selected_project === 'string' && projects.some((item) => item.project === data.selected_project)) $('reportsProject').value = data.selected_project;
-      $('reportsDate').value = data.today; $('reportsPeriod').value = 'week';
+      $('reportsProject').value = typeof data.selected_project === 'string' && projects.some((item) => item.project === data.selected_project) ? data.selected_project : '';
+      $('reportsDate').value = ''; $('reportsDate').max = data.today; $('reportsPeriod').value = 'week';
     }
     $('reportsBoot').hidden = true;
     $('reportsLogin').hidden = true;
@@ -459,14 +470,13 @@
     $('reportsAccountIdentity').textContent = '';
     $('reportsAccessMessage').textContent = '';
     $('reportsWorkspace').hidden = false;
-    $('reportsNavigation').hidden = false;
+    $('reportsNavigation').hidden = !bundle;
     $('reportsLogout').hidden = false;
     $('reportsAccessCheck').disabled = false;
     selectSection(section, {finance: financeView});
     scheduleHeartbeat();
-    if (!projects.length) { $('reportsContextMessage').textContent = 'Пока нет доступных проектов для просмотра.'; $('reportsRefresh').disabled = true; return; }
-    $('reportsRefresh').disabled = false;
-    if (!reuse) loadCurrent();
+    $('reportsLoad').disabled = !projects.length;
+    if (!projects.length) { $('reportsContextMessage').textContent = 'Пока нет доступных проектов для просмотра.'; return; }
   }
   async function checkSession({block = false, explicit = false} = {}) {
     if (logoutPending || (manualSignedOut && !explicit)) return;
@@ -744,7 +754,10 @@
     }
     const built = typeof data.built_at === 'number' ? new Date(data.built_at < 1e12 ? data.built_at * 1000 : data.built_at) : new Date(data.built_at);
     $('reportsFreshness').textContent = Number.isFinite(built.getTime()) ? 'Собрано ' + new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'}).format(built) + ' · Москва' : 'Результаты загружены';
+    setProgress(100);
     $('reportsLoading').hidden = true;
+    $('reportsSectionHeading').hidden = false;
+    $('reportsNavigation').hidden = false;
     $('reportsResults').hidden = false;
     $('reportsCommentaryButton').hidden = false;
     $('reportsCommentaryButton').disabled = false;
@@ -767,6 +780,7 @@
     }
     const controller = new AbortController();
     activeRequest = controller;
+    $('reportsContext').hidden = true;
     $('reportsLoading').hidden = false;
     $('reportsLoadingMessage').textContent = 'Загружаем сводку, ГПР, бюджет, продажи и рынок.';
     $('reportsResults').setAttribute('aria-busy', 'true');
@@ -775,15 +789,18 @@
       if (current !== epoch) return;
       const ticket = data.ticket;
       if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
+      setProgress(25);
       while (data.pending) {
         if (typeof data.detail === 'string' && data.detail) $('reportsLoadingMessage').textContent = data.detail;
         await waitForResult(controller.signal);
         data = await api('result', {body: {ticket}, signal: controller.signal});
         if (current !== epoch) return;
       }
-      if (data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections) {
+      if (data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
+        || !Array.from(sections.keys()).every((key) => Object.hasOwn(data.sections, key))) {
         throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
       }
+      setProgress(75);
       renderBundle(data);
     } catch (error) {
       if (current !== epoch || error.name === 'AbortError') return;
@@ -792,11 +809,10 @@
       $('reportsFailureMessage').textContent = errorMessage(error);
       $('reportsFailure').hidden = false;
     } finally {
-      if (current === epoch) $('reportsResults').removeAttribute('aria-busy');
+      if (current === epoch) { activeRequest = undefined; $('reportsResults').removeAttribute('aria-busy'); }
     }
   }
-  $('reportsContext').addEventListener('submit', (event) => event.preventDefault());
-  for (const id of ['reportsProject', 'reportsDate', 'reportsPeriod']) $(id).addEventListener('change', () => loadCurrent(false));
+  $('reportsContext').addEventListener('submit', (event) => { event.preventDefault(); loadCurrent(); });
   $('reportsRefresh').addEventListener('click', loadCurrent);
   $('reportsRetry').addEventListener('click', loadCurrent);
   $('reportsCommentaryButton').addEventListener('click', requestCommentary);
@@ -808,7 +824,7 @@
     if (section !== link.dataset.section || financeView) selectSection(link.dataset.section, {history: true, scroll: true});
   });
   $('reportsHome').addEventListener('click', (event) => { if (authenticated && authorized) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
-  $('reportsChangeProject').addEventListener('click', () => { selectSection('report', {history: true, scroll: true}); $('reportsProject').focus(); });
+  $('reportsChangeProject').addEventListener('click', () => { invalidate(); requestedContext = undefined; clearResults(); selectSection('report', {history: true, scroll: true}); $('reportsProject').focus(); });
   $('reportsResults').addEventListener('click', (event) => {
     const finance = event.target.closest('[data-executive-finance-open]');
     if (finance && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -831,6 +847,15 @@
     if (!trigger || !['Enter', ' '].includes(event.key)) return;
     event.preventDefault();
     selectSection('budget', {finance: true, history: true, scroll: true, focus: true});
+  });
+  // The frame deliberately has opaque origin, no storage and no API rights.
+  // Accept only bounded height reports from the currently displayed frame.
+  window.addEventListener('message', (event) => {
+    const frame = $('reportsContent-market').querySelector('iframe[data-market-snapshot]');
+    const message = event.data;
+    if (!bundle || !frame || event.origin !== 'null' || event.source !== frame.contentWindow
+      || message?.type !== 'developaid-market-height' || !Number.isInteger(message.height)) return;
+    if (message.height >= 160 && message.height <= 50000) frame.style.height = message.height + 'px';
   });
   window.addEventListener('popstate', () => { const key = readSection(); selectSection(key, {finance: readFinanceView(key), scroll: true}); });
   window.addEventListener('pageshow', (event) => { if (event.persisted) { clearPrivateView(); checkSession({block: true}); } });

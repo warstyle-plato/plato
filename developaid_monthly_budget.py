@@ -702,7 +702,8 @@ def _month_end(month: str) -> datetime.date:
     return _month_shift(datetime.date.fromisoformat(month), -1) - datetime.timedelta(days=1)
 
 
-def _month_rows(rss: Path, month: str, end: datetime.date | None = None) -> list[dict[str, Any]]:
+def _month_rows(rss: Path, month: str, end: datetime.date | None = None, *,
+                include_contract_allocation: bool = False) -> list[dict[str, Any]]:
     """Оплаты реестра РСС внутри строк сводки за месяц ``month``, не позже ``end``.
 
     Единственный отбор «оплачено за месяц»: его читают тренд (`month_fact`),
@@ -711,7 +712,9 @@ def _month_rows(rss: Path, month: str, end: datetime.date | None = None) -> list
     """
     first = datetime.date.fromisoformat(month)
     last = _month_end(month) if end is None else min(end, _month_end(month))
-    return [row for row in actuals.read_payments(rss)["rows"]
+    payments = (actuals.read_payments(rss, include_contract_allocation=True)
+                if include_contract_allocation else actuals.read_payments(rss))
+    return [row for row in payments["rows"]
             if row.get("date") and first <= row["date"] <= last
             and line_of(row.get("estimate_code") or "")]
 
@@ -736,18 +739,33 @@ def _by_article(rss: Path, month: str, end: datetime.date) -> list[dict[str, Any
 
 
 def _recipients(rss: Path, month: str, end: datetime.date, top: int = 8) -> list[dict[str, Any]]:
-    """Крупнейшие получатели оплат с начала месяца (контрагенты реестра РСС)."""
+    """Получатель платежа и расшифровка по договорам субподряда из той же строки РСС."""
     sums: dict[str, dict[str, Any]] = {}
-    for row in _month_rows(rss, month, end):
+    for row in _month_rows(rss, month, end, include_contract_allocation=True):
         name = str(row.get("contractor") or "").strip() or "не указан"
-        item = sums.setdefault(name, {"name": name, "amount": 0.0, "lines": set()})
-        item["amount"] += float(row.get("amount") or 0.0)
+        item = sums.setdefault(name, {"name": name, "amount": 0.0, "lines": set(),
+                                     "allocation": {}, "unallocated_amount": 0.0,
+                                     "unallocated_count": 0})
+        amount = float(row.get("amount") or 0.0)
+        item["amount"] += amount
         item["lines"].add(line_of(row.get("estimate_code") or ""))
+        detail = row.get("contract_allocation") or {}
+        sub = str(detail.get("contractor") or "").strip()
+        contract = str(detail.get("contract") or "").strip()
+        if not sub or _norm(sub) == _norm(name):
+            item["unallocated_amount"] += amount
+            item["unallocated_count"] += 1
+            continue
+        key = (_norm(sub), _norm(contract))
+        child = item["allocation"].setdefault(key, {"name": sub, "contract": contract, "amount": 0.0})
+        child["amount"] += amount
     out = sorted(sums.values(), key=lambda item: -item["amount"])[:top]
     for item in out:
         item["lines"] = sorted(item["lines"])
+        item["allocation"] = sorted(item["allocation"].values(),
+                                    key=lambda entry: (-entry["amount"], _norm(entry["name"]),
+                                                       _norm(entry["contract"])))
     return out
-
 
 def _articles(project: str, end: datetime.date, rss: Path | None = None) -> dict[str, Any]:
     """Прошлый (последний закрытый) месяц по главам и статьям: план БДДС, факт РСС.
