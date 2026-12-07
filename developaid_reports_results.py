@@ -60,6 +60,46 @@ def _fragment(nodes) -> str:
     return ''.join(html.tostring(n, encoding='unicode') for n in container)
 
 
+def _label_funding_tables(root) -> None:
+    """Keep the original cells; add visible labels for the narrow PWA layout."""
+    for table in root.xpath('.//section[@data-executive-block="funding"]'
+                            '//table[contains(concat(" ", normalize-space(@class), " "), " schedule ")]'):
+        rows = table.xpath('./tr')
+        if len(rows) < 2:
+            continue
+        headers = rows[0].xpath('./th')
+        labels = [' '.join(cell.text_content().split()) for cell in headers]
+        cells = [row.xpath('./td') for row in rows[1:]]
+        if not labels or not all(labels) or any(
+            len(row) != len(labels) or any(cell.get('colspan') or cell.get('rowspan') for cell in row)
+            for row in cells
+        ):
+            continue
+        table.set('data-executive-funding-table', '')
+        table.set('role', 'table')
+        head = etree.SubElement(table, 'thead', role='rowgroup')
+        body = etree.SubElement(table, 'tbody', role='rowgroup')
+        head.append(rows[0])
+        rows[0].set('role', 'row')
+        for header in headers:
+            header.set('scope', 'col')
+            header.set('role', 'columnheader')
+        for row, row_cells in zip(rows[1:], cells):
+            body.append(row)
+            row.set('role', 'row')
+            for index, (cell, text) in enumerate(zip(row_cells, labels)):
+                cell.set('role', 'rowheader' if index == 0 else 'cell')
+                value = html.Element('span', {'class': 'executive-funding-value'})
+                value.text, cell.text = cell.text, None
+                for child in list(cell):
+                    value.append(child)
+                label = etree.SubElement(cell, 'span', {
+                    'class': 'executive-funding-label', 'aria-hidden': 'true',
+                })
+                label.text = text
+                cell.append(value)
+
+
 def sections(report: dict) -> dict:
     """Split the one native renderer by explicit presentation boundaries."""
     source = html.fragment_fromstring(report_renderer.render_html(report), create_parent='div')
@@ -109,6 +149,8 @@ def sections(report: dict) -> dict:
                         'href': '/reports/?section=budget&detail=finance',
                         'aria-label': 'Открыть утверждённую финмодель'})
                     link.text, values[0].text = values[0].text, None
+            if key == 'report':
+                _label_funding_tables(node)
             content = ''.join(html.tostring(n, encoding='unicode') for n in node)
         if key == 'report':
             content = content.replace(escape(report_renderer.LEGAL_EMPTY), 'Споры в реестр пока не внесены.')
