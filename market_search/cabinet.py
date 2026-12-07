@@ -652,6 +652,7 @@ __DEVELOPAID_LAND_MAP_DIALOG__
 __DEVELOPAID_PLATO_PACK__
 __DEVELOPAID_LAND_MAP_KIT__
 const $=s=>document.querySelector(s);
+const MARKET_SNAPSHOT=document.body.hasAttribute('data-readonly-market-snapshot');
 // Кабинет отдаётся тремя видами, и элемента на этом виде может не быть
 // вовсе. Необработанная ошибка в этом скрипте гасит страницу целиком —
 // так уже пропадала кнопка личного кабинета, — поэтому обработчик
@@ -4802,7 +4803,7 @@ function render(d){
           +`${esc(p.name)}</label>`;
       }).join('')
       +`</div>`:'')
-    +`<div class="addwrap" style="margin-top:12px"><input type="text" id="addq" autocomplete="off"
+    +(MARKET_SNAPSHOT ? '' : `<div class="addwrap" style="margin-top:12px"><input type="text" id="addq" autocomplete="off"
       placeholder="Добавить в сравнение любой проект из справочника — начните вводить название">
       <div id="addsug"></div></div>
     <div id="addstate" class="muted" style="font-size:12.5px;margin-top:6px"></div>
@@ -4822,7 +4823,7 @@ function render(d){
         <label>Расстояние, км<input type="number" id="mKm" min="0" step="0.1"></label>
       </div>
       <button class="go alt" type="button" id="mAdd">Добавить в сравнение</button>
-    </details>`
+    </details>`)
     +`</div>`;
 
   // Вывод — первым, до графиков. Он стоял четвёртой карточкой, под картой
@@ -4845,7 +4846,7 @@ function render(d){
       .slice(0,5).forEach(p=>onChart.add(String(p.complex_id)));
   }
 
-  html+=briefCard();
+  if(!MARKET_SNAPSHOT) html+=briefCard();
 
   // «Что из этого следует» — сразу за вердиктом и до графиков.
   html+=findingsCard(d);
@@ -4893,12 +4894,16 @@ function render(d){
   html+=essayCard(d);
   html+=finalCard(d);
   $('#out').innerHTML=html;
+  if(MARKET_SNAPSHOT) $('#out').querySelectorAll('img').forEach(image=>{
+    const unavailable=()=>mapLost(image);
+    image.addEventListener('error', unavailable, {once:true});
+    if(image.complete&&!image.naturalWidth) unavailable();
+  });
   wireBubbles(market, 'bubble');
   // Блок построен — значит есть о чём спросить. Кнопку показывает не эта
   // строка, а сам блок: пока `#out` пуст, спрашивать о нём нечего.
   platoFabSync();
-  $('#pdf').style.display='inline-block';
-  $('#reset').style.display='inline-block';
+  if(!MARKET_SNAPSHOT){ $('#pdf').style.display='inline-block'; $('#reset').style.display='inline-block'; }
   wireCards();
   wireAdd();
   const byHand=$('#mAdd');
