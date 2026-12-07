@@ -267,3 +267,47 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
     import main_registry
     monkeypatch.setattr(main_registry.core, '_monitor_report_projects', lambda: {'projects': [], 'sales_projects': []})
     assert client.get('/reports/api/session').json()['selected_project'] == ''
+
+
+def test_slow_market_does_not_hold_project_snapshot(client, monkeypatch):
+    from threading import Event
+    import developaid_reports_executive as executive
+
+    login(client)
+    monkeypatch.setattr(executive, 'MARKET_WAIT_SECONDS', .1)
+    monkeypatch.setattr(executive.ledgers, 'snapshot_job_context', lambda project: {})
+    monkeypatch.setattr(executive.ledgers, 'validate_snapshot_job_context', lambda context: None)
+    monkeypatch.setattr(executive.management, 'build',
+                        lambda *a, **k: {'built': {'at': '2026-12-05T12:00+03:00'}})
+    monkeypatch.setattr(executive.presentation, 'sections', lambda report: {
+        key: {'html': '<p>Готово</p>', 'state': 'ok'}
+        for key in ('report', 'gpr', 'budget', 'sales')
+    })
+    release, started = Event(), Event()
+
+    class SlowMarket:
+        def build_report(self, project, **kwargs):
+            started.set()
+            release.wait(5)
+            return {}
+
+    monkeypatch.setattr(client.app.state, 'market_discovery_service', SlowMarket(), raising=False)
+    try:
+        job = client.post('/reports/api/snapshot', json={
+            'project': 'Учебный проект', 'date': executive.today(), 'period': 'week',
+        })
+        assert job.status_code == 202
+        assert started.wait(1)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            response = client.post('/reports/api/result', json={'ticket': job.json()['ticket']})
+            if response.status_code != 202:
+                break
+            time.sleep(.02)
+        assert response.status_code == 200, response.text
+        sections = response.json()['sections']
+        assert all(sections[key]['state'] == 'ok' for key in ('report', 'gpr', 'budget', 'sales'))
+        assert sections['market']['state'] == 'error'
+        assert 'не ответил вовремя' in sections['market']['html']
+    finally:
+        release.set()
