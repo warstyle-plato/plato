@@ -24,7 +24,7 @@ from request_body import json_object
 
 PRIVATE = {'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
            'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}
-PROFILE = 'executive-results-v1'
+PROFILE = 'executive-results-v2'
 
 
 def today() -> str:
@@ -170,7 +170,10 @@ def install(app, core) -> None:
         if service is None:
             return {'state': 'missing', 'html': '<p class="missing">Источник рыночных данных сейчас недоступен.</p>'}
         try:
-            data = service.build_report(project, match_nearby_project=False)
+            from market_search.cabinet import SECTIONS
+            data = service.build_report(project, match_nearby_project=False,
+                                        include_timing=True, peers_limit=20,
+                                        codes=[code for code, _, _ in SECTIONS])
             own = data.get('subject') or {}
             # A similarly named address or a nearby house is not an explicit
             # association with the selected Monitor project.
@@ -187,7 +190,7 @@ def install(app, core) -> None:
         finance_pin = finance.source_pin(project)
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             market_future = pool.submit(market_result, project)
-            report = management.build(project, period, date)
+            report = management.build(project, period, date, executive_photos=True)
             sections = presentation.sections(report)
             sections['market'] = market_future.result()
         try:

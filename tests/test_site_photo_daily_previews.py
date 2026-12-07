@@ -281,3 +281,23 @@ def test_two_workers_first_manual_edit_snapshot_and_changes_are_one_locked_journ
     assert selected()==defaults-set(targets)
     add('LATE')
     assert selected()==defaults-set(targets)
+
+
+def test_executive_uses_stable_six_daily_without_changing_the_manual_pdf_picker():
+    from collections import Counter
+    earlier='2026-11-23'
+    for i in range(9):
+        add('EX'+str(i), earlier)
+        photos.select(PROJECT,'EX'+str(i),True,'Владелец')
+    for i in range(3):
+        add('FEW'+str(i))
+    origins=source_state()
+    start,end=dt.date.fromisoformat(earlier),dt.date.fromisoformat(DAY)
+    executive=photos.for_report(PROJECT,start,end,executive=True)
+    again=photos.for_report(PROJECT,start,end,executive=True)
+    assert Counter(row['day'] for row in executive['items']) == {earlier:6,DAY:3}
+    assert [row['id'] for row in executive['items']]==[row['id'] for row in again['items']]
+    assert executive['manual_selected']==0 and executive['selected']==9
+    assert {row['id'] for row in executive['items'] if row['day']==DAY}=={'FEW0','FEW1','FEW2'}
+    assert photos.for_report(PROJECT,start,end)['manual_selected']==9
+    assert source_state()==origins

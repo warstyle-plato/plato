@@ -229,7 +229,7 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
     calls = []
     monkeypatch.setattr(executive.ledgers, 'snapshot_job_context', lambda project: {'project': project})
     monkeypatch.setattr(executive.ledgers, 'validate_snapshot_job_context', lambda context: None)
-    def build(project, period, date):
+    def build(project, period, date, *, executive_photos=False):
         calls.append((project, period, date))
         return {'built': {'at': '2026-12-05T12:00+03:00'}}
     monkeypatch.setattr(executive.management, 'build', build)
