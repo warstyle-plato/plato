@@ -29,6 +29,17 @@ def test_pending_gpr_is_literal_readonly_and_zero_is_not_unknown(width):
         cells=page.locator('tbody td').all_inner_texts()
         assert cells==['1','1','<img src=x onerror=alert(1)>','—','0','—','—']
         assert page.locator('main script,main img,main button,main input').count()==0
+        item['candidate']['schedule']['lines'] += [
+            {'page':2,'code':'2','name':'От передачи площадки','relative_segments':[
+                {'start_day':1,'finish_day':3},{'start_day':7,'finish_day':7},
+                {'start_day':8,'finish_day':6}]},
+            {'page':2,'code':'3','name':'Календарный срок','start':'2026-03-01','finish':'2026-03-07'},
+        ]
+        page.evaluate('(item)=>document.querySelector("main").innerHTML=contractGprReadObservationsHtml([item])',item)
+        page.locator('summary').click()
+        assert page.locator('thead th').all_inner_texts()[-1]=='Относительные дни'
+        assert page.locator('tbody tr').nth(1).locator('td').all_inner_texts()[-3:]==['—','—','1–3, 7']
+        assert page.locator('tbody tr').nth(2).locator('td').all_inner_texts()[-3:]==['2026-03-01','2026-03-07','—']
         item['financial_adoption']=True
         assert page.evaluate('(item)=>contractGprReadObservationsHtml([item])',item)==''
         browser.close()
