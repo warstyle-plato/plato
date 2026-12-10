@@ -2182,7 +2182,7 @@ function contractScanTableProposalHtml(item,scanQuotes=[]){
    if(row?.kind!=='source_band_not_confirmed_work'||row.financial_adoption!==false||row.calculation_eligible!==false||!Array.isArray(ids)||used>20000||new Set(ids).size!==ids.length||ids.some(id=>!inventory.has(id))||JSON.stringify(row.unresolved_word_ids)!==JSON.stringify(ids)||roles.some(role=>row.fields?.[role]?.state!=='unknown'||row.fields[role].value!==null||row.fields[role].printed_decimal!==null))return unavailable();}
  }
  const sourceBand=(row,index)=>{
-  const words=row.source_word_ids.map(id=>inventory.get(id)),literal=words.length?words.map(w=>'<span data-scan-band-word-id="'+safe(w.id)+'">'+safe(w.text)+'</span>').join(' | '):'В этой строке распознанных слов нет.';
+  const words=row.source_word_ids.map(id=>inventory.get(id)),literal=words.length?words.map(w=>'<span data-scan-band-word-id="'+safe(w.id)+'">'+safe(w.text)+'</span>').join(' | '):safe(__SCAN_NO_ATTACHED_WORDS__);
   const audit=words.map(w=>'<li>'+safe(w.text)+'<div class="contract-source">Слово источника: '+safe(w.id)+'. Положение: '+safe(JSON.stringify(w.box))+'. Группа слов: '+safe(JSON.stringify(w.ocr_identity))+'. Оценка распознавания: '+safe(w.confidence)+'.</div></li>').join('');
   return '<tr data-scan-unlabelled-band="'+index+'"><td colspan="'+labels.length+'"><b>Исходная строка '+(index+1)+' · не подтверждена как работа</b><p data-scan-band-literal>'+literal+'</p><p class="contract-note">Порядок слов не подтверждён; показаны отдельные слова через |.</p><div>'+labels.map((label,i)=>'<span data-scan-unknown-role="'+roles[i]+'">'+esc(label)+': —</span>').join(' · ')+'</div><details class="contract-sources"><summary>Исходные слова и основания</summary><p>Границы строки: '+safe(JSON.stringify(row.source_H_stroke_pair))+'. Слова ещё не сопоставлены с графами.</p><ul>'+audit+'</ul></details></td></tr>';
  };
@@ -2451,4 +2451,4 @@ MONITOR_PAGE = MONITOR_PAGE.replace('// Cumulative uploads and the contract regi
 MONITOR_PAGE = MONITOR_PAGE.replace('__CONTRACT_CARD_DELIVERY_POLICY__', _json.dumps(_card_delivery.client_policy(), separators=(',', ':'), ensure_ascii=True))
 MONITOR_PAGE = _navigation.apply(MONITOR_PAGE, '/monitor').replace('__CONTRACT_REGISTER_DISPLAY_SCHEMA__', _register_display.SCHEMA)
 
-MONITOR_PAGE = MONITOR_PAGE.replace('__SCAN_UNLABELLED_NOTICE__', _json.dumps(_scan_table_review.UNLABELLED_NOTICE, ensure_ascii=False)).replace('__SCAN_SOURCE_WORDS_UNAVAILABLE__', _json.dumps(_scan_table_review.SOURCE_WORDS_UNAVAILABLE, ensure_ascii=False))
+MONITOR_PAGE = MONITOR_PAGE.replace('__SCAN_UNLABELLED_NOTICE__', _json.dumps(_scan_table_review.UNLABELLED_NOTICE, ensure_ascii=False)).replace('__SCAN_SOURCE_WORDS_UNAVAILABLE__', _json.dumps(_scan_table_review.SOURCE_WORDS_UNAVAILABLE, ensure_ascii=False)).replace('__SCAN_NO_ATTACHED_WORDS__', _json.dumps(_scan_table_review.NO_ATTACHED_WORDS, ensure_ascii=False))

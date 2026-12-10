@@ -15,8 +15,9 @@ NOTICE = ('Предложение разбора таблицы скана — �
           'Строки источника ещё не подтверждены как работы. Сверьте каждое значение с PDF.')
 LABELS = ('№', 'Наименование', 'Ед. изм.', 'Количество', 'Цена: материал',
           'Цена: работа', 'Цена: всего', 'Сумма: материал', 'Сумма: работа', 'Сумма: всего')
-UNLABELLED_NOTICE = ('На этой странице нет подписей граф. Показаны исходные строки; '
+UNLABELLED_NOTICE = ('Подписи граф этой страницы не определены. Показаны исходные строки; '
                     'значения ещё не сопоставлены с графами.')
+NO_ATTACHED_WORDS = 'К этой строке не привязаны исходные слова.'
 SOURCE_WORDS_UNAVAILABLE = 'Исходные слова строк скана не подтверждены. Обновите карточку.'
 
 
@@ -163,7 +164,7 @@ def append_review_sheet(book, observations, *, text, problem, source_quotes=None
                 if unlabelled(item):
                     words = inventory.row(item, entry)
                     put(row, 3, ' | '.join(word['text'] for word in words) if words else
-                        'В этой строке распознанных слов нет.', json.dumps({
+                        NO_ATTACHED_WORDS, json.dumps({
                             'source_sha256':source['sha256'], 'local_page_zero_based':page-1,
                             'global_original_page':None, 'source_H_stroke_pair':entry['source_H_stroke_pair'],
                             'source_word_ids':entry['source_word_ids'], 'unresolved_word_ids':entry['unresolved_word_ids'],

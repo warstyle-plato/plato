@@ -72,6 +72,8 @@ def test_both_books_keep_all_source_bands_words_and_typed_unknowns(variant):
         assert audit['words'] == [expected[wid] for wid in band['source_word_ids']]
         assert audit['source_H_stroke_pair'] == band['source_H_stroke_pair']
         assert audit['word_observation_sha256'] == observation['content_sha256']
+        if not band['source_word_ids']:
+            assert sheet.cell(row_index, 3).value == review.NO_ATTACHED_WORDS
         assert all(sheet.cell(row_index, column).value == '—' for column in range(4, 14))
         assert review.UNLABELLED_NOTICE in sheet.cell(row_index, 14).value
         assert 'арифметические' not in sheet.cell(row_index, 14).value
@@ -141,6 +143,9 @@ def test_page_word_join_keeps_literal_unknown_rows_and_rejects_foreign_inventory
     assert output['item'] == item and output['inventory'] == inventory
     html = output['html']
     assert review.UNLABELLED_NOTICE in html
+    assert review.NO_ATTACHED_WORDS in html
+    assert 'На этой странице нет подписей граф' not in html
+    assert 'В этой строке распознанных слов нет' not in html
     assert html.count('data-scan-unlabelled-band=') == len(entry['proposal']['rows'])
     assert '=1+1' in html and '0,00' in html
     assert html.count('data-scan-unknown-role=') == 10*len(entry['proposal']['rows'])
