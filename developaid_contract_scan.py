@@ -408,7 +408,8 @@ def read_body(data: bytes, pages: int) -> dict:
     import pdf_ocr
     _valid_page_count(pages)
     attempted = []
-    with document_processing.operation(), pdf_ocr.capture_words(require_header=False, expected_pages=pages, psm=11) as capture:
+    with document_processing.operation(), pdf_ocr.capture_words(require_header=False, expected_pages=pages,
+                                                               psm=11, model_scope='contracts_body') as capture:
         if pdf_ocr.unavailable_reason():
             capture['errors'].append('provider_unavailable')
         else:
