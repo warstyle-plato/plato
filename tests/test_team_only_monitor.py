@@ -224,6 +224,7 @@ def env(monkeypatch):
     monkeypatch.setenv("DEVELOPAID_TEAM_IDS", str(CLIENT))
     monkeypatch.setattr(core, "_MO_CALC_API_URL", "")
     core._DEMO_ALIVE_CACHE.clear()
+    monkeypatch.setattr(core.developaid_monitor, 'projects', lambda: [{'project': 'проверка'}])
     yield
 
 
@@ -261,7 +262,7 @@ def test_the_routes_are_found_from_the_app():
 def _demo_session() -> tuple[str, TestClient]:
     made = client.post("/access/admin/demo/create",
                        json={"key": KEY, "note": "проверка", "days": 5,
-                             "blocks": ["monitor", "report"]})
+                             "blocks": ["monitor", "report"], "monitor_project": "проверка"})
     assert made.status_code == 200, made.text
     browser = TestClient(core.app, raise_server_exceptions=False)
     claimed = browser.post("/demo/claim", json={"code": made.json()["code"]})

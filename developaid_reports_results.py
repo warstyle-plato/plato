@@ -60,7 +60,7 @@ def _fragment(nodes) -> str:
     return ''.join(html.tostring(n, encoding='unicode') for n in container)
 
 
-def sections(report: dict) -> dict:
+def sections(report: dict, *, finance_link: bool = True) -> dict:
     """Split the one native renderer by explicit presentation boundaries."""
     source = html.fragment_fromstring(report_renderer.render_html(report), create_parent='div')
     blocks = {node.get('data-executive-block'): node
@@ -96,7 +96,7 @@ def sections(report: dict) -> dict:
         else:
             cover = ''
         content = _fragment(html.fragments_fromstring(cover) + chosen) if cover else _fragment(chosen)
-        if key in {'report', 'budget'}:
+        if finance_link and key in {'report', 'budget'}:
             # This one fixed in-app destination is added after source HTML has
             # been sanitized; uploaded links never acquire this capability.
             node = html.fragment_fromstring(content, create_parent='div')

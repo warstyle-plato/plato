@@ -48,7 +48,7 @@ DEMO_LEGACY_BLOCKS = ("calc", "cabinet")
 DEMO_DAYS = (1, 5, 30)
 # Куда вести человека после входа по ссылке: первый открытый раздел.
 DEMO_BLOCK_PATHS: dict[str, str] = {
-    "calc": "/", "cabinet": "/#tariffs", "monitor": "/monitor", "report": "/report",
+    "calc": "/", "cabinet": "/#tariffs", "monitor": "/demo-view/monitor", "report": "/demo-view/report",
     "auctions": "/auctions", "market": "/cabinet/market",
 }
 # Браузер идёт в торги и кабинет рынка обычным переходом, без тела запроса:
@@ -134,16 +134,25 @@ def _demo_blocks_clean(blocks: list[str] | None) -> tuple[str, ...]:
 
 
 def demo_create(days: int, by: int, note: str = "",
-                blocks: list[str] | None = None) -> dict[str, Any]:
+                blocks: list[str] | None = None, monitor_project: str = "") -> dict[str, Any]:
     if int(days or 0) not in DEMO_DAYS:
         raise HTTPException(status_code=400,
                             detail="Срок демо-ссылки — 1, 5 или 30 дней.")
     chosen = _demo_blocks_clean(blocks)
+    # A section is not a project grant. Bind the owner's explicit selection to
+    # the authoritative invite; a recipient's URL/body never chooses rights.
+    if {"monitor", "report"}.intersection(chosen):
+        if (not isinstance(monitor_project, str) or not monitor_project
+                or monitor_project not in {row["project"] for row in developaid_monitor.projects()}):
+            raise HTTPException(400, "Выберите проект для Монитора и сводки.")
+    else:
+        monitor_project = ""
     code = secrets.token_hex(12)
     now = time.time()
     record = {"code": code, "created": round(now, 3),
               "expires": round(now + int(days) * 86400, 3), "days": int(days),
-              "blocks": list(chosen), "by": int(by), "note": str(note or "")[:120],
+              "blocks": list(chosen), "monitor_project": monitor_project,
+              "by": int(by), "note": str(note or "")[:120],
               "chat": _demo_chat_for(code), "revoked": False, "claims": 0, "entries": []}
     _demo_write(record)
     _access_journal({"event": "demo_create", "chat": record["chat"], "by": int(by),
@@ -172,8 +181,28 @@ def _demo_info_local(chat: int) -> dict[str, Any]:
             continue
         if int(record.get("chat") or 0) == int(chat):
             return {"alive": not _demo_problem(record),
-                    "blocks": list(demo_record_blocks(record))}
+                    "blocks": list(demo_record_blocks(record)),
+                    "monitor_project": record.get("monitor_project", ""),
+                    "expires": record.get("expires", 0)}
     return {"alive": False, "blocks": []}
+
+
+def demo_scope_fresh(chat: int) -> dict[str, Any]:
+    """Authoritative grant for private project viewers; never use the 60s cache.
+
+    Remote workers ask the same signed core endpoint as legacy demo access.
+    Older cores/records without an explicit project fail closed at the viewer.
+    """
+    if not demo_chat(chat):
+        return {"alive": False, "blocks": []}
+    remote = _projects_remote_url("/internal/demo/alive")
+    if remote:
+        try:
+            return _core_post(remote, {"chat": chat,
+                "sign": _web_login_sign("demo-alive", chat)}, 15.0)
+        except HTTPException:
+            return {"alive": False, "blocks": []}
+    return _demo_info_local(chat)
 
 
 def demo_session_info(chat: int) -> tuple[bool, tuple[str, ...]]:
@@ -349,6 +378,7 @@ class DemoRequest(BaseModel):
     days: int = 0
     note: str = ""
     blocks: list[str] = []
+    monitor_project: str = ""
     chat: int = 0
     sign: str = ""
 
@@ -364,9 +394,10 @@ def access_admin_demo_create(req: DemoRequest) -> dict[str, Any]:
     if forwarded is not None:
         return forwarded
     admin = _access_admin(AccessRequest(session=req.session, key=req.key))
-    record = demo_create(req.days, admin, req.note, req.blocks)
+    record = demo_create(req.days, admin, req.note, req.blocks, req.monitor_project)
     return {"code": record["code"], "path": f"/demo/{record['code']}", "expires": record["expires"],
-            "days": record["days"], "blocks": record["blocks"]}
+            "days": record["days"], "blocks": record["blocks"],
+            "monitor_project": record["monitor_project"]}
 
 
 @app.post("/access/admin/demo/revoke")
@@ -386,9 +417,11 @@ def access_admin_demo_list(req: DemoRequest) -> dict[str, Any]:
         return forwarded
     _access_admin(AccessRequest(session=req.session, key=req.key))
     return {"blocks": DEMO_BLOCKS, "days": list(DEMO_DAYS),
+            "monitor_projects": [row["project"] for row in developaid_monitor.projects()],
             "invites": [{"code": r["code"], "path": f"/demo/{r['code']}", "created": r.get("created"),
                          "expires": r.get("expires"), "note": r.get("note") or "",
                          "blocks": list(demo_record_blocks(r)), "by": r.get("by"),
+                         "monitor_project": r.get("monitor_project", ""),
                          "claims": r.get("claims") or 0, "last_claim": r.get("last_claim"),
                          "entries": list(r.get("entries") or [])[-10:],
                          "revoked_at": r.get("revoked_at"), "active": r["active"]}
