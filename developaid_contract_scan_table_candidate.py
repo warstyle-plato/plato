@@ -422,6 +422,72 @@ def preview(value, record, observation):
             'content_sha256':entry['content_sha256']}
 
 
+def _unlabelled_band_references(proposal, observation, membership, budget):
+    """Check complete row citations against the existing cell-contact index.
+
+    This verifies stored WORD/border references only. It does not fit pixels,
+    parse captions, assign a column role or reconstruct a financial value.
+    """
+    budget.add(len(proposal['header_roles'])+1)
+    missing=all(header['state']=='unknown' and header['anchor'] is None
+                for header in proposal['header_roles'].values())
+    declared=proposal.get('layout')=='unlabelled_source_bands'
+    if not declared and (not missing or not membership.cells):
+        return
+    r._need(declared and missing,'candidate_unlabelled_source_layout')
+    header_ids=set()
+    for header in proposal['header_roles'].values():
+        budget.add(len(header['observations'])+1)
+        for anchor in header['observations']:
+            for part in (anchor,anchor.get('parent',{})):
+                ids=part.get('source_word_ids',[]);budget.add(len(ids)+1)
+                header_ids.update(ids)
+    budget.add(3*len(membership.cells)+1)
+    expected={}
+    supported={}
+    for index,cell in membership.cells.items():
+        pair=tuple(cell['sides'][:2]);expected.setdefault(pair,[])
+        contacts=membership.contacts[index]
+        budget.add(4*len(contacts)+1)
+        for wid in contacts:
+            word=membership.words[wid]
+            budget.add(8)
+            if wid in header_ids or word.get('input_issue') or not _contains(word['box'],cell,membership.strokes):
+                continue
+            if wid not in supported:
+                supported[wid]=pair
+            elif supported[wid]!=pair:
+                supported[wid]=None
+    budget.add(3*len(observation['words'])+1)
+    valid=[]
+    for word in observation['words']:
+        if not word.get('input_issue') and word['id'] not in header_ids:
+            valid.append(word['id'])
+        pair=supported.get(word['id'])
+        if pair is not None:
+            expected[pair].append(word['id'])
+    rows=proposal['rows'];budget.add(3*len(rows)+1)
+    r._need([tuple(row['source_H_stroke_pair']) for row in rows]==list(expected),
+            'candidate_unlabelled_source_bands')
+    for row in rows:
+        ids=expected[tuple(row['source_H_stroke_pair'])]
+        budget.add(3*len(ids)+len(r.ROLES)+1)
+        r._need(row['kind']=='source_band_not_confirmed_work'
+            and row['source_word_ids']==ids and row['unresolved_word_ids']==ids
+            and all(field['state']=='unknown' and field['value'] is None
+                and field['printed_decimal'] is None and field['source_word_ids']==[]
+                and field['label_path']==[] and field['source_V_stroke_pair'] is None
+                for field in row['fields'].values()),'candidate_unlabelled_row_citations')
+    conservation=proposal.get('word_conservation');budget.add(len(valid)+1)
+    r._need(isinstance(conservation,dict) and type(conservation.get('input')) is int
+        and conservation['input']==len(observation['words'])
+        and type(conservation.get('proposed_once')) is int and conservation['proposed_once']==0
+        and conservation.get('header_source_ids')==sorted(header_ids)
+        and conservation.get('annotation_source_ids')==[]
+        and conservation.get('unresolved_body_ids')==sorted(valid),
+        'candidate_unlabelled_word_conservation')
+
+
 def _validate_lineage(proposal, geometry, observation):
     """Bounded citation/reference checks; never fit, classify or parse roles."""
     budget=r._Budget(time.monotonic()+r.SECONDS,0,r.MAX_WORK)
@@ -430,6 +496,7 @@ def _validate_lineage(proposal, geometry, observation):
     budget.add(len(cells))
     by_cell={c['index']:c for c in cells}
     strokes=geometry['strokes'];p=observation['provenance'];words=membership.words
+    _unlabelled_band_references(proposal,observation,membership,budget)
     def quote(value, *, nonempty=False):
         ids=value.get('source_word_ids')
         r._need(isinstance(ids,list) and len(ids)<=len(words), 'candidate_word_refs')
