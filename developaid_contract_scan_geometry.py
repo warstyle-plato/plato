@@ -515,6 +515,51 @@ def _budget(page, operation_deadline, check):
     return budget
 
 
+def _native_family_classification(family_angles, *, preview_hypothesis, budget):
+    """Classify already fitted families without promoting a preview guess.
+
+    The unchanged native per-family scatter and whole two-family envelope are
+    both mandatory. A coarse rigid preview cannot require the later H and V
+    measurements to form one rigid family. This function observes no pixels,
+    refits no source stroke, and grants no table or financial acceptance.
+    """
+    budget.phase='native_family_classification';budget.check()
+    if (type(family_angles) is not dict or set(family_angles)!={'h','v'}
+            or preview_hypothesis not in ('rigid_rotation','bounded_two_family_shear')
+            or any(type(values) is not list for values in family_angles.values())):
+        raise GeometryProblem('native_family_classification_input')
+    count=sum(len(values) for values in family_angles.values())
+    if count>MAX_RULES:raise GeometryProblem('rule_bound')
+    budget.charge(count+2)
+    stats={}
+    for family,values in family_angles.items():
+        for value in values:
+            budget.charge(1)
+            if (type(value) not in (int,float)
+                    or not -preview.MAX_SKEW_DEGREES-ANGLE_RESIDUAL<=value<=preview.MAX_SKEW_DEGREES+ANGLE_RESIDUAL):
+                raise GeometryProblem('native_family_angle_outside_preview_model')
+        budget.charge(4*len(values)+1)
+        low,high=(min(values),max(values)) if values else (None,None)
+        scatter=high-low if values else None
+        if scatter is not None and scatter>ANGLE_RESIDUAL:
+            raise GeometryProblem('full_resolution_family_angle_disagreement')
+        stats[family]={'count':len(values),'minimum':low,'maximum':high,'range':scatter,
+            'mean':math.fsum(values)/len(values) if values else None}
+    present=[value for value in stats.values() if value['count']]
+    span=max(v['maximum'] for v in present)-min(v['minimum'] for v in present) if present else None
+    if span is not None and span>preview.MAX_FAMILY_SHEAR:
+        raise GeometryProblem('full_resolution_family_shear_outside_model')
+    complete=all(value['count'] for value in stats.values())
+    kind=('rigid_rotation' if span<=ANGLE_RESIDUAL else 'bounded_two_family_shear') if complete else 'incomplete_native_families'
+    return {'preview_hypothesis_kind':preview_hypothesis,'native_hypothesis_kind':kind,
+        'fitted_families':stats,'combined_angle_range_degrees':span,
+        'family_mean_difference_degrees':abs(stats['h']['mean']-stats['v']['mean']) if complete else None,
+        'per_family_range_limit_degrees':ANGLE_RESIDUAL,
+        'combined_two_family_range_limit_degrees':preview.MAX_FAMILY_SHEAR,
+        'source_strokes_refitted':False,'single_rigid_rotation_asserted':False,
+        'calculation_eligible':False,'quality_pass':False,'table_or_financial_adoption':False}
+
+
 def observe_png(data, page, *, operation_deadline, check=None):
     """Observe supplied PNG bytes; no source loader or semantic adoption.
 
@@ -599,11 +644,8 @@ def _observe_mask(dark,page,budget,*,source_mode,encoding,png_dpi):
         if reason:rejections.append({'hypothesis':index,'family':family,'reason':reason})
     angles=[s.line_angle_degrees for s in strokes]
     family_angles={a:[s.line_angle_degrees for s in strokes if s.family==a]for a in('h','v')}
-    for values in family_angles.values():
-        if values and max(values)-min(values)>ANGLE_RESIDUAL:raise GeometryProblem('full_resolution_family_angle_disagreement')
-    if proposal['hypothesis_kind']=='rigid_rotation' and angles and max(angles)-min(angles)>ANGLE_RESIDUAL:
-        raise GeometryProblem('full_resolution_angle_disagreement')
-    if angles and max(angles)-min(angles)>preview.MAX_FAMILY_SHEAR:raise GeometryProblem('full_resolution_family_shear_outside_model')
+    native_family_model=_native_family_classification(family_angles,
+        preview_hypothesis=proposal['hypothesis_kind'],budget=budget)
     budget.phase='native_intersections';regions=_components(strokes,dark,budget)
     budget.phase='native_cells';boxes=_cell_candidates(regions,strokes,dark,budget);budget.check()
     result={'schema':VERSION,'state':'OBSERVED_RASTER_CANDIDATES_UNACCEPTED' if regions else 'REFUSED_NO_SUPPORTED_TABLE',
@@ -614,7 +656,8 @@ def _observe_mask(dark,page,budget,*,source_mode,encoding,png_dpi):
         'full_resolution_validation':{'source_pixels':page.width*page.height,'charged_geometry_work':budget.work,
             'anchor_step':ANCHOR_STEP,'anchor_radius':ANCHOR_RADIUS,'support_radius':SUPPORT_RADIUS,
             'supported_samples':sum(s.observed_samples for s in strokes),'fitted_rule_angle_range_degrees':None if not angles else [min(angles),max(angles)],'fitted_angle_ranges_by_family':{a:None if not v else[min(v),max(v)]for a,v in family_angles.items()},
-            'residual_kind':'full-source-pixel corridor distances and >=90% native-anchor consensus fit; excluded anchors retained as unknown; not vector or semantic proof'},
+            'residual_kind':'full-source-pixel corridor distances and >=90% native-anchor consensus fit; excluded anchors retained as unknown; not vector or semantic proof',
+            'native_family_classification':native_family_model},
         'every_stroke_has_contiguous_original_pixel_support':True,
         'every_stroke_has_8_connected_selected_source_pixels':True,'gaps_interpolated':False,
         'full_resolution_source_support_checked':True,
