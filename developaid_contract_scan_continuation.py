@@ -151,12 +151,17 @@ def derive(previous, current, previous_item, current_item, *, previous_work=0):
         row_ids = set(row['source_word_ids'])
         cells = by_band.get(tuple(row['source_H_stroke_pair']), {})
         for role, header in result['headers'].items():
-            candidates = set();left, right = header['anchor']['side_stroke_indices']
+            candidates = set();every_path = True
+            left, right = header['anchor']['side_stroke_indices']
             for path in paths:
                 budget.add(3)
                 mapped = path['target_V_strokes']
-                candidates.update(cells.get((mapped[positions[left]], mapped[positions[right]]), ()))
-            if len(candidates) != 1:
+                matched = cells.get((mapped[positions[left]], mapped[positions[right]]), ())
+                if len(matched) != 1:
+                    every_path = False
+                    break
+                candidates.add(matched[0])
+            if not every_path or len(candidates) != 1:
                 fields[role] = ['unknown',None,None,[],None,None,'target_closed_cell_not_unique']
                 continue
             index = candidates.pop();ids = membership.inventory[index]

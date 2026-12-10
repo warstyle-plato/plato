@@ -91,6 +91,23 @@ def test_two_compatible_closed_tables_do_not_select_nearest_or_first_column():
                    for field in fields.values()) for fields in relation['rows'])
 
 
+def test_missing_row_cells_in_one_compatible_path_do_not_make_other_path_unique():
+    record = document(duplicate=True)
+    geometry = tables.geometry_evidence(record['scan_table_observations'][1])
+    geometry.pop('source_evidence_projection')
+    geometry['cells'] = [cell for cell in geometry['cells'] if not
+        (cell['side_stroke_indices'][:2] == [2,3] and cell['side_stroke_indices'][2] >= 10)]
+    record['scan_table_observations'][1] = candidate.construct(record['scan_source_quotes'][1],geometry)
+    before = copy.deepcopy(record);items = tables.previews([record])
+    relation = items[1]['continuation']
+    row_index = next(i for i,row in enumerate(items[1]['proposal']['rows'])
+                     if row['source_H_stroke_pair'] == [2,3])
+    assert len(relation['paths']) == 2 and record == before
+    assert set(relation['rows'][row_index]) == {'number','name','unit','quantity'}
+    assert all(field == ['unknown',None,None,[],None,None,'target_closed_cell_not_unique']
+               for field in relation['rows'][row_index].values())
+
+
 @pytest.mark.parametrize('variant',['rds','gpr'])
 def test_both_source_books_keep_original_unknowns_and_add_cited_literal_proposals(variant):
     record = document();before = copy.deepcopy(record);card = source_card(record)
