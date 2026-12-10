@@ -27,6 +27,7 @@ def complete_geometry(grid):
     grid.setdefault('proposal',{'schema':'owned-preview','status':'unaccepted_family_angles_candidate'})
     grid.setdefault('rejected_hypotheses',[])
     grid.setdefault('anchor_fit_evidence',[])
+    if grid.get('schema') == VERSION:grid.setdefault('source_enclosures',[])
     grid.setdefault('two_family_candidate_model',True)
     grid.setdefault('single_rigid_rotation_asserted',False)
     grid.setdefault('pixel_coordinate_affine',[1,0,0,1,0,0])

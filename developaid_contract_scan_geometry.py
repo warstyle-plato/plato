@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image,UnidentifiedImageError
 import developaid_contract_scan_geometry_preview as preview
 
-VERSION='native-source-geometry-v1'
+VERSION='native-source-geometry-v2'
 MAX_PIXELS=25_000_000
 MAX_AXIS=20_000
 MAX_PNG_BYTES=16*1024**2
@@ -164,8 +164,23 @@ def _profiles(dark,family_angles,budget):
             found,_=_sample(dark,family,primary,fitted*primary+origin,SUPPORT_RADIUS,budget)
             hits=np.flatnonzero(found)
             if len(hits)<3 or primary[hits[-1]]-primary[hits[0]]<max(24,span//12):continue
-            if np.count_nonzero(found[hits[0]:hits[-1]+1])/(hits[-1]-hits[0]+1)<MIN_SUPPORT_FRACTION:continue
-            candidates.append((family,origin,fitted))
+            density=float(np.count_nonzero(found[hits[0]:hits[-1]+1]))/int(hits[-1]-hits[0]+1)
+            if density>=MIN_SUPPORT_FRACTION:
+                candidates.append((family,origin,fitted,None))
+            else:
+                # A remote coincident glyph must not erase a separate long
+                # divider. Each maximal sparse run proposes its OWN native
+                # window; it is not a rule until the unchanged dense fit and
+                # contiguous source support succeed inside that window.
+                budget.charge(len(found))
+                for first,last in _runs(found):
+                    budget.charge(1)
+                    if last-first<3 or primary[last-1]-primary[first]<max(24,span//12):continue
+                    window=[int(primary[max(0,first-1)]),int(primary[min(len(primary)-1,last)])+1]
+                    candidates.append((family,origin,fitted,{
+                        'primary_interval':window,'sparse_support_interval':[int(primary[first]),int(primary[last-1])+1],
+                        'rejected_global_support_density':density}))
+                    if len(candidates)>MAX_RULES:raise GeometryProblem('rule_bound')
             if len(candidates)>MAX_RULES:raise GeometryProblem('rule_bound')
     return candidates,{'h':math.tan(rh),'v':-math.tan(rv)}
 
@@ -270,9 +285,12 @@ def _final_consensus(primary, secondary, length, slope, budget, evidence):
     return None,'final_consensus_not_stable_within_bound'
 
 
-def _fit_and_support(dark,family,intercept,slope,hypothesis,budget,*,evidence=None,seed_slope=None):
+def _fit_and_support(dark,family,intercept,slope,hypothesis,budget,*,evidence=None,seed_slope=None,primary_span=None):
     length=dark.shape[1] if family=='h' else dark.shape[0]
-    anchor=np.unique(np.r_[np.arange(0,length,ANCHOR_STEP),length-1]).astype(np.int64)
+    first,stop=(0,length) if primary_span is None else primary_span
+    if not(type(first) is int and type(stop) is int and 0<=first<stop<=length):
+        raise GeometryProblem('native_hypothesis_span')
+    anchor=np.unique(np.r_[first,np.arange(((first+ANCHOR_STEP-1)//ANCHOR_STEP)*ANCHOR_STEP,stop,ANCHOR_STEP),stop-1]).astype(np.int64)
     # Sampling uses the matched local proposal; the original global family
     # reference remains `slope` for the unchanged final-consensus angle gate.
     sample_slope=slope if seed_slope is None else seed_slope
@@ -282,7 +300,7 @@ def _fit_and_support(dark,family,intercept,slope,hypothesis,budget,*,evidence=No
     fit,reason=_final_consensus(x,y,length,slope,budget,evidence)
     if reason:return [],reason
     fitted,origin,fit_rms,fit_max,anchor_samples,rejected,actual=fit
-    primary=np.arange(length,dtype=np.int64)
+    primary=np.arange(first,stop,dtype=np.int64)
     predicted=fitted*primary+origin
     supported,pixels=_sample(dark,family,primary,predicted,SUPPORT_RADIUS,budget)
     ranges=_connected_runs(supported,pixels,budget)
@@ -297,9 +315,10 @@ def _fit_and_support(dark,family,intercept,slope,hypothesis,budget,*,evidence=No
     for start,stop in ranges:
         if stop-start<max(24,length//12):continue
         dist=pixels[start:stop]-(fitted*primary[start:stop]+origin)
-        ends=((float(start),fitted*start+origin),(float(stop-1),fitted*(stop-1)+origin))
+        begin,end=int(primary[start]),int(primary[stop-1])+1
+        ends=((float(begin),fitted*begin+origin),(float(end-1),fitted*(end-1)+origin))
         if family=='v':ends=tuple((y,x) for x,y in ends)
-        result.append(RasterStroke(family,hypothesis,fitted,origin,start,stop,ends,stop-start,
+        result.append(RasterStroke(family,hypothesis,fitted,origin,begin,end,ends,stop-start,
             float(np.sqrt(np.mean(dist**2))),float(np.max(np.abs(dist))),fit_rms,fit_max,anchor_samples,rejected,
             actual if family=='h' else -actual))
     return result,None if result else 'no_long_contiguous_supported_stroke'
@@ -416,7 +435,7 @@ def _closed_subsets(hi,vi,edges,strokes,dark,budget):
                 raise GeometryProblem('ambiguous_closed_subsets')
     return result
 
-def _components(strokes,dark,budget):
+def _components(strokes,dark,budget,*,junctions=None):
     parent=list(range(len(strokes)));edges=[]
     def root(i):
         while parent[i]!=i:parent[i]=parent[parent[i]];i=parent[i]
@@ -426,6 +445,7 @@ def _components(strokes,dark,budget):
         for vi in vs:
             hit=_intersection(strokes[hi],strokes[vi],dark,budget)
             if hit is not None:parent[root(hi)]=root(vi);edges.append((hi,vi,hit))
+    if junctions is not None:junctions.extend(edges)
     groups={}
     for hi,vi,point in edges:
         group=groups.setdefault(root(hi),{'indices':set(),'intersections':[]})
@@ -444,7 +464,60 @@ def _components(strokes,dark,budget):
         result.append({'stroke_indices':sorted(group['indices']),'horizontal_indices':hi,'vertical_indices':vi,
             'native_pixel_outline':[p['native_intersection'] for p in corners],
             'outline_shared_source_pixels':[p['shared_source_pixel'] for p in corners],
-            'supported_intersections':[[h,v,p] for h,v,p in group['intersections']]})
+            'supported_intersections':[[h,v,p] for h,v,p in group['intersections']],
+            'closure_origin':'measured_outer_corners','closed_body_core_at_least_2x2_cells':False,
+            'body_grid_source_certificate':None})
+    return result
+
+def _source_enclosures(strokes,junctions,cells,dark,budget):
+    """Four-border source topology omitted by a flat adjacent-column grid.
+
+    Only consecutive H hypotheses and consecutive COMMON witnessed V lines
+    can enclose a parent. Store it separately from flat cells/WORD ownership.
+    An enclosure gains no caption or merged-cell meaning. Every cited side is
+    one existing contiguous pixel run; no union or missing corner is inferred.
+    """
+    budget.charge(len(strokes)+len(junctions)+len(cells))
+    hit={(h,v):point for h,v,point in junctions};groups={}
+    for i,s in enumerate(strokes):
+        if s.family=='h':groups.setdefault(s.hypothesis,[]).append(i)
+    rows=sorted(groups.values(),key=lambda ids:strokes[ids[0]].intercept)
+    flat={tuple(c['side_stroke_indices']) for c in cells if c['four_observed_borders']}
+    result=[]
+    for upper,lower in zip(rows,rows[1:]):
+        for top in upper:
+            for bottom in lower:
+                budget.charge(len(strokes));common={}
+                for v,s in enumerate(strokes):
+                    if s.family=='v' and (top,v) in hit and (bottom,v) in hit:
+                        common.setdefault(s.hypothesis,[]).append(v)
+                columns=sorted(common.values(),key=lambda ids:strokes[ids[0]].intercept)
+                for lefts,rights in zip(columns,columns[1:]):
+                    budget.charge(1)
+                    if len(lefts)!=1 or len(rights)!=1:continue
+                    left,right=lefts[0],rights[0];sides=[top,bottom,left,right]
+                    if tuple(sides) in flat:continue
+                    corners=[hit[p] for p in ((top,left),(top,right),(bottom,right),(bottom,left))]
+                    pixels=[p['shared_source_pixel'] for p in corners]
+                    if len({tuple(p) for p in pixels})!=4:continue
+                    budget.charge(8)
+                    spans=[(pixels[0][0],pixels[1][0]),(pixels[3][0],pixels[2][0]),
+                           (pixels[0][1],pixels[3][1]),(pixels[1][1],pixels[2][1])]
+                    if not all(strokes[i].first<=a<strokes[i].stop and strokes[i].first<=b<strokes[i].stop
+                               for i,(a,b) in zip(sides,spans)):continue
+                    quad=[p['native_intersection'] for p in corners];_checked_quad(quad,dark,budget)
+                    children=[]
+                    for index,cell in enumerate(cells):
+                        budget.charge(1)
+                        if not cell['four_observed_borders'] or cell['side_stroke_indices'][0]!=bottom:continue
+                        a,b=cell['native_pixel_quad'][:2]
+                        # Same actual shared H boundary and source coordinates;
+                        # neither a column ordinal nor absent edge is a witness.
+                        if quad[3][0]<=a[0]<b[0]<=quad[2][0]:children.append(index)
+                    if len(children)<2:continue
+                    result.append({'side_stroke_indices':sides,'native_pixel_quad':quad,
+                        'corner_source_pixel_witnesses':corners,'attached_cell_indices':children})
+                    if len(result)>MAX_CELLS:raise GeometryProblem('source_enclosure_bound')
     return result
 
 def _cell_candidates(regions,strokes,dark,budget):
@@ -634,10 +707,12 @@ def _observe_mask(dark,page,budget,*,source_mode,encoding,png_dpi):
     budget.phase='native_profiles'
     candidates,slopes=_profiles(dark,proposal['family_degrees'],budget)
     strokes=[];rejections=[];anchor_evidence=[]
-    for index,(family,origin,seed_slope) in enumerate(candidates):
+    for index,(family,origin,seed_slope,span_proposal) in enumerate(candidates):
         budget.phase='native_rule_fit_support'
         evidence={'hypothesis':index,'family':family}
-        found,reason=_fit_and_support(dark,family,origin,slopes[family],index,budget,evidence=evidence,seed_slope=seed_slope)
+        if span_proposal is not None:evidence['source_span_proposal']=span_proposal
+        found,reason=_fit_and_support(dark,family,origin,slopes[family],index,budget,evidence=evidence,seed_slope=seed_slope,
+            primary_span=None if span_proposal is None else span_proposal['primary_interval'])
         evidence['refusal_reason']=reason;anchor_evidence.append(evidence)
         strokes.extend(found)
         if len(strokes)>MAX_RULES:raise GeometryProblem('rule_bound')
@@ -646,11 +721,13 @@ def _observe_mask(dark,page,budget,*,source_mode,encoding,png_dpi):
     family_angles={a:[s.line_angle_degrees for s in strokes if s.family==a]for a in('h','v')}
     native_family_model=_native_family_classification(family_angles,
         preview_hypothesis=proposal['hypothesis_kind'],budget=budget)
-    budget.phase='native_intersections';regions=_components(strokes,dark,budget)
+    junctions=[]
+    budget.phase='native_intersections';regions=_components(strokes,dark,budget,junctions=junctions)
     budget.phase='native_cells';boxes=_cell_candidates(regions,strokes,dark,budget);budget.check()
+    budget.phase='native_source_enclosures';enclosures=_source_enclosures(strokes,junctions,boxes,dark,budget)
     result={'schema':VERSION,'state':'OBSERVED_RASTER_CANDIDATES_UNACCEPTED' if regions else 'REFUSED_NO_SUPPORTED_TABLE',
         'page':asdict(page),'proposal':proposal,'strokes':[asdict(s) for s in strokes],'regions':regions,'cells':boxes,
-        'rejected_hypotheses':rejections,'anchor_fit_evidence':anchor_evidence,'raster_source_binding':source_binding,'two_family_candidate_model':True,'single_rigid_rotation_asserted':False,'pixel_coordinate_affine':[1,0,0,1,0,0],
+        'rejected_hypotheses':rejections,'anchor_fit_evidence':anchor_evidence,'source_enclosures':enclosures,'raster_source_binding':source_binding,'two_family_candidate_model':True,'single_rigid_rotation_asserted':False,'pixel_coordinate_affine':[1,0,0,1,0,0],
         'color_source_mode':source_mode,'raster_encoding':encoding,'full_resolution_source_mask':{'gray_max':112,'RGB_spread_below':60},
         'PNG_resolution_metadata_DPI':png_dpi,'caller_supplied_DPI':page.dpi,
         'full_resolution_validation':{'source_pixels':page.width*page.height,'charged_geometry_work':budget.work,

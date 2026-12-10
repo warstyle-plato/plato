@@ -474,8 +474,9 @@ class SparseProfileTests(unittest.TestCase):
   for x in(45,130,460,600,850):dark[ys,x]=True
   b=geometry.Budget(time.monotonic()+3);c,slopes=geometry._profiles(dark,{'h':0,'v':0},b)
   self.assertGreater(len(c),0);lines=[]
-  for i,(family,origin,seed_slope)in enumerate(c):
-   found,_=geometry._fit_and_support(dark,family,origin,slopes[family],i,b,seed_slope=seed_slope);lines.extend(found)
+  for i,(family,origin,seed_slope,span)in enumerate(c):
+   found,_=geometry._fit_and_support(dark,family,origin,slopes[family],i,b,seed_slope=seed_slope,
+       primary_span=None if span is None else span['primary_interval']);lines.extend(found)
   self.assertEqual(lines,[])
 
 

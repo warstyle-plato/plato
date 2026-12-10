@@ -107,6 +107,8 @@ def _geometry_input_shape(measured, *, projected=False):
         'every_stroke_has_8_connected_selected_source_pixels', 'gaps_interpolated',
         'full_resolution_source_support_checked', 'original_PDF_affine_reconstructed',
         'OCR_or_color_semantics_inferred'}
+    current_geometry = measured.get('schema') == 'native-source-geometry-v2'
+    if current_geometry:observed |= {'source_enclosures'}
     expected = common if measured.get('state') == 'REFUSED_AMBIGUOUS_GEOMETRY' else common | observed
     if measured.get('state') != 'REFUSED_AMBIGUOUS_GEOMETRY' and measured.get('raster_encoding') == 'png':
         expected |= {'source_frame_unchanged'}
@@ -138,7 +140,19 @@ def _geometry_input_shape(measured, *, projected=False):
     for item in anchor_evidence:
         success = isinstance(item,dict) and item.get('refusal_reason') is None
         expected_anchor = (anchor_fields-{'source_anchors_primary_secondary'} | {
-            'excluded_source_anchors_primary_secondary'}) if projected and success else anchor_fields
+            'excluded_source_anchors_primary_secondary'}) if projected and success else set(anchor_fields)
+        if current_geometry and isinstance(item,dict) and 'source_span_proposal' in item:
+            expected_anchor |= {'source_span_proposal'}
+            span = item['source_span_proposal']
+            _need(isinstance(span,dict) and set(span) == {'primary_interval','sparse_support_interval',
+                'rejected_global_support_density'}, 'table_anchor_span')
+            intervals = [span['primary_interval'],span['sparse_support_interval']]
+            length = measured['page']['width' if item.get('family') == 'h' else 'height']
+            _need(all(isinstance(pair,list) and len(pair) == 2 and all(type(n) is int for n in pair)
+                and 0 <= pair[0] < pair[1] <= length for pair in intervals)
+                and intervals[0][0] <= intervals[1][0] < intervals[1][1] <= intervals[0][1]
+                and type(span['rejected_global_support_density']) is float
+                and 0 <= span['rejected_global_support_density'] < .8, 'table_anchor_span')
         _need(isinstance(item,dict) and {'hypothesis','family','refusal_reason'} <= set(item) <= expected_anchor
             and (not success or set(item) == expected_anchor), 'table_anchor_fields')
         if success and projected:
@@ -153,6 +167,12 @@ def _geometry_input_shape(measured, *, projected=False):
                 _need(isinstance(sample,list) and len(sample) == 2 and type(sample[0]) is int
                     and sample[0] == index and isinstance(sample[1],list) and len(sample[1]) == 2
                     and all(type(v) in (int,float) for v in sample[1]), 'table_anchor_unknown')
+    if current_geometry and 'source_enclosures' in measured:
+        enclosures = measured['source_enclosures']
+        _need(isinstance(enclosures,list) and len(enclosures) <= 10_000
+            and all(isinstance(e,dict) and set(e) == {'side_stroke_indices','native_pixel_quad',
+                'corner_source_pixel_witnesses','attached_cell_indices'} for e in enclosures),
+            'table_source_enclosures')
 
 
 def _compact_geometry(measured, full_sha256, *, check=None):
@@ -483,6 +503,44 @@ def _stored_lineage(proposal, measured, *, _candidate=False):
                     and isinstance(hit, list) and len(hit) == 2 and all(finite(n) for n in hit)
                     and 0 <= hit[0] < width and 0 <= hit[1] < height, 'table_lineage_corner')
             closed_bands.add(tuple(sides[:2]))
+
+    # These are source topology certificates, NOT flat cells or WORD owners.
+    for enclosure in measured.get('source_enclosures', []):
+        sides, corners, quad, children = (enclosure[k] for k in ('side_stroke_indices',
+            'corner_source_pixel_witnesses','native_pixel_quad','attached_cell_indices'))
+        _need(isinstance(sides,list) and len(sides) == 4
+            and all(type(i) is int and 0 <= i < len(strokes) and strokes[i]['family'] == family
+                for i,family in zip(sides,('h','h','v','v'))) and len(set(sides)) == 4, 'table_enclosure_sides')
+        pair(sides[:2], 'h');pair(sides[2:], 'v')
+        _need(isinstance(corners,list) and len(corners) == 4
+            and isinstance(quad,list) and len(quad) == 4, 'table_enclosure_corners')
+        for corner,point,(h,v) in zip(corners,quad,((sides[0],sides[2]),(sides[0],sides[3]),
+                                                  (sides[1],sides[3]),(sides[1],sides[2]))):
+            _need(isinstance(corner,dict) and set(corner) == {'native_intersection','shared_source_pixel'},
+                'table_enclosure_corner')
+            pixel,hit = corner['shared_source_pixel'],corner['native_intersection']
+            _need(isinstance(pixel,list) and len(pixel) == 2 and all(type(n) is int for n in pixel)
+                and 0 <= pixel[0] < width and 0 <= pixel[1] < height
+                and isinstance(hit,list) and len(hit) == 2 and all(finite(n) for n in hit)
+                and point == hit and 0 <= hit[0] < width and 0 <= hit[1] < height
+                and strokes[h]['first'] <= pixel[0] < strokes[h]['stop']
+                and strokes[v]['first'] <= pixel[1] < strokes[v]['stop']
+                and abs(pixel[1]-at(strokes[h],pixel[0])) <= 1
+                and abs(pixel[0]-at(strokes[v],pixel[1])) <= 1, 'table_enclosure_corner')
+        pixels=[p['shared_source_pixel'] for p in corners]
+        _need(len({tuple(p) for p in pixels}) == 4, 'table_enclosure_corner_duplicate')
+        for i,(a,b) in zip(sides,((pixels[0][0],pixels[1][0]),(pixels[3][0],pixels[2][0]),
+                                  (pixels[0][1],pixels[3][1]),(pixels[1][1],pixels[2][1]))):
+            _need(strokes[i]['first'] <= a < strokes[i]['stop']
+                and strokes[i]['first'] <= b < strokes[i]['stop'], 'table_enclosure_border')
+        _need(isinstance(children,list) and len(children) >= 2 and all(type(i) is int
+            and 0 <= i < len(cells) for i in children) and len(children) == len(set(children)),
+            'table_enclosure_children')
+        for index in children:
+            child = cells[index]
+            _need(child['four_observed_borders'] is True and child['side_stroke_indices'][0] == sides[1]
+                and quad[3][0] <= child['native_pixel_quad'][0][0]
+                < child['native_pixel_quad'][1][0] <= quad[2][0], 'table_enclosure_child')
 
     def anchor(value):
         required = {'role', 'side_stroke_indices', 'source_sha256', 'local_page_zero_based',

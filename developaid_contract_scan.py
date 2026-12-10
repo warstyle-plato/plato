@@ -238,6 +238,7 @@ def body_current(record: dict) -> bool:
     import developaid_contract_scan_quotes as quotes
     import developaid_contract_scan_table_candidate as candidate
     import developaid_contract_scan_table_observations as tables
+    import developaid_contract_scan_geometry as geometry
     marker = record.get('scan_body')
     if not isinstance(marker, dict):
         return False
@@ -276,6 +277,7 @@ def body_current(record: dict) -> bool:
             and valid(unresolved_pages) and set(unresolved_pages) <= set(observed)
             and isinstance(decisions, list) and len(decisions) == len(observed)
             and type(marker.get('table_reader_version')) is int and marker['table_reader_version'] == TABLE_BODY_VERSION
+            and marker.get('geometry_producer_version') == geometry.VERSION
             and marker.get('header_approval') is False and marker.get('financial_adoption') is False
             and type(marker.get('word_coverage_complete')) is bool
             and marker['word_coverage_complete'] == (pages <= PAGES and observed == list(range(min(PAGES, pages))))
@@ -306,7 +308,12 @@ def body_current(record: dict) -> bool:
                 continue
             if type(table.get('reader_version')) is not int or table['reader_version'] != TABLE_BODY_VERSION:
                 return False
-            candidate.validate(table, record, quote)
+            context = {}
+            candidate.validate(table, record, quote, _evidence=context)
+            measured = context.get('geometry')
+            if measured is not None and (measured.get('schema') != geometry.VERSION
+                    or measured.get('page', {}).get('geometry_version') != geometry.VERSION):
+                return False
             missing_tables |= table.get('geometry') is None
             table_refs.append({'page': table['local_page_zero_based'], 'content_sha256': table['content_sha256']})
         if (view_pages != observed or word_refs != references or table_refs != marker.get('table_observations')
@@ -325,6 +332,7 @@ def _body_component(data, pages, capture, attempted):
     import pdf_ocr
     import developaid_contract_scan_table_observations as tables
     import developaid_contract_scan_body_cache as cache
+    import developaid_contract_scan_geometry as geometry
     _valid_page_count(pages)
     document_processing.check()
     source_sha256 = hashlib.sha256(data).hexdigest()
@@ -373,6 +381,7 @@ def _body_component(data, pages, capture, attempted):
     decisions = [dict(d) for d in capture.get('orientation_decisions', [])
                  if d['local_page_zero_based'] in observed]
     marker = {'reader_version': BODY_VERSION, 'table_reader_version': TABLE_BODY_VERSION,
+        'geometry_producer_version': geometry.VERSION,
         'table_observations': [{'page': v['local_page_zero_based'], 'content_sha256': v['content_sha256']}
             for v in table_observations], 'source_sha256': source_sha256,
         'total_pages': pages, 'page_limit': PAGES, 'attempted_pages': list(attempted),
