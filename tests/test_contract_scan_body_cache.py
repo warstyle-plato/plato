@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+from pathlib import Path
 import time
 
 import pytest
@@ -29,6 +30,19 @@ def table(page=0):
     return {'source_sha256':'a'*64,'local_page_zero_based':page,
             'fields':{'zero':0,'unknown':None,'false':False,'decimal':0.0,
                       'negative_zero':-0.0,'large_int':2**60,'literal':'0,00'}}
+
+
+def legacy_fixture():
+    # Frozen synthetic output of the prior string-tag codec, independent of
+    # the current producer. No retained business/source documents are fixtures.
+    return json.loads((Path(__file__).parent/'fixtures/contract_scan_body_legacy_owned.json').read_text())
+
+
+def test_legacy_string_tag_fixture_keeps_its_literal_typed_views():
+    value=legacy_fixture();assert 'node_encoding' not in value
+    reader=cache.Reader(value);page=reader.pages[0]
+    assert canonical(reader.view(page,'word'))==canonical(word())
+    assert canonical(reader.view(page,'table'))==canonical(table())
 
 
 def test_round_trip_keeps_every_type_unknown_literal_order_and_shared_source_object():
@@ -64,7 +78,7 @@ def test_validated_graph_is_independent_of_later_input_and_returned_descriptor_m
 @pytest.mark.parametrize('bad',['bool_ref','self_ref','negative_ref','outside_ref','scalar_type',
                               'root_bool','view_digest','orphan','unused_keys','key_alias','unknown_tag'])
 def test_resealed_graph_cannot_weaken_references_types_or_view_commitments(bad):
-    value=cache.pack([(word(),table())])
+    value=legacy_fixture()
     array=next(node for node in value['nodes'] if node[0]=='a' and node[1])
     if bad=='bool_ref':array[1][0]=True
     elif bad=='self_ref':array[1][0]=value['nodes'].index(array)
@@ -77,6 +91,27 @@ def test_resealed_graph_cannot_weaken_references_types_or_view_commitments(bad):
     elif bad=='unused_keys':value['key_sets'].append(['unused'])
     elif bad=='key_alias':value['key_sets'][0].append(value['key_sets'][0][0])
     else:array[0]='future'
+    seal(value)
+    with pytest.raises(cache.CacheProblem):
+        reader=cache.Reader(value);reader.view(reader.pages[0],'word')
+
+
+@pytest.mark.parametrize('bad',['bool_ref','self_ref','negative_ref','outside_ref','bool_tag',
+                              'positive_tag','encoding','root_bool','view_digest','orphan','mixed_legacy'])
+def test_explicit_native_scalar_format_never_guesses_or_weakens_reference_checks(bad):
+    value=cache.pack([(word(),table())]);assert value['node_encoding']==cache.NODE_ENCODING
+    array=next(node for node in value['nodes'] if type(node) is list and node[0]==0 and len(node)>1)
+    if bad=='bool_ref':array[1]=True
+    elif bad=='self_ref':array[1]=value['nodes'].index(array)
+    elif bad=='negative_ref':array[1]=-1
+    elif bad=='outside_ref':array[1]=len(value['nodes'])
+    elif bad=='bool_tag':array[0]=False
+    elif bad=='positive_tag':array[0]=1
+    elif bad=='encoding':value['node_encoding']='future'
+    elif bad=='root_bool':value['pages'][0]['word']=True
+    elif bad=='view_digest':value['pages'][0]['word_sha256']='f'*64
+    elif bad=='orphan':value['nodes'].append('unreferenced')
+    else:value['nodes'][0]=['s','legacy tag is forbidden in a compact graph']
     seal(value)
     with pytest.raises(cache.CacheProblem):
         reader=cache.Reader(value);reader.view(reader.pages[0],'word')

@@ -13,6 +13,7 @@ import re
 import time
 
 SCHEMA = 'contract-scan-body-dictionary-v1'
+NODE_ENCODING = 'native-scalars-v1'
 VERSION = 6
 MAX_BYTES = 1024 * 1024
 MAX_NODES = 100_000
@@ -67,6 +68,11 @@ def _raw(value, budget, *, logical=False):
             need(item is None or type(item) in (str,int,float,bool), 'body_cache_scalar')
             need(type(item) is not str or len(item) <= MAX_BYTES, 'body_cache_scalar_limit')
             need(type(item) is not float or math.isfinite(item), 'body_cache_scalar')
+    return _json_bytes(value,budget)
+
+
+def _json_bytes(value,budget):
+    """Stream bounded canonical JSON after its owner's shape validation."""
     chunks=[];size=0
     try:
         for part in json.JSONEncoder(sort_keys=True,ensure_ascii=False,allow_nan=False,
@@ -76,6 +82,8 @@ def _raw(value, budget, *, logical=False):
             # independent byte ceiling is checked on every emitted piece.
             budget.add(1+len(encoded)//64)
             need(size <= MAX_BYTES, 'body_cache_bytes_limit');chunks.append(encoded)
+    except CacheProblem:
+        raise
     except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
         raise CacheProblem('body_cache_json') from None
     return b''.join(chunks)
@@ -94,33 +102,73 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
     need(type(pages) in (list,tuple) and 0<len(pages)<=MAX_PAGES, 'body_cache_page_limit')
     source=None;seen=set()
     tags={type(None):'n',bool:'b',int:'i',float:'f',str:'s'}
-    def encode(value):
-        budget.add()
-        if type(value) is dict:
-            need(len(value)<=80, 'body_cache_keys')
-            names=tuple(sorted(value));budget.add(len(names)+1)
-            key=key_ids.get(names)
-            if key is None:
-                key=len(keys);keys.append(list(names));key_ids[names]=key
-            node=['o',key,[encode(value[name]) for name in names]]
-        elif type(value) is list:
-            budget.add(len(value));node=['a',[encode(v) for v in value]]
-        else:
-            node=[tags[type(value)],value]
-        budget.add((len(node[-1]) if node[0] in ('a','o','s') else 1)+1)
-        if node[0]=='o':identity=('o',node[1],tuple(node[2]))
-        elif node[0]=='a':identity=('a',tuple(node[1]))
-        elif node[0]=='f':identity=('f',node[1].hex())
-        else:identity=(node[0],node[1])
-        found=node_ids.get(identity)
-        if found is not None:return found
-        need(len(nodes) < MAX_NODES, 'body_cache_node_limit')
-        index=len(nodes);nodes.append(node);node_ids[identity]=index
-        return index
+    def encode_view(value):
+        # Validate, hash the literal canonical view and intern its typed nodes
+        # in one bounded traversal. No full-source JSON copy or second source
+        # walk is needed before constructing exactly the same encoded DAG.
+        view_nodes=0;view_bytes=0;hasher=hashlib.sha256()
+        def emit(token):
+            nonlocal view_bytes
+            view_bytes+=len(token);budget.add(1+len(token)//64)
+            need(view_bytes<=MAX_BYTES,'body_cache_bytes_limit');hasher.update(token)
+        def literal(value):
+            try:
+                token=json.dumps(value,ensure_ascii=False,allow_nan=False,
+                                 separators=(',',':')).encode('utf-8')
+            except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
+                raise CacheProblem('body_cache_json') from None
+            emit(token)
+        def encode(value,depth=0):
+            nonlocal view_nodes
+            view_nodes+=1;budget.add()
+            need(depth<=MAX_DEPTH and view_nodes<=MAX_NODES,'body_cache_view_limit')
+            if type(value) is dict:
+                need(len(value)<=80 and all(type(k) is str and len(k)<=200 for k in value),
+                     'body_cache_keys')
+                names=tuple(sorted(value));budget.add(len(names)+1)
+                need(view_nodes+len(names)<=MAX_NODES,'body_cache_view_limit')
+                key=key_ids.get(names)
+                if key is None:
+                    key=len(keys);keys.append(list(names));key_ids[names]=key
+                emit(b'{');refs=[]
+                for index,name in enumerate(names):
+                    if index:emit(b',')
+                    literal(name);emit(b':');refs.append(encode(value[name],depth+1))
+                emit(b'}');node=['o',key,refs]
+            elif type(value) is list:
+                need(len(value)<=MAX_NODES and view_nodes+len(value)<=MAX_NODES,
+                     'body_cache_view_limit')
+                budget.add(len(value));emit(b'[');refs=[]
+                for index,child in enumerate(value):
+                    if index:emit(b',')
+                    refs.append(encode(child,depth+1))
+                emit(b']');node=['a',refs]
+            else:
+                need(value is None or type(value) in (str,int,float,bool),'body_cache_scalar')
+                need(type(value) is not str or len(value)<=MAX_BYTES,'body_cache_scalar_limit')
+                need(type(value) is not float or math.isfinite(value),'body_cache_scalar')
+                literal(value);node=[tags[type(value)],value]
+            budget.add((len(node[-1]) if node[0] in ('a','o','s') else 1)+1)
+            if node[0]=='o':identity=('o',node[1],tuple(node[2]))
+            elif node[0]=='a':identity=('a',tuple(node[1]))
+            elif node[0]=='f':identity=('f',node[1].hex())
+            else:identity=(node[0],node[1])
+            found=node_ids.get(identity)
+            if found is not None:return found
+            need(len(nodes)<MAX_NODES,'body_cache_node_limit')
+            # JSON already preserves the scalar type, including float -0.0.
+            # Only containers need a tag: 0 is an array, a negative head is
+            # -(key-set id + 1). References remain unchanged integer IDs.
+            stored=([-(node[1]+1),*node[2]] if node[0]=='o' else
+                    [0,*node[1]] if node[0]=='a' else node[1])
+            index=len(nodes);nodes.append(stored);node_ids[identity]=index
+            return index
+        root=encode(value)
+        return root,hasher.hexdigest()
     for pair in pages:
         budget.add();need(type(pair) in (list,tuple) and len(pair)==2, 'body_cache_page_pair')
         word,table=pair
-        word_raw=_raw(word,budget,logical=True)
+        word_ref,word_sha=encode_view(word)
         p=word.get('provenance') if type(word) is dict else None
         need(type(p) is dict and type(p.get('local_page_zero_based')) is int
              and p['local_page_zero_based'] >= 0 and type(p.get('source_sha256')) is str
@@ -128,18 +176,22 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
              'body_cache_page_binding')
         source=source or p['source_sha256'];need(source == p['source_sha256'], 'body_cache_page_binding')
         seen.add(p['local_page_zero_based'])
-        word_ref=encode(word);table_ref=None;table_sha=None
+        table_ref=None;table_sha=None
         if table is not None:
-            table_raw=_raw(table,budget,logical=True)
+            table_ref,table_sha=encode_view(table)
             need(type(table) is dict and table.get('source_sha256')==source
                  and type(table.get('local_page_zero_based')) is int
                  and table['local_page_zero_based']==p['local_page_zero_based'], 'body_cache_page_binding')
-            table_sha=_digest(table_raw);table_ref=encode(table)
-        roots.append({'page':p['local_page_zero_based'],'word':word_ref,'word_sha256':_digest(word_raw),
+        roots.append({'page':p['local_page_zero_based'],'word':word_ref,'word_sha256':word_sha,
                       'table':table_ref,'table_sha256':table_sha})
     need(bool(roots) and [r['page'] for r in roots]==sorted(seen), 'body_cache_page_order')
-    value={'schema':SCHEMA,'key_sets':keys,'nodes':nodes,'pages':roots}
-    raw=_raw(value,budget)
+    value={'schema':SCHEMA,'node_encoding':NODE_ENCODING,
+           'key_sets':keys,'nodes':nodes,'pages':roots}
+    # This flat DAG is owned by the encoder above: every key set, typed node,
+    # backwards reference, root and count was checked before allocation. Do
+    # not revalidate that same derived structure a second time. Untrusted
+    # persisted graphs still use the full _raw + Reader checks below.
+    raw=_json_bytes(value,budget)
     # Adding one fixed-size digest does not require walking/encoding the whole
     # already checked graph a second time. Account for its exact JSON bytes.
     overhead=len(json.dumps({'content_sha256':'0'*64},separators=(',',':')).encode())-1
@@ -179,8 +231,10 @@ class Reader:
     """Validate the stored DAG, then materialise one existing bounded view."""
     def __init__(self, value, *, deadline=None, max_work=MAX_WORK):
         self.budget=_Budget(deadline,max_work);budget=self.budget
-        need(type(value) is dict and set(value)=={'schema','key_sets','nodes','pages','content_sha256'}
-             and value['schema']==SCHEMA, 'body_cache_shape')
+        fields={'schema','key_sets','nodes','pages','content_sha256'}
+        need(type(value) is dict and (set(value)==fields or set(value)==fields|{'node_encoding'})
+             and value['schema']==SCHEMA and ('node_encoding' not in value
+                 or value['node_encoding']==NODE_ENCODING), 'body_cache_shape')
         need(type(value['content_sha256']) is str and SHA.fullmatch(value['content_sha256']),
              'body_cache_digest')
         raw=_raw({k:v for k,v in value.items() if k!='content_sha256'},budget)
@@ -194,6 +248,21 @@ class Reader:
         need(type(self._keys) is list and len(self._keys)<=MAX_NODES and type(self._nodes) is list
              and 0 < len(self._nodes)<=MAX_NODES and type(self._pages) is list
              and 0 < len(self._pages)<=MAX_PAGES, 'body_cache_count')
+        if frozen.get('node_encoding')==NODE_ENCODING:
+            normalized=[]
+            for index,node in enumerate(self._nodes):
+                budget.add()
+                if type(node) is list:
+                    need(0<len(node)<=MAX_NODES+1 and type(node[0]) is int and node[0]<=0,
+                         'body_cache_node')
+                    budget.add(len(node))
+                    normalized.append(['a',node[1:]] if node[0]==0
+                                      else ['o',-node[0]-1,node[1:]])
+                else:
+                    tag={type(None):'n',bool:'b',int:'i',float:'f',str:'s'}.get(type(node))
+                    need(tag is not None,'body_cache_scalar_type')
+                    normalized.append([tag,node])
+            self._nodes=normalized
         key_sizes=[];key_seen=set()
         for names in self._keys:
             budget.add(len(names)+1 if type(names) is list else 1)
@@ -266,7 +335,10 @@ class Reader:
             if tag=='o':return {k:expand(ref) for k,ref in zip(self._keys[node[1]],node[2])}
             return node[1]
         result=expand(root)
-        need(_digest(_raw(result,budget,logical=True))==found[kind+'_sha256'], 'body_cache_view_digest')
+        # Every reachable node's expanded count/depth/bytes was checked before
+        # allocation, and expansion uses only the validated private DAG. Hash
+        # the derived view without a second structural validation traversal.
+        need(_digest(_json_bytes(result,budget))==found[kind+'_sha256'], 'body_cache_view_digest')
         return result
 
 
