@@ -9,6 +9,7 @@ import contextlib
 import copy
 import hashlib
 import re
+import document_processing
 
 import developaid_contract_documents as documents
 import developaid_contract_files as files
@@ -71,8 +72,8 @@ def _corpus(project, cut):
     return {'source_context': ledgers.snapshot_job_context(project), 'archives': witnesses}
 
 
-def _plan(project, cut, context, groups, read, source_context):
-    inventories, stale_by_key, descriptors = [], {}, {}
+def _plan(project, cut, context, groups, read, source_context, selected_documents=None, retry_scan_body=False):
+    inventories, stale_by_key, descriptors, selected_found = [], {}, {}, False
     import developaid_contract_gpr as gpr
     import developaid_contract_price_provenance as provenance
     for members, correction in groups:
@@ -85,12 +86,17 @@ def _plan(project, cut, context, groups, read, source_context):
         for card in inventory['cards']:
             for document in card['documents']:
                 key = (card['raw_id'], document['document_sha256'])
+                if selected_documents is not None and key not in selected_documents:
+                    continue
+                selected_found = True
                 path = identity._safe_path(project, 'contract_documents', key[0], key[1]+'.json')
                 raw = read.read(path)
                 if raw is None or hashlib.sha256(raw).hexdigest() != document['metadata']['sha256']:
                     raise PreparationChanged('Документы изменились во время подготовки. Обновите договоры.')
                 record = store.strict_json(raw)
-                if not files._requires_refresh(record):
+                if selected_documents is not None and record.get('removed_at'):
+                    raise PreparationChanged('Выбранный исходник убран из карточки. Обновите договор.')
+                if not files._requires_selected_refresh(record, selected_documents is not None, retry_scan_body):
                     continue
                 reader = record.get('reader')
                 if isinstance(reader, bool) or not isinstance(reader, int) or not 0 < reader <= documents.READER_VERSION:
@@ -107,8 +113,10 @@ def _plan(project, cut, context, groups, read, source_context):
                     raise files.ContractFilesProblem('Тип версии компонента ГПР не подтверждён.')
                 descriptors[key] = {'raw_id': key[0], 'document_sha256': key[1],
                     'metadata_sha256': document['metadata']['sha256'], 'reader': reader,
-                    'refresh_kind': 'components' if reader == documents.READER_VERSION else 'global',
-                    'components': sorted(files._component_refresh_fields(record)),
+                    'refresh_kind': ('scan_body' if record.get('scan') is not None else
+                        'components' if reader == documents.READER_VERSION else 'global'),
+                    'components': (['scan_body'] if record.get('scan') is not None else
+                        sorted(files._component_refresh_fields(record))),
                     'protected_source_sha256': gpr._read_hash(gpr.retained_source(record)),
                     'active_schedule_sha256': gpr._read_hash(gpr.retained_schedule(record)),
                     'price_component_sha256': store.digest(provenance.component(record)),
@@ -127,6 +135,8 @@ def _plan(project, cut, context, groups, read, source_context):
     # Historical groups can overlap after a revocation. A PDF is still read
     # once; an active price approval, if any, owns its first preparation.
     stale = sorted(stale_by_key.values())
+    if selected_documents is not None and not selected_found:
+        raise PreparationChanged('Выбранный исходник не найден в действующем составе проекта.')
     if len(stale) > identity.MAX_FILES:
         raise files.ContractFilesProblem('Число документов превышает предел отдельного обновления.')
     guard = store.digest({'project_scope': store.project_scope(project), 'cut': cut,
@@ -136,7 +146,10 @@ def _plan(project, cut, context, groups, read, source_context):
         'estimate_composition_reader': composition.READER_VERSION,
         'estimate_reader': documents.ESTIMATE_READER_VERSION,
         'estimate_layout_reader': documents.ESTIMATE_LAYOUT_READER_VERSION,
-        'source_context': source_context, 'groups': inventories})
+        'source_context': source_context, 'groups': inventories,
+        **({'selected_documents': sorted(selected_documents), 'scan_body_reader': files.scan.BODY_VERSION,
+            'retry_scan_body': retry_scan_body}
+           if selected_documents is not None else {})})
     details = [descriptors[item[1]] for item in stale]
     counts = {'total': len(details), 'global': sum(d['refresh_kind'] == 'global' for d in details),
               'components': {}, 'recognized_not_pending_schedules': sum(
@@ -168,12 +181,27 @@ def _sealed(inventories, own_writes, *, after=False):
     return observed
 
 
-def prepare(project: str, cut: str, expected_guard: str = '') -> dict:
+def prepare(project: str, cut: str, expected_guard: str = '', raw_id: str = '', document_sha256: str = '',
+            retry_scan_body: bool = False) -> dict:
+    with document_processing.operation():
+        return _prepare(project, cut, expected_guard, raw_id, document_sha256, retry_scan_body)
+
+
+def _prepare(project: str, cut: str, expected_guard: str = '', raw_id: str = '', document_sha256: str = '',
+             retry_scan_body: bool = False) -> dict:
     """Empty guard plans only; each matching nonempty guard prepares one PDF."""
     if ownership._CONTEXT.get() is not None:
         raise files.ContractFilesProblem('Подготовка документов выполняется до сборки реестра.')
     if not isinstance(expected_guard, str) or expected_guard and not re.fullmatch(r'[0-9a-f]{64}', expected_guard):
         raise files.ContractFilesProblem('Проверка состава документов не подтверждена.')
+    if (not isinstance(raw_id, str) or not isinstance(document_sha256, str)
+            or bool(raw_id) != bool(document_sha256)
+            or raw_id and (not re.fullmatch(r'[0-9a-f]{64}', raw_id)
+                          or not re.fullmatch(r'[0-9a-f]{64}', document_sha256))):
+        raise files.ContractFilesProblem('Один исходный документ для чтения не выбран.')
+    selected = frozenset({(raw_id, document_sha256)}) if raw_id else None
+    if type(retry_scan_body) is not bool or retry_scan_body and selected is None:
+        raise files.ContractFilesProblem('Для повторного чтения выберите один скан.')
     cut = contracts._cut(cut)
     budget = {'files': 0, 'bytes': 0, 'metadata_files': 0, 'metadata_bytes': 0}
     proof = MetadataBudget(budget)
@@ -190,7 +218,7 @@ def prepare(project: str, cut: str, expected_guard: str = '') -> dict:
             for identifier in sorted({identifier for pair, _ in groups for identifier in pair}):
                 locks.enter_context(files._locked(identity._safe_path(project, 'contract_documents', identifier)))
             before_read = proof.phase()
-            guard, stale, before, details = _plan(project, cut, context, groups, before_read, source_context)
+            guard, stale, before, details = _plan(project, cut, context, groups, before_read, source_context, selected, retry_scan_body)
             if expected_guard and expected_guard != guard:
                 raise PreparationChanged('Источники или документы изменились после начала обновления. '
                                          'Обновите договоры; уже прочитанные документы сохранены.')
@@ -201,10 +229,11 @@ def prepare(project: str, cut: str, expected_guard: str = '') -> dict:
                 event = context.active_events.get(members) or {}
                 approvals = ({members: event} if event.get('action') == 'correct_sources' else {})
                 own_writes = files.refresh_parse_cache(project, [(members, correction)], budget, approvals,
-                    selected_documents=frozenset({key}), _proof_budget=proof, _future_price_passes=1) or {}
+                    selected_documents=frozenset({key}), _proof_budget=proof, _future_price_passes=1,
+                    retry_scan_body=retry_scan_body) or {}
                 processed = 1
                 previous_count = len(stale)
-                guard, stale, after, details = _plan(project, cut, context, groups, after_read, source_context)
+                guard, stale, after, details = _plan(project, cut, context, groups, after_read, source_context, selected)
                 if (len(stale) != previous_count-1 or set(own_writes) != {key}
                         or _sealed(before, own_writes) != _sealed(after, own_writes, after=True)):
                     raise PreparationChanged('Состав обновляемых документов изменился. Обновите договоры.')

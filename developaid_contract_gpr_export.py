@@ -19,6 +19,9 @@ import developaid_contract_comparison_export as rds_export
 import developaid_contract_workforce as workforce
 import developaid_contract_gpr_reporting as reporting
 import developaid_contract_estimate_discovery as estimate_discovery
+import developaid_contract_scan_quote_export as scan_quote_export
+import developaid_contract_scan_quotes as scan_quotes
+import developaid_contract_scan_table_observations as scan_tables
 from developaid_contract_rds import LAYOUT
 
 SCHEMA = 'contract-gpr-performance-xlsx-v14'
@@ -37,6 +40,8 @@ def filename(project, contract, cut, *, draft=False):
 
 
 def disposition(meta):
+    if meta.get('mode') == 'source_review':
+        return 'attachment; filename="contract-source-review-'+meta['cut']+'.xlsx"'
     kind = 'draft' if meta.get('draft') else 'performance'
     return 'attachment; filename="contract-gpr-'+kind+'-'+meta['cut']+'.xlsx"; filename*=UTF-8\'\''+quote(meta['filename'], safe='')
 
@@ -109,12 +114,29 @@ def bind_snapshot(project, cut, contract_id, result, label):
     observations = gpr.visible_read_observations(result)
     if observations:
         context['gpr_read_observations'] = observations
+    try:
+        observations = scan_quotes.visible_previews(result)
+    except scan_quotes.QuoteProblem:
+        observations = []
+    if observations:
+        context['scan_source_quotes'] = observations
+    try:
+        table_observations = scan_tables.visible_previews(result)
+    except scan_tables.TableProblem:
+        table_observations = []
+    if table_observations:
+        context['scan_table_observations'] = table_observations
     return {**context, 'available': True, 'revision': gpr.digest({**context, 'gpr': state,
         'rds': result.get('rds_comparison'), 'canonical': {key: result.get(key) for key in
             ('documents', 'plan', 'fact', 'price', 'terms', 'comparison', 'control')}})}
 
 
 def select_snapshot(cached, project, cut, contract_id, revision):
+    review = scan_quote_export.select_snapshot(cached, project, cut, contract_id,
+        revision, 'gpr', rds_export.ExportProblem)
+    if review is not None:
+        rds_export.require_current_sources(review)
+        return review
     meta = cached.get('gpr_export') or {}
     if cached.get('pending') or cached.get('ok') is not True or not meta.get('available'):
         raise rds_export.ExportProblem(meta.get('detail') or 'Дождитесь загрузки карточки договора.')
@@ -549,6 +571,9 @@ def _signature_comment(evidence, budget):
 
 
 def workbook(meta, cached):
+    if meta.get('mode') == 'source_review':
+        return scan_quote_export.workbook(meta, text=rds_export._text,
+            problem=rds_export.ExportProblem, max_bytes=rds_export.MAX_XLSX_BYTES)
     state = cached['gpr']
     draft = meta.get('mode') == 'preview' and meta.get('draft') is True
     if draft:
