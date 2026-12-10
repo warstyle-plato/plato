@@ -109,13 +109,18 @@ def test_word_supported_by_two_different_horizontal_bands_stays_globally_unresol
     assert wid in entry['proposal']['word_conservation']['unresolved_body_ids']
 
 
-def test_ambiguous_captions_remain_header_citations_and_do_not_join_the_body():
+def ambiguous_captions():
     obs,geom=owned(split=False)
     captions=['п/п','Наименование работ','Ед. изм','Кол-во']
     for word in obs['words']:
         if word['box'][1]==115:
             word['text']=captions[word['box'][0]//100]
     reseal_words(obs)
+    return obs,geom
+
+
+def test_ambiguous_captions_remain_header_citations_and_do_not_join_the_body():
+    obs,geom=ambiguous_captions()
     entry=candidate.construct(obs,geom);p=entry['proposal']
     assert p['layout']=='unlabelled_source_bands'
     assert all(header['state']=='unknown' for header in p['header_roles'].values())
@@ -123,3 +128,20 @@ def test_ambiguous_captions_remain_header_citations_and_do_not_join_the_body():
     assert candidate.validate(entry,{'sha256':'a'*64,'pages':1,'scan':{}},obs)==entry
     body_ids={wid for row in p['rows'] for wid in row['source_word_ids']}
     assert not body_ids.intersection(p['word_conservation']['header_source_ids'])
+
+
+def test_malformed_header_word_reference_is_a_table_problem_before_set_allocation():
+    obs,geom=ambiguous_captions();entry=candidate.construct(obs,geom)
+    entry['proposal']['header_roles']['name']['observations'][0]['source_word_ids']=[[]]
+    reseal_candidate(entry)
+    with pytest.raises(tables.TableProblem,match='candidate_unlabelled_header_refs'):
+        candidate.validate(entry,{'sha256':'a'*64,'pages':1,'scan':{}},obs)
+
+
+def test_explicit_null_parent_is_not_a_lost_ambiguous_caption_reference():
+    obs,geom=ambiguous_captions();entry=candidate.construct(obs,geom)
+    for header in entry['proposal']['header_roles'].values():
+        for anchor in header['observations']:
+            anchor['parent']=None
+    reseal_candidate(entry)
+    assert candidate.validate(entry,{'sha256':'a'*64,'pages':1,'scan':{}},obs)==entry

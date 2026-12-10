@@ -439,8 +439,13 @@ def _unlabelled_band_references(proposal, observation, membership, budget):
     for header in proposal['header_roles'].values():
         budget.add(len(header['observations'])+1)
         for anchor in header['observations']:
-            for part in (anchor,anchor.get('parent',{})):
-                ids=part.get('source_word_ids',[]);budget.add(len(ids)+1)
+            for part in (anchor,anchor.get('parent') or {}):
+                ids=part.get('source_word_ids',[])
+                r._need(isinstance(ids,list),'candidate_unlabelled_header_refs')
+                budget.add(2*len(ids)+1)
+                r._need(len(ids)<=len(membership.words)
+                    and all(type(wid) is str and wid in membership.words for wid in ids)
+                    and len(ids)==len(set(ids)),'candidate_unlabelled_header_refs')
                 header_ids.update(ids)
     budget.add(3*len(membership.cells)+1)
     expected={}
