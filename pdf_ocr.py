@@ -59,13 +59,18 @@ _LIMITED_EXEC = ('import ctypes,os,resource,signal,sys; '
 
 
 @contextlib.contextmanager
-def capture_words(*, require_header=True, expected_pages=None, psm=6):
+def capture_words(*, require_header=True, expected_pages=None, psm=6, model_scope=None):
     """Collect only the selected reads of the existing bounded page search."""
     if type(psm) is not int or psm not in (6, 11):
         raise ValueError('Режим распознавания слов не поддерживается.')
+    if model_scope not in (None, 'contracts_body') or (
+            model_scope is not None and (psm != 11 or require_header is not False)):
+        raise ValueError('Область распознавания слов не поддерживается.')
     state = {'pages': [], 'errors': [], 'profile': None, 'require_header': require_header,
              'expected_pages': expected_pages, 'psm': psm,
              'orientation_candidates': [], 'orientation_decisions': []}
+    if model_scope is not None:
+        state['model_scope'] = model_scope
     token = _WORD_CAPTURE.set(state)
     try:
         yield state
@@ -78,8 +83,18 @@ def capture_words(*, require_header=True, expected_pages=None, psm=6):
         _WORD_CAPTURE.reset(token)
 
 
+def _native_environment(tessdata_dir=None):
+    """The established allowlist, with a child-local explicit model selection."""
+    env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
+           'OMP_THREAD_LIMIT': '1', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1'}
+    prefix = tessdata_dir if tessdata_dir is not None else os.environ.get('TESSDATA_PREFIX')
+    if prefix:
+        env['TESSDATA_PREFIX'] = str(prefix)
+    return env
+
+
 def _limited_run(args, *, input_bytes=None, stdout_path=None, seconds=PAGE_TIMEOUT_SECONDS,
-                 file_bytes=MAX_PAGE_OUTPUT_BYTES):
+                 file_bytes=MAX_PAGE_OUTPUT_BYTES, tessdata_dir=None):
     """One owned child, fixed resource bounds; no inherited application secrets."""
     if not sys.platform.startswith('linux'):
         raise Unavailable('Распознавание с координатами недоступно в этой среде.')
@@ -87,10 +102,7 @@ def _limited_run(args, *, input_bytes=None, stdout_path=None, seconds=PAGE_TIMEO
         raise BoundExceeded('Растр страницы превышает допустимый размер.')
     document_processing.check()
     timeout = document_processing.remaining(min(seconds, PAGE_TIMEOUT_SECONDS))
-    env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
-           'OMP_THREAD_LIMIT': '1', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1'}
-    if os.environ.get('TESSDATA_PREFIX'):
-        env['TESSDATA_PREFIX'] = os.environ['TESSDATA_PREFIX']
+    env = _native_environment(tessdata_dir)
     with contextlib.ExitStack() as stack:
         output = subprocess.DEVNULL
         if stdout_path is not None:
@@ -206,25 +218,37 @@ def _stamp(info):
             info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _word_profile(*, psm=6):
+def _word_profile(*, psm=6, tessdata_dir=None, model_pin=None):
     """Fingerprint assets actually selected by the native command, only on use."""
     if type(psm) is not int or psm not in (6, 11):
         raise ValueError('Режим распознавания слов не поддерживается.')
+    if (tessdata_dir is None) != (model_pin is None):
+        raise Unavailable('Выбор русского словаря не подтверждён.')
+    if model_pin is not None and not (isinstance(tessdata_dir, str) and tessdata_dir
+            and Path(tessdata_dir).is_absolute() and isinstance(model_pin, dict)
+            and isinstance(model_pin.get('sha256'), str)
+            and re.fullmatch('[a-f0-9]{64}', model_pin['sha256'])
+            and type(model_pin.get('bytes')) is int and 0 < model_pin['bytes'] <= 128*1024**2):
+        raise Unavailable('Выбор русского словаря не подтверждён.')
     engine = shutil.which('tesseract')
     if not engine:
         raise Unavailable('В среде нет программы распознавания.')
     engine = str(Path(engine).resolve(strict=True))
     with tempfile.TemporaryDirectory(prefix='developaid-ocr-profile-') as folder:
         listing, version = Path(folder)/'languages', Path(folder)/'version'
-        configured = os.environ.get('TESSDATA_PREFIX')
+        configured = tessdata_dir if tessdata_dir is not None else os.environ.get('TESSDATA_PREFIX')
         language_args = (['--tessdata-dir', str(Path(configured).resolve(strict=True))] if configured else [])
-        _limited_run([engine, *language_args, '--list-langs'], stdout_path=listing, seconds=5, file_bytes=64*1024)
-        _limited_run([engine, '--version'], stdout_path=version, seconds=5, file_bytes=64*1024)
+        selected = language_args[1] if tessdata_dir is not None else None
+        child = {'tessdata_dir': selected} if selected is not None else {}
+        _limited_run([engine, *language_args, '--list-langs'], stdout_path=listing, seconds=5, file_bytes=64*1024, **child)
+        _limited_run([engine, '--version'], stdout_path=version, seconds=5, file_bytes=64*1024, **child)
         languages = _bounded_file(listing, 64*1024).decode('utf-8', errors='strict')
         match = re.search(r'^List of available languages in "([^"\n]+)"', languages)
         if match is None or 'rus' not in languages.splitlines()[1:]:
             raise Unavailable('Путь установленного русского словаря не определён.')
         directory = Path(match[1]).resolve(strict=True)
+        if selected is not None and directory != Path(selected):
+            raise Unavailable('Программа выбрала другой русский словарь.')
         version_lines = _bounded_file(version, 64*1024).decode('utf-8', errors='strict').splitlines()
         if not version_lines:
             raise Unavailable('Версия установленной программы распознавания не определена.')
@@ -238,13 +262,31 @@ def _word_profile(*, psm=6):
         'parameters': {'tessedit_create_txt': '1', 'tessedit_create_tsv': '1'}}
     public = {'engine': 'tesseract', 'engine_version': engine_version,
         'engine_sha256': _asset_digest(engine, 64*1024**2, pins),
-        'model_sha256': _asset_digest(directory/'rus.traineddata', 128*1024**2, pins),
+        'model_sha256': _asset_digest(directory/'rus.traineddata',
+            model_pin['bytes'] if model_pin is not None else 128*1024**2, pins),
         'renderer': 'pymupdf', 'renderer_version': str(pymupdf.VersionBind),
         'renderer_module_sha256': _asset_digest(pymupdf.__file__, 4*1024**2, pins),
         'configuration': configuration, 'accuracy_accepted': False}
+    if model_pin is not None and (public['model_sha256'] != model_pin['sha256']
+            or pins[str(directory/'rus.traineddata')][4] != model_pin['bytes']):
+        raise Unavailable('Русский словарь для текста договоров не совпал с закреплённой версией.')
     public['profile_sha256'] = hashlib.sha256(json.dumps(public, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return {'public': public, 'engine_path': engine, 'tessdata_dir': str(directory),
             'asset_stamps': pins}
+
+
+def _capture_profile(capture):
+    """Only the explicit BODY caller acquires the isolated model directory."""
+    psm = capture.get('psm', 6)
+    if capture.get('model_scope') == 'contracts_body':
+        from contracts_body_ocr_model import load_manifest
+        model = load_manifest()
+        directory = os.environ.get(model['environment_selector'], '').strip()
+        if not directory or not Path(directory).is_absolute():
+            raise Unavailable('Русский словарь для текста договоров не настроен.')
+        return _word_profile(psm=psm, tessdata_dir=directory,
+                             model_pin={key: model['model'][key] for key in ('sha256', 'bytes')})
+    return _word_profile() if psm == 6 else _word_profile(psm=psm)
 
 
 def _recognized_words(png, capture):
@@ -252,7 +294,7 @@ def _recognized_words(png, capture):
     if type(psm) is not int or psm not in (6, 11):
         raise Unavailable('Режим распознавания слов не подтверждён.')
     if capture['profile'] is None:
-        capture['profile'] = _word_profile() if psm == 6 else _word_profile(psm=psm)
+        capture['profile'] = _capture_profile(capture)
     profile = capture['profile']
     if type(profile['public']['configuration']['psm']) is not int or profile['public']['configuration']['psm'] != psm:
         raise Unavailable('Профиль распознавания не соответствует выбранному режиму.')
@@ -260,11 +302,13 @@ def _recognized_words(png, capture):
         if any(_stamp(Path(path).lstat()) != stamp for path, stamp in profile.get('asset_stamps', {}).items()):
             raise Unavailable('Установленное распознавание изменилось во время чтения.')
     unchanged()
+    child = ({'tessdata_dir': profile['tessdata_dir']}
+             if capture.get('model_scope') == 'contracts_body' else {})
     with tempfile.TemporaryDirectory(prefix='developaid-ocr-page-') as folder:
         base = Path(folder)/'page'
         _limited_run([profile['engine_path'], 'stdin', str(base), '--tessdata-dir', profile['tessdata_dir'],
             '-l', 'rus', '--psm', str(psm), '-c', 'tessedit_create_txt=1',
-            '-c', 'tessedit_create_tsv=1'], input_bytes=png)
+            '-c', 'tessedit_create_tsv=1'], input_bytes=png, **child)
         text_bytes = _bounded_file(base.with_suffix('.txt'), MAX_PAGE_OUTPUT_BYTES)
         try:
             tsv = _bounded_file(base.with_suffix('.tsv'), MAX_PAGE_OUTPUT_BYTES)
@@ -295,8 +339,7 @@ def _page_read(page, dpi, *, turn=0):
         return {'text': _recognized_header_fallback(png) if capture['require_header'] else ''}
     if capture['profile'] is None:
         try:
-            psm = capture.get('psm', 6)
-            capture['profile'] = _word_profile() if psm == 6 else _word_profile(psm=psm)
+            capture['profile'] = _capture_profile(capture)
         except BoundExceeded:
             raise
         except (OSError, ValueError, Unavailable):

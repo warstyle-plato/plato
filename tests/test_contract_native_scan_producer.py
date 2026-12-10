@@ -104,7 +104,7 @@ def native_pages(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def close(self): pass
-    def runtime(*, psm=6):
+    def runtime(*, psm=6, **selection):
         state['profiles'] += 1
         return {'public': profile(psm), 'engine_path': 'OWNED_NOT_EXECUTED', 'tessdata_dir': 'OWNED_NOT_READ'}
     def recognized(png, capture):
@@ -130,6 +130,7 @@ def native_pages(monkeypatch):
     monkeypatch.setattr(pymupdf, 'Matrix', Matrix)
     monkeypatch.setattr(pdf_ocr, 'unavailable_reason', lambda: '')
     monkeypatch.setattr(pdf_ocr, '_word_profile', runtime)
+    monkeypatch.setenv('DEVELOPAID_CONTRACTS_BODY_TESSDATA_DIR', '/OWNED/NOT_READ/body-model')
     monkeypatch.setattr(pdf_ocr, '_recognized_words', recognized)
     monkeypatch.setattr(pdf_ocr, '_limited_run', lambda *a, **k: pytest.fail('Actual OCR child forbidden'))
     return state
