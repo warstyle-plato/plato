@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image,UnidentifiedImageError
 import developaid_contract_scan_geometry_preview as preview
 
-VERSION='native-source-geometry-v2'
+VERSION='native-source-geometry-v3'
 MAX_PIXELS=25_000_000
 MAX_AXIS=20_000
 MAX_PNG_BYTES=16*1024**2
@@ -567,7 +567,70 @@ def _cell_candidates(regions,strokes,dark,budget):
                     'side_stroke_indices':sources,'corner_source_pixel_witnesses':corners,
                     'four_observed_borders':supported,
                     'content':None,'merged_cell_meaning':None,'calculation_eligible':False})
-    return result
+    return result+_local_source_cells(regions,strokes,dark,budget,result)
+
+def _local_source_cells(regions,strokes,dark,budget,original):
+    """Supplement local H adjacency using existing positive native corners.
+
+    A partial rule elsewhere on the page cannot split this V corridor. Skip
+    only source runs proved outside its interior (including a measured endpoint
+    at its boundary). Interior/open/ambiguous rules block supplementation.
+    Original UNKNOWN cell observations keep their indices and values.
+    """
+    budget.charge(len(original));known={tuple(c['side_stroke_indices']) for c in original if c['four_observed_borders']}
+    added=[]
+    for ri,region in enumerate(regions):
+        def family(indices):
+            by={};budget.charge(len(indices))
+            for i in indices:by.setdefault(strokes[i].hypothesis,[]).append(i)
+            return sorted(by.values(),key=lambda ids:strokes[ids[0]].intercept)
+        hs,vs=family(region['horizontal_indices']),family(region['vertical_indices'])
+        points=region.get('supported_intersections',[]);budget.charge(len(points))
+        hit={(h,v):point for h,v,point in points}
+        def outside(h,left,right):
+            budget.charge(4);s,l,r=strokes[h],strokes[left],strokes[right]
+            def x_at(v):
+                den=1-s.slope*v.slope
+                if abs(den)<.5:raise GeometryProblem('ambiguous_crossing_families')
+                return (v.slope*s.intercept+v.intercept)/den
+            a,b=x_at(l),x_at(r)
+            if a>=b:return False
+            if s.stop-1<a-SUPPORT_RADIUS or s.first>b+SUPPORT_RADIUS:return True
+            lp,rp=hit.get((h,left)),hit.get((h,right))
+            return ((lp is not None and s.stop-1<=lp['shared_source_pixel'][0])
+                    or (rp is not None and s.first>=rp['shared_source_pixel'][0]))
+        for column,(lefts,rights) in enumerate(zip(vs,vs[1:])):
+            boundaries=[]
+            for row,ids in enumerate(hs):
+                possible=[]
+                for h in ids:
+                    for left in lefts:
+                        for right in rights:
+                            budget.charge(1);a,b=hit.get((h,left)),hit.get((h,right))
+                            if a is not None and b is not None and all(strokes[h].first<=x<strokes[h].stop
+                                    for x in (a['shared_source_pixel'][0],b['shared_source_pixel'][0])):
+                                possible.append((h,left,right,a,b))
+                if possible:boundaries.append((row,possible[0] if len(possible)==1 else None))
+            for (toprow,top),(bottomrow,bottom) in zip(boundaries,boundaries[1:]):
+                budget.charge(1)
+                if top is None or bottom is None or bottomrow==toprow+1 or top[1:3]!=bottom[1:3]:continue
+                ht,left,right,a,b=top;hb,_,_,d,c=bottom
+                if not all(outside(h,left,right) for ids in hs[toprow+1:bottomrow] for h in ids):continue
+                sides=[ht,hb,left,right]
+                if tuple(sides) in known:continue
+                corners=[a,b,c,d];pixels=[p['shared_source_pixel'] for p in corners];budget.charge(8)
+                if len({tuple(p) for p in pixels})!=4:continue
+                ends=[(pixels[0][0],pixels[1][0]),(pixels[3][0],pixels[2][0]),
+                      (pixels[0][1],pixels[3][1]),(pixels[1][1],pixels[2][1])]
+                if not all(strokes[i].first<=u<strokes[i].stop and strokes[i].first<=v<strokes[i].stop
+                           for i,(u,v) in zip(sides,ends)):continue
+                quad=[p['native_intersection'] for p in corners];_checked_quad(quad,dark,budget)
+                if len(original)+len(added)>=MAX_CELLS:raise GeometryProblem('cell_bound')
+                added.append({'region_index':ri,'row_slot':toprow,'column_slot':column,'native_pixel_quad':quad,
+                    'side_stroke_indices':sides,'corner_source_pixel_witnesses':corners,'four_observed_borders':True,
+                    'content':None,'merged_cell_meaning':None,'calculation_eligible':False})
+                known.add(tuple(sides))
+    return added
 
 def _budget(page, operation_deadline, check):
     began=time.monotonic()

@@ -510,12 +510,12 @@ def _build_pending(observation, geometry, *, deadline=None, max_work=MAX_WORK, _
     # A band is a source H-pair, never a position/work number. The diagnostic
     # row_slot/column_slot labels are deliberately not read.
     bands = {}
-    for cell in cells:
+    for cell_index,cell in enumerate(cells):
         budget.add()
         _need(isinstance(cell, dict), 'source_cell_shape')
         sides = cell.get('side_stroke_indices') if isinstance(cell, dict) else None
         if cell.get('four_observed_borders') is not True:
-            result['unresolved'].append({'geometry_cell_index': len(result['unresolved']),
+            result['unresolved'].append({'geometry_cell_index': cell_index,
                                          'reason': 'source_cell_not_closed'})
             continue
         corners = cell.get('corner_source_pixel_witnesses')

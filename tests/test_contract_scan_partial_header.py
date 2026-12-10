@@ -99,7 +99,7 @@ def header_image(*, missing_corner=False):
 
 def test_two_tier_source_parent_is_a_separate_four_corner_certificate():
     with header_image() as image:result=observed(image)
-    assert result['schema']==geometry.VERSION=='native-source-geometry-v2'
+    assert result['schema']==geometry.VERSION=='native-source-geometry-v3'
     assert len(result['source_enclosures'])==1
     parent=result['source_enclosures'][0]
     assert parent['native_pixel_quad']==[[500.,60.],[850.,60.],[850.,100.],[500.,100.]]

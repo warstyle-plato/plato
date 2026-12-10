@@ -107,7 +107,7 @@ def _geometry_input_shape(measured, *, projected=False):
         'every_stroke_has_8_connected_selected_source_pixels', 'gaps_interpolated',
         'full_resolution_source_support_checked', 'original_PDF_affine_reconstructed',
         'OCR_or_color_semantics_inferred'}
-    current_geometry = measured.get('schema') == 'native-source-geometry-v2'
+    current_geometry = measured.get('schema') in ('native-source-geometry-v2','native-source-geometry-v3')
     if current_geometry:observed |= {'source_enclosures'}
     expected = common if measured.get('state') == 'REFUSED_AMBIGUOUS_GEOMETRY' else common | observed
     if measured.get('state') != 'REFUSED_AMBIGUOUS_GEOMETRY' and measured.get('raster_encoding') == 'png':
@@ -542,6 +542,20 @@ def _stored_lineage(proposal, measured, *, _candidate=False):
                     and isinstance(hit, list) and len(hit) == 2 and all(finite(n) for n in hit)
                     and 0 <= hit[0] < width and 0 <= hit[1] < height, 'table_lineage_corner')
             closed_bands.add(tuple(sides[:2]))
+
+    unresolved=proposal.get('unresolved',[])
+    _need(isinstance(unresolved,list),'table_unresolved_observations')
+    diagnostic_cells=set()
+    for item in unresolved:
+        if isinstance(item,dict) and item.get('reason')=='source_cell_not_closed':
+            index=item.get('geometry_cell_index')
+            _need(set(item)=={'geometry_cell_index','reason'} and type(index) is int
+                and 0<=index<len(cells) and cells[index]['four_observed_borders'] is False
+                and index not in diagnostic_cells,'table_unclosed_cell_reference')
+            diagnostic_cells.add(index)
+    if _candidate and measured.get('schema')=='native-source-geometry-v3':
+        _need(diagnostic_cells=={i for i,c in enumerate(cells) if c['four_observed_borders'] is False},
+            'table_unclosed_cell_coverage')
 
     # These are source topology certificates, NOT flat cells or WORD owners.
     enclosure_identities = set()
