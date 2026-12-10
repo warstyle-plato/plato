@@ -617,7 +617,12 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
     token = ns.digest(body)
     with ns.locked(project):
         save(root/'stages'/(token+'.json'),body)
-    return dict(stage_token=token,scope=view['scope'],scope_notice=scope_notice(view['scope']),entries=checked,notice='Исходники проверены и сохранены отдельно. Для обновления Монитора выберите применение.')
+    ready = sum(entry['status']=='ready' for entry in checked)
+    review = sum(entry['status']=='review' for entry in checked)
+    return dict(stage_token=token,scope=view['scope'],scope_notice=scope_notice(view['scope']),entries=checked,
+                notice=f'Проверка завершена. Готовы к применению: {ready}. Требуют сверки: {review}. '+
+                       ('Применятся только готовые файлы.' if ready else
+                        'Применение недоступно: готовых файлов нет. Причина указана у каждого файла.'))
 
 def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=None,book_commit=None):
     need(isinstance(stage_token,str) and HASH.fullmatch(stage_token), 'Номер проверки файлов неверен.')

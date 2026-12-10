@@ -132,6 +132,49 @@ def test_all_review_catalog_has_explicit_empty_default_and_never_enables_apply(w
 
 
 @pytest.mark.parametrize('width', [390, 1440])
+@pytest.mark.parametrize('ready_count', [0, 1, 2])
+def test_stage_reports_actual_ready_and_review_counts_without_enabling_review(width, ready_count):
+    from playwright.sync_api import expect
+    with browser_page(width) as (page, _, errors):
+        calls, data = install(page)
+        chosen = [data['entries'][i] for i in (0, 3)]
+        reason = 'Период или реквизиты не подтверждены в содержимом файла.'
+        staged = [{**entry, 'status': 'ready' if i < ready_count else 'review',
+                   'reason': '' if i < ready_count else reason} for i, entry in enumerate(chosen)]
+        page.route('**/monitor/contracts/disk/stage', lambda route: route.fulfill(json=dict(
+            ok=True, pending=False, disk_source=dict(stage_token='d' * 64, entries=staged,
+                notice='Исходники проверены и сохранены отдельно. Для обновления Монитора выберите применение.'))))
+        for entry in chosen:
+            page.locator(f'.contract-disk-choice[value="{entry["id"]}"]').check()
+        page.locator('#contractDiskFamily').select_option('ks6')
+        page.locator('#contractDiskStage').click()
+        expect(page.locator('#contractDiskMsg')).to_contain_text(f'Готовы к применению: {ready_count}')
+        expect(page.locator('#contractDiskMsg')).to_contain_text(f'Требуют сверки: {2-ready_count}')
+        expect(page.locator('#contractDiskSelectedSummary')).to_contain_text('Выбранные файлы: 2')
+        assert page.evaluate('contractDiskState.selected.size') == 2
+        expect(page.locator('.contract-disk-row')).to_have_count(2)
+        if ready_count:
+            # Empty date never disabled the button; its separate click-time rule
+            # must not be presented as the cause of an all-review stage outcome.
+            expect(page.locator('#contractDiskApply')).to_be_enabled()
+            expect(page.locator('#contractDiskApplyReason')).to_contain_text(f'Можно применить: {ready_count}')
+        else:
+            expect(page.locator('#contractDiskApply')).to_be_disabled()
+            expect(page.locator('#contractDiskApplyReason')).to_contain_text('готовых файлов нет')
+            expect(page.locator('#contractDiskMsg')).to_have_class('msg warn')
+            expect(page.locator('#contractDiskMsg')).not_to_contain_text('выберите применение')
+        if ready_count < 2:
+            expect(page.locator('#contractDiskList')).to_contain_text(reason)
+        page.locator('#contractDiskSearch').fill('нет результата')
+        expect(page.locator('#contractDiskSelectionCount')).to_contain_text('Скрыто фильтром из выбранных: 2')
+        assert page.locator('#contractDiskApply').is_enabled() == bool(ready_count)
+        page.locator('#contractDiskUrl').fill('https://disk.yandex.ru/d/new-context')
+        expect(page.locator('#contractDiskApplyReason')).to_be_empty()
+        expect(page.locator('#contractDiskApply')).to_be_disabled()
+        assert len(calls) == 1 and not errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
 def test_selection_survives_filters_and_hidden_selection_is_reviewable_in_payload(width):
     from playwright.sync_api import expect
     with browser_page(width) as (page, _, errors):

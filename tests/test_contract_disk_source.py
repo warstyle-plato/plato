@@ -90,6 +90,31 @@ def test_changed_download_never_reaches_native_parser(setup,monkeypatch):
     with pytest.raises(disk.DiskSourceProblem,match='не совпал'):
         disk.stage('Fixture',view['revision'],[view['entries'][0]['id']],client=client)
 
+
+@pytest.mark.parametrize('ready_count', [0, 1, 2])
+def test_stage_notice_never_invites_applying_unready_files(setup,monkeypatch,ready_count):
+    client=Client({**source(b'%PDF-first'), **source(b'%PDF-second',kind='РДС')})
+    view=disk.scan('Fixture',URL,'2026-11-25',client=client)
+    ids=[entry['id'] for entry in view['entries']]
+    ready_ids=set(ids[:ready_count])
+    def checked(entry,*args):
+        if entry['id'] not in ready_ids:
+            raise disk.DiskSourceProblem('Содержимое не подтверждает реквизиты договора.')
+        return {'kind':'pdf'}
+    monkeypatch.setattr(disk,'check_pdf',checked)
+    staged=disk.stage('Fixture',view['revision'],ids,client=client)
+    assert f'Готовы к применению: {ready_count}' in staged['notice']
+    assert f'Требуют сверки: {2-ready_count}' in staged['notice']
+    assert sum(entry['status']=='ready' for entry in staged['entries'])==ready_count
+    assert all(entry.get('reason')=='Содержимое не подтверждает реквизиты договора.'
+               for entry in staged['entries'] if entry['status']=='review')
+    assert ('Применение недоступно' in staged['notice']) == (ready_count==0)
+    if not ready_count:
+        with pytest.raises(disk.DiskSourceProblem,match='Нет проверенных файлов'):
+            disk.apply('Fixture',staged['stage_token'])
+    assert not list((monitor._project_dir('Fixture')/'contract_documents').glob('**/*.pdf'))
+
+
 def test_ks6_native_preflight_apply_and_hash_idempotency(setup,monkeypatch):
     raw=ks()
     parsed=ledgers.parse_archive(disk.archive_bytes([('KS.xlsx',raw)]),'fixture.zip')
