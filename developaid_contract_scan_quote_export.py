@@ -40,10 +40,13 @@ def bind_snapshot(project, cut, contract_id, result, label, variant):
     except scan_tables.TableLimit:
         # A bounded aggregate refusal is not an absent table. Do not silently
         # publish a word-only book as though the full saved table were present.
-        return {'available': False, 'detail': ('Объём сохранённых таблиц скана превышает предел одного просмотра. '
+        return {'available': False, 'reason': 'scan_table_limit',
+            'detail': ('Объём сохранённых таблиц скана превышает предел одного просмотра. '
             'Исходные данные сохранены; полный файл проверки пока недоступен.')}
     except scan_tables.TableProblem:
-        tables = []
+        return {'available': False, 'reason': 'scan_table_validation_unavailable',
+            'detail': ('Сохранённые таблицы скана не прошли проверку источника. '
+                'Исходные данные сохранены; полный файл проверки пока недоступен.')}
     if tables:
         context['scan_table_observations'] = tables
     if result.get('source_correction'):
