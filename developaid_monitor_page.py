@@ -1383,12 +1383,12 @@ function contractReadingEvidenceHtml(d){
  const rows=(Array.isArray(sourceRows)?sourceRows:[]).filter(row=>row&&typeof row==='object');
  const day=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
  const datedCount=rows.filter(row=>day(row.start)&&day(row.finish)&&row.finish>=row.start).length,relativeCount=rows.filter(row=>Array.isArray(row.relative_segments)&&row.relative_segments.length>0).length,dated=datedCount>0,relative=relativeCount>0;
- const calendar=dated?'В ГПР прочитаны календарные даты работ.':relative?'В ГПР прочитаны относительные сроки. Для календаря нужна подтверждённая дата начала.':'Календарные даты работ ГПР пока не определены.';
+ const calendar=dated?'В ГПР прочитаны календарные даты работ.'+(relative?' Также прочитаны относительные сроки; их календарные даты зависят от подтверждённой даты начала.':''):relative?'В ГПР прочитаны относительные сроки. Для календаря нужна подтверждённая дата начала.':'Календарные даты работ ГПР пока не определены.';
  const rds=d?.rds_comparison,rdsRows=rds?.available===true&&Array.isArray(rds.rows)?rds.rows:null;
  const files=new Set((Array.isArray(d?.documents)?d.documents:[]).filter(doc=>typeof doc?.sha256==='string'&&Array.isArray(doc.estimates)&&doc.estimates.some(estimate=>Array.isArray(estimate?.positions)&&estimate.positions.length>0)).map(doc=>doc.sha256));
  const pendingGpr=Array.isArray(gpr?.read_observations)&&gpr.read_observations.length>0,pendingRds=Array.isArray(d?.estimate_discoveries)&&d.estimate_discoveries.length>0;
  if(!rows.length&&!rdsRows?.length&&!files.size&&!pendingGpr&&!pendingRds)return '';
- const graph=rows.length?'ГПР прочитан: строк — '+rows.length+(dated?'; с календарными датами — '+datedCount:relative?'; с относительными сроками — '+relativeCount:'')+'.'+(preview?' Это предварительный просмотр; редакция для расчёта ещё не выбрана.':''):'';
+ const graph=rows.length?'ГПР прочитан: строк — '+rows.length+(dated?'; с календарными датами — '+datedCount:'')+(relative?'; с относительными сроками — '+relativeCount:'')+'.'+(preview?' Это предварительный просмотр; редакция для расчёта ещё не выбрана.':''):'';
  const estimate=rdsRows?.length?'РДС прочитана: позиций в выбранной редакции — '+rdsRows.length+'.':files.size?'В '+files.size+' файлах прочитаны позиции РДС. Редакции показаны отдельно.':'';
  let fact='';const factRows=d?.fact?.physical_source_rows;
  if(d?.fact?.source==='ks6a'&&Array.isArray(factRows)&&d?.control?.coverage?.calculated===0)fact=factRows.length?'Данные КС-6а есть; для расчёта выполнения ещё требуется сопоставление с планом.':'Физический факт по КС-6а к расчёту этого договора не подключён.';

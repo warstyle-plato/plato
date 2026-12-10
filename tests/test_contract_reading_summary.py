@@ -91,6 +91,48 @@ def test_unknown_inputs_are_not_replaced_with_numeric_zero():
                    'rds_comparison': {'available': False, 'rows': []}}) == ''
 
 
+def mixed_calendar():
+    return source_shape(rows=[
+        {'start': '2026-03-01', 'finish': '2026-03-09'},
+        {'relative_segments': [{'start': 0, 'finish': 8}]},
+        {'start': None, 'finish': None}], fact_rows=[])
+
+
+def test_mixed_calendar_keeps_relative_and_unknown_rows_separate_from_known_dates():
+    value = mixed_calendar()
+    before = copy.deepcopy(value)
+    html = render(value)
+    assert 'ГПР прочитан: строк — 3; с календарными датами — 1; с относительными сроками — 1.' in html
+    assert 'Также прочитаны относительные сроки; их календарные даты зависят от подтверждённой даты начала.' in html
+    assert 'с календарными датами — 2' not in html
+    assert '0 %' not in html and '0%' not in html
+    assert value == before
+
+
+def test_mixed_calendar_summary_wraps_inside_a_phone_card(tmp_path):
+    from playwright.sync_api import expect
+    from tests.test_monitor_cumulative_controls import browser_page, CONTRACT
+    value = mixed_calendar()
+    before = copy.deepcopy(value)
+    with browser_page(390) as (page, _, errors):
+        page.locator('#contractsTab').click()
+        page.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-open').click()
+        page.locator('#contractCardSummary').wait_for(state='visible')
+        page.evaluate('''([id, details]) => {
+            document.getElementById('contractCardSummary').innerHTML =
+                contractCardSummary(contractById(id, false), details);
+        }''', [CONTRACT, value])
+        summary = page.locator('#contractCardSummary [data-contract-reading-summary]')
+        expect(summary).to_have_count(1)
+        expect(summary).to_be_visible()
+        expect(summary).to_contain_text('с календарными датами — 1; с относительными сроками — 1.')
+        expect(summary).to_contain_text('их календарные даты зависят от подтверждённой даты начала.')
+        assert summary.evaluate('(node)=>node.scrollWidth<=node.clientWidth+1')
+        summary.screenshot(path=str(tmp_path / 'mixed-summary-390.png'))
+        assert not errors
+    assert value == before
+
+
 @pytest.mark.parametrize('width', [390, 1440])
 def test_reading_summary_is_visible_once_above_the_native_calculation_tiles(width):
     from playwright.sync_api import expect
