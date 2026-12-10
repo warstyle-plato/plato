@@ -137,6 +137,12 @@ def _geometry_input_shape(measured, *, projected=False):
         'required_original_consensus','retained_anchor_count','source_anchors_primary_secondary'}
     anchor_evidence = measured.get('anchor_fit_evidence', [])
     _need(isinstance(anchor_evidence,list) and len(anchor_evidence) <= 512, 'table_anchor_list')
+    by_hypothesis = {}
+    if current_geometry:
+        for stroke in measured['strokes']:
+            hypothesis = stroke.get('hypothesis')
+            _need(type(hypothesis) is int and 0 <= hypothesis < 512, 'table_anchor_hypothesis')
+            by_hypothesis.setdefault(hypothesis, []).append(stroke)
     for item in anchor_evidence:
         success = isinstance(item,dict) and item.get('refusal_reason') is None
         expected_anchor = (anchor_fields-{'source_anchors_primary_secondary'} | {
@@ -153,6 +159,39 @@ def _geometry_input_shape(measured, *, projected=False):
                 and intervals[0][0] <= intervals[1][0] < intervals[1][1] <= intervals[0][1]
                 and type(span['rejected_global_support_density']) is float
                 and 0 <= span['rejected_global_support_density'] < .8, 'table_anchor_span')
+            _need(item.get('family') in ('h','v') and type(item.get('hypothesis')) is int
+                and 0 <= item['hypothesis'] < 512, 'table_anchor_hypothesis')
+            # The window is exactly the neighboring native coarse samples,
+            # not a free annotation which can be moved after fitting.
+            count = min(64,length)
+            primary = [0] if count == 1 else [i*(length-1)//(count-1) for i in range(count)]
+            first,last = intervals[1][0],intervals[1][1]-1
+            _need(first in primary and last in primary, 'table_anchor_sparse_span')
+            a,b = primary.index(first),primary.index(last)
+            _need(b-a+1 >= 3 and last-first >= max(24,length//12)
+                and intervals[0] == [primary[max(0,a-1)],primary[min(count-1,b+1)]+1],
+                'table_anchor_sparse_span')
+            related = by_hypothesis.get(item['hypothesis'], [])
+            _need((bool(related) if success else not related) and all(
+                stroke['family'] == item['family'] and type(stroke.get('first')) is int
+                and type(stroke.get('stop')) is int
+                and intervals[0][0] <= stroke['first'] < stroke['stop'] <= intervals[0][1]
+                for stroke in related), 'table_anchor_stroke_span')
+            samples = (item.get('excluded_source_anchors_primary_secondary', []) if projected and success
+                       else item.get('source_anchors_primary_secondary', []))
+            _need(isinstance(samples,list), 'table_anchor_source_span')
+            anchors = []
+            for sample in samples:
+                if projected and success:
+                    _need(isinstance(sample,list) and len(sample) == 2, 'table_anchor_source_span')
+                    sample = sample[1]
+                _need(isinstance(sample,list) and len(sample) == 2
+                    and all(type(v) in (int,float) and math.isfinite(v) for v in sample)
+                    and float(sample[0]).is_integer()
+                    and intervals[0][0] <= sample[0] < intervals[0][1], 'table_anchor_source_span')
+                anchors.append(sample[0])
+            if not (projected and success):
+                _need(all(a < b for a,b in zip(anchors,anchors[1:])), 'table_anchor_source_span')
         _need(isinstance(item,dict) and {'hypothesis','family','refusal_reason'} <= set(item) <= expected_anchor
             and (not success or set(item) == expected_anchor), 'table_anchor_fields')
         if success and projected:
@@ -505,12 +544,16 @@ def _stored_lineage(proposal, measured, *, _candidate=False):
             closed_bands.add(tuple(sides[:2]))
 
     # These are source topology certificates, NOT flat cells or WORD owners.
+    enclosure_identities = set()
     for enclosure in measured.get('source_enclosures', []):
         sides, corners, quad, children = (enclosure[k] for k in ('side_stroke_indices',
             'corner_source_pixel_witnesses','native_pixel_quad','attached_cell_indices'))
         _need(isinstance(sides,list) and len(sides) == 4
             and all(type(i) is int and 0 <= i < len(strokes) and strokes[i]['family'] == family
                 for i,family in zip(sides,('h','h','v','v'))) and len(set(sides)) == 4, 'table_enclosure_sides')
+        identity = tuple(sides)
+        _need(identity not in enclosure_identities, 'table_enclosure_duplicate')
+        enclosure_identities.add(identity)
         pair(sides[:2], 'h');pair(sides[2:], 'v')
         _need(isinstance(corners,list) and len(corners) == 4
             and isinstance(quad,list) and len(quad) == 4, 'table_enclosure_corners')
@@ -519,10 +562,17 @@ def _stored_lineage(proposal, measured, *, _candidate=False):
             _need(isinstance(corner,dict) and set(corner) == {'native_intersection','shared_source_pixel'},
                 'table_enclosure_corner')
             pixel,hit = corner['shared_source_pixel'],corner['native_intersection']
+            horizontal,vertical = strokes[h],strokes[v]
+            denominator = 1-horizontal['slope']*vertical['slope']
+            _need(finite(denominator) and abs(denominator) >= .5, 'table_enclosure_equation')
+            x = (vertical['slope']*horizontal['intercept']+vertical['intercept'])/denominator
+            y = horizontal['slope']*x+horizontal['intercept']
             _need(isinstance(pixel,list) and len(pixel) == 2 and all(type(n) is int for n in pixel)
                 and 0 <= pixel[0] < width and 0 <= pixel[1] < height
                 and isinstance(hit,list) and len(hit) == 2 and all(finite(n) for n in hit)
-                and point == hit and 0 <= hit[0] < width and 0 <= hit[1] < height
+                and finite(x) and finite(y) and point == hit == [x,y]
+                and 0 <= hit[0] < width and 0 <= hit[1] < height
+                and abs(pixel[0]-round(x)) <= 1 and abs(pixel[1]-round(y)) <= 1
                 and strokes[h]['first'] <= pixel[0] < strokes[h]['stop']
                 and strokes[v]['first'] <= pixel[1] < strokes[v]['stop']
                 and abs(pixel[1]-at(strokes[h],pixel[0])) <= 1

@@ -198,3 +198,43 @@ def test_resealed_forged_source_topology_is_rejected(kind):
     else:parent['attached_cell_indices'][1]=parent['attached_cell_indices'][0]
     entry=candidate.construct(quote,forged)
     with pytest.raises(tables.TableProblem):candidate.validate(entry,record,quote)
+
+
+@pytest.mark.parametrize('kind',['equation_corner_displaced','span_declares_other_interval',
+    'certificate_duplicated','valid_window_but_disjoint_stroke','anchor_outside_declared_span',
+    'stroke_outside_declared_span','same_hypothesis_wrong_family'])
+def test_v2_source_certificate_cannot_be_resealed_with_inconsistent_witnesses(kind):
+    quote,measured,_,record=sealed_header();changed=copy.deepcopy(measured)
+    parent=changed['source_enclosures'][0]
+    local=next(a for a in changed['anchor_fit_evidence'] if 'source_span_proposal' in a)
+    if kind=='equation_corner_displaced':
+        parent['native_pixel_quad'][0]=[450.,50.]
+        parent['corner_source_pixel_witnesses'][0]['native_intersection']=[450.,50.]
+    elif kind=='certificate_duplicated':
+        duplicate=copy.deepcopy(parent);duplicate['attached_cell_indices'].reverse()
+        changed['source_enclosures'].append(duplicate)
+    elif kind=='span_declares_other_interval':
+        local['source_span_proposal']['primary_interval']=[0,10]
+        local['source_span_proposal']['sparse_support_interval']=[0,9]
+    elif kind=='valid_window_but_disjoint_stroke':
+        primary=[i*899//63 for i in range(64)]
+        local['source_span_proposal']['primary_interval']=[0,primary[11]+1]
+        local['source_span_proposal']['sparse_support_interval']=[0,primary[10]+1]
+    elif kind=='anchor_outside_declared_span':
+        local['source_anchors_primary_secondary'][0][0]=local['source_span_proposal']['primary_interval'][0]-1
+    elif kind=='stroke_outside_declared_span':
+        stroke=next(s for s in changed['strokes'] if s['hypothesis']==local['hypothesis'])
+        stroke['first']=local['source_span_proposal']['primary_interval'][0]-1
+    else:local['family']='v'
+    with pytest.raises(tables.TableProblem):
+        entry=candidate.construct(quote,changed)
+        candidate.validate(entry,record,quote)
+
+
+def test_shared_corner_witness_uses_original_three_by_three_and_corridors_not_exact_rounding():
+    quote,measured,_,record=sealed_header();changed=copy.deepcopy(measured)
+    # This is another actual ink pixel on the OWN top source line and inside
+    # both unchanged radius1 corridors, not the equation centre itself.
+    changed['source_enclosures'][0]['corner_source_pixel_witnesses'][0]['shared_source_pixel']=[501,60]
+    entry=candidate.construct(quote,changed)
+    assert candidate.validate(entry,record,quote)==entry
