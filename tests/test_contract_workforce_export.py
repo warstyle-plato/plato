@@ -12,7 +12,7 @@ import developaid_contract_gpr as gpr
 import developaid_contract_gpr_export as export
 import developaid_monitor_contracts as contracts
 import developaid_monitor_daily as daily
-from tests.test_contract_relative_gpr_calendar import card, record, ROW, PROJECT, CUT, KEY, finished
+from tests.test_contract_relative_gpr_calendar import card, record, ROW, PROJECT, CUT, KEY, finished, complete_source_setup
 from tests.test_contract_logical_ownership import pair
 
 
@@ -29,6 +29,7 @@ def test_native_workbook_conditionally_includes_staff_and_checks_even_unavailabl
          'values': [{'period': 1, 'start': CUT, 'finish': CUT, 'value': count, 'raw': str(count)}]}
         for index, (name, category, count) in enumerate([
             ('Количество рабочих на объекте', 'workers', 10), ('Количество ИТР на объекте', 'itr', 2)], 1)] if has_plan else [])
+    complete_source_setup(source)
     files._json(folder/(sha+'.json'), source)
     reports = ([{'date': CUT, 'text': 'ООО Учебный, договор 12-ТСТ ИТР 1, рабочие 8'}]
                if has_plan else [])
@@ -81,6 +82,7 @@ def test_native_workbook_conditionally_includes_staff_and_checks_even_unavailabl
     peer_folder = files._directory(PROJECT, 'd'*64)
     peer_sha, peer = record(peer_folder, 'new-peer-cohort')
     peer['contract']['number'] = 'PEER-99'
+    complete_source_setup(peer)
     files._json(peer_folder/(peer_sha+'.json'), peer)
     monkeypatch.setattr(contracts, 'build', lambda *a, **k: pytest.fail('Download must not rebuild the register.'))
     peer_stale = client.post('/monitor/contracts/gpr.xlsx', json={**base, 'ticket': refreshed['ticket'],
@@ -135,7 +137,7 @@ def test_persisted_document_change_rebuilds_fresh_scope_and_keeps_gpr_download_u
     assert workforce.require_current(changed['gpr']['workforce'], PROJECT)
     response = client.post('/monitor/contracts/gpr.xlsx', json={**base, 'ticket': changed['ticket'],
         'revision': changed['gpr_export']['revision']})
-    assert response.status_code == 200 and load_workbook(io.BytesIO(response.content)).sheetnames == ['ГПР', 'Выполнение', 'Численность подрядчика']
+    assert response.status_code == 200 and load_workbook(io.BytesIO(response.content)).sheetnames == ['ГПР', 'Выполнение', 'ГПР — условия начала', 'Численность подрядчика']
 
 
 def test_corrected_operational_document_write_seals_old_context_then_reads_fresh_gpr_card(pair, monkeypatch):
