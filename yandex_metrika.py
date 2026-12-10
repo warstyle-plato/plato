@@ -196,7 +196,8 @@ class YandexMetrikaMiddleware:
 
     async def __call__(self, scope, receive, send):
         cid = counter_id()
-        if scope.get("type") != "http" or not cid or scope.get("method") == "HEAD":
+        if (scope.get("type") != "http" or not cid or scope.get("method") == "HEAD"
+                or scope.get('path') == '/reports' or scope.get('path', '').startswith('/reports/')):
             await self.app(scope, receive, send)
             return
 

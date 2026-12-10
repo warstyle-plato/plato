@@ -1911,7 +1911,7 @@ def link_sales(project: str, sales_project: str, author: str,
 
 
 def build(project: str, kind: str, end: Any, sales_project: str | None = None,
-          sales_dir: Path | None = None) -> dict[str, Any]:
+          sales_dir: Path | None = None, *, executive_photos: bool = False) -> dict[str, Any]:
     """Сводка за неделю или месяц по проекту мониторинга ``project``.
 
     ``sales_project`` не передан — берётся сохранённая связь проекта.
@@ -1961,7 +1961,7 @@ def build(project: str, kind: str, end: Any, sales_project: str | None = None,
             ("notes", lambda: dict(project_notes.for_period(
                 project, bounds["start"], bounds["end"]), state="ok")),
             ("photos", lambda: dict(site_photos.for_report(
-                project, bounds["start"], bounds["end"]), state="ok"))):
+                project, bounds["start"], bounds["end"], **({'executive': True} if executive_photos else {})), state="ok"))):
         try:
             blocks[name] = collect()
         except Exception as exc:  # noqa: BLE001
@@ -4997,14 +4997,32 @@ def _budget_depth_html(block: dict[str, Any], end: datetime.date) -> str:
         out.append(_table(["Статья РСС", "Оплачено"], body))
     if block.get("recipients"):
         out.append("<h3>Крупнейшие получатели оплат с начала месяца</h3>")
-        body = [[esc(row["name"]), _rub(row["amount"])] for row in block["recipients"]]
+        def recipient_cell(row: dict[str, Any]) -> str:
+            name = esc(row["name"])
+            allocations = row.get("allocation") or []
+            if not allocations:
+                return name + " <small class='note'>Расшифровки по субподрядчикам в РСС нет.</small>"
+            items = [
+                f"<li>{esc(part['name'])} · "
+                f"{'договор ' + esc(part['contract']) if part['contract'] else 'договор не указан'}"
+                f" · {_rub(part['amount'])}</li>"
+                for part in allocations
+            ]
+            if row.get("unallocated_count"):
+                items.append(f"<li>Без расшифровки в РСС · {_rub(row['unallocated_amount'])}</li>")
+            return (name + "<details><summary>Субподрядчики по РСС</summary><ul>"
+                    + "".join(items) + "</ul></details>")
+        body = [[recipient_cell(row), _rub(row["amount"])] for row in block["recipients"]]
         top = sum(row["amount"] for row in block["recipients"])
         body.append([f"<b>Итого по {len(block['recipients'])} крупнейшим</b>",
                      f"<b>{_rub(top)}</b>"])
         paid = sum(row["amount"] for row in block.get("by_article") or [])
         if paid > top + 0.5:
             body.append(["Все остальные получатели", _rub(paid - top)])
-        out.append(_table(["Контрагент", "Оплачено"], body))
+        out.append(_table(["Получатель по реестру платежей РСС", "Оплачено"], body))
+        if any(row.get("allocation") for row in block["recipients"]):
+            out.append("<p class='note'>Суммы по субподрядчикам — расшифровка тех же платежей "
+                       "по данным РСС. Они не прибавляются к итогу и не подтверждают отдельные переводы.</p>")
     out.append('</section>')
     return "\n".join(out)
 
@@ -5271,8 +5289,8 @@ def render_html(report: dict[str, Any]) -> str:
         cover.append(dict(label='Оценка окончания учтённых работ', value='нет данных',
                           note='На выбранную дату нет подтверждённого прогноза окончания работ. Плановая дата не заменяет прогноз.',
                           tone='missing', group='gpr_readiness', gpr_role='forecast'))
-    out.append(_tiles_html(cover, tiles_footnote(report)))
-    out.append(_block_heading("main") + "<ul class='findings'>")
+    out.append("<section data-executive-block='cover'>" + _tiles_html(cover, tiles_footnote(report)) + "</section>")
+    findings_html = []
     for item in report.get("findings") or []:
         # Detailed GPR/source and alternate scope conclusions belong in Monitor.
         if item.get('topic') in {'Стройка', 'Срок', 'Корпуса', 'Натуральный факт', 'Отстающие работы'}:
@@ -5280,19 +5298,21 @@ def render_html(report: dict[str, Any]) -> str:
         tone = f" {item['tone']}" if item.get("tone") else ""
         source = (f" <span class='source'>Источник: {esc(item['source'])}.</span>"
                   if item.get("source") else "")
-        out.append(f"<li class='finding{tone}'><b>{esc(item['topic'])}.</b> "
-                   f"{esc(item['text'])}{source}</li>")
-    out.append("</ul>")
+        findings_html.append(f"<li class='finding{tone}' data-report-topic='{esc(item['topic'], quote=True)}'><b>{esc(item['topic'])}.</b> "
+                             f"{esc(item['text'])}{source}</li>")
+    out.append("<section data-executive-block='main'>" +
+               (_block_heading("main") + "<ul class='findings'>" + ''.join(findings_html) + "</ul>"
+                if findings_html else '') + "</section>")
 
-    out.append(_block_heading("build"))
-    out.append(_gantt_html(report))
-    out.append("<h3>Люди на площадке</h3>")
-    out.append(_crew_html(report.get("crew") or {}, report["kind"]))
-    out.append(_works_html(report.get("crew") or {}, report["kind"]))
+    out.append("<section data-executive-block='gpr'>" + _block_heading("build"))
+    out.append(_gantt_html(report) + "</section>")
+    out.append("<section data-executive-block='people'><h3>Люди на площадке</h3>")
+    out.append(_crew_html(report.get("crew") or {}, report["kind"]) + "</section>")
+    out.append("<section data-executive-block='gpr-works'>" + _works_html(report.get("crew") or {}, report["kind"]) + "</section>")
 
-    out.append(_photos_html(report.get("photos") or {}, report["kind"]))
+    out.append("<section data-executive-block='photos'>" + _photos_html(report.get("photos") or {}, report["kind"]) + "</section>")
 
-    out.append("<div class='report-sales'>" + _block_heading("sales"))
+    out.append("<div class='report-sales' data-executive-block='sales'>" + _block_heading("sales"))
     block = report.get("sales") or {}
     if block.get("state") == "ok":
         def fact_cells(fact: dict[str, Any]) -> list[str]:
@@ -5341,16 +5361,16 @@ def render_html(report: dict[str, Any]) -> str:
     if (report.get("sales") or {}).get("state") == "ok":
         out.append(_sales_depth_html(report["sales"], report["kind"]))
 
-    out.append("</div>" + _block_heading("funding"))
+    out.append("</div><section data-executive-block='funding'>" + _block_heading("funding"))
     out.append(admin_cash.render(report.get("admin_expenses_cash") or {},
         admin_expenses.render(report.get("admin_expenses") or
         admin_expenses.unavailable("Расшифровка АХР не получена.")), show_tiles=False))
     out.append(_funding_html(report))
     out.append(_funding_chart(report))
     out.append(_funding_depth_html(report))
-    out.append(_schedule_html(report.get("funding_schedule") or {}))
+    out.append(_schedule_html(report.get("funding_schedule") or {}) + "</section>")
 
-    out.append(_block_heading("credit"))
+    out.append("<div class='keep' data-executive-block='credit'>" + _block_heading("credit"))
     # Главное — простая таблица (владелец, 27.10.2026); подробный расчёт того же
     # прогноза (проценты, отсрочка, раскрытие, допущения) — свёрнутым под ней.
     # Одним куском: заголовок раздела держится вместе с первым куском под ним.
@@ -5360,10 +5380,10 @@ def render_html(report: dict[str, Any]) -> str:
         parts.append("<details class='credit-more'><summary>Как посчитано: проценты, "
                      "отсрочка, раскрытие эскроу и допущения</summary>"
                      + credit_repayment.render_html(block) + "</details>")
-    out.append("\n".join(parts))
+    out.append("\n".join(parts) + "</div>")
 
     block = report.get("budget") or {}
-    out.append('<section data-budget-panel="articles">')
+    out.append('<section data-executive-block="budget"><section data-budget-panel="articles">')
     if block.get("state") in {"ok", "partial"}:
         month = _date(block["month"])
         elapsed = _month_elapsed(month, _date(report["end"]))
@@ -5386,9 +5406,9 @@ def render_html(report: dict[str, Any]) -> str:
     if (report.get("budget") or {}).get("state") in {"ok", "partial"}:
         out.append(_budget_depth_html(report["budget"], _date(report["end"])))
 
-    out.append(_block_heading("legal"))
-    out.append(_legal_html(report.get("legal") or {}))
-    out.append(_block_heading("info"))
+    out.append("</section><section data-executive-block='legal'>" + _block_heading("legal"))
+    out.append(_legal_html(report.get("legal") or {}) + "</section>")
+    out.append("<section data-executive-block='info'>" + _block_heading("info"))
     block = report.get("notes") or {}
     if block.get("state") != "ok":
         out.append(missing(block))
@@ -5404,6 +5424,7 @@ def render_html(report: dict[str, Any]) -> str:
             out.append(f"<div class='item'><b>{esc(note['topic'])}</b> — вопрос закрыт: "
                        f"{esc(note['text'])} <span class='note'>— {_day(note['at'])}, "
                        f"{esc(note['author'])}</span></div>")
+    out.append("</section>")
     if _built_words(report):
         out.append(f"<p class='note built'>{esc(_built_words(report))}</p>")
     return "\n".join(_keep_headings([part for part in out if part]))

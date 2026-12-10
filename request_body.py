@@ -44,14 +44,22 @@ def _kind(value: Any) -> str:
     return _RUSSIAN_KIND.get(type(value).__name__, type(value).__name__)
 
 
-async def json_object(request: Request) -> dict[str, Any]:
+async def json_object(request: Request, *, max_bytes: int | None = None) -> dict[str, Any]:
     """Тело запроса как объект JSON — или 422 с названной причиной.
 
     Три ответа, и слить их нельзя: тело пустое, тело не разобрано, тело не
     объект. Пустое отличается от битого намеренно — «ничего не прислали» и
     «прислали не то» чинятся по-разному.
     """
-    raw = await request.body()
+    if max_bytes is None:
+        raw = await request.body()
+    else:
+        chunks = bytearray()
+        async for chunk in request.stream():
+            if len(chunks) + len(chunk) > max_bytes:
+                raise HTTPException(413, "Тело запроса превышает допустимый размер.")
+            chunks.extend(chunk)
+        raw = bytes(chunks)
     if not raw.strip():
         raise HTTPException(
             status_code=422,

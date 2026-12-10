@@ -55,6 +55,9 @@ def test_every_html_page_carries_exactly_one_counter(client):
             assert path not in REQUIRED, f"{path}: ждали HTML, пришло {response.headers.get('content-type')}"
             continue
         body = response.text
+        if path == '/reports' or path.startswith('/reports/'):
+            assert TAG not in body, f'{path}: закрытый просмотр не передаёт данные стороннему счётчику'
+            continue
         if "</head>" not in body.lower():
             # Страница без <head> (вход в кабинет) не падает и остаётся без счётчика.
             assert TAG not in body
@@ -179,8 +182,18 @@ document.body.appendChild(i);},50)</script></body></html>"""
 def _browser_state(url_or_file, fragment: str, choice: str = ""):
     playwright = pytest.importorskip("playwright.sync_api")
     import browser_launch
+    from fastapi import FastAPI
+    from fastapi.responses import HTMLResponse
+    from tests.browser import serve
 
-    with playwright.sync_playwright() as pw:
+    fixture = FastAPI()
+    @fixture.get('/')
+    def page_fixture():
+        return HTMLResponse(url_or_file.read_text(encoding='utf-8'))
+
+    # Serve the unchanged fixture as a web page. Managed browsers can forbid
+    # file://; the HTTP origin also matches the production counter's setting.
+    with serve(fixture, 18755) as base, playwright.sync_playwright() as pw:
         try:
             browser = browser_launch.launch(pw)
         except Exception as exc:  # pragma: no cover - окружение без браузера
@@ -193,13 +206,13 @@ def _browser_state(url_or_file, fragment: str, choice: str = ""):
                 if "mc.yandex.ru" in r.request.url:
                     requested.append(r.request.url)
                     r.fulfill(status=200, content_type="application/javascript", body="")
-                elif r.request.url.startswith("file:"):
+                elif r.request.url == base + '/':
                     r.continue_()
                 else:
                     r.abort()
 
             tab.route("**/*", route)
-            tab.goto(url_or_file.as_uri() + fragment)
+            tab.goto(base + '/' + fragment)
             tab.wait_for_timeout(300)
             if choice:
                 tab.click(f"[data-cookie-choice={choice}]")

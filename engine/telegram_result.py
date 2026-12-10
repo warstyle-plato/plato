@@ -512,7 +512,8 @@ def _telegram_send_attachments(
             workbook_hints = _v4_finance_hints(bundle) or None
         except Exception:
             workbook_hints = None
-        model_bytes, model_filename, model_meta = build_project_workbook(
+        model_bytes, model_filename, model_meta = telegram_project_workbook(
+            chat_id,
             report_payload.get("inputs") or {},
             report_payload.get("tep") or {},
             report_payload.get("rates") or [],
@@ -520,10 +521,10 @@ def _telegram_send_attachments(
             project_name=str(report_payload.get("project_name") or project_name or ""),
             scenario=str(report_payload.get("scenario") or "base"),
             finance_hints=workbook_hints,
+            cadastral_numbers=numbers,
         )
-        if model_meta.get("missing"):
-            _TELEGRAM_RUNTIME["last_error"] = workbook_label(model_meta) + ", без соответствия: " + "; ".join(
-                str(item) for item in model_meta["missing"][:6])
+        if warning := workbook_warning(model_meta):
+            _TELEGRAM_RUNTIME["last_error"] = warning
         _telegram_send_document_bytes(
             chat_id,
             model_bytes,

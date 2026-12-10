@@ -32,9 +32,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# Пауза посреди документа длиннее порога «медленно» сторожа (12 с).
-_HOLD_S = 13.5
-
 _STATE_JS = """() => {
   const root = document.documentElement;
   const scenario = document.getElementById('scenarioSelect');
@@ -61,7 +58,7 @@ def _slow_app():
     """
     import main_registry
     from fastapi.testclient import TestClient
-    from starlette.responses import StreamingResponse
+    from starlette.responses import Response, StreamingResponse
 
     import ia_preview
 
@@ -70,20 +67,29 @@ def _slow_app():
     assert head in page, "сторож загрузки не стоит в <head> корня"
     bare = page.replace(head, "", 1)
     cut = page.index("<script", page.index("<body")) + 4000
+    release = asyncio.Event()
 
-    def streamer(text: str):
+    def streamer(text: str, gate: asyncio.Event):
         async def body():
             yield text[:cut].encode("utf-8")
-            await asyncio.sleep(_HOLD_S)
+            # Документ остаётся на остановке до снятия состояния браузера.
+            # Фиксированные 13.5 с давали CI лишь 1.5 с после порога сторожа:
+            # занятый runner мог дочитать страницу раньше снимка «медленно».
+            await gate.wait()
             yield text[cut:].encode("utf-8")
         return body
 
     inner = main_registry.app
 
     async def app(scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/release-slow":
+            release.set()
+            await Response(status_code=204)(scope, receive, send)
+            return
         if scope["type"] == "http" and scope["path"] in ("/slow", "/slow-bare"):
             text = page if scope["path"] == "/slow" else bare
-            response = StreamingResponse(streamer(text)(), media_type="text/html; charset=utf-8")
+            gate = release if scope["path"] == "/slow" else asyncio.Event()
+            response = StreamingResponse(streamer(text, gate)(), media_type="text/html; charset=utf-8")
             await response(scope, receive, send)
             return
         await inner(scope, receive, send)
@@ -109,10 +115,11 @@ def runs() -> dict:
             page = phone()
             page.goto(f"{base}/slow", wait_until="commit")
             page.wait_for_selector("#scenarioSelect", state="attached")
-            page.wait_for_timeout(1500)  # пауза не про расчёт: документ стоит на остановке
             out["early"] = page.evaluate(_STATE_JS)
-            page.wait_for_timeout(int((_HOLD_S - 0.5) * 1000) - 1500)  # пауза не про расчёт: до порога «медленно»
+            # Настоящий 12-секундный таймер сторожа, без подмены часов.
+            page.wait_for_selector(".ia-boot-reload", state="visible", timeout=30_000)
             out["slow"] = page.evaluate(_STATE_JS)
+            assert page.request.post(f"{base}/release-slow").status == 204
             page.wait_for_function("document.documentElement.classList.contains('ia-ready')",
                                    timeout=60_000)
             out["done"] = page.evaluate(_STATE_JS)
@@ -122,7 +129,6 @@ def runs() -> dict:
             page = phone()
             page.goto(f"{base}/slow-bare", wait_until="commit")
             page.wait_for_selector("#scenarioSelect", state="attached")
-            page.wait_for_timeout(1500)  # пауза не про расчёт: документ стоит на остановке
             out["bare"] = page.evaluate(_STATE_JS)
             page.close()
 

@@ -504,6 +504,18 @@ table.nonres-finance-years td:first-child,table.nonres-finance-years th:first-ch
 .cab-muted{color:#666;margin:0 0 8px}
 .cab-warn{color:#a05a00}
 .cab-status:empty{display:none}.cab-status{margin:6px 0}
+.reports-access-admin{padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.reports-access-admin>.cab-title{font-size:13px;color:var(--ink);letter-spacing:0;text-transform:none}
+.cab .reports-access-list{list-style:none;padding:0 3px;margin:8px 0 0;max-height:340px;overflow-y:auto}
+.cab .reports-access-person{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 0;margin:0;border-bottom:1px solid var(--line)}
+.reports-access-person:last-child{border-bottom:0}
+.reports-access-name{min-width:0;overflow-wrap:anywhere}.reports-access-name small{display:block;color:#666}
+.reports-access-toggle{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.reports-access-toggle:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+.cab .reports-access-toggle input{width:20px;height:20px;padding:0;margin:0;transform:none;flex:none;accent-color:var(--ink)}
+.reports-access-toggle span{max-width:110px}.access-reports-status{grid-column:1/-1;overflow-wrap:anywhere}
+.access-reports-status:empty{display:none}
+@media(max-width:480px){.cab .reports-access-person{grid-template-columns:minmax(0,1fr)}.reports-access-toggle{justify-self:start}.reports-access-toggle span{max-width:none}}
 .cab-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
 .cab-row>input,.cab-row>select{width:auto;flex:0 1 280px;min-width:180px}
 .cab-row>input.cab-short,.cab .cab-short{width:72px;min-width:0;flex:none}
