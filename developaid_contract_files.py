@@ -1084,6 +1084,10 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     import developaid_contract_scan_table_observations as scan_tables
     try:
         result['scan_table_observations'] = scan_tables.previews(records)
+    except scan_tables.TableLimit:
+        result['scan_table_observations'] = []
+        result['scan_table_observation_error'] = ('Объём сохранённых таблиц скана превышает предел одного просмотра. '
+            'Исходные данные сохранены; расчёт не изменён.')
     except scan_tables.TableProblem:
         result['scan_table_observations'] = []
         result['scan_table_observation_error'] = 'Предложение разбора таблицы скана не подтверждено. Расчёт не изменён.'

@@ -113,7 +113,7 @@ def test_aggregate_preview_bound_is_checked_before_append(monkeypatch):
 @pytest.mark.parametrize('bad', ['configuration', 'version_bool', 'table_generation', 'table_bool',
                                'source', 'total_pages', 'attempt_bool', 'word_reference',
                                'orientation_profile', 'adoption', 'coverage_claim', 'missing_table_error',
-                               'raw_word_array', 'raw_table_array'])
+                               'raw_word_array', 'raw_table_array', 'word_ref_bool', 'table_ref_bool', 'unresolved_bool'])
 def test_body6_currentness_is_exact_and_cannot_turn_unknown_tables_into_complete(native_pages, bad):
     import developaid_contract_scan as scan
     saved = ordinary_record()
@@ -137,6 +137,9 @@ def test_body6_currentness_is_exact_and_cannot_turn_unknown_tables_into_complete
     elif bad == 'adoption': m['financial_adoption'] = True
     elif bad == 'coverage_claim': m.update(coverage_complete=True, state='complete')
     elif bad == 'missing_table_error': m['errors'] = []
+    elif bad == 'word_ref_bool': m['observations'][0]['page'] = False
+    elif bad == 'table_ref_bool': m['table_observations'][0]['page'] = False
+    elif bad == 'unresolved_bool': m['orientation_unresolved_pages'] = [False]
     elif bad == 'raw_word_array': changed['scan_source_quotes'] = [{'forged': True}]
     else: changed['scan_table_observations'] = [{'forged': True}]
     assert not scan.body_current(changed)
@@ -152,3 +155,17 @@ def test_body5_is_stale_and_future_body_is_refused_without_native_work(native_pa
     with pytest.raises(ValueError, match='новее установленной'):
         scan.body_current(saved)
     assert native_pages['calls'] == calls
+
+
+def test_source_review_aggregate_refusal_is_explicit_in_both_download_capabilities(monkeypatch):
+    import developaid_contract_scan_quote_export as review
+    from tests.test_contract_scan_source_quotes import source_card
+    from tests.contract_rds_fixtures import PROJECT, CUT, CONTRACT
+    saved = source_card()
+    def bounded_out(*args, **kwargs):
+        raise tables.TableLimit('table_bytes_limit')
+    monkeypatch.setattr(tables, 'visible_previews', bounded_out)
+    for meta in review.bindings(PROJECT, CUT, CONTRACT, saved, {}).values():
+        assert meta['available'] is False
+        assert 'Объём сохранённых таблиц' in meta['detail']
+        assert 'Исходные данные сохранены' in meta['detail']

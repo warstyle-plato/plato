@@ -37,6 +37,11 @@ def bind_snapshot(project, cut, contract_id, result, label, variant):
         ('project', 'contract_id', 'documents_raw_id', 'document_source_ids', 'guard', 'source') if key in state}
     try:
         tables = scan_tables.visible_previews(result)
+    except scan_tables.TableLimit:
+        # A bounded aggregate refusal is not an absent table. Do not silently
+        # publish a word-only book as though the full saved table were present.
+        return {'available': False, 'detail': ('Объём сохранённых таблиц скана превышает предел одного просмотра. '
+            'Исходные данные сохранены; полный файл проверки пока недоступен.')}
     except scan_tables.TableProblem:
         tables = []
     if tables:

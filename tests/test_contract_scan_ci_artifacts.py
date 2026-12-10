@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 from urllib.parse import urlsplit
+from tests.test_contract_native_scan_producer import stored_quotes, stored_tables
 
 import pytest
 
@@ -70,7 +71,8 @@ def _cards_from_produced(produced):
         value['scan_table_observations'] = tables.visible_previews(value)
         value['source_review_export'] = review.bindings(PROJECT, CUT, CONTRACT, value, {})
 
-    assert produced['scan_body']['coverage_complete'] is True
+    assert produced['scan_body']['word_coverage_complete'] is True
+    assert produced['scan_body']['coverage_complete'] == (not produced['scan_body']['errors'])
     assert produced['scan_body']['observed_pages'] == [0, 1]
     assert produced['scan_body']['total_pages'] == 2
     assert produced['scan_body']['remaining_unknown_pages'] == 0
@@ -85,7 +87,7 @@ def _cards_from_produced(produced):
     for meta in ready['source_review_export'].values():
         assert meta['available'] is True and meta['mode'] == 'source_review'
         assert meta['financial_available'] is False
-    for quote in produced['scan_source_quotes']:
+    for quote in stored_quotes(produced):
         assert quote['financial_adoption'] is quote['calculation_eligible'] is False
         assert quote['text_accuracy_accepted'] is quote['header_approval'] is False
     return produced, old, ready
@@ -120,7 +122,7 @@ def _typed_fixture_cards(table_pages, monkeypatch):
     produced = record()
     assert replacements == [1, 1] and table_pages['calls'] == [(0, 0), (1, 0)]
     assert len(table_pages['geometry_calls']) == 2
-    for local, observation in enumerate(produced['scan_table_observations']):
+    for local, observation in enumerate(stored_tables(produced)):
         proposal = observation['proposal']
         fields = proposal['rows'][0]['fields']
         assert proposal['local_page_zero_based'] == local and proposal['global_original_page'] is None
@@ -133,7 +135,7 @@ def _typed_fixture_cards(table_pages, monkeypatch):
         assert unknown['source_word_ids'] and len(unknown['label_path']) == 2
         assert unknown['label_path'][0]['raw_quote'] == 'Стоимость за ед., с учетом НДС (руб.)'
         assert unknown['label_path'][1]['raw_quote'] == 'ВСЕГО'
-        words = {w['id']: w for w in produced['scan_source_quotes'][local]['words']}
+        words = {w['id']: w for w in stored_quotes(produced)[local]['words']}
         assert [words[wid]['text'] for wid in unknown['source_word_ids']] == ['—']
         assert all(wid.startswith('p:'+str(local)+':') for wid in unknown['source_word_ids'])
     produced, old, ready = _cards_from_produced(produced)
@@ -220,22 +222,33 @@ def _readable_line(line):
             if(/^(auto|scroll|hidden|clip)$/.test(s.overflowY)){
                 limit.top=Math.max(limit.top,r.top+node.clientTop);
                 limit.bottom=Math.min(limit.bottom,r.top+node.clientTop+node.clientHeight);}
+            // A modal lives in the top layer; its DOM ancestors behind it do
+            // not clip it. Still check the modal and every scroll box inside.
+            if(node.matches('dialog:modal'))break;
         }
-        const range=document.createRange();range.selectNodeContents(element);
-        return {limit,font:parseFloat(getComputedStyle(element).fontSize),
-            rects:[...range.getClientRects()].filter(r=>r.width&&r.height)
-                .map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom}))};
+        // Native closed details may retain layout rectangles for hidden text.
+        // Measure each visible text node; expanded source paragraphs stay covered.
+        const walker=document.createTreeWalker(element,NodeFilter.SHOW_TEXT),rects=[];
+        let text;while(text=walker.nextNode()){
+            if(!text.textContent.trim())continue;let hidden=false;
+            for(let node=text.parentElement;node&&node!==element.parentElement;node=node.parentElement){
+                if(node.matches('details:not([open])')&&!node.querySelector(':scope > summary')?.contains(text)){
+                    hidden=true;break;}}
+            if(hidden)continue;const range=document.createRange();range.selectNodeContents(text);
+            rects.push(...[...range.getClientRects()].filter(r=>r.width&&r.height)
+                .map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom})));}
+        return {limit,font:parseFloat(getComputedStyle(element).fontSize),rects};
     }''')
     assert geometry['font'] >= 12 and geometry['rects']
     bound = geometry['limit']
     assert all(bound['left']-1 <= r['left'] < r['right'] <= bound['right']+1
                and bound['top']-1 <= r['top'] < r['bottom'] <= bound['bottom']+1
-               for r in geometry['rects'])
+               for r in geometry['rects']), json.dumps(geometry)
 
 
 def test_public_scan_fixture_is_two_page_source_review_only(native_pages):
     produced, _, _ = _fixture_cards(native_pages)
-    quotes = produced['scan_source_quotes']
+    quotes = stored_quotes(produced)
     assert quotes[0]['lines'][0]['recognized_text'] == FIRST_LINE
     assert quotes[-1]['lines'][-1]['recognized_text'] == LAST_LINE
     ids = [word['id'] for quote in quotes for word in quote['words']]
@@ -291,7 +304,7 @@ def test_public_synthetic_scan_normal_page_ci_artifacts(native_pages, width, sce
 
     produced, old, ready = (_fixture_cards(native_pages) if scenario == 'quote_only'
         else _typed_fixture_cards(request.getfixturevalue('table_pages'), monkeypatch))
-    words = {w['id'] for quote in produced['scan_source_quotes'] for w in quote['words']}
+    words = {w['id'] for quote in stored_quotes(produced) for w in quote['words']}
     binding, screenshots, passed = _code_binding(), [], False
     manifest_kind = '' if scenario == 'quote_only' else 'typed-'
     manifest_path = _artifact_path(f'public-synthetic-scan-{width}-{manifest_kind}manifest.json')
@@ -357,8 +370,8 @@ def test_public_synthetic_scan_normal_page_ci_artifacts(native_pages, width, sce
                 doc.locator(':scope > summary').click()
                 button = doc.locator('[data-scan-body-refresh]')
                 expect(button).to_have_text('Прочитать текст скана')
-                expect(doc.locator('[data-scan-field=contract_number]')).to_have_value(produced['contract']['number'])
-                expect(doc.locator('[data-scan-field=contract_date]')).to_have_value(produced['contract']['date'])
+                expect(doc.locator('[data-scan-field=contract_number]')).to_have_value((produced['contract'] or {}).get('number') or '')
+                expect(doc.locator('[data-scan-field=contract_date]')).to_have_value((produced['contract'] or {}).get('date') or '')
                 expect(doc.locator('[data-document-confirm]')).to_have_text('Всё верно, подтвердить')
                 if scenario == 'quote_only':
                     before = f'public-synthetic-scan-{width}-before.png'
@@ -366,9 +379,12 @@ def test_public_synthetic_scan_normal_page_ci_artifacts(native_pages, width, sce
                     screenshots.append(before)
                 button.click()
                 expect(doc.locator('.contract-scan-body-status')).to_contain_text('Текст получен на 2 из 2 страниц файла.')
+                expect(doc.locator('.contract-scan-body-status')).not_to_contain_text('Для остальных страниц')
+                if scenario == 'quote_only':
+                    expect(doc.locator('.contract-scan-body-status')).to_contain_text('Поля таблицы получены не полностью')
                 assert len(state['calls']) == 2
-                expect(doc.locator('[data-scan-field=contract_number]')).to_have_value(produced['contract']['number'])
-                expect(doc.locator('[data-scan-field=contract_date]')).to_have_value(produced['contract']['date'])
+                expect(doc.locator('[data-scan-field=contract_number]')).to_have_value((produced['contract'] or {}).get('number') or '')
+                expect(doc.locator('[data-scan-field=contract_date]')).to_have_value((produced['contract'] or {}).get('date') or '')
                 expect(doc.locator('[data-document-confirm]')).to_have_text('Всё верно, подтвердить')
                 assert page.evaluate('contractGprExport.available===false && contractDocumentsState.comparisonExport.available===false')
                 assert page.evaluate("['gpr','rds'].every(k=>{const x=contractDocumentsState.sourceReviewExport[k];return x.available===true&&x.mode==='source_review'&&x.financial_available===false})")
@@ -419,7 +435,7 @@ def _typed_panel_checks(page, doc, produced, width, screenshots):
         expect(panel.locator(':scope > p').nth(1)).to_contain_text('Страница файла: '+str(local+1)+'.')
         expect(panel.locator(':scope > .contract-warning')).to_contain_text('В расчёт не включено.')
         row = panel.locator('tbody tr').first
-        fields = produced['scan_table_observations'][local]['proposal']['rows'][0]['fields']
+        fields = stored_tables(produced)[local]['proposal']['rows'][0]['fields']
         for label, role, text, phase in (('Количество', 'quantity', '2', 'typed-quantity'),
                                          ('Сумма: всего', 'amount.total', '300', 'typed-panel')):
             cell = row.locator('td[data-label="'+label+'"]')

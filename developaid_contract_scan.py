@@ -254,6 +254,10 @@ def body_current(record: dict) -> bool:
     valid = lambda xs: (isinstance(xs, list) and len(xs) <= PAGES
         and all(type(n) is int and 0 <= n < min(PAGES, pages) for n in xs) and xs == sorted(set(xs)))
     decisions, errors = marker.get('orientation_decisions'), marker.get('errors')
+    table_references, unresolved_pages = marker.get('table_observations'), marker.get('orientation_unresolved_pages')
+    def valid_refs(values):
+        return (isinstance(values, list) and len(values) <= PAGES
+            and all(isinstance(value, dict) and type(value.get('page')) is int for value in values))
     if not (isinstance(record.get('scan'), dict) and not record.get('removed_at')
             and marker.get('source_sha256') == record.get('sha256')
             and type(marker.get('total_pages')) is int and marker['total_pages'] == pages
@@ -267,7 +271,9 @@ def body_current(record: dict) -> bool:
             and marker['remaining_unknown_pages'] == pages-len(observed)
             and isinstance(errors, list) and len(errors) <= 16
             and all(isinstance(code, str) and re.fullmatch(r'[a-z_]{1,80}', code) for code in errors)
-            and isinstance(references, list) and len(references) == len(observed)
+            and valid_refs(references) and len(references) == len(observed)
+            and valid_refs(table_references) and len(table_references) <= len(observed)
+            and valid(unresolved_pages) and set(unresolved_pages) <= set(observed)
             and isinstance(decisions, list) and len(decisions) == len(observed)
             and type(marker.get('table_reader_version')) is int and marker['table_reader_version'] == TABLE_BODY_VERSION
             and marker.get('header_approval') is False and marker.get('financial_adoption') is False
