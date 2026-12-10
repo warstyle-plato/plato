@@ -37,7 +37,10 @@ def test_native_page_manual_preview_apply_and_literal_source_text(width):
         assert calls[0][1]['source']=='https://disk.360.yandex.ru/d/fixture-source'
         page.locator('#contractDiskSelectVisible').click()
         page.locator('#contractDiskStage').click()
-        expect(page.locator('#contractDiskMsg')).to_contain_text('исходники готовы')
+        expect(page.locator('#contractDiskMsg')).to_contain_text('Готовы к применению: 1')
+        expect(page.locator('#contractDiskMsg')).to_contain_text('Требуют сверки: 0')
+        expect(page.locator('#contractDiskMsg')).to_have_class('msg ok')
+        expect(page.locator('#contractDiskApply')).to_be_enabled()
         page.locator('#contractDiskDate').fill('2026-11-25')
         page.locator('#contractDiskApply').click()
         expect(page.locator('#contractDiskMsg')).to_contain_text('Прежние версии сохранены')
