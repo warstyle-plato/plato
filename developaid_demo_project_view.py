@@ -292,8 +292,8 @@ def install(app, core):
                 + '<nav aria-label="Разделы приглашения">' + ' · '.join(links) + '</nav>'
                 '<form id="viewForm"><label>Дата <input id="viewDate" type="date" required value="' + dt.date.today().isoformat() + '"></label> '
                 '<label>Период <select id="viewPeriod"><option value="week">Неделя</option><option value="month">Месяц</option></select></label> '
-                '<button>Обновить</button></form><p id="status" role="status" aria-live="polite"></p><main id="content"></main>'
-                + _SCRIPT.replace("__BLOCK__", json.dumps(block)))
+                '<button>Обновить</button></form><p id="status" role="status" aria-live="polite"></p>'
+                '<main id="content" data-view-block="' + _json_attribute(block) + '"></main>' + _SCRIPT)
         return HTMLResponse(_page(title, body), headers=PRIVATE)
 
     app.include_router(router)
@@ -310,13 +310,17 @@ def _page(title, body):
             '</style></head><body>' + body + '</body></html>')
 
 
+def _json_attribute(value):
+    """JSON data inside a quoted HTML attribute, never executable source."""
+    return escape(json.dumps(value, ensure_ascii=False, allow_nan=False), quote=True)
+
+
 def _monitor_page(source, project, links):
     """Use the ordinary renderer, register, modal and complete card transport.
 
     The page's editor is not an access boundary. Its read-only bootstrap avoids
     stored credentials and directs reads to the closed server adapter above.
     """
-    project_json = json.dumps(project, ensure_ascii=False).replace('<', '\\u003c')
     auth_start = source.index('function readStorage(')
     auth_end = source.index('let keyRejected=', auth_start)
     source = source[:auth_start] + ("function readStorage(){return ''}function session(){return ''}"
@@ -326,13 +330,13 @@ def _monitor_page(source, project, links):
     anchor = 'const monitorNavigation=createMonitorNavigation('
     if source.count(anchor) != 1 or source.count('monitorNavigation.restoreContext();initMonitorSections();') != 1:
         raise ValueError('Monitor read-only bootstrap is unavailable')
-    script = _MONITOR_READONLY_SCRIPT.replace('__PROJECT__', project_json)
-    source = source.replace(anchor, script + '\n' + anchor, 1)
+    source = source.replace(anchor, _MONITOR_READONLY_SCRIPT + '\n' + anchor, 1)
     source = source.replace('monitorNavigation.restoreContext();initMonitorSections();',
         'monitorNavigation.restoreContext();$("project").value=scopedProject;$("project").readOnly=true;initMonitorSections();', 1)
     if source.count('<body class="monitor-host">') != 1:
         raise ValueError('Monitor host boundary is unavailable')
-    source = source.replace('<body class="monitor-host">', '<body class="monitor-host scoped-readonly">', 1)
+    source = source.replace('<body class="monitor-host">',
+        '<body class="monitor-host scoped-readonly" data-scoped-project="' + _json_attribute(project) + '">', 1)
     source = source.replace('</style>', _MONITOR_READONLY_STYLE + '</style>', 1)
     source = source.replace('<div class="wrap">', '<div class="wrap"><p class="scoped-invite-nav">' +
         escape(project) + ' · Только просмотр · ' + ' · '.join(links) + '</p>', 1)
@@ -349,7 +353,7 @@ _MONITOR_READONLY_STYLE = """
 
 _MONITOR_READONLY_SCRIPT = r"""
 // The recipient's browser never reads a stored administrator credential.
-const scopedProject=__PROJECT__;
+const scopedProject=JSON.parse(document.body.dataset.scopedProject);
 document.body.classList.add('scoped-readonly');
 const scopedButtons='#refresh,#contractsRefresh,#monitorTab,#moneyTab,#contractsTab,#contractDialogClose,#contractDialogDocuments,.contract-open,.contract-more-toggle,.contract-risk-strip button';
 syncAuthUi=function(){document.body.classList.add('auth-verified');$('loginBox').classList.add('hidden');$('privateArea').classList.remove('hidden');return true};
@@ -367,7 +371,7 @@ new MutationObserver(scopedControls).observe(document.body,{childList:true,subtr
 
 
 _SCRIPT = """<script>
-(()=>{'use strict';const block=__BLOCK__,status=document.getElementById('status'),content=document.getElementById('content');let generation=0;
+(()=>{'use strict';const status=document.getElementById('status'),content=document.getElementById('content'),block=JSON.parse(content.dataset.viewBlock);let generation=0;
 async function call(action,value){const response=await fetch('/demo-view/api/'+block+'/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value),credentials:'same-origin'});let data;try{data=await response.json()}catch(e){throw Error('Сервер не ответил. Повторите запрос.')}if(!response.ok)throw Error(data.detail||'Просмотр сейчас недоступен.');return data}
 async function show(action,value,own){try{const data=await call(action,value);if(own!==generation)return;if(data.pending){status.textContent='Собираю данные проекта…';setTimeout(()=>{if(own===generation)show('result',{ticket:data.ticket},own)},1500);return}content.innerHTML=data.content.html;status.textContent='Данные на '+data.date+'. Только просмотр.'}catch(e){if(own===generation){content.replaceChildren();status.textContent=e.message}}}
 function refresh(e){if(e)e.preventDefault();const own=++generation;content.replaceChildren();status.textContent='Собираю данные проекта…';show('snapshot',{date:document.getElementById('viewDate').value,period:document.getElementById('viewPeriod').value},own)}
