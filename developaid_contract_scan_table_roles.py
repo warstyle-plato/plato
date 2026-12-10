@@ -497,11 +497,16 @@ def _build_pending(observation, geometry, *, deadline=None, max_work=MAX_WORK, _
               'financial_adoption': False, 'calculation_eligible': False, 'header_approval': False,
               'text_accuracy_accepted': False, 'header_roles': headers, 'rows': [],
               'unresolved': rejected, 'work_identity_confirmed': False}
-    if not bound or not cells:
+    if not cells or (not bound and not _candidate):
         result['reason'] = 'no_supported_table_headers' if not bound else 'no_measured_row_bands'
         result['charged_work'] = budget.used
         _canonical(result)
         return result
+    if not bound:
+        # A continuation can have closed source bands without a repeated
+        # local caption. Retain the physical bands for source review, with
+        # every semantic role unknown; never copy a prior page's header.
+        result['reason']='no_supported_table_headers'
     # A band is a source H-pair, never a position/work number. The diagnostic
     # row_slot/column_slot labels are deliberately not read.
     bands = {}
@@ -621,7 +626,7 @@ def _build_pending(observation, geometry, *, deadline=None, max_work=MAX_WORK, _
         result['word_conservation']['annotation_source_ids'] = sorted(annotation_ids)
         result['word_conservation']['unresolved_body_ids'] = sorted(
             {w['id'] for w in body} - assigned - annotation_ids)
-    result['layout'] = 'ten_labelled_roles' if len(bound) == 10 else 'nine_labelled_roles' if (
+    result['layout'] = 'unlabelled_source_bands' if not bound else 'ten_labelled_roles' if len(bound) == 10 else 'nine_labelled_roles' if (
         len(bound) == 9 and 'unit_price.total' not in bound) else 'partial_labelled_roles'
     result['charged_work'] = budget.used
     result['content_sha256'] = hashlib.sha256(_canonical(result)).hexdigest()
