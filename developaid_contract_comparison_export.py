@@ -23,6 +23,10 @@ from developaid_contract_fact import _money
 import developaid_contract_estimate_discovery as estimate_discovery
 import developaid_contract_pending_export as pending_export
 import developaid_contract_gpr as gpr
+import developaid_contract_scan_quote_export as scan_quote_export
+import developaid_contract_scan_quotes as scan_quotes
+import developaid_contract_scan_table_observations as scan_tables
+import developaid_contract_scan_table_review as scan_table_review
 
 SCHEMA = "contract-rds-plan-fact-export-v11"
 # One column map owns ordering, formulas and widths for all monetary components.
@@ -83,6 +87,22 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
     observations = gpr.visible_read_observations(result)
     if observations:
         context['gpr_read_observations'] = observations
+    try:
+        observations = scan_quotes.visible_previews(result)
+    except scan_quotes.QuoteProblem:
+        observations = []  # Optional OCR evidence cannot suppress an active financial book.
+    if observations:
+        context['scan_source_quotes'] = observations
+    try:
+        table_observations = scan_tables.visible_previews(result)
+    except scan_tables.TableProblem:
+        table_observations = []
+    try:
+        scan_table_review.validate_sources(table_observations, context.get('scan_source_quotes') or [])
+    except scan_quotes.QuoteProblem:
+        table_observations = []  # An optional appendix cannot suppress the active financial book.
+    if table_observations:
+        context['scan_table_observations'] = table_observations
     if result.get("source_correction"):
         context["source_correction"] = result["source_correction"]
     if result.get('gpr'):
@@ -99,6 +119,12 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
 def select_snapshot(cached: dict, project: str, cut: str, contract_id: str,
                     revision: str, selected_tokens: list[str]) -> tuple[dict, dict, list[dict]]:
     """Resolve selections only against the saved server DTO; never rebuild it."""
+    review = scan_quote_export.select_snapshot(cached, project, cut, contract_id,
+        revision, 'rds', ExportProblem)
+    if review is not None:
+        if selected_tokens:
+            raise ExportProblem('Проверка скана не содержит расчётных позиций для выбора.')
+        return review, cached.get('rds_comparison') or {}, []
     if cached.get("pending"):
         raise ExportProblem("Карточка ещё готовится. Дождитесь её загрузки.")
     meta = cached.get("comparison_export") or {}
@@ -223,6 +249,10 @@ def _source_only_position_comment(meta, heading):
 
 def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "", filter: str = "all") -> bytes:
     """One original RDS position per row; qualifications remain in cell comments."""
+    if meta.get('mode') == 'source_review':
+        if filter != 'all' or query.strip() or rows:
+            raise ExportProblem('Проверка скана не содержит расчётных позиций для фильтрации.')
+        return scan_quote_export.workbook(meta, text=_text, problem=ExportProblem, max_bytes=MAX_XLSX_BYTES)
     if filter != 'all' or query.strip() or len(rows) > MAX_ROWS or rows != comparison.get('rows') or \
             meta.get('layout') != LAYOUT or comparison.get('layout') != LAYOUT:
         raise ExportProblem('Excel содержит всю действующую РДС; фильтры таблицы ГПР к нему не применяются.')
@@ -466,6 +496,10 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         text=_text, number=_number, problem=ExportProblem)
     pending_export.append_gpr_review_sheet(book, meta.get('gpr_read_observations') or [],
         text=_text, number=_number, problem=ExportProblem)
+    scan_quote_export.append_review_sheet(book, meta.get('scan_source_quotes') or [],
+        text=_text, problem=ExportProblem)
+    scan_table_review.append_review_sheet(book, meta.get('scan_table_observations') or [],
+        text=_text, problem=ExportProblem, source_quotes=meta.get('scan_source_quotes') or [])
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas
