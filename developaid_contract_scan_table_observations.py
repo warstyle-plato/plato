@@ -719,13 +719,21 @@ def _preview_entry(value, record, observation):
     else:
         entry = validate(value, record, observation)
     filename = str(record.get('filename') or '').replace('\\', '/').rsplit('/', 1)[-1]
-    return {'source': {'sha256': record['sha256'], 'filename': filename,
+    result = {'source': {'sha256': record['sha256'], 'filename': filename,
                 'title': record.get('title') or ''},
-            'proposal': entry['proposal'], 'geometry': entry['geometry'],
+            'proposal': entry['proposal'],
             'geometry_evidence_encoding': entry.get('geometry_evidence_encoding', 'full-v1'),
             'geometry_sha256': entry['geometry_sha256'],
             'geometry_cache_sha256': entry.get('geometry_cache_sha256', entry['geometry_sha256']),
             'content_sha256': entry['content_sha256']}
+    if entry['reader_version'] == 3 and entry['geometry'] is not None:
+        # Native validation above still checks every retained geometry witness.
+        # UI/writers use the complete proposal and its source commitments, not
+        # a duplicate of the raw geometry graph in each public snapshot.
+        result['projection_schema'] = 'contract-scan-table-source-reference-v1'
+    else:
+        result['geometry'] = entry['geometry']
+    return result
 
 
 def _append_preview(result, entry, budget):

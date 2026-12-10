@@ -47,6 +47,11 @@ def bind_snapshot(project, cut, contract_id, result, label, variant):
         return {'available': False, 'reason': 'scan_table_validation_unavailable',
             'detail': ('Сохранённые таблицы скана не прошли проверку источника. '
                 'Исходные данные сохранены; полный файл проверки пока недоступен.')}
+    try:
+        scan_table_review.validate_sources(tables, observations)
+    except quotes.QuoteProblem:
+        return {'available': False, 'reason': 'scan_table_source_words_unavailable',
+            'detail': scan_table_review.SOURCE_WORDS_UNAVAILABLE}
     if tables:
         context['scan_table_observations'] = tables
     if result.get('source_correction'):
@@ -168,7 +173,7 @@ def workbook(meta, *, text, problem, max_bytes):
     book.properties.creator = 'DevelopAid'
     append_review_sheet(book, meta['observations'], text=text, problem=problem)
     scan_table_review.append_review_sheet(book, meta.get('scan_table_observations') or [],
-        text=text, problem=problem)
+        text=text, problem=problem, source_quotes=meta['observations'])
     output = io.BytesIO()
     book.save(output)
     raw = output.getvalue()

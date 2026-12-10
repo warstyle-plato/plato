@@ -15,6 +15,83 @@ NOTICE = ('Предложение разбора таблицы скана — �
           'Строки источника ещё не подтверждены как работы. Сверьте каждое значение с PDF.')
 LABELS = ('№', 'Наименование', 'Ед. изм.', 'Количество', 'Цена: материал',
           'Цена: работа', 'Цена: всего', 'Сумма: материал', 'Сумма: работа', 'Сумма: всего')
+UNLABELLED_NOTICE = ('На этой странице нет подписей граф. Показаны исходные строки; '
+                    'значения ещё не сопоставлены с графами.')
+SOURCE_WORDS_UNAVAILABLE = 'Исходные слова строк скана не подтверждены. Обновите карточку.'
+
+
+def unlabelled(item):
+    return (item.get('proposal') or {}).get('layout') == 'unlabelled_source_bands'
+
+
+class SourceWords:
+    """One bounded WORD inventory; row references never infer text roles/order."""
+    def __init__(self, observations):
+        self.pages, self.used, count = {}, 0, 0
+        if not isinstance(observations, list) or len(observations) > quotes.MAX_WORDS:
+            raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE)
+        try:
+            for item in observations:
+                source, value = item['source']['sha256'], item['quote']
+                p = value['provenance']
+                page = p['local_page_zero_based']
+                if type(page) is not int or page < 0:
+                    raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE)
+                checked = quotes.validate(value, {'sha256': source, 'pages': page+1, 'scan': {}})
+                key = (source, page, checked['content_sha256'])
+                if key in self.pages:
+                    raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE)
+                count += len(checked['words'])
+                if count > quotes.MAX_WORDS:
+                    raise quotes.QuoteLimit(SOURCE_WORDS_UNAVAILABLE)
+                self.pages[key] = (checked['provenance']['frame_sha256'],
+                    {word['id']: word for word in checked['words']})
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+            raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE) from None
+
+    def row(self, item, row):
+        try:
+            p = item['proposal']
+            key = (item['source']['sha256'], p['local_page_zero_based'], p['word_observation_sha256'])
+            frame, words = self.pages[key]
+            ids = row['source_word_ids']
+            if (not unlabelled(item) or type(p.get('local_page_zero_based')) is not int
+                    or p.get('schema') != 'contract-scan-table-role-proposals-v2'
+                    or p.get('source_sha256') != key[0] or p.get('frame_sha256') != frame
+                    or row.get('kind') != 'source_band_not_confirmed_work'
+                    or row.get('financial_adoption') is not False or row.get('calculation_eligible') is not False
+                    or not isinstance(ids, list) or len(ids) > quotes.MAX_WORDS
+                    or any(type(wid) is not str for wid in ids) or len(ids) != len(set(ids))
+                    or row.get('unresolved_word_ids') != ids
+                    or set(row['fields']) != set(ROLES)
+                    or any(field.get('state') != 'unknown' or field.get('value') is not None
+                        or field.get('printed_decimal') is not None for field in row['fields'].values())):
+                raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE)
+            self.used += len(ids)
+            if self.used > quotes.MAX_WORDS:
+                raise quotes.QuoteLimit(SOURCE_WORDS_UNAVAILABLE)
+            return [words[wid] for wid in ids]
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+            raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE) from None
+
+
+def validate_sources(observations, source_quotes):
+    """A dedicated capability is unavailable if an unlabelled row loses WORDs."""
+    if (not isinstance(observations, list) or len(observations) > quotes.MAX_WORDS
+            or any(not isinstance(item, dict) or not isinstance(item.get('proposal'), dict)
+                for item in observations)):
+        raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE)
+    pending = [item for item in observations if unlabelled(item)]
+    if not pending:
+        return None
+    inventory = SourceWords(source_quotes)
+    for item in pending:
+        rows = item['proposal'].get('rows')
+        if not isinstance(rows, list) or len(rows) > 10_000:
+            raise quotes.QuoteProblem(SOURCE_WORDS_UNAVAILABLE)
+        for row in rows:
+            inventory.row(item, row)
+    return inventory
 
 
 def field_text(field):
@@ -28,9 +105,15 @@ def field_text(field):
     return value if isinstance(value, str) else '—'
 
 
-def append_review_sheet(book, observations, *, text, problem):
+def append_review_sheet(book, observations, *, text, problem, source_quotes=None):
     if not observations:
         return
+    try:
+        inventory = validate_sources(observations, source_quotes)
+        if inventory:
+            inventory.used = 0
+    except quotes.QuoteProblem as exc:
+        raise problem(str(exc)) from None
     sheet = book.create_sheet(TITLE)
     written = getattr(book, '_developaid_scan_review_text_chars', 0)
 
@@ -77,7 +160,19 @@ def append_review_sheet(book, observations, *, text, problem):
                     'geometry_observation_sha256':proposal.get('geometry_observation_sha256')},
                     ensure_ascii=False,allow_nan=False))
             else:
-                put(row, 3, str(number)+' · не подтверждена как работа')
+                if unlabelled(item):
+                    words = inventory.row(item, entry)
+                    put(row, 3, ' | '.join(word['text'] for word in words) if words else
+                        'В этой строке распознанных слов нет.', json.dumps({
+                            'source_sha256':source['sha256'], 'local_page_zero_based':page-1,
+                            'global_original_page':None, 'source_H_stroke_pair':entry['source_H_stroke_pair'],
+                            'source_word_ids':entry['source_word_ids'], 'unresolved_word_ids':entry['unresolved_word_ids'],
+                            'words':words, 'order_reason':'source_role_and_order_unconfirmed',
+                            'word_observation_sha256':proposal['word_observation_sha256'],
+                            'geometry_observation_sha256':proposal.get('geometry_observation_sha256')},
+                            ensure_ascii=False,allow_nan=False))
+                else:
+                    put(row, 3, str(number)+' · не подтверждена как работа')
             for column, role in enumerate(ROLES, 4):
                 field = entry['fields'][role]
                 note = {'source_sha256': source['sha256'], 'local_page_zero_based': page-1,
@@ -85,12 +180,14 @@ def append_review_sheet(book, observations, *, text, problem):
                         'word_observation_sha256': proposal['word_observation_sha256'],
                         'geometry_observation_sha256': proposal.get('geometry_observation_sha256')}
                 put(row, column, field_text(field), json.dumps(note, ensure_ascii=False, allow_nan=False))
-            detail = 'Предложение по подписи графы, геометрии и исходным словам; в расчёт не включено.'
+            detail = (UNLABELLED_NOTICE+' Порядок слов не подтверждён; показаны отдельные слова через |.'
+                if unlabelled(item) else
+                'Предложение по подписи графы, геометрии и исходным словам; в расчёт не включено.')
             if any(f.get('state') != 'proposed' for f in entry['fields'].values()):
                 detail += ' Часть полей не определена.'
             if any(f.get('quality') == 'needs_review' for f in entry['fields'].values()):
                 detail += ' Точность распознавания требует проверки.'
-            if entry.get('diagnostics'):
+            if any(d.get('reason') == 'printed_product_differs_no_rewrite' for d in entry.get('diagnostics') or []):
                 detail += ' Есть арифметические расхождения; напечатанные значения не пересчитаны.'
             put(row, 14, detail)
     for column in range(1, len(labels)+1):

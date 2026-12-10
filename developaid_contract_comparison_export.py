@@ -97,6 +97,10 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
         table_observations = scan_tables.visible_previews(result)
     except scan_tables.TableProblem:
         table_observations = []
+    try:
+        scan_table_review.validate_sources(table_observations, context.get('scan_source_quotes') or [])
+    except scan_quotes.QuoteProblem:
+        table_observations = []  # An optional appendix cannot suppress the active financial book.
     if table_observations:
         context['scan_table_observations'] = table_observations
     if result.get("source_correction"):
@@ -495,7 +499,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
     scan_quote_export.append_review_sheet(book, meta.get('scan_source_quotes') or [],
         text=_text, problem=ExportProblem)
     scan_table_review.append_review_sheet(book, meta.get('scan_table_observations') or [],
-        text=_text, problem=ExportProblem)
+        text=_text, problem=ExportProblem, source_quotes=meta.get('scan_source_quotes') or [])
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

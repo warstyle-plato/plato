@@ -22,6 +22,7 @@ import developaid_contract_estimate_discovery as estimate_discovery
 import developaid_contract_scan_quote_export as scan_quote_export
 import developaid_contract_scan_quotes as scan_quotes
 import developaid_contract_scan_table_observations as scan_tables
+import developaid_contract_scan_table_review as scan_table_review
 from developaid_contract_rds import LAYOUT
 
 SCHEMA = 'contract-gpr-performance-xlsx-v14'
@@ -124,6 +125,10 @@ def bind_snapshot(project, cut, contract_id, result, label):
         table_observations = scan_tables.visible_previews(result)
     except scan_tables.TableProblem:
         table_observations = []
+    try:
+        scan_table_review.validate_sources(table_observations, context.get('scan_source_quotes') or [])
+    except scan_quotes.QuoteProblem:
+        table_observations = []  # Optional review data does not approve or block the active GPR.
     if table_observations:
         context['scan_table_observations'] = table_observations
     return {**context, 'available': True, 'revision': gpr.digest({**context, 'gpr': state,
