@@ -445,18 +445,25 @@ def previews(records):
     for record in records:
         if record.get('removed_at'):
             continue
+        import developaid_contract_scan_body_cache as cache
         values = record.get('scan_source_quotes') or []
         _need(isinstance(values, list), 'Не прочитан список цитат скана.')
-        for value in values:
-            quote = validate(value, record)
-            word_count += len(quote['words'])
-            _need(word_count <= MAX_WORDS, 'Слишком много сохранённых слов для одного просмотра.')
-            key = (record['sha256'], quote['provenance']['local_page_zero_based'])
-            _need(key not in seen, 'Для страницы сохранены неоднозначные цитаты скана.')
-            seen.add(key)
-            filename = str(record.get('filename') or '').replace('\\', '/').rsplit('/', 1)[-1]
-            result.append({'source': {'sha256': record['sha256'], 'filename': filename,
-                'title': record.get('title') or ''}, 'quote': quote})
+        if cache.encoded(record):
+            values = (q for q, _ in cache.page_views(record, tables=False))
+        try:
+            source_values = iter(values)
+            for value in source_values:
+                quote = validate(value, record)
+                word_count += len(quote['words'])
+                _need(word_count <= MAX_WORDS, 'Слишком много сохранённых слов для одного просмотра.')
+                key = (record['sha256'], quote['provenance']['local_page_zero_based'])
+                _need(key not in seen, 'Для страницы сохранены неоднозначные цитаты скана.')
+                seen.add(key)
+                filename = str(record.get('filename') or '').replace('\\', '/').rsplit('/', 1)[-1]
+                result.append({'source': {'sha256': record['sha256'], 'filename': filename,
+                    'title': record.get('title') or ''}, 'quote': quote})
+        except cache.CacheProblem as exc:
+            raise QuoteProblem(str(exc)) from None
     _canonical(result)
     return result
 

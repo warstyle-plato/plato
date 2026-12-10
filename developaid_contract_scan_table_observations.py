@@ -325,10 +325,11 @@ def _seal(observation, geometry, proposal, *, check=None, _generation=VERSION):
     return {**value, 'content_sha256': digest(value)}
 
 
-def produce(observation, frame_png, *, deadline, check):
+def produce(observation, frame_png, *, deadline, check, generation=VERSION):
     """One existing rendered PNG and word stream; no renderer/OCR/source loader."""
     import developaid_contract_scan_geometry as geometry
     import developaid_contract_scan_table_roles as roles
+    _need(type(generation) is int and generation in (VERSION, 3), 'table_generation')
     check()
     p = observation['provenance']
     measured = None
@@ -354,6 +355,24 @@ def produce(observation, frame_png, *, deadline, check):
                 raise TableLimit('table_geometry_limit') from None
             reason = 'geometry_unavailable'
     check()
+    if generation == 3:
+        from developaid_contract_scan_table_candidate import construct
+        try:
+            value = construct(observation, measured, deadline=deadline)
+        except roles.RoleLimit as exc:
+            raise TableLimit('table_role_limit') from exc
+        except roles.RoleProblem:
+            measured = None
+            reason = 'source_roles_unavailable'
+            try:
+                value = construct(observation, None, deadline=deadline)
+            except roles.RoleLimit as exc:
+                raise TableLimit('table_role_limit') from exc
+        check()
+        if reason:
+            return _seal(observation, measured, {**value['proposal'], 'reason': reason},
+                         check=check, _generation=3)
+        return value
     try:
         proposal = roles.build_pending(observation, measured, deadline=deadline)
     except roles.RoleLimit:
@@ -691,40 +710,85 @@ def _validate(value, record, observation, *, _candidate=False):
     return copy.deepcopy(value)
 
 
+def _preview_entry(value, record, observation):
+    _need(isinstance(value, dict), 'table_page')
+    if type(value.get('reader_version')) is int and value['reader_version'] == 3:
+        from developaid_contract_scan_table_candidate import validate as validate_candidate
+        entry = validate_candidate(value, record, observation)
+    else:
+        entry = validate(value, record, observation)
+    filename = str(record.get('filename') or '').replace('\\', '/').rsplit('/', 1)[-1]
+    return {'source': {'sha256': record['sha256'], 'filename': filename,
+                'title': record.get('title') or ''},
+            'proposal': entry['proposal'], 'geometry': entry['geometry'],
+            'geometry_evidence_encoding': entry.get('geometry_evidence_encoding', 'full-v1'),
+            'geometry_sha256': entry['geometry_sha256'],
+            'geometry_cache_sha256': entry.get('geometry_cache_sha256', entry['geometry_sha256']),
+            'content_sha256': entry['content_sha256']}
+
+
+def _append_preview(result, entry, budget):
+    """Keep the existing whole-list bound before allocating the next DTO."""
+    size = len(_canonical(entry))
+    pending, nodes, text = [(entry, 1)], 0, 0
+    while pending:
+        value, depth = pending.pop()
+        nodes += 1
+        if depth > 32 or budget['nodes'] + nodes > MAX_NODES:
+            raise TableLimit('table_structure_limit')
+        if isinstance(value, dict):
+            text += sum(len(key) for key in value)
+            pending.extend((child, depth + 1) for child in value.values())
+        elif isinstance(value, (list, tuple)):
+            pending.extend((child, depth + 1) for child in value)
+        elif type(value) is str:
+            text += len(value)
+        if budget['text'] + text > MAX_BYTES:
+            raise TableLimit('table_text_limit')
+    total = budget['bytes'] + size + bool(result)
+    if total > MAX_BYTES:
+        raise TableLimit('table_bytes_limit')
+    if len(result) >= 20_000:
+        raise TableLimit('table_list_limit')
+    budget.update(bytes=total, nodes=budget['nodes'] + nodes, text=budget['text'] + text)
+    result.append(entry)
+
+
 def previews(records):
     _need(isinstance(records, list) and len(records) <= 1000
         and all(isinstance(r, dict) for r in records), 'table_records')
     sources = [r.get('sha256') for r in records]
     _need(all(type(s) is str and _SHA.fullmatch(s) for s in sources)
           and len(sources) == len(set(sources)), 'table_duplicate_source')
-    result = []
+    result, budget = [], {'bytes': 2, 'nodes': 1, 'text': 0}
     for record in records:
         if record.get('removed_at'):
+            continue
+        import developaid_contract_scan_body_cache as cache
+        if cache.encoded(record):
+            try:
+                for observation, value in cache.page_views(record):
+                    if value is not None:
+                        _append_preview(result, _preview_entry(value, record, observation), budget)
+            except cache.CacheProblem as exc:
+                raise TableProblem(str(exc)) from None
             continue
         values, observations = record.get('scan_table_observations') or [], record.get('scan_source_quotes') or []
         _need(isinstance(values, list) and len(values) <= MAX_PAGES
               and isinstance(observations, list) and len(observations) <= MAX_PAGES, 'table_pages')
         by_page = {}
-        for q in observations:
-            _need(isinstance(q, dict) and isinstance(q.get('provenance'), dict), 'table_word_observation')
-            page = q['provenance'].get('local_page_zero_based')
+        for observation in observations:
+            _need(isinstance(observation, dict) and isinstance(observation.get('provenance'), dict), 'table_word_observation')
+            page = observation['provenance'].get('local_page_zero_based')
             _need(type(page) is int and page not in by_page, 'table_duplicate_word_page')
-            by_page[page] = q
+            by_page[page] = observation
         seen = set()
         for value in values:
             _need(isinstance(value, dict), 'table_page')
             page = value.get('local_page_zero_based')
             _need(type(page) is int and page not in seen and page in by_page, 'table_duplicate_page')
             seen.add(page)
-            entry = validate(value, record, by_page[page])
-            filename = str(record.get('filename') or '').replace('\\', '/').rsplit('/', 1)[-1]
-            result.append({'source': {'sha256': record['sha256'], 'filename': filename,
-                           'title': record.get('title') or ''},
-                           'proposal': entry['proposal'], 'geometry': entry['geometry'],
-                           'geometry_evidence_encoding': entry.get('geometry_evidence_encoding', 'full-v1'),
-                           'geometry_sha256': entry['geometry_sha256'],
-                           'geometry_cache_sha256': entry.get('geometry_cache_sha256', entry['geometry_sha256']),
-                           'content_sha256': entry['content_sha256']})
+            _append_preview(result, _preview_entry(value, record, by_page[page]), budget)
     _canonical(result)
     return result
 

@@ -59,10 +59,13 @@ _LIMITED_EXEC = ('import ctypes,os,resource,signal,sys; '
 
 
 @contextlib.contextmanager
-def capture_words(*, require_header=True, expected_pages=None):
+def capture_words(*, require_header=True, expected_pages=None, psm=6):
     """Collect only the selected reads of the existing bounded page search."""
+    if type(psm) is not int or psm not in (6, 11):
+        raise ValueError('Режим распознавания слов не поддерживается.')
     state = {'pages': [], 'errors': [], 'profile': None, 'require_header': require_header,
-             'expected_pages': expected_pages, 'orientation_candidates': [], 'orientation_decisions': []}
+             'expected_pages': expected_pages, 'psm': psm,
+             'orientation_candidates': [], 'orientation_decisions': []}
     token = _WORD_CAPTURE.set(state)
     try:
         yield state
@@ -203,8 +206,10 @@ def _stamp(info):
             info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _word_profile():
+def _word_profile(*, psm=6):
     """Fingerprint assets actually selected by the native command, only on use."""
+    if type(psm) is not int or psm not in (6, 11):
+        raise ValueError('Режим распознавания слов не поддерживается.')
     engine = shutil.which('tesseract')
     if not engine:
         raise Unavailable('В среде нет программы распознавания.')
@@ -228,7 +233,7 @@ def _word_profile():
             raise Unavailable('Версия установленной программы распознавания не определена.')
     import pymupdf
     pins = {}
-    configuration = {'language': 'rus', 'psm': 6, 'outputs': ['txt', 'tsv'],
+    configuration = {'language': 'rus', 'psm': psm, 'outputs': ['txt', 'tsv'],
         'parameter_source': 'inline',
         'parameters': {'tessedit_create_txt': '1', 'tessedit_create_tsv': '1'}}
     public = {'engine': 'tesseract', 'engine_version': engine_version,
@@ -243,9 +248,14 @@ def _word_profile():
 
 
 def _recognized_words(png, capture):
+    psm = capture.get('psm', 6)
+    if type(psm) is not int or psm not in (6, 11):
+        raise Unavailable('Режим распознавания слов не подтверждён.')
     if capture['profile'] is None:
-        capture['profile'] = _word_profile()
+        capture['profile'] = _word_profile() if psm == 6 else _word_profile(psm=psm)
     profile = capture['profile']
+    if type(profile['public']['configuration']['psm']) is not int or profile['public']['configuration']['psm'] != psm:
+        raise Unavailable('Профиль распознавания не соответствует выбранному режиму.')
     def unchanged():
         if any(_stamp(Path(path).lstat()) != stamp for path, stamp in profile.get('asset_stamps', {}).items()):
             raise Unavailable('Установленное распознавание изменилось во время чтения.')
@@ -253,7 +263,7 @@ def _recognized_words(png, capture):
     with tempfile.TemporaryDirectory(prefix='developaid-ocr-page-') as folder:
         base = Path(folder)/'page'
         _limited_run([profile['engine_path'], 'stdin', str(base), '--tessdata-dir', profile['tessdata_dir'],
-            '-l', 'rus', '--psm', '6', '-c', 'tessedit_create_txt=1',
+            '-l', 'rus', '--psm', str(psm), '-c', 'tessedit_create_txt=1',
             '-c', 'tessedit_create_tsv=1'], input_bytes=png)
         text_bytes = _bounded_file(base.with_suffix('.txt'), MAX_PAGE_OUTPUT_BYTES)
         try:
@@ -285,7 +295,8 @@ def _page_read(page, dpi, *, turn=0):
         return {'text': _recognized_header_fallback(png) if capture['require_header'] else ''}
     if capture['profile'] is None:
         try:
-            capture['profile'] = _word_profile()
+            psm = capture.get('psm', 6)
+            capture['profile'] = _word_profile() if psm == 6 else _word_profile(psm=psm)
         except BoundExceeded:
             raise
         except (OSError, ValueError, Unavailable):
