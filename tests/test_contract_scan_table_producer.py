@@ -14,7 +14,7 @@ import developaid_contract_scan_geometry as geometry
 import developaid_contract_scan_table_observations as tables
 import developaid_contract_scan_table_roles as roles
 import developaid_contract_files as files
-from tests.test_contract_native_scan_producer import native_pages, profile, record, TSV_HEADER
+from tests.test_contract_native_scan_producer import native_pages, profile, record, stored_quotes, stored_tables, TSV_HEADER
 from tests.test_scan_table_role_proposals import owned
 from tests.test_contract_scan_compact_cache import complete_geometry
 
@@ -37,7 +37,7 @@ def table_pages(native_pages, monkeypatch):
         tsv, raw = ('\n'.join(rows)+'\n').encode(), text.encode()
         return {'text':text, '_text_bytes':raw, 'text_sha256':hashlib.sha256(raw).hexdigest(),
             'tsv':tsv, 'tsv_sha256':hashlib.sha256(tsv).hexdigest(), 'frame_sha256':hashlib.sha256(png).hexdigest(),
-            'profile':profile()}
+            'profile':profile(capture['psm'])}
     def measured(png, page, **kwargs):
         seen.append((png, page))
         kwargs['check']()
@@ -59,8 +59,8 @@ def test_ordinary_two_page_producer_passes_selected_same_process_frames_to_geome
     found = record()
     assert table_pages['calls'] == [(0,0),(1,0)]
     assert [x[0] for x in table_pages['geometry_calls']] == [b'OWNED:0:0',b'OWNED:1:0']
-    values = found['scan_table_observations']
-    assert scan.BODY_VERSION==5 and tables.VERSION==2
+    values = stored_tables(found)
+    assert scan.BODY_VERSION==6 and scan.TABLE_BODY_VERSION==3 and tables.VERSION==2
     assert len(values) == 2 and scan.body_current(found)
     assert found['scan_body']['coverage_complete'] is True
     assert len({v['word_observation_sha256'] for v in values}) == 2
@@ -106,9 +106,10 @@ def test_selected_upright_frame_and_word_boxes_share_the_same_page_binding(table
         return value
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pdf_ocr,'_recognized_words',rotated)
-        found = scan.read_body(b'%PDF-OWNED',2)
+        found = {'sha256': hashlib.sha256(b'%PDF-OWNED').hexdigest(), 'pages': 2,
+            'scan': {'confirmed_at': None}, **scan.read_body(b'%PDF-OWNED',2)}
     assert all(p.rotation==90 and png.endswith(b':90') for png,p in table_pages['geometry_calls'])
-    assert all(tables.geometry_evidence(v)['page']['rotation']==90 for v in found['scan_table_observations'])
+    assert all(tables.geometry_evidence(v)['page']['rotation']==90 for v in stored_tables(found))
 
 
 @pytest.mark.parametrize('change', ['page','frame'])
@@ -120,7 +121,7 @@ def test_mismatched_geometry_is_explicit_unknown_without_any_typed_rows(table_pa
         return value
     monkeypatch.setattr(geometry,'observe_png',mismatched)
     found=record()
-    for value in found['scan_table_observations']:
+    for value in stored_tables(found):
         assert value['geometry'] is None
         assert value['proposal']['rows']==[] and value['proposal']['reason']=='source_roles_unavailable'
     assert scan.body_current(found) and not found['estimates']
@@ -128,8 +129,8 @@ def test_mismatched_geometry_is_explicit_unknown_without_any_typed_rows(table_pa
 
 def test_ambiguous_or_missing_geometry_keeps_quote_and_unknown_roles_terminal(native_pages):
     found=record()
-    assert found['scan_source_quotes'] and scan.body_current(found)
-    assert all(v['proposal']['rows']==[] and v['geometry'] is None for v in found['scan_table_observations'])
+    assert stored_quotes(found) and scan.body_current(found)
+    assert all(v['proposal']['rows']==[] and v['geometry'] is None for v in stored_tables(found))
 
 
 @pytest.mark.parametrize('failure',[geometry.GeometryProblem('geometry_work_bound'),
@@ -160,7 +161,7 @@ def test_projection_is_pure_bound_and_does_not_recompute_roles_or_geometry(table
 
 @pytest.mark.parametrize('kind',['source','page','frame','word','geometry','proposal','adoption'])
 def test_stored_tampering_is_rejected_and_component_is_stale(table_pages, kind):
-    found=record();value=found['scan_table_observations'][0]
+    found=record();value=stored_tables(found)[0]
     if kind=='source':value['source_sha256']='e'*64
     elif kind=='page':value['local_page_zero_based']=1
     elif kind=='frame':value['frame_sha256']='e'*64
@@ -175,6 +176,18 @@ def test_stored_tampering_is_rejected_and_component_is_stale(table_pages, kind):
     if value['geometry'] is not None:value['geometry_cache_sha256']=tables.digest(value['geometry'])
     value['proposal_sha256']=tables.digest(value['proposal'])
     value['content_sha256']=tables.digest({k:v for k,v in value.items() if k!='content_sha256'})
+    import developaid_contract_scan_body_cache as cache
+    import developaid_contract_scan_table_candidate as candidate
+    pairs=list(cache.page_views(found))
+    with pytest.raises(tables.TableProblem):candidate.validate(value,found,pairs[0][0])
+    pairs[0]=(pairs[0][0],value)
+    try:
+        changed=cache.pack(pairs)
+    except cache.CacheProblem:
+        # Foreign source/page roots are rejected before a new component exists.
+        assert scan.body_current(found)
+        return
+    found['scan_body']['body_cache']=changed
     with pytest.raises(tables.TableProblem):tables.previews([found])
     assert not scan.body_current(found)
 
@@ -197,7 +210,7 @@ def test_body_only_CAS_keeps_all_old_header_financial_and_source_metadata(table_
     monkeypatch.setattr(ownership,'require_unpinned_refresh',lambda *_:None)
     fresh=files._reread(folder,sha,old,data,expected_metadata_sha256=hashlib.sha256(before).hexdigest())
     assert {k:v for k,v in fresh.items() if k not in scan.BODY_COMPONENT_FIELDS}==old
-    assert fresh['scan_table_observations'] and scan.body_current(fresh)
+    assert stored_tables(fresh) and scan.body_current(fresh)
     monkeypatch.setattr(scan,'read_body',lambda *a: {'price':{'amount':0}})
     with pytest.raises(files.ContractFilesProblem):files._reread(folder,sha,old,data)
     assert files._stored(path)==fresh
@@ -213,7 +226,7 @@ def test_capture_discards_private_frames_even_after_exception():
 
 
 def test_same_native_process_uses_fixed_inline_output_parameters(monkeypatch,tmp_path):
-    profile_value={'public':profile(),'engine_path':'OWNED_ENGINE','tessdata_dir':'OWNED_DATA'}
+    profile_value={'public':profile(6),'engine_path':'OWNED_ENGINE','tessdata_dir':'OWNED_DATA'}
     calls=[]
     def run(argv,**kwargs):
         calls.append(argv);base=Path(argv[2]);base.with_suffix('.txt').write_bytes(b'OWNED')
@@ -258,7 +271,7 @@ def test_runtime_profile_pins_inline_recipe_without_config_files(monkeypatch,tmp
 
 def test_corrupt_optional_word_quote_has_declared_table_refusal(table_pages):
     found=record()
-    found['scan_source_quotes'][0]['words'][0]['text']='changed without word digest'
+    found['scan_body']['body_cache']['content_sha256']='0'*64
     with pytest.raises(tables.TableProblem):tables.previews([found])
     assert not scan.body_current(found)
 

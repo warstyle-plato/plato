@@ -64,11 +64,11 @@ def offline_browser_page(width):
             browser.close()
 
 
-def profile():
+def profile(psm=11):
     p = {'engine': 'tesseract', 'engine_version': 'tesseract OWNED', 'engine_sha256': 'a'*64,
         'model_sha256': 'b'*64, 'renderer': 'pymupdf', 'renderer_version': 'OWNED',
         'renderer_module_sha256': 'c'*64, 'accuracy_accepted': False,
-        'configuration': {'language': 'rus', 'psm': 6, 'outputs': ['txt', 'tsv'],
+        'configuration': {'language': 'rus', 'psm': psm, 'outputs': ['txt', 'tsv'],
                           'config_hashes': {'txt': 'd'*64, 'tsv': 'e'*64}}}
     return {**p, 'profile_sha256': quotes.digest(p)}
 
@@ -104,9 +104,9 @@ def native_pages(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def close(self): pass
-    def runtime():
+    def runtime(*, psm=6):
         state['profiles'] += 1
-        return {'public': profile(), 'engine_path': 'OWNED_NOT_EXECUTED', 'tessdata_dir': 'OWNED_NOT_READ'}
+        return {'public': profile(psm), 'engine_path': 'OWNED_NOT_EXECUTED', 'tessdata_dir': 'OWNED_NOT_READ'}
     def recognized(png, capture):
         _, index, turn = png.decode().split(':'); index, turn = int(index), int(turn)
         state['calls'].append((index, turn))
@@ -124,7 +124,7 @@ def native_pages(monkeypatch):
             tsv = ('\n'.join(lines)+'\n').encode()
         return {'text': text, '_text_bytes': raw, 'text_sha256': hashlib.sha256(raw).hexdigest(),
                 'tsv': tsv, 'tsv_sha256': hashlib.sha256(tsv).hexdigest(), 'frame_sha256': hashlib.sha256(png).hexdigest(),
-                'profile': profile()}
+                'profile': profile(capture['psm'])}
     import pymupdf
     monkeypatch.setattr(pymupdf, 'open', lambda *a, **k: Document())
     monkeypatch.setattr(pymupdf, 'Matrix', Matrix)
@@ -139,6 +139,16 @@ def record(data=b'%PDF-OWNED'):
     return files._record(hashlib.sha256(data).hexdigest(), 'OWNED.pdf', data, '2026-12-04T00:00:00Z')
 
 
+def stored_quotes(value):
+    import developaid_contract_scan_body_cache as cache
+    return [word for word, _ in cache.page_views(value, tables=False)]
+
+
+def stored_tables(value):
+    import developaid_contract_scan_body_cache as cache
+    return [table for _, table in cache.page_views(value) if table is not None]
+
+
 def test_ordinary_record_pipeline_keeps_first_header_and_collects_both_pages(native_pages):
     found = record()
     assert found['contract'] == {'number': '12-ТСТ', 'date': '2025-09-01'}
@@ -146,12 +156,13 @@ def test_ordinary_record_pipeline_keeps_first_header_and_collects_both_pages(nat
     assert 'Поздняя страница' not in found['scan']['text']
     assert found['estimates'] == [] and found['schedule'] is None
     assert native_pages['calls'] == [(0, 0), (1, 0)] and native_pages['profiles'] == 1
-    assert found['scan_body']['coverage_complete'] is True
+    assert found['scan_body']['word_coverage_complete'] is True
+    assert found['scan_body']['coverage_complete'] is False
     assert found['scan_body']['attempted_pages'] == found['scan_body']['observed_pages'] == [0, 1]
     assert scan.body_current(found)
-    ids = [w['id'] for q in found['scan_source_quotes'] for w in q['words']]
+    ids = [w['id'] for q in stored_quotes(found) for w in q['words']]
     assert len(ids) == len(set(ids)) and any(w.startswith('p:0:') for w in ids) and any(w.startswith('p:1:') for w in ids)
-    for quote in found['scan_source_quotes']:
+    for quote in stored_quotes(found):
         assert quotes.validate(quote, found) == quote
         assert quote['reader_result_sha256'] is quote['ordering_result_sha256'] is None
         assert 'geometry_sha256' not in quote['provenance'] and quote['cell_fragments'] == []
@@ -202,7 +213,7 @@ def test_upright_word_stream_is_from_the_same_selected_rotation(native_pages):
     native_pages.update(pages=1, turn_texts={0: 'ыв ащ', 90: HEADER+'\n'+'договор '*90, 270: 'договор '*5},
                         turn_confidences={0: 20, 90: 95, 270: 20})
     found = record()
-    quote, = found['scan_source_quotes']
+    quote, = stored_quotes(found)
     assert native_pages['calls'] == [(0, 0), (0, 90), (0, 270)]
     assert quote['provenance']['rotation'] == 90
     assert quote['provenance']['frame_sha256'] == hashlib.sha256(b'OWNED:0:90').hexdigest()
@@ -220,7 +231,8 @@ def test_resource_deadline_and_cancel_do_not_return_a_partial_component(native_p
 def test_legacy_body_reader_never_runs_header_parser_and_provider_unknown_is_terminal_metadata(native_pages, monkeypatch):
     monkeypatch.setattr(scan, '_header', lambda *_: pytest.fail('Legacy header must not be parsed'))
     body = scan.read_body(b'%PDF-OWNED', 2)
-    assert body['scan_body']['coverage_complete'] is True
+    assert body['scan_body']['word_coverage_complete'] is True
+    assert body['scan_body']['coverage_complete'] is False
     monkeypatch.setattr(pdf_ocr, 'unavailable_reason', lambda: 'OWNED missing provider')
     unknown = scan.read_body(b'%PDF-OWNED', 2)
     found = {'sha256': hashlib.sha256(b'%PDF-OWNED').hexdigest(), 'pages': 2, 'scan': {'confirmed_at': 'old'}, **unknown}
@@ -239,7 +251,7 @@ def test_cache_current_check_reads_no_engine_model_renderer_or_profile(native_pa
     assert files._requires_refresh(found) is False and files._requires_selected_refresh(found, True) is False
     wrong = copy.deepcopy(found); wrong['scan_body']['source_sha256'] = 'f'*64
     assert not scan.body_current(wrong)
-    corrupt = copy.deepcopy(found); corrupt['scan_source_quotes'][0]['words'][0]['text'] = 'changed without digest'
+    corrupt = copy.deepcopy(found); corrupt['scan_body']['body_cache']['content_sha256'] = '0'*64
     assert scan.body_current(corrupt) is False
     assert files._requires_selected_refresh(corrupt, True) is True
     assert files._requires_refresh(corrupt) is False
@@ -259,7 +271,7 @@ def test_legacy_selected_refresh_only_changes_body_fields_and_keeps_entire_heade
     monkeypatch.setattr(scan, '_header', lambda *_: pytest.fail('Header cannot be re-recognized'))
     fresh = files._reread(folder, sha, old, data, expected_metadata_sha256=hashlib.sha256(before).hexdigest())
     assert {k: v for k, v in fresh.items() if k not in scan.BODY_COMPONENT_FIELDS} == old
-    assert fresh['scan_body']['coverage_complete'] is True
+    assert fresh['scan_body']['word_coverage_complete'] is True
     saved = path.read_bytes()
     monkeypatch.setattr(pdf_ocr, '_word_profile', lambda: pytest.fail('No repeated cache OCR'))
     assert files._current(folder, sha) == fresh and path.read_bytes() == saved
@@ -300,18 +312,18 @@ def test_owner_header_edit_during_optional_body_read_cannot_be_absorbed_into_pub
 
 
 def test_native_profile_and_config_are_bound_and_private_paths_are_rejected(native_pages):
-    found = record(); quote = found['scan_source_quotes'][0]
+    found = record(); quote = stored_quotes(found)[0]
     bad = copy.deepcopy(quote); bad['provenance']['profile']['tessdata_dir'] = '/private/model'
     with pytest.raises(quotes.QuoteProblem): quotes.validate(bad, found)
-    bad = copy.deepcopy(quote); bad['provenance']['profile']['configuration']['psm'] = 11
+    bad = copy.deepcopy(quote); bad['provenance']['profile']['configuration']['psm'] = 6
     with pytest.raises(quotes.QuoteProblem): quotes.validate(bad, found)
 
 
 def test_native_tsv_literal_quotes_zero_and_formula_tokens_are_never_coerced(native_pages):
     native_pages['texts'][0] = HEADER+'\n'+'работа '*85+'\n"цитата" 0 =1+1 1 150,00'
-    found = record(); words = found['scan_source_quotes'][0]['words']
+    found = record(); words = stored_quotes(found)[0]['words']
     assert [w['text'] for w in words][-5:] == ['"цитата"', '0', '=1+1', '1', '150,00']
-    assert all(a['cell_id'] is None for a in found['scan_source_quotes'][0]['assignments'])
+    assert all(a['cell_id'] is None for a in stored_quotes(found)[0]['assignments'])
 
 
 def test_native_component_output_bound_propagates_instead_of_a_false_unknown_marker(native_pages, monkeypatch):
@@ -338,7 +350,7 @@ def test_ordinary_producer_cache_feeds_the_same_native_source_review_books(nativ
     assert 'Поля таблицы не определены' in book[table_review.TITLE]['N4'].value
     audit = [json.loads(row[2].comment.text) for row in book.active if row[2].comment]
     listed = [word for row in audit for word in row['words']]
-    canonical = [word for quote in produced['scan_source_quotes'] for word in quote['words']]
+    canonical = [word for quote in stored_quotes(produced) for word in quote['words']]
     assert listed == canonical and len({w['id'] for w in listed}) == len(listed)
     assert {w['ocr_identity'][0] for w in listed} == {1}
     assert all(cell.data_type != 'f' for sheet in book for row in sheet for cell in row)
@@ -366,7 +378,7 @@ def test_selected_native_preparation_refreshes_one_legacy_body_and_preserves_sou
     assert done['remaining'] == 0 and done['processed'] == 1
     fresh = files._stored(folder/(sha+'.json'))
     assert {k: v for k, v in fresh.items() if k not in scan.BODY_COMPONENT_FIELDS} == old
-    assert fresh['scan_body']['coverage_complete'] is True and scan.body_current(fresh)
+    assert fresh['scan_body']['word_coverage_complete'] is True and scan.body_current(fresh)
     assert (folder/(sha+'.pdf')).read_bytes() == raw and before != (folder/(sha+'.json')).read_bytes()
     assert store.load(PROJECT) == before_event
     after_row, = contracts.build(PROJECT, CUT, include_history=False)['rows']
@@ -480,18 +492,18 @@ def test_parent_race_check_refuses_before_owned_stub_execution(tmp_path):
 
 
 def test_profile_unavailable_keeps_bounded_legacy_header_without_fake_word_provenance(native_pages, monkeypatch):
-    monkeypatch.setattr(pdf_ocr, '_word_profile', lambda: (_ for _ in ()).throw(pdf_ocr.Unavailable('OWNED profile missing')))
+    monkeypatch.setattr(pdf_ocr, '_word_profile', lambda **kw: (_ for _ in ()).throw(pdf_ocr.Unavailable('OWNED profile missing')))
     calls = []
     monkeypatch.setattr(pdf_ocr, '_recognized_header_fallback', lambda png: calls.append(png) or HEADER+'\n'+'работа '*85)
     found = record()
     assert found['contract']['number'] == '12-ТСТ' and found['scan']['confirmed_at'] is None
-    assert len(calls) == 2 and found['scan_source_quotes'] == []
+    assert len(calls) == 2 and stored_quotes(found) == []
     assert found['scan_body']['state'] == 'unavailable'
     assert found['scan_body']['attempted_pages'] == [0, 1] and scan.body_current(found)
 
 
 def test_body_only_unavailable_profile_does_not_start_header_fallback(native_pages, monkeypatch):
-    monkeypatch.setattr(pdf_ocr, '_word_profile', lambda: (_ for _ in ()).throw(pdf_ocr.Unavailable('OWNED missing model')))
+    monkeypatch.setattr(pdf_ocr, '_word_profile', lambda **kw: (_ for _ in ()).throw(pdf_ocr.Unavailable('OWNED missing model')))
     monkeypatch.setattr(pdf_ocr, '_recognized_header_fallback', lambda *_: pytest.fail('No header OCR on body-only refresh'))
     result = scan.read_body(b'%PDF-OWNED', 2)
     assert result['scan_body']['state'] == 'unavailable'
@@ -590,6 +602,6 @@ def test_native_card_source_action_uses_one_selected_job_and_shows_two_page_body
         expect(page.locator('#contractGprDownload')).to_be_enabled()
         blocks = page.locator('[data-scan-source-quotes]')
         expect(blocks).to_have_count(2)
-        assert page.locator('[data-scan-word-id]').evaluate_all('(xs)=>new Set(xs.map(x=>x.dataset.scanWordId)).size') == sum(len(q['words']) for q in produced['scan_source_quotes'])
+        assert page.locator('[data-scan-word-id]').evaluate_all('(xs)=>new Set(xs.map(x=>x.dataset.scanWordId)).size') == sum(len(q['words']) for q in stored_quotes(produced))
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         assert not errors, errors

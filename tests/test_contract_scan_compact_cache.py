@@ -134,7 +134,7 @@ def dense_page(local, bands=30):
             word['confidence'],word['text']])))
     observation=quotes.from_native_words({'tsv':('\n'.join(lines)+'\n').encode(),
         'source_sha256':DENSE_SOURCE,'frame_sha256':frame,'local_page_zero_based':local,
-        'pixels':[width,height],'rotation':0,'dpi':300,'profile':profile()})
+        'pixels':[width,height],'rotation':0,'dpi':300,'profile':profile(6)})
     complete_geometry(grid)
     proposal=roles.build_pending(observation,grid)
     entry=tables._seal(observation,grid,proposal)
@@ -153,15 +153,20 @@ def dense_record():
             'score':95,'state':'quality_supported','reason':'quality_gate_alternatives_not_tested',
             'alternatives_tested':False,'margin':None,'accuracy_accepted':False,
             'financial_adoption':False,'header_approval':False})
-    def from_words(page,**kwargs):return copy.deepcopy(pages[page['local_page_zero_based']][0])
-    def produce(observation,*args,**kwargs):
-        local=observation['provenance']['local_page_zero_based']
-        assert observation==pages[local][0]
-        return copy.deepcopy(pages[local][3])
-    # Only the already generated per-page observations are stubbed. The normal
-    # body assembler/currentness path owns the complete two-page marker.
-    with patch.object(quotes,'from_native_words',from_words),patch.object(tables,'produce',produce):
-        component=scan._body_component(DENSE_DATA,2,capture,[0,1])
+    # Frozen BODY5 fixture: its psm6/table2 raw representation remains readable
+    # after the epoch6 producer changes. No current producer is impersonated.
+    observations=[page[0] for page in pages]
+    entries=[page[3] for page in pages]
+    component={'scan_source_quotes':observations,'scan_table_observations':entries,
+        'scan_body':{'reader_version':5,'table_reader_version':2,'source_sha256':DENSE_SOURCE,
+            'total_pages':2,'page_limit':3,'attempted_pages':[0,1],'observed_pages':[0,1],
+            'configuration':{'dpi':300,'psm':6,'max_pages':3,'upright':True},
+            'table_observations':[{'page':i,'content_sha256':v['content_sha256']} for i,v in enumerate(entries)],
+            'observations':[{'page':i,'content_sha256':v['content_sha256'],
+                'profile_sha256':v['provenance']['profile']['profile_sha256']} for i,v in enumerate(observations)],
+            'orientation_decisions':capture['orientation_decisions'],'orientation_unresolved_pages':[],
+            'coverage_complete':True,'word_coverage_complete':True,'remaining_unknown_pages':0,
+            'state':'complete','errors':[],'financial_adoption':False,'header_approval':False}}
     record={'sha256':DENSE_SOURCE,'filename':'OWNED.pdf','pages':2,'scan':{'confirmed_at':None},
         'estimates':[],'schedule':None,'act':None,**component}
     return record,pages
@@ -189,7 +194,8 @@ def test_dense_two_page_cache_fits_unchanged_cap_and_keeps_all_typed_lineage(mon
     assert plain({'scan_body':record['scan_body'],'scan_source_quotes':record['scan_source_quotes'],
         'scan_table_observations':full})>scan.MAX_BODY_BYTES
     assert tables.encoded_size({k:record[k] for k in scan.BODY_COMPONENT_FIELDS})<scan.MAX_BODY_BYTES
-    assert scan.body_current(record) and record['scan_body']['coverage_complete'] is True
+    assert scan._legacy_body_current(record) and not scan.body_current(record)
+    assert record['scan_body']['coverage_complete'] is True
     previous=copy.deepcopy(record);previous['scan_body']['reader_version']=4
     assert not scan.body_current(previous)
     monkeypatch.setattr(roles,'build_pending',lambda *a,**k:pytest.fail('No role recomputation in projection'))

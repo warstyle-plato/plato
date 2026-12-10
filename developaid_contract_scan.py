@@ -21,7 +21,8 @@ PAGES = 3
 DPI = 300
 # Enough of the recognised text to find the card's contract number in it again.
 KEPT_TEXT = 20000
-BODY_VERSION = 5
+BODY_VERSION = 6
+TABLE_BODY_VERSION = 3
 BODY_COMPONENT_FIELDS = frozenset({'scan_body', 'scan_source_quotes', 'scan_table_observations'})
 MAX_BODY_BYTES = 1024 * 1024
 _ACT_TITLE = re.compile(r'АКТ\s+О\s+ПРИ[ЕЁ]МКЕ\s+ВЫПОЛНЕННЫХ\s+РАБОТ', re.I)
@@ -87,7 +88,7 @@ def _header(text: str) -> dict | None:
     return None
 
 
-def body_current(record: dict) -> bool:
+def _legacy_body_current(record: dict) -> bool:
     """Pure component epoch/source check: never discover assets or start OCR."""
     marker = record.get('scan_body')
     if not isinstance(marker, dict):
@@ -107,7 +108,7 @@ def body_current(record: dict) -> bool:
     configuration, references = marker.get('configuration'), marker.get('observations')
     valid = lambda xs: (isinstance(xs, list) and len(xs) <= PAGES
         and all(type(n) is int and 0 <= n < min(PAGES, pages) for n in xs) and xs == sorted(set(xs)))
-    current = (type(version) is int and version == BODY_VERSION and isinstance(record.get('scan'), dict)
+    current = (type(version) is int and version == 5 and isinstance(record.get('scan'), dict)
         and marker.get('source_sha256') == record.get('sha256') and type(pages) is int and pages > 0
         and type(marker.get('total_pages')) is int and marker['total_pages'] == pages
         and type(marker.get('page_limit')) is int and marker['page_limit'] == PAGES
@@ -197,10 +198,127 @@ def body_current(record: dict) -> bool:
             {'page': v['local_page_zero_based'], 'content_sha256': v['content_sha256']} for v in values])
 
 
+def _decision_current(decision, observation):
+    p = observation['provenance']
+    if (not isinstance(decision, dict) or set(decision) != {'source_sha256', 'local_page_zero_based',
+            'rotation', 'frame_sha256', 'text_sha256', 'tsv_sha256', 'profile_sha256', 'score',
+            'state', 'reason', 'alternatives_tested', 'margin', 'accuracy_accepted',
+            'financial_adoption', 'header_approval'}
+            or type(decision.get('local_page_zero_based')) is not int
+            or type(decision.get('rotation')) is not int
+            or any(decision.get(key) != p.get(key) for key in
+                ('source_sha256', 'local_page_zero_based', 'rotation', 'frame_sha256', 'tsv_sha256'))
+            or decision.get('profile_sha256') != p['profile'].get('profile_sha256')
+            or not isinstance(decision.get('text_sha256'), str)
+            or not re.fullmatch(r'[a-f0-9]{64}', decision['text_sha256'])
+            or type(decision.get('score')) not in (int, float) or not 0 <= decision['score'] <= 100
+            or type(decision.get('alternatives_tested')) is not bool
+            or decision.get('accuracy_accepted') is not False or decision.get('financial_adoption') is not False
+            or decision.get('header_approval') is not False):
+        return False
+    margin = decision.get('margin')
+    if (decision['alternatives_tested'] and (type(margin) not in (int, float) or not 0 <= margin <= 100)
+            or not decision['alternatives_tested'] and margin is not None):
+        return False
+    if decision.get('state') == 'quality_supported':
+        return ((decision['reason'] == 'quality_gate_alternatives_not_tested' and margin is None)
+                if not decision['alternatives_tested'] else
+                (decision['reason'] == 'quality_margin_supported' and margin >= 10))
+    return decision.get('state') == 'unresolved' and decision.get('reason') in {
+            'quality_margin_ambiguous', 'insufficient_native_evidence'}
+
+
+def body_current(record: dict) -> bool:
+    """Validate the epoch6 DAG and one source-bound page view at a time; no I/O.
+
+    BODY5 remains downloadable through its legacy projection, but it does not
+    masquerade as a current PSM11/generation3 component.
+    """
+    import developaid_contract_scan_body_cache as cache
+    import developaid_contract_scan_quotes as quotes
+    import developaid_contract_scan_table_candidate as candidate
+    import developaid_contract_scan_table_observations as tables
+    marker = record.get('scan_body')
+    if not isinstance(marker, dict):
+        return False
+    version = marker.get('reader_version')
+    if type(version) is int and version > BODY_VERSION:
+        raise ValueError('Версия распознанного текста новее установленной. Исходник не изменён.')
+    if type(version) is not int or version != BODY_VERSION:
+        return False
+    pages = record.get('pages')
+    if type(pages) is not int or not 0 < pages <= documents.MAX_PAGES:
+        return False
+    attempted, observed = marker.get('attempted_pages'), marker.get('observed_pages')
+    configuration, references = marker.get('configuration'), marker.get('observations')
+    valid = lambda xs: (isinstance(xs, list) and len(xs) <= PAGES
+        and all(type(n) is int and 0 <= n < min(PAGES, pages) for n in xs) and xs == sorted(set(xs)))
+    decisions, errors = marker.get('orientation_decisions'), marker.get('errors')
+    if not (isinstance(record.get('scan'), dict) and not record.get('removed_at')
+            and marker.get('source_sha256') == record.get('sha256')
+            and type(marker.get('total_pages')) is int and marker['total_pages'] == pages
+            and type(marker.get('page_limit')) is int and marker['page_limit'] == PAGES
+            and isinstance(configuration, dict) and set(configuration) == {'dpi', 'psm', 'max_pages', 'upright'}
+            and all(type(configuration[key]) is int and configuration[key] == value
+                    for key, value in (('dpi', DPI), ('psm', 11), ('max_pages', PAGES)))
+            and configuration['upright'] is True
+            and valid(attempted) and valid(observed) and set(observed) <= set(attempted)
+            and type(marker.get('remaining_unknown_pages')) is int
+            and marker['remaining_unknown_pages'] == pages-len(observed)
+            and isinstance(errors, list) and len(errors) <= 16
+            and all(isinstance(code, str) and re.fullmatch(r'[a-z_]{1,80}', code) for code in errors)
+            and isinstance(references, list) and len(references) == len(observed)
+            and isinstance(decisions, list) and len(decisions) == len(observed)
+            and type(marker.get('table_reader_version')) is int and marker['table_reader_version'] == TABLE_BODY_VERSION
+            and marker.get('header_approval') is False and marker.get('financial_adoption') is False
+            and type(marker.get('word_coverage_complete')) is bool
+            and marker['word_coverage_complete'] == (pages <= PAGES and observed == list(range(min(PAGES, pages))))
+            and type(marker.get('coverage_complete')) is bool
+            and marker['coverage_complete'] == (marker['word_coverage_complete'] and not errors)
+            and marker.get('state') == ('complete' if marker['coverage_complete'] else 'partial' if observed else 'unavailable')):
+        return False
+    word_refs, table_refs, view_pages, unresolved, word_count, missing_tables = [], [], [], [], 0, False
+    try:
+        for observation, table in cache.page_views(record):
+            quote = quotes.validate(observation, record)
+            p = quote['provenance']
+            if p.get('psm') != 11 or type(p.get('psm')) is not int:
+                return False
+            index = len(view_pages)
+            if index >= len(decisions) or not _decision_current(decisions[index], quote):
+                return False
+            view_pages.append(p['local_page_zero_based'])
+            word_count += len(quote['words'])
+            if word_count > quotes.MAX_WORDS:
+                return False
+            word_refs.append({'page': p['local_page_zero_based'], 'content_sha256': quote['content_sha256'],
+                'profile_sha256': p['profile']['profile_sha256']})
+            if decisions[index]['state'] == 'unresolved':
+                unresolved.append(p['local_page_zero_based'])
+            if table is None:
+                missing_tables = True
+                continue
+            if type(table.get('reader_version')) is not int or table['reader_version'] != TABLE_BODY_VERSION:
+                return False
+            candidate.validate(table, record, quote)
+            missing_tables |= table.get('geometry') is None
+            table_refs.append({'page': table['local_page_zero_based'], 'content_sha256': table['content_sha256']})
+        if (view_pages != observed or word_refs != references or table_refs != marker.get('table_observations')
+                or unresolved != marker.get('orientation_unresolved_pages')
+                or missing_tables and 'table_observation_unavailable' not in errors):
+            return False
+        component = {key: record[key] for key in BODY_COMPONENT_FIELDS}
+        return len(json.dumps(component, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()) <= MAX_BODY_BYTES
+    except (cache.CacheProblem, quotes.QuoteProblem, tables.TableProblem,
+            KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return False
+
+
 def _body_component(data, pages, capture, attempted):
     import developaid_contract_scan_quotes as quotes
     import pdf_ocr
     import developaid_contract_scan_table_observations as tables
+    import developaid_contract_scan_body_cache as cache
     _valid_page_count(pages)
     document_processing.check()
     source_sha256 = hashlib.sha256(data).hexdigest()
@@ -228,17 +346,18 @@ def _body_component(data, pages, capture, attempted):
             continue
         try:
             until = time.monotonic()+document_processing.remaining(30.0)
-            table = tables.produce(observation, frame_png, deadline=until, check=document_processing.check)
+            table = tables.produce(observation, frame_png, deadline=until, check=document_processing.check,
+                                   generation=TABLE_BODY_VERSION)
         except tables.TableLimit as exc:
             raise pdf_ocr.BoundExceeded(str(exc)) from None
         finally:
             frame_png = None
         observations.append(observation)
         table_observations.append(table)
+        if table.get('geometry') is None:
+            errors.append('table_observation_unavailable')
         observed.append(page['local_page_zero_based'])
-    if (sum(len(q['words']) for q in observations) > quotes.MAX_WORDS
-            or len(json.dumps({'words': observations, 'tables': table_observations},
-                ensure_ascii=False, allow_nan=False).encode()) > MAX_BODY_BYTES):
+    if sum(len(q['words']) for q in observations) > quotes.MAX_WORDS:
         raise pdf_ocr.BoundExceeded('Текст скана превышает допустимый размер компонента.')
     document_processing.check()
     observed = sorted(set(observed))
@@ -247,11 +366,11 @@ def _body_component(data, pages, capture, attempted):
     complete = pages <= PAGES and observed == list(range(pages)) and not errors
     decisions = [dict(d) for d in capture.get('orientation_decisions', [])
                  if d['local_page_zero_based'] in observed]
-    marker = {'reader_version': BODY_VERSION, 'table_reader_version': tables.VERSION,
+    marker = {'reader_version': BODY_VERSION, 'table_reader_version': TABLE_BODY_VERSION,
         'table_observations': [{'page': v['local_page_zero_based'], 'content_sha256': v['content_sha256']}
             for v in table_observations], 'source_sha256': source_sha256,
         'total_pages': pages, 'page_limit': PAGES, 'attempted_pages': list(attempted),
-        'configuration': {'dpi': DPI, 'psm': 6, 'max_pages': PAGES, 'upright': True},
+        'configuration': {'dpi': DPI, 'psm': 11, 'max_pages': PAGES, 'upright': True},
         'observations': [{'page': q['provenance']['local_page_zero_based'], 'content_sha256': q['content_sha256'],
             'profile_sha256': q['provenance']['profile']['profile_sha256']} for q in observations],
         'observed_pages': observed, 'coverage_complete': complete,
@@ -261,12 +380,14 @@ def _body_component(data, pages, capture, attempted):
         'remaining_unknown_pages': pages-len(observed),
         'state': 'complete' if complete else 'partial' if observed else 'unavailable',
         'errors': sorted(set(errors)), 'financial_adoption': False, 'header_approval': False}
-    component = {'scan_body': marker, 'scan_source_quotes': observations,
-                 'scan_table_observations': table_observations}
     try:
-        if tables.encoded_size(component) > MAX_BODY_BYTES:
-            raise tables.TableLimit('table_body_bytes_limit')
-    except tables.TableLimit as exc:
+        encoded = cache.pack(list(zip(observations, table_observations)),
+            deadline=time.monotonic()+document_processing.remaining(30.0)) if observations else None
+        component = cache.component(marker, encoded)
+        document_processing.check()
+        if len(json.dumps(component, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()) > MAX_BODY_BYTES:
+            raise cache.CacheProblem('body_cache_bytes_limit')
+    except cache.CacheProblem as exc:
         raise pdf_ocr.BoundExceeded(str(exc)) from None
     return component
 
@@ -281,7 +402,7 @@ def read_body(data: bytes, pages: int) -> dict:
     import pdf_ocr
     _valid_page_count(pages)
     attempted = []
-    with document_processing.operation(), pdf_ocr.capture_words(require_header=False, expected_pages=pages) as capture:
+    with document_processing.operation(), pdf_ocr.capture_words(require_header=False, expected_pages=pages, psm=11) as capture:
         if pdf_ocr.unavailable_reason():
             capture['errors'].append('provider_unavailable')
         else:
@@ -307,7 +428,7 @@ def read(data: bytes, pages: int) -> dict:
     if reason:
         raise ValueError(unavailable(reason))
     texts, header, page, attempted = [], None, None, []
-    with document_processing.operation(), pdf_ocr.capture_words(expected_pages=pages) as capture:
+    with document_processing.operation(), pdf_ocr.capture_words(expected_pages=pages, psm=11) as capture:
         for index in range(min(PAGES, pages)):
             attempted.append(index)
             try:

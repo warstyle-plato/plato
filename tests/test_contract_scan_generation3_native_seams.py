@@ -10,6 +10,7 @@ import developaid_contract_scan_table_candidate as candidate
 import developaid_contract_scan_table_observations as tables
 import pdf_ocr
 from test_native_scan_psm_profile_binding import page
+from tests.test_contract_native_scan_producer import native_pages, record as ordinary_record
 
 
 def observation(index=0):
@@ -21,7 +22,8 @@ def observation(index=0):
 def record(pairs):
     return {'sha256': 'f'*64, 'pages': len(pairs), 'scan': {'confirmed_at': None},
             **cache.component({'reader_version': 6, 'financial_adoption': False,
-                               'header_approval': False}, cache.pack(pairs))}
+                               'header_approval': False, 'source_sha256': 'f'*64,
+                               'total_pages': len(pairs)}, cache.pack(pairs))}
 
 
 @pytest.mark.parametrize('psm', [6, 11])
@@ -106,3 +108,47 @@ def test_aggregate_preview_bound_is_checked_before_append(monkeypatch):
     with pytest.raises(tables.TableLimit, match='table_bytes_limit'):
         tables._append_preview(result, {'text': 'y'*45}, budget)
     assert result == before
+
+
+@pytest.mark.parametrize('bad', ['configuration', 'version_bool', 'table_generation', 'table_bool',
+                               'source', 'total_pages', 'attempt_bool', 'word_reference',
+                               'orientation_profile', 'adoption', 'coverage_claim', 'missing_table_error',
+                               'raw_word_array', 'raw_table_array'])
+def test_body6_currentness_is_exact_and_cannot_turn_unknown_tables_into_complete(native_pages, bad):
+    import developaid_contract_scan as scan
+    saved = ordinary_record()
+    assert scan.body_current(saved)
+    assert saved['scan_source_quotes'] == saved['scan_table_observations'] == []
+    marker = saved['scan_body']
+    assert marker['reader_version'] == 6 and marker['configuration']['psm'] == 11
+    assert marker['word_coverage_complete'] is True and marker['coverage_complete'] is False
+    assert marker['state'] == 'partial' and 'table_observation_unavailable' in marker['errors']
+    changed = copy.deepcopy(saved)
+    m = changed['scan_body']
+    if bad == 'configuration': m['configuration']['psm'] = 6
+    elif bad == 'version_bool': m['reader_version'] = True
+    elif bad == 'table_generation': m['table_reader_version'] = 2
+    elif bad == 'table_bool': m['table_reader_version'] = True
+    elif bad == 'source': m['source_sha256'] = 'e'*64
+    elif bad == 'total_pages': m['total_pages'] = True
+    elif bad == 'attempt_bool': m['attempted_pages'][0] = False
+    elif bad == 'word_reference': m['observations'][0]['content_sha256'] = 'e'*64
+    elif bad == 'orientation_profile': m['orientation_decisions'][0]['profile_sha256'] = 'e'*64
+    elif bad == 'adoption': m['financial_adoption'] = True
+    elif bad == 'coverage_claim': m.update(coverage_complete=True, state='complete')
+    elif bad == 'missing_table_error': m['errors'] = []
+    elif bad == 'raw_word_array': changed['scan_source_quotes'] = [{'forged': True}]
+    else: changed['scan_table_observations'] = [{'forged': True}]
+    assert not scan.body_current(changed)
+
+
+def test_body5_is_stale_and_future_body_is_refused_without_native_work(native_pages):
+    import developaid_contract_scan as scan
+    saved = ordinary_record()
+    calls = list(native_pages['calls'])
+    saved['scan_body']['reader_version'] = 5
+    assert not scan.body_current(saved)
+    saved['scan_body']['reader_version'] = 7
+    with pytest.raises(ValueError, match='новее установленной'):
+        scan.body_current(saved)
+    assert native_pages['calls'] == calls

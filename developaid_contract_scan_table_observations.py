@@ -290,7 +290,8 @@ def _expand_geometry(value, full_sha256):
 
 
 def geometry_evidence(value):
-    return _geometry_evidence(value)
+    candidate = isinstance(value, dict) and type(value.get('reader_version')) is int and value['reader_version'] == 3
+    return _geometry_evidence(value, _candidate=candidate)
 
 
 def _geometry_evidence(value, *, _candidate=False):

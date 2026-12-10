@@ -393,7 +393,7 @@ def _annotation_row(annotation, words, headers, source, page):
 
 
 def construct(observation, geometry, *, deadline=None, max_work=r.MAX_WORK):
-    """Pure explicit candidate; never called by the ordinary producer."""
+    """Pure generation3 builder; no I/O or active financial adoption."""
     import developaid_contract_scan_table_observations as tables
     tables._canonical(observation)
     if geometry is not None:
