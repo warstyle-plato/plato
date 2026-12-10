@@ -359,7 +359,7 @@ def encoded(record):
     return type(marker) is dict and (marker.get('reader_version')==VERSION or 'body_cache' in marker)
 
 
-def page_views(record, *, tables=True):
+def page_views(record, *, tables=True, _progress=None):
     """Only new encoded records; legacy readers keep their existing branches."""
     marker=record.get('scan_body')
     need(type(marker) is dict and type(marker.get('reader_version')) is int
@@ -387,4 +387,6 @@ def page_views(record, *, tables=True):
             need(table.get('source_sha256')==p['source_sha256']
                  and type(table.get('local_page_zero_based')) is int
                  and table['local_page_zero_based']==page['page'], 'body_cache_page_binding')
+        if _progress is not None:
+            _progress['reader_work'] = reader.budget.used
         yield word,table

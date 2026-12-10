@@ -604,7 +604,7 @@ def validate(value, record, observation):
     return _validate(value,record,observation)
 
 
-def _validate(value, record, observation, *, _candidate=False):
+def _validate(value, record, observation, *, _candidate=False, _evidence=None):
     """Linear stored binding checks only; no geometry/OCR/role computation."""
     _need(isinstance(value, dict) and isinstance(record, dict), 'table_record')
     _canonical(value)
@@ -626,6 +626,7 @@ def _validate(value, record, observation, *, _candidate=False):
         raise TableProblem('table_word_observation') from None
     p, proposal = q['provenance'], value['proposal']
     measured = _geometry_evidence(value,_candidate=_candidate)
+    validated_evidence = {} if _evidence is not None else None
     _need(p.get('method') == 'native_tesseract_words_v1'
         and type(value['local_page_zero_based']) is int
         and value['source_sha256'] == p['source_sha256'] == record.get('sha256')
@@ -686,7 +687,10 @@ def _validate(value, record, observation, *, _candidate=False):
         _stored_lineage(proposal, measured,_candidate=_candidate)
         if _candidate:
             from developaid_contract_scan_table_candidate import _validate_lineage
-            _validate_lineage(proposal,measured,q)
+            if validated_evidence is None:
+                _validate_lineage(proposal,measured,q)
+            else:
+                _validate_lineage(proposal,measured,q,_evidence=validated_evidence)
     words = {w['id'] for w in q['words']}
     pending = [proposal]
     while pending:
@@ -708,14 +712,16 @@ def _validate(value, record, observation, *, _candidate=False):
             pending.extend(node.values())
         elif isinstance(node, list):
             pending.extend(node)
+    if _evidence is not None:
+        _evidence.update(validated_evidence)
     return copy.deepcopy(value)
 
 
-def _preview_entry(value, record, observation):
+def _preview_entry(value, record, observation, *, _evidence=None):
     _need(isinstance(value, dict), 'table_page')
     if type(value.get('reader_version')) is int and value['reader_version'] == 3:
         from developaid_contract_scan_table_candidate import validate as validate_candidate
-        entry = validate_candidate(value, record, observation)
+        entry = validate_candidate(value, record, observation, _evidence=_evidence)
     else:
         entry = validate(value, record, observation)
     filename = str(record.get('filename') or '').replace('\\', '/').rsplit('/', 1)[-1]
@@ -774,13 +780,34 @@ def previews(records):
         if record.get('removed_at'):
             continue
         import developaid_contract_scan_body_cache as cache
+        pending, evidence, progress = [], [], {}
+        def append(value, observation):
+            context = {}
+            pending.append(_preview_entry(value, record, observation, _evidence=context))
+            evidence.append(context)
+        def finish():
+            import developaid_contract_scan_continuation as continuation
+            previous_work = progress.get('reader_work', 0)
+            for index in range(1, len(pending)):
+                if evidence[index-1] and evidence[index] and pending[index]['proposal'].get('layout') == 'unlabelled_source_bands':
+                    try:
+                        relation, previous_work = continuation.derive(evidence[index-1], evidence[index],
+                            pending[index-1], pending[index], previous_work=previous_work)
+                    except continuation.r.RoleLimit as exc:
+                        raise TableLimit(str(exc)) from None
+                    except continuation.r.RoleProblem as exc:
+                        raise TableProblem(str(exc)) from None
+                    pending[index]['continuation'] = relation
+            for item in pending:
+                _append_preview(result, item, budget)
         if cache.encoded(record):
             try:
-                for observation, value in cache.page_views(record):
+                for observation, value in cache.page_views(record, _progress=progress):
                     if value is not None:
-                        _append_preview(result, _preview_entry(value, record, observation), budget)
+                        append(value, observation)
             except cache.CacheProblem as exc:
                 raise TableProblem(str(exc)) from None
+            finish()
             continue
         values, observations = record.get('scan_table_observations') or [], record.get('scan_source_quotes') or []
         _need(isinstance(values, list) and len(values) <= MAX_PAGES
@@ -797,7 +824,11 @@ def previews(records):
             page = value.get('local_page_zero_based')
             _need(type(page) is int and page not in seen and page in by_page, 'table_duplicate_page')
             seen.add(page)
-            _append_preview(result, _preview_entry(value, record, by_page[page]), budget)
+            append(value, by_page[page])
+        # Actual source page numbers, never record/filename ordinals.
+        order = sorted(range(len(pending)), key=lambda i: pending[i]['proposal']['local_page_zero_based'])
+        pending, evidence = [pending[i] for i in order], [evidence[i] for i in order]
+        finish()
     _canonical(result)
     return result
 

@@ -402,10 +402,10 @@ def construct(observation, geometry, *, deadline=None, max_work=r.MAX_WORK):
     return tables._seal(observation,geometry,proposal,_generation=GENERATION)
 
 
-def validate(value, record, observation):
+def validate(value, record, observation, *, _evidence=None):
     import developaid_contract_scan_table_observations as tables
     try:
-        return tables._validate(value,record,observation,_candidate=True)
+        return tables._validate(value,record,observation,_candidate=True,_evidence=_evidence)
     except r.RoleLimit as exc:
         raise tables.TableLimit(str(exc)) from None
     except r.RoleProblem as exc:
@@ -493,7 +493,7 @@ def _unlabelled_band_references(proposal, observation, membership, budget):
         'candidate_unlabelled_word_conservation')
 
 
-def _validate_lineage(proposal, geometry, observation):
+def _validate_lineage(proposal, geometry, observation, *, _evidence=None):
     """Bounded citation/reference checks; never fit, classify or parse roles."""
     budget=r._Budget(time.monotonic()+r.SECONDS,0,r.MAX_WORK)
     cells=_closed_cells(geometry,budget)
@@ -663,6 +663,9 @@ def _validate_lineage(proposal, geometry, observation):
     if conservation is not None:
         r._need(isinstance(conservation,dict) and conservation.get('annotation_source_ids')==sorted(annotation_ids),
                 'candidate_annotation_conservation')
+    if _evidence is not None:
+        _evidence.update(geometry=geometry, membership=membership, observation=observation,
+                         lineage_work=budget.used)
 
 
 def annotation_text(annotation):
