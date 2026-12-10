@@ -47,6 +47,7 @@ def env(monkeypatch):
     monkeypatch.delenv("YOOKASSA_TEST_SECRET_KEY", raising=False)
     monkeypatch.setattr(core, "_MO_CALC_API_URL", "")
     core._DEMO_ALIVE_CACHE.clear()
+    monkeypatch.setattr(core.developaid_monitor, 'projects', lambda: [{'project': 'проверка'}])
     yield
 
 
@@ -236,6 +237,7 @@ def test_the_admin_copies_the_demo_link_with_one_button():
             page.fill("#demoInviteNote", "ЮKassa")
             page.wait_for_selector("#demoInviteBlocks .demo-block")
             page.check("#demoBlockAll")
+            page.select_option('#demoInviteProject', 'проверка')
             page.click("#demoInviteDays button:has-text('5 дней')")
             page.wait_for_selector("#demoInviteList button:has-text('Скопировать')")
             expected = f"{base}/demo/" + client.post(

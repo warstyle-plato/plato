@@ -554,18 +554,23 @@ def monitor_corpus_gpr_view(req: MonitorContractsBuild) -> Response:
     _require_admin_key(req.key, "Монитор проекта", req.session)
     if not req.project.strip():
         raise HTTPException(400, "Выберите проект.", headers=private)
+    return _monitor_corpus_gpr_read(req.project.strip(), _monitor_cumulative_day(req.cut))
+
+
+def _monitor_corpus_gpr_read(project, cut):
+    """The native source renderer; callers authenticate and bind the project."""
+    private = {"Cache-Control": "private, no-store"}
     import developaid_gpr_corpus as corpus_gpr
-    cut = _monitor_cumulative_day(req.cut)
     import hashlib as _corpus_hashlib
     import developaid_monitor as _corpus_monitor
 
     @_corpus_monitor.approved_schedule_read
     def read():
-        baseline = _corpus_monitor._working_baseline_file(req.project.strip(), cut)
+        baseline = _corpus_monitor._working_baseline_file(project, cut)
         sha = _corpus_hashlib.sha256(baseline.read_bytes()).hexdigest() if baseline is not None else ""
-        source = corpus_gpr.for_view(req.project.strip(), cut, baseline_sha256=sha)
+        source = corpus_gpr.for_view(project, cut, baseline_sha256=sha)
         import developaid_gpr_source_state as source_state
-        state = source_state.inspect(req.project.strip(), cut)
+        state = source_state.inspect(project, cut)
         return JSONResponse(content={"source": source, "source_state": state,
             "html": corpus_gpr.render_overview(source, cut)+source_state.render(state)}, headers=private)
 
@@ -1223,14 +1228,21 @@ def _monitor_contract_card_current(value, seal):
         raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed') from None
 
 
-def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_delivery: bool = False) -> Response:
+def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_delivery: bool = False, _readonly=None) -> Response:
     import hashlib as _hashlib
     import binascii as _binascii
     import secrets as _secrets
     import developaid_management_report_jobs as jobs
     private = {"Cache-Control": "private, no-store"}
     try:
-        _require_admin_key(req.key, "Монитор проекта", req.session)
+        if _readonly is None:
+            _require_admin_key(req.key, "Монитор проекта", req.session)
+        else:
+            # Only the project-bound adapter calls this internal read mode.
+            # The public handlers never supply it; no mutation can enter it.
+            if family != 'contracts' or operation not in {'', 'view', 'documents'}:
+                raise HTTPException(403, 'По этой ссылке разрешён только просмотр.')
+            _readonly.check(req.project if operation else None)
         matching_cache_off = operation == 'view' and getattr(req, 'profile_matching_cache_off', False)
         matching_verify = operation == 'view' and getattr(req, 'profile_matching_verify', False)
         if matching_verify and (matching_cache_off or not getattr(req, 'profile_stages', False)):
@@ -1250,10 +1262,13 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                     or not operation and getattr(req,'offset',None) is None):
                 raise HTTPException(400,'Эта версия доставки предназначена только для реестра договоров.')
             profile = wire.PROFILE
-        owner = jobs.owner_binding(_env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.session, profile)
+        owner = (jobs.owner_binding(_env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.session, profile)
+                 if _readonly is None else _readonly.owner(profile))
         import developaid_monitor_ledgers as _job_ledgers
-        store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / ".cumulative_jobs",
-                           context_validator=_job_ledgers.validate_snapshot_job_context)
+        validate_source = (_job_ledgers.validate_snapshot_job_context if _readonly is None
+                           else _readonly.validate_source)
+        store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / (".cumulative_jobs" if _readonly is None else ".demo_contract_native_jobs"),
+                           context_validator=validate_source)
         if not operation:
             if family == "contracts" and getattr(req, "offset", None) is not None:
                 import developaid_contract_control as contract_control
@@ -1442,7 +1457,7 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                 return _monitor_cumulative_execute(operation, payload, archive)
             delivery_metadata = {}
             def build():
-                _job_ledgers.validate_snapshot_job_context(source_context)
+                validate_source(source_context)
                 if card_delivery:
                     with _contract_card_delivery.collect(payload) as capture:
                         value = capture.finish(build_raw())
@@ -1476,7 +1491,7 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                             raise jobs.JobProblem(409, jobs.CALCULATION_CHANGED_DETAIL, code='calculation_changed')
                         value = {**value, 'contract_calculation_revision': contract_control.CALCULATION_REVISION,
                                  'contract_execution_book_seal': admitted_book_seal}
-                _job_ledgers.validate_snapshot_job_context(source_context)
+                validate_source(source_context)
                 return value
             # Only the ordinary register transports its complete history/rows.
             # Source review/audit/index operations retain the default budget.
@@ -1503,6 +1518,8 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                                 "Обрабатываю накопительные." if family == "upload" else
                                 "Читаю документы договора." if operation.startswith("document") else
                                 "Готовлю договорную сверку.")
+        if _readonly is not None:
+            _readonly.check()
         return JSONResponse(status_code=202 if result["pending"] else 200, content=result, headers=private)
     except HTTPException as exc:
         exc.headers = {**(exc.headers or {}), **private}
