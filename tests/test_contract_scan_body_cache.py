@@ -121,7 +121,8 @@ def test_limits_only_shrink_and_expiry_refuses_without_returning_a_partial_cache
 
 def test_new_record_is_explicit_and_never_uses_an_old_body_marker_or_removed_source():
     encoded=cache.pack([(word(),table())])
-    marker={'reader_version':cache.VERSION,'financial_adoption':False,'header_approval':False}
+    marker={'reader_version':cache.VERSION,'financial_adoption':False,'header_approval':False,
+            'source_sha256':'a'*64,'total_pages':2}
     component=cache.component(marker,encoded)
     record={'sha256':'a'*64,'pages':2,'scan':{},**component}
     assert list(cache.page_views(record))==[(word(),table())]
@@ -133,3 +134,37 @@ def test_new_record_is_explicit_and_never_uses_an_old_body_marker_or_removed_sou
         elif bad=='wrong_source':other['sha256']='f'*64
         else:other['scan_source_quotes']=[word()]
         with pytest.raises(cache.CacheProblem):list(cache.page_views(other))
+
+
+def test_encoder_refuses_a_key_set_before_returning_a_graph_the_reader_cannot_accept():
+    with pytest.raises(cache.CacheProblem,match='keys'):
+        cache.pack([(word(extra={str(i):i for i in range(81)}),None)])
+
+
+def unavailable_marker():
+    return {'reader_version':cache.VERSION,'source_sha256':'a'*64,'total_pages':2,
+            'financial_adoption':False,'header_approval':False,'state':'unavailable',
+            'observed_pages':[],'coverage_complete':False,'word_coverage_complete':False,
+            'errors':['provider_unavailable']}
+
+
+def test_unavailable_terminal_has_no_fake_word_and_keeps_source_identity():
+    marker=unavailable_marker();stored=cache.component(marker,None)
+    record={'sha256':'a'*64,'pages':2,'scan':{},**stored}
+    assert list(cache.page_views(record))==[]
+    assert stored['scan_body']['body_cache'] is None
+    assert marker==unavailable_marker()
+    record['sha256']='f'*64
+    with pytest.raises(cache.CacheProblem,match='record'):list(cache.page_views(record))
+
+
+@pytest.mark.parametrize('bad',['partial','observed','coverage','word_coverage','empty_reason','false_reason'])
+def test_none_cache_cannot_hide_partial_or_claimed_complete_evidence(bad):
+    marker=unavailable_marker()
+    if bad=='partial':marker['state']='partial'
+    elif bad=='observed':marker['observed_pages']=[0]
+    elif bad=='coverage':marker['coverage_complete']=True
+    elif bad=='word_coverage':marker['word_coverage_complete']=True
+    elif bad=='empty_reason':marker['errors']=[]
+    else:marker['errors']=[False]
+    with pytest.raises(cache.CacheProblem,match='empty_state'):cache.component(marker,None)

@@ -97,6 +97,7 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
     def encode(value):
         budget.add()
         if type(value) is dict:
+            need(len(value)<=80, 'body_cache_keys')
             names=tuple(sorted(value));budget.add(len(names)+1)
             key=key_ids.get(names)
             if key is None:
@@ -155,11 +156,23 @@ def component(marker, cache):
          and marker['reader_version']==VERSION and marker.get('financial_adoption') is False
          and marker.get('header_approval') is False and 'body_cache' not in marker
          and 'storage_encoding' not in marker, 'body_cache_marker')
-    Reader(cache)
+    if cache is None:
+        need(_unavailable(marker), 'body_cache_empty_state')
+    else:
+        Reader(cache)
     value={'scan_body':{**marker,'storage_encoding':SCHEMA,'body_cache':cache},
            'scan_source_quotes':[],'scan_table_observations':[]}
     _raw(value,budget)
     return value
+
+
+def _unavailable(marker):
+    """Explicit absence, never a fabricated empty WORD/table root."""
+    return (marker.get('state')=='unavailable' and marker.get('observed_pages')==[]
+        and type(marker.get('observed_pages')) is list
+        and marker.get('coverage_complete') is False and marker.get('word_coverage_complete') is False
+        and type(marker.get('errors')) is list and 0<len(marker['errors'])<=16
+        and all(type(e) is str and re.fullmatch(r'[a-z_]{1,80}',e) for e in marker['errors']))
 
 
 class Reader:
@@ -270,7 +283,14 @@ def page_views(record, *, tables=True):
          and marker.get('financial_adoption') is False and marker.get('header_approval') is False
          and record.get('scan_source_quotes')==[] and record.get('scan_table_observations')==[]
          and isinstance(record.get('scan'),dict) and not record.get('removed_at')
-         and type(record.get('pages')) is int and record['pages']>0, 'body_cache_record')
+         and type(record.get('pages')) is int and record['pages']>0
+         and marker.get('source_sha256')==record.get('sha256')
+         and type(marker.get('source_sha256')) is str and SHA.fullmatch(marker['source_sha256'])
+         and type(marker.get('total_pages')) is int and marker['total_pages']==record['pages'],
+         'body_cache_record')
+    if marker.get('body_cache') is None:
+        need(_unavailable(marker), 'body_cache_empty_state')
+        return
     reader=Reader(marker.get('body_cache'))
     for page in reader.pages:
         need(page['page']<record['pages'], 'body_cache_page_binding')
