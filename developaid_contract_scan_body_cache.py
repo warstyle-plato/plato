@@ -96,6 +96,7 @@ def _digest(raw):
 def pack(pages, *, deadline=None, max_work=MAX_WORK):
     """Consume at most three (WORD, optional table) pairs, one view at a time."""
     budget=_Budget(deadline,max_work);keys=[];key_ids={};nodes=[];node_ids={};roots=[]
+    scalar_tokens={};scalar_token_bytes=0
     # The producer has already returned these bounded page observations. Do
     # not run an arbitrary iterator/callback, or fetch a fourth page to learn
     # that the limit was exceeded.
@@ -111,15 +112,14 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
             nonlocal view_bytes
             view_bytes+=len(token);budget.add(1+len(token)//64)
             need(view_bytes<=MAX_BYTES,'body_cache_bytes_limit');hasher.update(token)
-        def literal(value):
+        def token(value):
             try:
-                token=json.dumps(value,ensure_ascii=False,allow_nan=False,
-                                 separators=(',',':')).encode('utf-8')
+                return json.dumps(value,ensure_ascii=False,allow_nan=False,
+                                  separators=(',',':')).encode('utf-8')
             except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
                 raise CacheProblem('body_cache_json') from None
-            emit(token)
         def encode(value,depth=0):
-            nonlocal view_nodes
+            nonlocal view_nodes,scalar_token_bytes
             view_nodes+=1;budget.add()
             need(depth<=MAX_DEPTH and view_nodes<=MAX_NODES,'body_cache_view_limit')
             if type(value) is dict:
@@ -133,7 +133,7 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
                 emit(b'{');refs=[]
                 for index,name in enumerate(names):
                     if index:emit(b',')
-                    literal(name);emit(b':');refs.append(encode(value[name],depth+1))
+                    emit(token(name));emit(b':');refs.append(encode(value[name],depth+1))
                 emit(b'}');node=['o',key,refs]
             elif type(value) is list:
                 need(len(value)<=MAX_NODES and view_nodes+len(value)<=MAX_NODES,
@@ -147,7 +147,18 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
                 need(value is None or type(value) in (str,int,float,bool),'body_cache_scalar')
                 need(type(value) is not str or len(value)<=MAX_BYTES,'body_cache_scalar_limit')
                 need(type(value) is not float or math.isfinite(value),'body_cache_scalar')
-                literal(value);node=[tags[type(value)],value]
+                tag=tags[type(value)]
+                identity=(tag,value.hex()) if tag=='f' else (tag,value)
+                found=node_ids.get(identity)
+                if found is not None:
+                    # The exact typed literal was already encoded and checked.
+                    # Replay its bytes into this view's bounded hash; do not
+                    # JSON-encode/scan the same scalar text again.
+                    budget.add(1);emit(scalar_tokens[found]);return found
+                encoded_scalar=token(value)
+                scalar_token_bytes+=len(encoded_scalar)
+                need(scalar_token_bytes<=MAX_BYTES,'body_cache_bytes_limit')
+                emit(encoded_scalar);node=[tag,value]
             budget.add((len(node[-1]) if node[0] in ('a','o','s') else 1)+1)
             if node[0]=='o':identity=('o',node[1],tuple(node[2]))
             elif node[0]=='a':identity=('a',tuple(node[1]))
@@ -162,6 +173,7 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
             stored=([-(node[1]+1),*node[2]] if node[0]=='o' else
                     [0,*node[1]] if node[0]=='a' else node[1])
             index=len(nodes);nodes.append(stored);node_ids[identity]=index
+            if node[0] not in ('a','o'):scalar_tokens[index]=encoded_scalar
             return index
         root=encode(value)
         return root,hasher.hexdigest()

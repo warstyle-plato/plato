@@ -57,6 +57,24 @@ def test_round_trip_keeps_every_type_unknown_literal_order_and_shared_source_obj
     assert type(fields['decimal']) is float and fields['negative_zero'].hex()==(-0.0).hex()
 
 
+def test_identical_typed_literals_are_json_encoded_once_but_replayed_into_every_view(monkeypatch):
+    literal='OWNED repeated scalar / newline\n and юникод '*10
+    copies=[literal.encode().decode() for _ in range(100)]
+    assert len({id(value) for value in copies})==100
+    values=[(word(extra=copies),table())]
+    original=cache.json.dumps;encoded_literals=[]
+    def observed(value,*args,**kwargs):
+        if type(value) is str and value==literal:encoded_literals.append(value)
+        return original(value,*args,**kwargs)
+    with monkeypatch.context() as patches:
+        patches.setattr(cache.json,'dumps',observed)
+        encoded=cache.pack(values)
+    assert len(encoded_literals)==1
+    reader=cache.Reader(encoded)
+    assert canonical(reader.view(reader.pages[0],'word'))==canonical(values[0][0])
+    assert canonical(reader.view(reader.pages[0],'table'))==canonical(values[0][1])
+
+
 def test_page_scoped_views_can_fit_without_expanding_a_large_whole_body():
     text='x'*600_000
     values=[(word(0,source_text=text),None),(word(1,source_text=text),None)]
