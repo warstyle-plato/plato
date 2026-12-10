@@ -544,7 +544,7 @@ class MonitorViewResultRequest(BaseModel):
     key: str = ""
 
 
-def _monitor_view_job(req, *, start: bool) -> Response:
+def _monitor_view_job(req, *, start: bool, _readonly=None) -> Response:
     """Short authenticated requests; the page needs one current view, not trend."""
     import datetime as _dt
     import secrets as _secrets
@@ -556,12 +556,18 @@ def _monitor_view_job(req, *, start: bool) -> Response:
         profile_python = start and getattr(req, 'profile_python', False)
         if profile_python:
             _require_admin_key(req.key, 'Диагностика Монитора', req.session)
-        _require_team_access(req.session, req.key, "Монитор проекта", write=False)
+        if _readonly is None:
+            _require_team_access(req.session, req.key, "Монитор проекта", write=False)
+        else:
+            _readonly.check(req.project if start else None)
         profile = "demo" if demo_session_chat(req.session) else "admin"
-        owner = jobs.owner_binding(_env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.session, profile)
+        owner = (jobs.owner_binding(_env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.session, profile)
+                 if _readonly is None else _readonly.owner(profile))
         import developaid_monitor_ledgers as _job_ledgers
-        store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / ".view_jobs",
-                           context_validator=_job_ledgers.validate_snapshot_job_context)
+        validate_source = (_job_ledgers.validate_snapshot_job_context if _readonly is None
+                           else _readonly.validate_source)
+        store = jobs.Store(developaid_monitor._SNAPSHOT_DIR / (".view_jobs" if _readonly is None else ".demo_view_native_jobs"),
+                           context_validator=validate_source)
         if start:
             project = req.project.strip()
             try:
@@ -579,7 +585,7 @@ def _monitor_view_job(req, *, start: bool) -> Response:
                 payload['diagnostics'] = python_profile.PURPOSE
             source_context = _job_ledgers.snapshot_job_context(project)
             def build():
-                _job_ledgers.validate_snapshot_job_context(source_context)
+                validate_source(source_context)
                 def snapshot():
                     return {"snapshot": jsonable_encoder(developaid_monitor.build(project, cut=cut, upto=cut))}
                 if profile_python:
@@ -588,7 +594,7 @@ def _monitor_view_job(req, *, start: bool) -> Response:
                     value = {**result, 'diagnostics': diagnostics}
                 else:
                     value = snapshot()
-                _job_ledgers.validate_snapshot_job_context(source_context)
+                validate_source(source_context)
                 return value
             # Full snapshots can contain several complete financial and GPR
             # projections. Keep every field within a bounded, server-owned
@@ -599,6 +605,8 @@ def _monitor_view_job(req, *, start: bool) -> Response:
             result = store.poll(req.ticket, owner, profile)
         if result["pending"]:
             result["detail"] = "Готовлю план и факт проекта. Можно оставить страницу открытой."
+        if _readonly is not None:
+            _readonly.check()
         return JSONResponse(status_code=202 if result["pending"] else 200,
                             content=result, headers=private)
     except HTTPException as exc:
@@ -1087,6 +1095,11 @@ def monitor_crew(project: str, date: str = "", session: str = "",
     отвечает.
     """
     _require_team_access(session, key, "Монитор проекта", write=False)
+    return _monitor_crew_read(project, date)
+
+
+def _monitor_crew_read(project, date=""):
+    """Native crew projection; callers own authentication/project binding."""
     import developaid_monitor_crew as crew
 
     day = (date or "").strip()
@@ -1131,6 +1144,11 @@ def monitor_daily_summary(project: str, upto: str = "",
                           session: str = "", key: str = "") -> dict[str, Any]:
     """Люди на площадке по дням и последний отчёт словами."""
     _require_team_access(session, key, "Монитор проекта", write=False)
+    return _monitor_daily_summary_read(project, upto)
+
+
+def _monitor_daily_summary_read(project, upto=""):
+    """Native readonly people projection; never grants an HTTP surface."""
     try:
         out = developaid_monitor_daily.daily_summary(
             project, upto or None, known=_monitor_known_parties(project))

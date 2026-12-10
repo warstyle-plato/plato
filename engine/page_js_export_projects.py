@@ -1649,11 +1649,14 @@ async function renderDemoInvites(){
  try{data=await accessAdminCall('/access/admin/demo/list')}
  catch(e){box.innerHTML='<span class="import-error">'+escapeHtml(String(e.message||e))+'</span>';return}
  demoBlocksDraw(data.blocks,data.days);
+ const projects=document.getElementById('demoInviteProject');
+ if(projects){const previous=projects.value;projects.innerHTML='<option value="">Выберите проект</option>'+(data.monitor_projects||[]).map(p=>'<option value="'+escapeHtml(p)+'">'+escapeHtml(p)+'</option>').join('');projects.value=previous}
  // Адрес показан один раз и копируется кнопкой: на телефоне длинная ссылка
  // обрезается, и выделять её пальцем неудобно.
  const rows=(data.invites||[]).map(r=>'<tr><td><span class="demo-link">'+escapeHtml(location.origin+r.path)+'</span>'+
   (r.note?'<br><small>'+escapeHtml(r.note)+'</small>':'')+
-  '<br><small class="demo-blocks">Разделы: '+escapeHtml(demoBlocksText(r.blocks))+'</small></td><td>до '+accessDate(r.expires)+'</td><td>'+
+  '<br><small class="demo-blocks">Разделы: '+escapeHtml(demoBlocksText(r.blocks))+'</small>'+
+  (r.monitor_project?'<br><small>Проект: '+escapeHtml(r.monitor_project)+'</small>':(r.blocks||[]).some(b=>b==='monitor'||b==='report')?'<br><small>Проект не выбран: создайте новую ссылку.</small>':'')+'</td><td>до '+accessDate(r.expires)+'</td><td>'+
   (r.active?'действует':(r.revoked_at?'отозвана '+accessDate(r.revoked_at):'срок истёк'))+', входов: '+Number(r.claims||0)+
   (r.last_claim?'<br><small>последний вход '+accessDate(r.last_claim)+'</small>':'')+'</td><td class="cab-nowrap">'+
   (r.active?'<button class="btn" data-link="'+escapeHtml(location.origin+r.path)+'" onclick="accessDemoCopy(this)">Скопировать</button> '+
@@ -1665,12 +1668,17 @@ async function accessDemoCreate(days){
  const status=document.getElementById('demoInviteStatus');
  const note=String((document.getElementById('demoInviteNote')||{}).value||'');
  const blocks=demoBlockBoxes().filter(box=>box.checked).map(box=>box.value);
+ const monitor_project=String((document.getElementById('demoInviteProject')||{}).value||'');
  if(!blocks.length){
   if(status)status.innerHTML='<span class="import-error">Отметьте разделы, которые откроет ссылка, или «Полный доступ».</span>';
   return;
  }
+ if(blocks.some(b=>b==='monitor'||b==='report')&&!monitor_project){
+  if(status)status.innerHTML='<span class="import-error">Выберите проект для Монитора и сводки.</span>';
+  return;
+ }
  try{
-  const data=await accessAdminCall('/access/admin/demo/create',{days,note,blocks});
+  const data=await accessAdminCall('/access/admin/demo/create',{days,note,blocks,monitor_project});
   if(status)status.textContent='Ссылка создана: '+demoBlocksText(data.blocks)+', действует до '+accessDate(data.expires)+'. Она в списке ниже — нажмите «Скопировать».';
   renderDemoInvites();
  }catch(e){if(status)status.innerHTML='<span class="import-error">'+escapeHtml(String(e.message||e))+'</span>'}
