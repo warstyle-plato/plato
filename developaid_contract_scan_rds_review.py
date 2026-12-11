@@ -101,6 +101,10 @@ def visible(result):
         used += reader._value['charged_work']
     pending._need(value['state'] == ('unavailable' if any(item['component'] is None
         for item in sources) else 'pending_source_review'), 'scan_rds_review_state')
+    if not sources:
+        # A validated empty bundle has no source operand to resolve. Ordinary
+        # financial formatters do not need a scan-only catalogue capability.
+        return None
     context = {'bundle': value, 'records': [record for _, record in records]}
     _raw(context)
     return context
