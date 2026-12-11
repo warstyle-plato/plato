@@ -1091,6 +1091,8 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     except scan_tables.TableProblem:
         result['scan_table_observations'] = []
         result['scan_table_observation_error'] = 'Предложение разбора таблицы скана не подтверждено. Расчёт не изменён.'
+    import developaid_contract_scan_rds_review as scan_rds_review
+    result[scan_rds_review.KEY] = scan_rds_review.prepare(records)
     return result
 
 

@@ -27,8 +27,9 @@ import developaid_contract_scan_quote_export as scan_quote_export
 import developaid_contract_scan_quotes as scan_quotes
 import developaid_contract_scan_table_observations as scan_tables
 import developaid_contract_scan_table_review as scan_table_review
+import developaid_contract_scan_rds_review as scan_rds_review
 
-SCHEMA = "contract-rds-plan-fact-export-v11"
+SCHEMA = "contract-rds-plan-fact-export-v12"
 # One column map owns ordering, formulas and widths for all monetary components.
 EXPORT_FIELDS = FIELDS[:10] + tuple(component+'_'+field for component in ('work','material','combined')
     for field in ('planned','fact','deviation')) + FIELDS[-3:]
@@ -103,6 +104,7 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
         table_observations = []  # An optional appendix cannot suppress the active financial book.
     if table_observations:
         context['scan_table_observations'] = table_observations
+    context[scan_rds_review.KEY] = scan_rds_review.binding(result, problem=ExportProblem)
     if result.get("source_correction"):
         context["source_correction"] = result["source_correction"]
     if result.get('gpr'):
@@ -141,7 +143,7 @@ def select_snapshot(cached: dict, project: str, cut: str, contract_id: str,
         raise ExportProblem("Выбранные строки не относятся к этой версии таблицы.")
     if selected_tokens != tokens:
         raise ExportProblem("Выгрузка содержит всю действующую РДС. Откройте карточку заново перед выгрузкой.")
-    return meta, cached["rds_comparison"], cached["rds_comparison"]["rows"]
+    return scan_rds_review.resolve(meta, cached), cached["rds_comparison"], cached["rds_comparison"]["rows"]
 
 
 def require_current_sources(meta):
@@ -500,6 +502,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         text=_text, problem=ExportProblem)
     scan_table_review.append_review_sheet(book, meta.get('scan_table_observations') or [],
         text=_text, problem=ExportProblem, source_quotes=meta.get('scan_source_quotes') or [])
+    scan_rds_review.append_sheet(book, meta, text=_text, problem=ExportProblem)
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

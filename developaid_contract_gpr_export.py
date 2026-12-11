@@ -23,9 +23,10 @@ import developaid_contract_scan_quote_export as scan_quote_export
 import developaid_contract_scan_quotes as scan_quotes
 import developaid_contract_scan_table_observations as scan_tables
 import developaid_contract_scan_table_review as scan_table_review
+import developaid_contract_scan_rds_review as scan_rds_review
 from developaid_contract_rds import LAYOUT
 
-SCHEMA = 'contract-gpr-performance-xlsx-v14'
+SCHEMA = 'contract-gpr-performance-xlsx-v15'
 PRESENTATION_SCHEMA = 'contract-gpr-known-state-v9'
 COLORS = reporting.COLORS
 LEGEND = reporting.LEGEND
@@ -107,6 +108,7 @@ def bind_snapshot(project, cut, contract_id, result, label):
     if draft:
         context.update(detail=DRAFT_NOTICE, preview_binding={'source': source,
             'schedule_sha256': gpr.digest(schedule), 'candidate': candidate})
+    context[scan_rds_review.KEY] = scan_rds_review.binding(result, problem=rds_export.ExportProblem)
     if result.get('source_correction'):
         context['source_correction'] = result['source_correction']
     discoveries = estimate_discovery.visible_previews(result)
@@ -152,7 +154,7 @@ def select_snapshot(cached, project, cut, contract_id, revision):
         raise rds_export.ExportProblem('Версия ГПР изменилась. Откройте карточку заново перед выгрузкой.')
     rds_export.require_current_sources(meta)
     require_current_workforce(cached, project)
-    return meta
+    return scan_rds_review.resolve(meta, cached)
 
 
 def require_current_workforce(cached, project):

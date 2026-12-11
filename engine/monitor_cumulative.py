@@ -1115,19 +1115,23 @@ def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = 
                     selected = result.get('source_correction')
                     if selected:
                         selected.update(read_guard=ownership.store_guard(context.pin()), input_guard=context.pin())
+                        label = next((result[key]['label'] for key in
+                            ('comparison_export', 'gpr_export') if isinstance(result.get(key), dict)
+                            and 'label' in result[key]), {})
                         if result.get('comparison_export'):
                             import developaid_contract_comparison_export as comparison_export
-                            label = result['comparison_export'].get('label') or {}
                             result['comparison_export'] = comparison_export.bind_snapshot(
                                 payload['project'], payload['cut'], result['contract_id'], result, label)
-                            if result.get('gpr_export'):
-                                import developaid_contract_gpr_export as gpr_export
-                                result['gpr_export'] = gpr_export.bind_snapshot(payload['project'], payload['cut'],
-                                    result['contract_id'], result, label)
-                            if result.get('source_review_export'):
-                                import developaid_contract_scan_quote_export as scan_quote_export
-                                result['source_review_export'] = scan_quote_export.bindings(
-                                    payload['project'], payload['cut'], result['contract_id'], result, label)
+                        if result.get('gpr_export'):
+                            import developaid_contract_gpr_export as gpr_export
+                            result['gpr_export'] = gpr_export.bind_snapshot(payload['project'], payload['cut'],
+                                result['contract_id'], result, label)
+                        if result.get('source_review_export'):
+                            import developaid_contract_scan_quote_export as scan_quote_export
+                            review = next(iter(result['source_review_export'].values()), {})
+                            result['source_review_export'] = scan_quote_export.bindings(
+                                payload['project'], payload['cut'], result['contract_id'], result,
+                                review.get('label') or label)
             if result.pop('_refresh_document_scope', False):
                 fresh_payload = dict(payload)
                 selected = result.get('source_correction')

@@ -12,8 +12,9 @@ from openpyxl.utils import get_column_letter
 import developaid_contract_scan_quotes as quotes
 import developaid_contract_scan_table_observations as scan_tables
 import developaid_contract_scan_table_review as scan_table_review
+import developaid_contract_scan_rds_review as scan_rds_review
 
-SCHEMA = 'contract-scan-source-review-export-v1'
+SCHEMA = 'contract-scan-source-review-export-v2'
 TITLE = 'Скан — текст'
 
 
@@ -54,6 +55,11 @@ def bind_snapshot(project, cut, contract_id, result, label, variant):
             'detail': scan_table_review.SOURCE_WORDS_UNAVAILABLE}
     if tables:
         context['scan_table_observations'] = tables
+    try:
+        context[scan_rds_review.KEY] = scan_rds_review.binding(result)
+    except scan_rds_review.pending.CandidateProblem:
+        return {'available': False, 'reason': 'scan_rds_pending_validation_unavailable',
+                'detail': 'Предложения строк скана или их источник не подтверждены. Откройте карточку заново.'}
     if result.get('source_correction'):
         context['source_correction'] = copy.deepcopy(result['source_correction'])
     try:
@@ -77,7 +83,7 @@ def select_snapshot(cached, project, cut, contract_id, revision, variant, proble
             or meta.get('available') is not True or meta.get('mode') != 'source_review'
             or meta.get('financial_available') is not False):
         raise problem('Распознанный текст или его исходник изменился. Откройте карточку заново.')
-    return meta
+    return scan_rds_review.resolve(meta, cached)
 
 
 def append_review_sheet(book, observations, *, text, problem):
@@ -174,6 +180,7 @@ def workbook(meta, *, text, problem, max_bytes):
     append_review_sheet(book, meta['observations'], text=text, problem=problem)
     scan_table_review.append_review_sheet(book, meta.get('scan_table_observations') or [],
         text=text, problem=problem, source_quotes=meta['observations'])
+    scan_rds_review.append_sheet(book, meta, text=text, problem=problem)
     output = io.BytesIO()
     book.save(output)
     raw = output.getvalue()
