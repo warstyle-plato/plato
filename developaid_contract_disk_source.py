@@ -303,12 +303,21 @@ def party_folder(value):
     forms = {short for _, short in contracts._LEGAL_FORMS}
     return ' '.join(words[1:] if words and words[0] in forms else words)
 
-def match_rows(loc, candidates):
+def match_rows(loc, candidates, *, spreadsheet_hint=False):
     import developaid_monitor_contracts as contracts
     # Folder aliases are hints only. Multiple legal identities remain ambiguous;
     # preflight later checks the exact legal form and requisites inside the file.
-    return [row for row in candidates if party_folder(row.get('contractor')) == party_folder(loc['party'])
-            and contract_folder(contracts._contract_number(row.get('contract'))).upper() == label(loc['contract']).upper()]
+    party = [row for row in candidates
+             if party_folder(row.get('contractor')) == party_folder(loc['party'])]
+    exact = [row for row in party if
+             contract_folder(contracts._contract_number(row.get('contract'))).upper() == label(loc['contract']).upper()]
+    if exact or not spreadsheet_hint or loc['role'] not in ACT_ROLES:
+        return exact
+    # A folder is only a way to find candidates for native content checks.
+    # Preserve the ordered tokens: 12/3 is not 123. Never alter legal identity.
+    tokens = lambda value: re.findall(r'[^\W_]+', label(value).casefold())
+    wanted = tokens(loc['contract'])
+    return [row for row in party if wanted and tokens(contracts._contract_number(row.get('contract'))) == wanted]
 
 
 def native_hashes(project):
@@ -453,11 +462,12 @@ def scan(project, source, cut, *, client=None, row_provider=None):
                     'Договор, допники, РДС, ГПР и приложения хранятся у Юриста; КС-2 и КС-6 — у Экономиста или Сметчика. Файл не принят из папки другого назначения.'})
                 continue
             common = loc['kind'] == COMMON
-            matches = [] if common else match_rows(loc, candidates)
             suffix = PurePosixPath(item['filename']).suffix.lower()
             family = ('ks6' if purpose in {'ks6_book','summary_book'} and suffix in {'.xls','.xlsx','.xlsm'} else
                       'ks2' if purpose == 'ks2_pdf' and suffix in {'.xls','.xlsx'} else
                       'pdf' if purpose in {'legal_pdf','ks2_pdf'} and suffix == '.pdf' else '')
+            matches = [] if common else match_rows(loc, candidates,
+                spreadsheet_hint=family in {'ks2', 'ks6'})
             row = matches[0] if len(matches) == 1 else None
             scope = 'project' if common else row['id'] if row else ns.digest(dict(party=loc['party'], contract=loc['contract']))
             identifier = ns.digest(dict(scope=scope, sha256=item['sha256']))

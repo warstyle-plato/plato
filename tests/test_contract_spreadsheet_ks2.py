@@ -292,3 +292,78 @@ def test_a_work_description_mentioning_an_act_does_not_relabel_another_form():
     book.save(out)
     with pytest.raises(ks2.KS2WorkbookProblem, match='не найден акт'):
         ks2.document('КС-2.xlsx', out.getvalue())
+
+
+def test_spreadsheet_acts_do_not_override_ks6_or_fill_its_unknown_position():
+    import copy
+    import developaid_contract_fact as fact
+    from tests.test_contract_ks6a_unknown_execution import known, unread, two_lines
+    book = load_workbook(io.BytesIO(workbook(companion=False)))
+    sheet = book.active
+    sheet.insert_rows(14)
+    for address, value in {'B13': '1', 'C13': 'Монтаж', 'D13': 'м2', 'E13': 100,
+        'F13': 100, 'G13': 10000, 'A14': 10, 'B14': '2', 'C14': 'Вторая работа',
+        'D14': 'м2', 'E14': 100, 'F14': 100, 'G14': 10000, 'G15': 20000}.items():
+        sheet[address] = value
+    out = io.BytesIO(); book.save(out); raw = out.getvalue()
+    parsed = ks2.document('Учебный акт.xlsx', raw)
+    record = {**parsed, 'filename': 'Учебный акт.xlsx', 'sha256': hashlib.sha256(raw).hexdigest()}
+    performed = acts.accumulated([record], '2026-11-19')
+    assert [position['quantity'] for position in performed['positions']] == [100, 100]
+    found = fact.acts({'physical_items': [known(number='1', quantity=15), unread(number='2')]})
+    before = copy.deepcopy(found)
+    edition = two_lines()
+    result = fact.build([edition], edition['sha256'], found, '2026-11-19', performed)
+    assert result['source'] == 'ks6a' and result['total'] is None and result['known_total'] == 1500
+    observed, = result['rds_positions']
+    assert observed['index'] == 0 and observed['work_quantity'] == 15
+    assert result['rds_unread'][0]['index'] == 1
+    assert all(source['source'].get('file_sha256') != record['sha256'] for source in observed['sources'])
+    assert found == before
+
+
+def test_legacy_missing_act_start_remains_unknown():
+    import developaid_contract_fact as fact
+    parsed = ks2.document('Учебный акт.xlsx', workbook())
+    parsed['act']['start'] = None
+    parsed['act']['source'].pop('start')
+    record = {**parsed, 'filename': 'Учебный акт.xlsx', 'sha256': 'a'*64}
+    performed = acts.accumulated([record], '2026-02-02')
+    assert performed['positions'][0]['parts'][0]['start'] is None
+    assert fact.from_acts(performed)[0]['start'] is None
+    legacy = dict(performed['positions'][0]['parts'][0])
+    legacy.pop('start')
+    performed['positions'][0]['parts'] = [legacy]
+    assert fact.from_acts(performed)[0]['start'] is None
+
+
+@pytest.mark.parametrize('has_start', [False, True])
+def test_printed_start_does_not_change_period_end_cutoff_or_edition_pricing(has_start):
+    import copy
+    import developaid_contract_fact as fact
+    from tests.test_contract_ks6a_primary_fact import EDITION
+    book = load_workbook(io.BytesIO(workbook(companion=False)))
+    for address, value in {'B13': '1', 'C13': 'Монтаж', 'D13': 'м2',
+        'F8': dt.datetime(2026, 1, 1) if has_start else None}.items():
+        book.active[address] = value
+    out = io.BytesIO(); book.save(out); raw = out.getvalue()
+    parsed = ks2.document('Учебный акт.xlsx', raw)
+    record = {**parsed, 'filename': 'Учебный акт.xlsx', 'sha256': hashlib.sha256(raw).hexdigest()}
+    prior, current = copy.deepcopy(EDITION), copy.deepcopy(EDITION)
+    current.update(sha256='b'*64, date='2026-01-15', title='Новая редакция')
+    position = current['estimates'][0]['positions'][0]
+    position['unit_price'] = {'work': 500, 'material': 0, 'total': 500}
+    position['amount'] = {'work': 50000, 'material': 0, 'total': 50000}
+    performed = acts.accumulated([record], '2026-01-31')
+    result = fact.build([prior, current], current['sha256'], None, '2026-01-31', performed)
+    assert result['source'] == 'ks2' and result['total'] == 1000
+    assert result['positions'][0]['edition'] == 'Новая редакция'
+    observed, = result['rds_positions']
+    event, = observed['reporting_events']
+    assert event['end'] == '2026-01-31'
+    assert event['start'] == ('2026-01-01' if has_start else None)
+    assert event['date_basis'] == ('reported_period' if has_start else 'document_observation')
+    before_end = acts.accumulated([record], '2026-01-30')
+    assert before_end['positions'] == [] and before_end['later'] == 1
+    earlier = fact.build([prior, current], current['sha256'], None, '2026-01-30', before_end)
+    assert earlier['total'] is None and earlier['rds_positions'] == []
