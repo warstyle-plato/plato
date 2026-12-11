@@ -17,6 +17,10 @@ def _n(value):
     return _norm(value)
 
 
+def _plan_label(value):
+    return _n(value) in {'сметный расчет', 'сметный объем'}
+
+
 def _quantity(text):
     return bool(re.search(r'кол(?:[.\s-]*во|ичество)', text))
 
@@ -60,7 +64,7 @@ def profile(rows):
         cumulative = [j for j, v in enumerate(head) if re.search(r'выполнен.*с начала строительств', _n(v))]
         if not names or not units or not cumulative:
             continue
-        plans = [j for j, v in enumerate(head) if re.fullmatch(r'сметный расчет', _n(v))]
+        plans = [j for j, v in enumerate(head) if _plan_label(v)]
         acts = [j for j, v in enumerate(head) if re.match(r'^выполнение\s*(?:№|n)\s*\d+', _n(v))]
         remaining = [j for j, v in enumerate(head) if re.fullmatch(r'осталось выполнить', _n(v))]
         if len(names) != 1 or len(units) != 1 or len(plans) != 1 or len(cumulative) != 1 or not acts:
@@ -361,7 +365,7 @@ def valid_scope(ledger):
             or proof.get('file_sha256')!=ledger.get('file_sha256')or proof.get('source')!={k:source.get(k)for k in('filename','sheet')}):return False
     plan,cumulative=proof.get('plan_header')or{},proof.get('cumulative_header')or{}
     if not isinstance(plan,dict) or not isinstance(cumulative,dict):return False
-    if _n(plan.get('label'))!='сметный расчет'or not re.search(r'выполнен.*с начала строительств',_n(cumulative.get('label'))):return False
+    if not _plan_label(plan.get('label'))or not re.search(r'выполнен.*с начала строительств',_n(cumulative.get('label'))):return False
     coords=[l._cell_coordinates(x.get('cell'))for x in [plan,cumulative]]
     headers=proof.get('period_headers')
     if not (all(coords) and coords[0][1]==coords[1][1] and coords[0][0]<coords[1][0]
