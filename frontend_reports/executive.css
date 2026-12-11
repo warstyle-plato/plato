@@ -225,7 +225,14 @@
   .executive-access-pending h1 { font-size: 32px; letter-spacing: -.8px; }
   .executive-access-pending > p:not(.executive-eyebrow):not(.executive-account) { font-size: 13px; }
   .executive-access-pending .executive-account { font-size: 12px; }
-  .executive-context { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 22px 0; gap: 14px; }
+  .executive-context { grid-template-columns: minmax(0, 1fr); align-items: stretch; padding: 22px 0; gap: 14px; }
+  .executive-context input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    max-width: 100%;
+  }
+  .executive-context input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+  #reportsLoad { width: 100%; min-height: 46px; }
   .executive-project-field { grid-column: 1 / -1; }
   .executive-context .executive-project-field select { font-size: 16px; }
   .executive-context input, .executive-context select { padding: 10px; font-size: 16px; }

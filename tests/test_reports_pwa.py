@@ -34,6 +34,8 @@ def test_installation_metadata_points_to_the_viewer(client):
     assert response.status_code == 200
     manifest = response.json()
     assert manifest['display'] == 'standalone'
+    assert manifest['short_name'] == 'Отчёты'
+    assert all('/reports/icons/reports-v1-' in item['src'] for item in manifest['icons'])
     assert manifest['scope'] == '/'
     assert manifest['id'] == manifest['start_url'] == '/reports/'
     assert [item['url'] for item in manifest['shortcuts']] == ['/reports/?section=' + key for key in ('report','gpr','budget','sales','market')]
@@ -45,6 +47,14 @@ def test_installation_metadata_points_to_the_viewer(client):
     page = client.get('/reports/')
     assert page.status_code == 200 and 'Войти через Telegram' in page.text
     assert 'id="reportsPassword"' not in page.text
+    assert 'name="apple-mobile-web-app-title" content="Отчёты"' in page.text
+    touch = '/reports/icons/reports-v1-180.png'
+    assert f'rel="apple-touch-icon" sizes="180x180" href="{touch}"' in page.text
+    assert Image.open(BytesIO(client.get(touch).content)).size == (180, 180)
+    new = client.get('/reports/icons/reports-v1-192.png')
+    legacy = client.get('/reports/icons/icon-192.png')
+    assert new.content == legacy.content
+    assert touch in client.get('/reports/sw.js').text
     for secret in ('pwa-admin-test-password','pwa-market-test-password',VIEW):
         assert secret not in page.text
 
