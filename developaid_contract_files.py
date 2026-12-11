@@ -191,7 +191,25 @@ def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native
               "reader": documents.READER_VERSION, **read}
     if record.get('estimate_layout'):
         record['estimate_layout'] = estimate_discovery.bound_layout(record, record['estimate_layout'])
+    import developaid_contract_relative_start as relative_start
+    native_texts = record.pop(relative_start.PARSED_FIELD, None)
+    if native_texts is not None:
+        import developaid_contract_gpr as gpr
+        if type(record.get('estimate_layout')) is not dict:
+            raise _EstimateDiscoveryProblem('Полнота нативного чтения условий начала ГПР не подтверждена.')
+        coverage = {key: record['estimate_layout'].get(key) for key in
+            ('source_pdf_sha256','page_count','pages_inspected','coverage','method')}
+        record.update(_relative_start_native_patch(record,native_texts,coverage))
     return record
+
+
+def _relative_start_native_patch(record, texts, coverage):
+    import developaid_contract_gpr as gpr
+    import developaid_contract_relative_start as relative_start
+    try:
+        return relative_start.build(record,texts,coverage)
+    except (relative_start.ConditionProblem,gpr.ReadObservationProblem) as exc:
+        raise _EstimateDiscoveryProblem(str(exc)) from None
 
 
 def store(project: str, row: dict, filename: str, content: bytes, *, source_policy: dict | None = None) -> dict:
@@ -225,6 +243,8 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
                 _json(existing, record)
             return {**_summary(record), "already": True, "restored": restored}
         record = _record(sha, Path(str(filename or "")).name[:240] or "документ.pdf", content, _now())
+        import developaid_contract_relative_start as relative_start
+        native_start_witness = relative_start.captured_native_witness(record)
         if record.get("scan"):
             # A misread number does not refuse a scan: the contract is checked again when it is confirmed.
             record["scan"]["card_number_found"] = _named_in_scan(record, row)
@@ -240,6 +260,8 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             record['gpr_pending'] = True
         if before_write is not None:
             before_write(record)
+        if native_start_witness is not None:
+            record.update(_relative_start_native_patch(record,native_start_witness['page_texts'],native_start_witness['coverage']))
         _write(folder / f"{sha}.pdf", content)
         _json(existing, record)
         return {**_summary(record), "already": False, "restored": False}
@@ -343,6 +365,13 @@ def _component_refresh_fields(record: dict) -> set[str]:
     except gpr.ReadObservationProblem as exc:
         raise _EstimateDiscoveryProblem(str(exc)) from None
     schedule = record.get('schedule')
+    import developaid_contract_relative_start as relative_start
+    try:
+        conditions_current = relative_start.current(record)
+    except (relative_start.ConditionProblem, gpr.ReadObservationProblem) as exc:
+        raise _EstimateDiscoveryProblem(str(exc)) from None
+    if relative_start.eligible(record) and not conditions_current:
+        fields.add(relative_start.FIELD)
     if documents.relative_interval_cache(schedule):
         version = schedule.get('relative_interval_reader_version')
         if type(version) is int and version > documents.RELATIVE_GPR_READER_VERSION:
@@ -447,11 +476,20 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
             raise ContractFilesProblem('Исходный PDF не соответствует сохранённому SHA256; разбор не использован.')
         parsed = _record(sha, record.get("filename", ""), raw, record.get("uploaded_at", ""), native_only=cache_only)
         fresh = parsed
+        import developaid_contract_relative_start as relative_start
+        native_start_witness = relative_start.captured_native_witness(parsed) if not cache_only else None
         if cache_only:
+            import developaid_contract_relative_start as relative_start
             # Only scoped derived components change. Keep the exact
             # approved price/terms evidence and any reader-continuity witness.
             fresh = {**record, **{key:parsed.get(key) for key in cache_fields
-                if key not in {'schedule', 'estimates', 'estimate_composition', 'estimate_layout', 'estimate_discovery'}}}
+                if key not in {'schedule', 'estimates', 'estimate_composition', 'estimate_layout', 'estimate_discovery',
+                               relative_start.FIELD}}}
+            if relative_start.FIELD in cache_fields:
+                try:
+                    fresh.update(relative_start.observe(record, parsed))
+                except (relative_start.ConditionProblem, gpr.ReadObservationProblem) as exc:
+                    raise _EstimateDiscoveryProblem(str(exc)) from None
             if 'schedule' in cache_fields:
                 import developaid_contract_gpr as gpr
                 try:
@@ -491,6 +529,11 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
                 price_provenance['metadata_sha256'], price_provenance['event'], price_provenance['before'])
             if marker is not None:
                 fresh[provenance.FIELD] = marker
+        if native_start_witness is not None:
+            # Only the existing native producer finalizes its own newly read
+            # evidence after gpr_pending/discovery/provenance metadata. This
+            # is never a consumer-side repair of an invalid saved component.
+            fresh.update(_relative_start_native_patch(fresh,native_start_witness['page_texts'],native_start_witness['coverage']))
     except ContractFilesProblem as exc:
         if cache_only or isinstance(exc, (_EstimateLayoutProblem, _EstimateDiscoveryProblem)):
             raise
@@ -498,6 +541,12 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
                  "warnings": [str(exc)]}
     if cache_only:
         import developaid_contract_gpr as gpr
+        import developaid_contract_relative_start as relative_start
+        if relative_start.FIELD in fresh:
+            try:
+                relative_start._record_bound(fresh)
+            except gpr.ReadObservationProblem as exc:
+                raise ContractFilesProblem(str(exc)) from None
         try:
             protected_after = (gpr._read_bytes(gpr.retained_source(fresh)),
                                gpr._read_bytes(gpr.retained_schedule(fresh)))
@@ -958,10 +1007,12 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                               "performed": performed}, acts, cut)
     every = _all_records(folders)
     import developaid_contract_gpr as gpr
+    import developaid_contract_relative_start as relative_start
     try:
         estimate_previews = estimate_discovery.previews(every)
         gpr_read_previews = gpr.read_observation_previews(every)
-    except (estimate_discovery.DiscoveryProblem, gpr.ReadObservationProblem) as exc:
+        start_condition_previews = relative_start.previews(every)
+    except (estimate_discovery.DiscoveryProblem, gpr.ReadObservationProblem, relative_start.ConditionProblem) as exc:
         raise _EstimateDiscoveryProblem(str(exc)) from None
     import developaid_contract_gpr as gpr
     history = sorted((event for folder in folders for event in gpr.events(folder)),
@@ -1019,6 +1070,7 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                          acts, cut)
     result['gpr'] = gpr.view(project, contract_id, records, folders, cut)
     result['gpr']['read_observations'] = gpr_read_previews
+    result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
     return result

@@ -12,7 +12,7 @@ import developaid_contract_gpr_export as export
 import developaid_contract_workforce as workforce
 import developaid_monitor_contracts as contracts
 import developaid_monitor_daily as daily
-from tests.test_contract_relative_gpr_calendar import card,ROW,PROJECT,CUT,KEY,finished
+from tests.test_contract_relative_gpr_calendar import card,ROW,PROJECT,CUT,KEY,finished,complete_source_setup
 
 
 def candidate(key='a',workers=8,itr=2,*,workers_present=True,itr_present=True):
@@ -86,7 +86,7 @@ def test_company_observations_survive_multiple_scopes_and_an_applicable_contract
 
 def test_native_unallocated_company_export_is_guarded_even_though_contract_available_is_false(card,monkeypatch):
     import main
-    folder,sha,source=card;source['schedule']['resources']=[];files._json(folder/(sha+'.json'),source)
+    folder,sha,source=card;source['schedule']['resources']=[];complete_source_setup(source);files._json(folder/(sha+'.json'),source)
     reports=[{'date':CUT,'text':'ООО Учебный ИТР 2, рабочие 8'}]
     monkeypatch.setattr(daily,'_load_reports',lambda _:copy.deepcopy(reports))
     monkeypatch.setenv('DEVELOPAID_ADMIN_KEY',KEY)
@@ -100,7 +100,7 @@ def test_native_unallocated_company_export_is_guarded_even_though_contract_avail
     response=client.post('/monitor/contracts/gpr.xlsx',json=download)
     assert response.status_code==200
     book=load_workbook(io.BytesIO(response.content))
-    assert book.sheetnames==['ГПР','Выполнение','Численность подрядчика']
+    assert book.sheetnames==['ГПР','Выполнение','ГПР — условия начала','Численность подрядчика']
     assert book['Численность подрядчика']['C5'].value==8 and book['Численность подрядчика']['F5'].value==2
     reports[0]['text']='ООО Учебный ИТР 2, рабочие 9'
     monkeypatch.setattr(contracts,'build',lambda *a,**k:pytest.fail('Synchronous export must not rebuild the register.'))

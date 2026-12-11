@@ -15,6 +15,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 import developaid_contract_gpr as gpr
+import developaid_contract_relative_start as relative_start
 import developaid_contract_comparison_export as rds_export
 import developaid_contract_workforce as workforce
 import developaid_contract_gpr_reporting as reporting
@@ -109,6 +110,9 @@ def bind_snapshot(project, cut, contract_id, result, label):
     observations = gpr.visible_read_observations(result)
     if observations:
         context['gpr_read_observations'] = observations
+    conditions = relative_start.visible_previews(result)
+    if conditions:
+        context['relative_start_conditions'] = conditions
     return {**context, 'available': True, 'revision': gpr.digest({**context, 'gpr': state,
         'rds': result.get('rds_comparison'), 'canonical': {key: result.get(key) for key in
             ('documents', 'plan', 'fact', 'price', 'terms', 'comparison', 'control')}})}

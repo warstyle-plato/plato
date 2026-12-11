@@ -15,6 +15,49 @@ NOTICE = ('Прочитано из исходного документа. Ожи
           'без пересчёта по количеству и цене. Пустая ячейка означает неизвестное значение.')
 
 GPR_TITLE = 'ГПР — новый разбор'
+START_TITLE = 'ГПР — условия начала'
+
+
+def append_relative_start_conditions(book, observations, *, text, problem):
+    if not observations:
+        return
+    import json
+    import developaid_contract_gpr as gpr
+    import developaid_contract_relative_start as relative_start
+    try:
+        gpr._read_bytes(observations)
+        for item in observations:
+            relative_start.validate_preview(item)
+    except (gpr.ReadObservationProblem, relative_start.ConditionProblem, KeyError, TypeError) as exc:
+        raise problem(str(exc)) from None
+    sheet = book.create_sheet(START_TITLE)
+    sheet.append([relative_start.NOTICE])
+    sheet.append(['Источник PDF', 'SHA256 PDF', 'Страница PDF', 'Цитата условия начала',
+                  'Прочитанное основание — требует проверки', 'Почему календарная дата не определена'])
+    used = len(relative_start.NOTICE)
+    for item in observations:
+        proposal, source = item['proposal'], item['source']
+        for condition in proposal['conditions'] or [None]:
+            values = [source.get('filename') or source['sha256'], source['sha256'],
+                (condition or {}).get('source',{}).get('page'), (condition or {}).get('quote'),
+                relative_start.expression_label((condition or {}).get('expression')),
+                (condition or {}).get('reason') or proposal['reason']]
+            note = json.dumps({'source_pdf_sha256':source['sha256'], 'proposal_sha256':item['proposal_sha256'],
+                'source_witness':(condition or {}).get('source'), 'expression':(condition or {}).get('expression'),
+                'calendar_date':None,'financial_adoption':False}, ensure_ascii=False)
+            used += sum(len(text(v)) for v in values if isinstance(v,str)) + len(note)
+            if used > MAX_TEXT or sheet.max_row >= MAX_ROWS:
+                raise problem('Условия начала ГПР превышают предел листа проверки.')
+            sheet.append([text(v) if isinstance(v,str) else v for v in values])
+            for cell in sheet[sheet.max_row]:
+                if isinstance(cell.value,str):
+                    cell.data_type = 's'
+                cell.alignment = Alignment(vertical='top',wrap_text=True)
+            sheet.cell(sheet.max_row,4).comment = Comment(note,'DevelopAid')
+    for col in range(1,7):
+        sheet.column_dimensions[get_column_letter(col)].width = 16 if col == 3 else 55
+    sheet.freeze_panes = 'A3'
+    sheet.print_title_rows = '1:2'
 
 
 def append_gpr_review_sheet(book, observations, *, text, number, problem):
