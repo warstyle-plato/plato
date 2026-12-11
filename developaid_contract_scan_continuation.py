@@ -11,6 +11,8 @@ import time
 import developaid_contract_scan_table_roles as r
 
 SCHEMA = 'contract-scan-continuation-v1'
+APPLICABILITY_SCHEMA = 'native-band-column-path-applicability-v1'
+APPLICABILITY_REASON = 'original_V_span_outside_native_band_corner_support'
 FIELD_KEYS = ('state', 'value', 'printed_decimal', 'source_word_ids',
               'geometry_cell_index', 'source_V_stroke_pair', 'reason')
 NOTICE = ('Предложение по продолжению таблицы: подписи граф взяты с предыдущей '
@@ -76,6 +78,113 @@ def _header_cells(context, proposal, budget):
             'side_stroke_indices': list(cell['sides']),
             'corner_source_pixel_witnesses': copy.deepcopy(cell['cell']['corner_source_pixel_witnesses'])}
     return headers
+
+
+def _corner_y_bounds(h, v, page, budget):
+    """Possible native 3x3 pixels, not observed pixels or a fitted WORD box.
+
+    This is a necessary part of geometry._intersection's existing contract:
+    keep its equation, rounding, 3x3 order, radius1 and original H interval,
+    but omit the mask and V interval. Omitting conditions can only enlarge
+    possible support. Empty/undefined support is not an exclusion proof.
+    """
+    budget.add()
+    r._need(h['family'] == 'h' and v['family'] == 'v'
+        and all(type(s[k]) is int for s in (h,v) for k in ('first','stop'))
+        and all(r._finite(s[k]) for s in (h,v) for k in ('slope','intercept')),
+        'continuation_native_support')
+    denominator = 1-h['slope']*v['slope']
+    if abs(denominator) < .5:
+        return None
+    x = (v['slope']*h['intercept']+v['intercept'])/denominator
+    y = h['slope']*x+h['intercept']
+    if not r._finite(x) or not r._finite(y):
+        return None
+    ys = []
+    for dy in (0,1,-1):
+        for dx in (0,1,-1):
+            budget.add()
+            xx,yy = round(x)+dx,round(y)+dy
+            if (0 <= xx < page['width'] and 0 <= yy < page['height']
+                    and h['first'] <= xx < h['stop']
+                    and abs(yy-(h['slope']*xx+h['intercept'])) <= 1
+                    and abs(xx-(v['slope']*yy+v['intercept'])) <= 1):
+                ys.append(yy)
+    return (min(ys),max(ys)) if ys else None
+
+
+def _outside_band(pair, verticals, geometry, budget, cache):
+    """Return a V reference only for support wholly outside the native band.
+
+    Partial/inside support remains possible even if no closed cell exists.
+    The two corner candidate sets include all pixels allowed by the native
+    contract; their intervening Y range deliberately keeps partial fragments.
+    No stroke is extended, merged or replaced by its fitted centre.
+    """
+    strokes,page = geometry['strokes'],geometry['page']
+    for vi in verticals:
+        bounds = []
+        for hi in pair:
+            budget.add()
+            key = (hi,vi)
+            if key not in cache:
+                value = _corner_y_bounds(strokes[hi],strokes[vi],page,budget)
+                budget.add();cache[key] = value
+            bounds.append(cache[key])
+        if any(value is None for value in bounds):
+            continue
+        low,high = min(value[0] for value in bounds),max(value[1] for value in bounds)
+        v = strokes[vi]
+        if v['stop'] <= low or v['first'] > high:
+            return vi
+    return None
+
+
+def _applicability_refs(relation, target, budget):
+    """Check compact references; native proof authority remains rebind()."""
+    value = relation.get('path_applicability')
+    if value is None:
+        return {}
+    r._need(isinstance(value,dict) and set(value) == {'schema','reason','geometry_sha256','rows'}
+        and value['schema'] == APPLICABILITY_SCHEMA and value['reason'] == APPLICABILITY_REASON
+        and value['geometry_sha256'] == target['geometry_observation_sha256']
+        and type(value['rows']) is list and len(value['rows']) == len(target['rows']),
+        'continuation_applicability_binding')
+    paths,chain = relation['paths'],relation['source_V_strokes']
+    r._need(type(paths) is list and 0 < len(paths) <= r.MAX_RULES
+        and type(chain) is list and 0 < len(chain) <= r.MAX_RULES,
+        'continuation_applicability_paths')
+    budget.add(2*len(chain)+len(paths)+1)
+    r._need(all(type(n) is int and 0 <= n < r.MAX_RULES for n in chain)
+        and len(chain) == len(set(chain)), 'continuation_applicability_paths')
+    for path in paths:
+        budget.add(len(chain)+1)
+        r._need(type(path) is dict and type(path.get('target_V_strokes')) is list
+            and len(path['target_V_strokes']) == len(chain)
+            and all(type(n) is int and 0 <= n < r.MAX_RULES for n in path['target_V_strokes']),
+            'continuation_applicability_paths')
+    positions = {node:i for i,node in enumerate(chain)}
+    excluded = {}
+    for index,roles in enumerate(value['rows']):
+        budget.add()
+        r._need(type(roles) is dict and set(roles) <= set(relation['headers']),
+                'continuation_applicability_roles')
+        for role,proofs in roles.items():
+            r._need(type(proofs) is list and 0 < len(proofs) <= len(paths),
+                    'continuation_applicability_count')
+            left,right = relation['headers'][role]['anchor']['side_stroke_indices']
+            seen = set()
+            for proof in proofs:
+                budget.add(3)
+                r._need(type(proof) is list and len(proof) == 2
+                    and all(type(n) is int for n in proof) and 0 <= proof[0] < len(paths)
+                    and proof[0] not in seen, 'continuation_applicability_ref')
+                pi,vi = proof; mapped = paths[pi]['target_V_strokes']
+                r._need(vi in (mapped[positions[left]],mapped[positions[right]]),
+                        'continuation_applicability_column')
+                seen.add(pi)
+            budget.add();excluded[index,role] = seen
+    return excluded
 
 
 def derive(previous, current, previous_item, current_item, *, previous_work=0):
@@ -146,21 +255,29 @@ def derive(previous, current, previous_item, current_item, *, previous_work=0):
         budget.add(3)
         by_band.setdefault(tuple(cell['sides'][:2]), {}).setdefault(tuple(cell['sides'][2:]), []).append(index)
     from developaid_contract_scan_table_candidate import UNIT
+    support_cache,applicability = {},[]
     for row in target['rows']:
-        budget.add(len(row['source_word_ids'])+4);fields = {}
+        budget.add(len(row['source_word_ids'])+4);fields,excluded = {},{}
         row_ids = set(row['source_word_ids'])
         cells = by_band.get(tuple(row['source_H_stroke_pair']), {})
         for role, header in result['headers'].items():
             candidates = set();every_path = True
             left, right = header['anchor']['side_stroke_indices']
-            for path in paths:
+            for pi,path in enumerate(paths):
                 budget.add(3)
                 mapped = path['target_V_strokes']
-                matched = cells.get((mapped[positions[left]], mapped[positions[right]]), ())
+                verticals = (mapped[positions[left]], mapped[positions[right]])
+                matched = cells.get(verticals, ())
+                if not matched:
+                    outside = _outside_band(row['source_H_stroke_pair'],verticals,
+                                            current['geometry'],budget,support_cache)
+                    if outside is not None:
+                        budget.add(3);excluded.setdefault(role,[]).append([pi,outside])
+                        continue
                 if len(matched) != 1:
                     every_path = False
-                    break
-                candidates.add(matched[0])
+                else:
+                    candidates.add(matched[0])
             if not every_path or len(candidates) != 1:
                 fields[role] = ['unknown',None,None,[],None,None,'target_closed_cell_not_unique']
                 continue
@@ -177,6 +294,11 @@ def derive(previous, current, previous_item, current_item, *, previous_work=0):
             fields[role] = [field['state'], field['value'], field['printed_decimal'], list(ids),
                 index, list(membership.cells[index]['sides'][2:]), field['reason']]
         result['rows'].append(fields)
+        applicability.append(excluded)
+    if any(applicability):
+        result['path_applicability'] = {'schema':APPLICABILITY_SCHEMA,
+            'reason':APPLICABILITY_REASON,'geometry_sha256':target['geometry_observation_sha256'],
+            'rows':applicability}
     result['state'] = 'proposed'
     return finish()
 
@@ -194,7 +316,7 @@ def field(item, row_index, role, original):
             and len(value) == len(FIELD_KEYS) and role in relation['headers'], 'continuation_field_shape')
         decoded = dict(zip(FIELD_KEYS, value))
         proposal = item['proposal']
-        return {**decoded, 'schema':'contract-scan-continuation-field-reference-v1',
+        result = {**decoded, 'schema':'contract-scan-continuation-field-reference-v1',
             'source_sha256':proposal['source_sha256'],
             'local_page_zero_based':proposal['local_page_zero_based'], 'global_original_page':None,
             'source_H_stroke_pair':original['source_H_stroke_pair'],
@@ -207,6 +329,10 @@ def field(item, row_index, role, original):
             'quality': 'needs_review', 'role_adopted': False, 'financial_adoption': False,
             'calculation_eligible':False, 'text_accuracy_accepted':False,
             'header_approval':False, 'work_identity_confirmed':False}
+        applicability = relation.get('path_applicability')
+        if applicability is not None and applicability['rows'][row_index].get(role):
+            result['continuation_path_applicability_ref'] = [row_index,role]
+        return result
     except (IndexError, KeyError, TypeError, ValueError):
         raise r.RoleProblem('continuation_field_shape') from None
 
@@ -242,7 +368,8 @@ def validate_public(items, source_quotes):
         source = matches[0]['proposal']
         r._need(all(origin.get(key) == source.get(key) for key in origin), 'continuation_header_source')
         if relation['state'] == 'unknown':
-            r._need(relation['rows'] == [] and relation['headers'] == {} and relation['paths'] == [],
+            r._need(relation['rows'] == [] and relation['headers'] == {} and relation['paths'] == []
+                    and 'path_applicability' not in relation,
                     'continuation_unknown_shape')
             continue
         r._need(relation['state'] == 'proposed' and relation['reason'] is None
@@ -257,7 +384,8 @@ def validate_public(items, source_quotes):
         quote = pages[(target['source_sha256'], target['local_page_zero_based'])]
         words = {word['id']: word for word in quote['words']}
         positions = {node: i for i, node in enumerate(relation['source_V_strokes'])}
-        for row, fields in zip(target['rows'], relation['rows']):
+        excluded = _applicability_refs(relation,target,budget)
+        for row_index,(row, fields) in enumerate(zip(target['rows'], relation['rows'])):
             row_ids = set(row['source_word_ids']);used = set()
             budget.add(len(row_ids)+1)
             for role, value in fields.items():
@@ -275,9 +403,12 @@ def validate_public(items, source_quotes):
                 used.update(ids)
                 anchor = relation['headers'][role]['anchor']
                 left, right = anchor['side_stroke_indices']
+                budget.add(len(relation['paths'])+1)
+                possible = [path for pi,path in enumerate(relation['paths'])
+                            if pi not in excluded.get((row_index,role),())]
                 r._need(type(pair) is list and len(pair) == 2 and all(type(i) is int for i in pair)
-                    and any(pair == [path['target_V_strokes'][positions[left]],
-                    path['target_V_strokes'][positions[right]]] for path in relation['paths']),
+                    and possible and all(pair == [path['target_V_strokes'][positions[left]],
+                    path['target_V_strokes'][positions[right]]] for path in possible),
                     'continuation_column_binding')
                 if reason == 'target_cell_words_unresolved':
                     r._need([state,literal,printed,ids] == ['unknown',None,None,[]],
