@@ -116,14 +116,21 @@ class _CellMembership:
                 budget.add(2);self.unsafe.update((aliases[key],cell['index']))
             else:
                 budget.add();aliases[key]=cell['index']
-        # The ordinary contact query only needs Y. Keep the private X query
-        # available, but do not sort/build an index no consumer requested.
-        self.tree=None;self._x_ready=False
-        count=2*len(cells)
-        budget.add(count+2*count*(max(2,count).bit_length()+1))
-        endpoints=sorted((cell['bounds'][side],side,cell['index'])
-            for cell in cells for side in (1,3))
-        self.y_tree=self._build(endpoints,1)
+        # Select geometry sparsity, not semantic rows/columns. Projected total
+        # interval length / axis span estimates overlap for point queries.
+        # Compare products (no division); ties retain the prior X choice.
+        budget.add(8*len(cells)+1)
+        low=[float('inf')]*2;high=[float('-inf')]*2;total=[0,0]
+        for cell in cells:
+            bounds=cell['bounds']
+            for axis in (0,1):
+                low[axis]=min(low[axis],bounds[axis]);high[axis]=max(high[axis],bounds[axis+2])
+                total[axis]+=bounds[axis+2]-bounds[axis]
+        span=[high[i]-low[i] for i in (0,1)]
+        self.primary_axis=1 if cells and span[1]>0 and (
+            span[0]<=0 or total[1]*span[0]<total[0]*span[1]) else 0
+        self.tree=self.y_tree=None;self._ready=set()
+        self._tree(self.primary_axis)
         for word in words:
             budget.add();box=word.get('box')
             r._need(isinstance(box,list) and len(box)==4 and all(r._finite(n) for n in box)
@@ -170,13 +177,19 @@ class _CellMembership:
         return (*node,self._build(left,axis),self._build(right,axis))
 
     def _candidates(self, box):
-        if not self._x_ready:
+        yield from self._range_candidates(box,self._tree(0),0)
+
+    def _tree(self, axis):
+        if axis not in self._ready:
             count=2*len(self.cells)
             self.budget.add(count+2*count*(max(2,count).bit_length()+1))
             endpoints=sorted((cell['bounds'][side],side,cell['index'])
-                for cell in self.cells.values() for side in (0,2))
-            self.tree=self._build(endpoints);self._x_ready=True
-        yield from self._range_candidates(box,self.tree,0)
+                for cell in self.cells.values() for side in (axis,axis+2))
+            tree=self._build(endpoints,axis)
+            if axis==0:self.tree=tree
+            else:self.y_tree=tree
+            self._ready.add(axis)
+        return self.tree if axis==0 else self.y_tree
 
     def _range_candidates(self, box, tree, axis):
         budget=self.budget
@@ -203,11 +216,12 @@ class _CellMembership:
         yield from visit(tree)
 
     def _hits(self, box):
-        for index in self._range_candidates(box,self.y_tree,1):
-            # Inclusive Y intervals discard only provably disjoint cells;
-            # every remaining incidence is charged before X filtering/SAT.
+        axis=self.primary_axis;other=1-axis
+        for index in self._range_candidates(box,self._tree(axis),axis):
+            # Inclusive primary intervals discard only provably disjoint
+            # cells; charge remaining incidences before the other AABB/SAT.
             self.budget.add(4);cell=self.cells[index];bounds=cell['bounds']
-            if box[2]<bounds[0] or box[0]>bounds[2]:continue
+            if box[other+2]<bounds[other] or box[other]>bounds[other+2]:continue
             if _intersects(box,cell,self.budget):yield index
 
     def complete(self, index, ids):

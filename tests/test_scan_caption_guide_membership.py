@@ -155,16 +155,16 @@ def test_disjoint_queries_visit_logarithmic_paths_not_all_cells(count):
         assert index.budget.used-before<=4*math.ceil(math.log2(count))+8
 
 
-def test_broadphase_is_charged_before_x_filter_or_sat(monkeypatch):
+def test_broadphase_is_charged_before_other_axis_filter_or_sat(monkeypatch):
     index=xindex([(0,10)]*100)
     class Trap(dict):
-        def __getitem__(self,key):pytest.fail('X/SAT read before incidence precharge')
+        def __getitem__(self,key):pytest.fail('AABB/SAT read before incidence precharge')
     index.cells={i:Trap() for i in index.cells}
     index.budget.limit=index.budget.used+2
-    with pytest.raises(roles.RoleLimit):next(index._hits([20,2,21,3]))
-    monkeypatch.setattr(candidate,'_intersects',lambda *a:pytest.fail('SAT for X-disjoint cells'))
+    with pytest.raises(roles.RoleLimit):next(index._hits([2,20,3,21]))
+    monkeypatch.setattr(candidate,'_intersects',lambda *a:pytest.fail('SAT for disjoint cells'))
     index=xindex([(0,10)]*100);before=index.budget.used
-    assert list(index._hits([20,2,21,3]))==[]
+    assert list(index._hits([2,20,3,21]))==[]
     assert index.budget.used-before>=6*100
 
 
@@ -211,6 +211,32 @@ def test_y_interval_query_matches_inclusive_oracle_and_prunes_other_rows():
     before=index.budget.used
     assert list(index._range_candidates([0,401,1,401],index.y_tree,1))==[100]
     assert index.budget.used-before<=4*math.ceil(math.log2(len(cells)))+8
+
+
+@pytest.mark.parametrize('columns,rows,axis',[(400,2,0),(2,400,1)])
+def test_primary_axis_handles_both_generated_wide_and_tall_grids(columns,rows,axis):
+    width,height=columns*10,rows*10
+    strokes=[{'family':'h','first':0,'stop':width+1,'slope':0,'intercept':y*10}
+             for y in range(rows+1)]
+    base=len(strokes)
+    strokes += [{'family':'v','first':0,'stop':height+1,'slope':0,'intercept':x*10}
+                for x in range(columns+1)]
+    cells=[];words=[]
+    for y in range(rows):
+        for x in range(columns):
+            left,top=x*10,y*10;right,bottom=left+10,top+10;i=len(cells)
+            cells.append({'index':i,'sides':[y,y+1,base+x,base+x+1],
+                'quad':[[left,top],[right,top],[right,bottom],[left,bottom]],
+                'bounds':[left,top,right,bottom]})
+            words.append({'id':f'OWNED:{i}','box':[left+2,top+2,right-2,bottom-2]})
+    work=budget()
+    actual=candidate._CellMembership(cells,words,strokes,{'width':width,'height':height},work)
+    assert actual.primary_axis==axis and actual._ready=={axis}
+    assert not actual.unsafe and len(actual.ownership)==800
+    for i in range(800):
+        assert actual.contacts[i]==actual.inventory[i]==[f'OWNED:{i}']
+        assert actual.ownership[f'OWNED:{i}']==i and actual.envelope_owned(i)
+    assert work.used<roles.MAX_WORK and actual._ready=={axis}
 
 
 @pytest.mark.parametrize('shared',[False,True])
