@@ -109,6 +109,63 @@ def test_validated_graph_is_independent_of_later_input_and_returned_descriptor_m
     assert before['nodes']
 
 
+def test_fused_view_uses_validated_tokens_without_reencoding_returned_tree(monkeypatch):
+    literal={'unicode\n"ключ':['юникод',True,False,None,0,0.0,-0.0,2**60,[],{}]}
+    value=word(extra=[literal,literal])
+    reader=cache.Reader(cache.pack([(value,table())]))
+    original=cache._json_bytes
+    def only_descriptor(item,budget):
+        assert set(item)=={'page','word','word_sha256','table','table_sha256'}
+        return original(item,budget)
+    monkeypatch.setattr(cache,'_json_bytes',only_descriptor)
+    result=reader.view(reader.pages[0],'word')
+    assert canonical(result)==canonical(value)
+    # Equal stored subtrees still materialise separate caller-owned objects.
+    result['extra'][0]['unicode\n"ключ'].append('caller edit')
+    assert result['extra'][1]==literal
+    assert canonical(reader.view(reader.pages[0],'word'))==canonical(value)
+    assert sum(len(t) for t in reader._scalar_tokens if t is not None)+sum(
+        len(t) for tokens in reader._key_tokens for t in tokens)<=cache.MAX_BYTES
+
+
+@pytest.mark.parametrize('count',[0,1,2,32])
+def test_fused_digest_keeps_sorted_keys_empty_containers_and_scalar_types(count):
+    value=word(extra=[{'z':[-0.0,False,0,None], 'а\n"':{}, 'a':[]} for _ in range(count)])
+    reader=cache.Reader(cache.pack([(value,table())]))
+    assert canonical(reader.view(reader.pages[0],'word'))==canonical(value)
+
+
+def test_frozen_graph_walk_matches_canonical_json_and_has_no_caller_aliases():
+    value={'я\n"':[-0.0,False,None,2**60,{'empty':[],'ключ':'значение'}], 'a':{}}
+    frozen,size,digest=cache._snapshot(value,cache._Budget())
+    raw=canonical(value)
+    assert size==len(raw) and digest==hashlib.sha256(raw).hexdigest()
+    assert canonical(frozen)==raw
+    value['я\n"'][-1]['empty'].append(1)
+    assert canonical(frozen)==raw
+
+
+@pytest.mark.parametrize('bad', ['depth','bytes','non_json','key','non_finite'])
+def test_frozen_graph_walk_preserves_preflight_limits(bad):
+    value=[]
+    if bad=='depth':
+        for _ in range(cache.MAX_DEPTH+1):value=[value]
+    elif bad=='bytes':value='x'*(cache.MAX_BYTES+1)
+    elif bad=='non_json':value=object()
+    elif bad=='key':value={1:None}
+    else:value=float('inf')
+    with pytest.raises(cache.CacheProblem):cache._snapshot(value,cache._Budget())
+
+
+def test_fused_reference_reachability_rejects_a_whole_disconnected_chain():
+    value=legacy_fixture()
+    value['nodes'].append(['s','unreachable source'])
+    value['nodes'].append(['a',[len(value['nodes'])-1]])
+    value['nodes'].append(['a',[len(value['nodes'])-1]])
+    seal(value)
+    with pytest.raises(cache.CacheProblem,match='unreferenced'):cache.Reader(value)
+
+
 @pytest.mark.parametrize('bad',['bool_ref','self_ref','negative_ref','outside_ref','scalar_type',
                               'root_bool','view_digest','orphan','unused_keys','key_alias','unknown_tag'])
 def test_resealed_graph_cannot_weaken_references_types_or_view_commitments(bad):

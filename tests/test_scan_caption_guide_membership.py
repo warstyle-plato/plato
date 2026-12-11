@@ -129,7 +129,10 @@ def xindex(intervals,work=None):
     # Prevalidated private wrappers isolate the X index from source/pixel APIs.
     cells=[{'index':i,'sides':[4*i+j for j in range(4)],'bounds':[low,0,high,10]}
         for i,(low,high) in enumerate(intervals)]
-    return candidate._CellMembership(cells,[],[],{},work or budget())
+    result=candidate._CellMembership(cells,[],[],{},work or budget())
+    # This helper specifically measures an already built private X query.
+    list(result._candidates([-2,0,-1,1]))
+    return result
 
 
 def test_static_x_tree_matches_bruteforce_inclusive_oracle_with_ties_and_nested_intervals():
@@ -152,17 +155,100 @@ def test_disjoint_queries_visit_logarithmic_paths_not_all_cells(count):
         assert index.budget.used-before<=4*math.ceil(math.log2(count))+8
 
 
-def test_broadphase_is_charged_before_y_filter_or_sat(monkeypatch):
+def test_broadphase_is_charged_before_x_filter_or_sat(monkeypatch):
     index=xindex([(0,10)]*100)
     class Trap(dict):
-        def __getitem__(self,key):pytest.fail('Y/SAT read before incidence precharge')
+        def __getitem__(self,key):pytest.fail('X/SAT read before incidence precharge')
     index.cells={i:Trap() for i in index.cells}
     index.budget.limit=index.budget.used+2
-    with pytest.raises(roles.RoleLimit):next(index._hits([2,20,3,21]))
-    monkeypatch.setattr(candidate,'_intersects',lambda *a:pytest.fail('SAT for Y-disjoint cells'))
+    with pytest.raises(roles.RoleLimit):next(index._hits([20,2,21,3]))
+    monkeypatch.setattr(candidate,'_intersects',lambda *a:pytest.fail('SAT for X-disjoint cells'))
     index=xindex([(0,10)]*100);before=index.budget.used
-    assert list(index._hits([2,20,3,21]))==[]
+    assert list(index._hits([20,2,21,3]))==[]
     assert index.budget.used-before>=6*100
+
+
+def x_only_hits(self,box):
+    """Prior broadphase oracle; native SAT and containment are unchanged."""
+    for index in self._candidates(box):
+        self.budget.add(4);cell=self.cells[index];bounds=cell['bounds']
+        if box[3]<bounds[1] or box[1]>bounds[3]:continue
+        if candidate._intersects(box,cell,self.budget):yield index
+
+
+def membership_snapshot(value):
+    envelopes={i:value.envelope_owned(i) for i in value.cells}
+    return (value.contacts,value.inventory,value.ownership,value.unsafe,envelopes)
+
+
+@pytest.mark.parametrize('shared',[False,True])
+def test_y_pruning_preserves_all_contacts_inventory_ambiguity_and_envelopes(monkeypatch,shared):
+    obs,geom=owned(shared=shared)
+    rng=random.Random(148)
+    for i in range(100):
+        x,y=rng.randint(0,390),rng.randint(0,255)
+        obs['words'].append({'id':f'OWNED:{i}','box':[x,y,x+20,y+20]})
+    # Exact border/corner contacts, crossing multiple cells, and alias cells.
+    obs['words'] += [{'id':f'edge:{i}','box':box} for i,box in enumerate(
+        [[99,99,101,101],[0,10,10,20],[95,150,205,180],[5,5,410,270]])]
+    duplicate=copy.deepcopy(geom['cells'][0]);geom['cells'].append(duplicate)
+    current=member(obs,geom)
+    with monkeypatch.context() as patches:
+        patches.setattr(candidate._CellMembership,'_hits',x_only_hits)
+        prior=member(obs,geom)
+        expected=membership_snapshot(prior)
+    assert membership_snapshot(current)==expected
+
+
+def test_y_interval_query_matches_inclusive_oracle_and_prunes_other_rows():
+    cells=[{'index':i,'sides':[4*i+j for j in range(4)],
+            'bounds':[0,i*4,10,i*4+2]} for i in range(256)]
+    index=candidate._CellMembership(cells,[],[],{},budget())
+    for low,high in [(0,0),(2,4),(-1,0),(100,117),(2000,2100)]:
+        got=list(index._range_candidates([0,low,1,high],index.y_tree,1))
+        assert sorted(got)==[c['index'] for c in cells
+            if not(high<c['bounds'][1] or low>c['bounds'][3])]
+    before=index.budget.used
+    assert list(index._range_candidates([0,401,1,401],index.y_tree,1))==[100]
+    assert index.budget.used-before<=4*math.ceil(math.log2(len(cells)))+8
+
+
+@pytest.mark.parametrize('shared',[False,True])
+def test_y_query_preserves_whole_generated_candidate_and_validator(monkeypatch,shared):
+    obs,geom=owned(shared=shared)
+    current=candidate.construct(obs,geom)
+    record={'sha256':'a'*64,'pages':1,'scan':{}}
+    assert candidate.validate(current,record,obs)==current
+    with monkeypatch.context() as patches:
+        patches.setattr(candidate._CellMembership,'_hits',x_only_hits)
+        prior=candidate.construct(obs,geom)
+        assert candidate.validate(current,record,obs)==current
+    # The real work count changes; its three enclosing seals necessarily do
+    # too. Every semantic/source field and every other metadata field is exact.
+    for entry in (current,prior):
+        del entry['content_sha256'],entry['proposal_sha256']
+        del entry['proposal']['charged_work'],entry['proposal']['content_sha256']
+    assert current==prior
+
+
+def test_pending_whole_encoded_owned_record_keeps_all_fields_flags_and_old_intent():
+    import developaid_contract_scan_body_cache as cache
+    import developaid_contract_scan_rds_candidates as pending
+    obs,geom,entry,record=built()
+    record.update(estimates=[{'OWNED_active':True}],schedule={'OWNED_choice':True})
+    legacy={**record,'scan_source_quotes':[obs],'scan_table_observations':[entry]}
+    marker={'reader_version':cache.VERSION,'financial_adoption':False,'header_approval':False,
+            'source_sha256':record['sha256'],'total_pages':1}
+    encoded={**record,**cache.component(marker,cache.pack([(obs,entry)]))}
+    before=copy.deepcopy(encoded)
+    actual=pending.propose(encoded);expected=pending.propose(legacy)
+    assert encoded==before
+    assert all(actual[key] is False for key in pending.FLAGS)
+    assert actual['conservation']['source_band_count']==len(entry['proposal']['rows'])
+    assert actual['source']['page_coverage_complete'] is True
+    for value in (actual,expected):
+        del value['charged_work'],value['content_sha256']
+    assert actual==expected
 
 
 def test_preappend_charge_prevents_partial_word_inventory(monkeypatch):

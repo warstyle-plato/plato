@@ -116,11 +116,14 @@ class _CellMembership:
                 budget.add(2);self.unsafe.update((aliases[key],cell['index']))
             else:
                 budget.add();aliases[key]=cell['index']
+        # The ordinary contact query only needs Y. Keep the private X query
+        # available, but do not sort/build an index no consumer requested.
+        self.tree=None;self._x_ready=False
         count=2*len(cells)
         budget.add(count+2*count*(max(2,count).bit_length()+1))
         endpoints=sorted((cell['bounds'][side],side,cell['index'])
-            for cell in cells for side in (0,2))
-        self.tree=self._build(endpoints)
+            for cell in cells for side in (1,3))
+        self.y_tree=self._build(endpoints,1)
         for word in words:
             budget.add();box=word.get('box')
             r._need(isinstance(box,list) and len(box)==4 and all(r._finite(n) for n in box)
@@ -141,7 +144,7 @@ class _CellMembership:
             else:
                 budget.add();self.ownership[word['id']]=None
 
-    def _build(self, endpoints):
+    def _build(self, endpoints, axis=0):
         if not endpoints:return None
         budget=self.budget
         # All temporary map/list slots are reserved before partitioning.
@@ -149,52 +152,62 @@ class _CellMembership:
         center=endpoints[len(endpoints)//2][0];disposition={}
         for _,side,index in endpoints:
             budget.add()
-            if side==0:
+            if side==axis:
                 bounds=self.cells[index]['bounds']
-                disposition[index]=-1 if bounds[2]<center else 1 if bounds[0]>center else 0
+                disposition[index]=-1 if bounds[axis+2]<center else 1 if bounds[axis]>center else 0
         left=[];right=[];low=[];high=[]
         for endpoint in endpoints:
             budget.add();_,side,index=endpoint;kind=disposition[index]
             if kind<0:left.append(endpoint)
             elif kind>0:right.append(endpoint)
-            elif side==0:low.append(endpoint)
+            elif side==axis:low.append(endpoint)
             else:high.append(endpoint)
         r._need(bool(low),'candidate_interval_partition')
         # Filtering preserves the one initial endpoint sort; no per-node sort.
         budget.add(len(low)+len(high)+1)
         node=(center,tuple(low),tuple(reversed(high)))
         del endpoints,disposition,low,high
-        return (*node,self._build(left),self._build(right))
+        return (*node,self._build(left,axis),self._build(right,axis))
 
     def _candidates(self, box):
+        if not self._x_ready:
+            count=2*len(self.cells)
+            self.budget.add(count+2*count*(max(2,count).bit_length()+1))
+            endpoints=sorted((cell['bounds'][side],side,cell['index'])
+                for cell in self.cells.values() for side in (0,2))
+            self.tree=self._build(endpoints);self._x_ready=True
+        yield from self._range_candidates(box,self.tree,0)
+
+    def _range_candidates(self, box, tree, axis):
         budget=self.budget
         def visit(node):
             budget.add()
             if node is None:return
             center,low,high,left,right=node
-            if box[2]<center:
+            if box[axis+2]<center:
                 for endpoint in low:
                     budget.add()
-                    if endpoint[0]>box[2]:break
+                    if endpoint[0]>box[axis+2]:break
                     budget.add();yield endpoint[2]
                 yield from visit(left)
-            elif box[0]>center:
+            elif box[axis]>center:
                 for endpoint in high:
                     budget.add()
-                    if endpoint[0]<box[0]:break
+                    if endpoint[0]<box[axis]:break
                     budget.add();yield endpoint[2]
                 yield from visit(right)
             else:
                 for endpoint in low:
                     budget.add(2);yield endpoint[2]
                 yield from visit(left);yield from visit(right)
-        yield from visit(self.tree)
+        yield from visit(tree)
 
     def _hits(self, box):
-        for index in self._candidates(box):
-            # The incidence is charged by _candidates BEFORE even the Y filter.
+        for index in self._range_candidates(box,self.y_tree,1):
+            # Inclusive Y intervals discard only provably disjoint cells;
+            # every remaining incidence is charged before X filtering/SAT.
             self.budget.add(4);cell=self.cells[index];bounds=cell['bounds']
-            if box[3]<bounds[1] or box[1]>bounds[3]:continue
+            if box[2]<bounds[0] or box[0]>bounds[2]:continue
             if _intersects(box,cell,self.budget):yield index
 
     def complete(self, index, ids):
