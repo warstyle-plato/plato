@@ -64,6 +64,8 @@ def test_valid_table_and_genuine_word_only_sources_keep_both_native_books(native
     meta = result['source_review_export'][variant]
     assert meta['available'] is True and meta['mode'] == 'source_review'
     assert meta['financial_available'] is False
+    meta = review.select_snapshot(result, PROJECT, CUT, CONTRACT, meta['revision'],
+                                 variant, rds_export.ExportProblem)
     raw = (gpr_export.workbook(meta, result) if variant == 'gpr'
         else rds_export.workbook(meta, result['rds_comparison'], []))
     book = load_workbook(io.BytesIO(raw))
