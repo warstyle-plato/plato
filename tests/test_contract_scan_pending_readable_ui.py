@@ -2,6 +2,7 @@
 import ast
 import copy
 import html
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -205,8 +206,40 @@ const obsoleteFeedbackCannotEnable=download.disabled;
     assert result['staleFinancialAllowsReview'] and result['obsoleteFeedbackCannotEnable']
 
 
+def inline_script_bodies(source):
+    class Scripts(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=False)
+            self.current = None
+            self.blocks = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == 'script':
+                self.current = [] if not any(name == 'src' for name, _ in attrs) else None
+
+        def handle_data(self, data):
+            if self.current is not None:
+                self.current.append(data)
+
+        def handle_endtag(self, tag):
+            if tag == 'script' and self.current is not None:
+                self.blocks.append(''.join(self.current))
+                self.current = None
+
+    parser = Scripts()
+    parser.feed(source)
+    parser.close()
+    return parser.blocks
+
+
+def test_inline_script_extraction_keeps_mixed_case_literals_and_skips_external_sources():
+    assert inline_script_bodies('<SCRIPT data-label="a>b">let x="&amp;";</ScRiPt>'
+        '<script SRC = "owned.js">external body</script>'
+        '<script>const y=2;</script>') == ['let x="&amp;";', 'const y=2;']
+
+
 def test_all_literal_page_inline_scripts_parse_without_app_import_or_execution():
-    blocks = re.findall(r'<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>', PAGE, re.S)
+    blocks = inline_script_bodies(PAGE)
     assert blocks
     for block in blocks:
         result = subprocess.run([NODE, '--check'], input=block, capture_output=True, text=True,

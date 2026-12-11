@@ -57,6 +57,7 @@ def _cards_from_produced(produced):
     from tests.test_monitor_cumulative_controls import CONTRACT
     import developaid_contract_scan_quote_export as review
     import developaid_contract_scan_table_observations as tables
+    import developaid_contract_scan_rds_review as pending_review
     import developaid_contract_scan as scan
 
     legacy = copy.deepcopy(produced)
@@ -69,6 +70,7 @@ def _cards_from_produced(produced):
         value['contract_id'] = CONTRACT
         value['gpr']['contract_id'] = CONTRACT
         value['scan_table_observations'] = tables.visible_previews(value)
+        value[pending_review.KEY] = pending_review.prepare(value['documents'])
         value['source_review_export'] = review.bindings(PROJECT, CUT, CONTRACT, value, {})
 
     assert produced['scan_body']['word_coverage_complete'] is True
