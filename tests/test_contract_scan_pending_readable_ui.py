@@ -151,6 +151,60 @@ const fallback=contractGprDownloadBinding()===review;
     assert not any(result['stale']+result['refused']+result['reviewRefused'])
 
 
+def test_choice_feedback_keeps_review_download_and_rechecks_after_pending_restoration():
+    source = '\n'.join(function(name) for name in ('contractGprExportVersionCurrent',
+        'contractGprExportAvailable', 'contractSourceReviewExportAvailable',
+        'contractGprDownloadBinding', 'syncContractGprChoiceFeedback'))
+    result = run(source, '''
+const download={disabled:true,isConnected:true}, input={disabled:false,isConnected:true};
+const chooser={disabled:false,isConnected:true};
+const host={setAttribute(){},querySelectorAll(selector){return selector==='input,button'?[download,input]:[]}};
+const review={schema:'contract-scan-source-review-export-v2',mode:'source_review',available:true,
+              financial_available:false,ticket:'OWNED'};
+const financial={schema:'contract-gpr-performance-xlsx-v15',mode:'active',draft:false,
+                 available:true,ticket:'OWNED'};
+let contractGprState={source:null},contractGprExport=null;
+let contractDocumentsState={sourceReviewExport:{gpr:review}};
+let contractGprChoiceFeedback={current:true,host,pending:false,kind:'bad',sha:'OWNED',text:'OWNED',
+                              values:new Map(),disabled:new Map()};
+function $(id){return id==='contractGprDownload'?download:id==='contractGprChooseSource'?chooser:null}
+function contractGprChoiceCurrent(operation){return operation===contractGprChoiceFeedback&&operation.current}
+function msg(){} function syncContractDocumentRecovery(){}
+syncContractGprChoiceFeedback();
+const failedChoiceStillAllowsReview=!download.disabled;
+// Restoring the previous disabled state must not override current availability.
+download.disabled=true;contractGprChoiceFeedback.pending=true;syncContractGprChoiceFeedback();
+const pendingBlocks=download.disabled&&input.disabled&&chooser.disabled;
+contractGprChoiceFeedback.pending=false;syncContractGprChoiceFeedback();
+const finishedAllowsReview=!download.disabled&&!input.disabled&&!chooser.disabled;
+// A binding withdrawn while the operation ran must stay unavailable afterwards.
+contractGprChoiceFeedback.pending=true;syncContractGprChoiceFeedback();
+contractDocumentsState={sourceReviewExport:{}};
+contractGprChoiceFeedback.pending=false;syncContractGprChoiceFeedback();
+const withdrawnReviewBlocked=download.disabled;
+const refused=[null,{}, {...review,ticket:''},{...review,financial_available:true},
+               {...review,schema:'contract-scan-source-review-export-v1'}].map(binding=>{
+  contractDocumentsState={sourceReviewExport:{gpr:binding}};syncContractGprChoiceFeedback();
+  return download.disabled;
+});
+contractGprState={source:{sha256:'OWNED'}};contractGprExport=financial;
+syncContractGprChoiceFeedback();const financialStillAllowed=!download.disabled;
+contractGprExport={...financial,schema:'contract-gpr-performance-xlsx-v14'};
+syncContractGprChoiceFeedback();const staleFinancialBlocked=download.disabled;
+contractDocumentsState={sourceReviewExport:{gpr:review}};
+syncContractGprChoiceFeedback();const staleFinancialAllowsReview=!download.disabled;
+contractGprChoiceFeedback.current=false;download.disabled=true;syncContractGprChoiceFeedback();
+const obsoleteFeedbackCannotEnable=download.disabled;
+({failedChoiceStillAllowsReview,pendingBlocks,finishedAllowsReview,withdrawnReviewBlocked,
+  refused,financialStillAllowed,staleFinancialBlocked,staleFinancialAllowsReview,obsoleteFeedbackCannotEnable});
+''')
+    assert result['failedChoiceStillAllowsReview']
+    assert result['pendingBlocks'] and result['finishedAllowsReview']
+    assert result['withdrawnReviewBlocked'] and all(result['refused'])
+    assert result['financialStillAllowed'] and result['staleFinancialBlocked']
+    assert result['staleFinancialAllowsReview'] and result['obsoleteFeedbackCannotEnable']
+
+
 def test_all_literal_page_inline_scripts_parse_without_app_import_or_execution():
     blocks = re.findall(r'<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>', PAGE, re.S)
     assert blocks
