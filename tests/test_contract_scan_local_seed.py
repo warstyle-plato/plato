@@ -26,9 +26,10 @@ def budget():return geometry.Budget(time.monotonic()+3)
 def test_exact_profile_keeps_matched_slope_and_recovers_full_owned_interval(family):
     dark=owned_mask(family);b=budget()
     candidates,reference=geometry._profiles(dark,{'h':0.,'v':0.},b)
-    selected=[(origin,slope)for axis,origin,slope in candidates if axis==family]
+    selected=[(origin,slope,span)for axis,origin,slope,span in candidates if axis==family]
     assert len(selected)==1
-    origin,seed_slope=selected[0]
+    origin,seed_slope,span_proposal=selected[0]
+    assert span_proposal is None  # This dense full-interval seed needs no window.
     assert origin==pytest.approx(35.0138201682957)
     assert seed_slope==pytest.approx(.0008097149880771353)
     # Default call reproduces9e's slope-loss behavior on the same source pixels.

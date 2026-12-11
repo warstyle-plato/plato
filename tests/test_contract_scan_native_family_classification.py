@@ -99,7 +99,10 @@ def test_existing_deadline_and_work_budget_still_refuse_before_a_result():
         classify([0.],[0.],budget=budget)
 
 
-def test_owned_mocked_native_seam_uses_actual_families_and_keeps_preview_literal(monkeypatch):
+@pytest.mark.parametrize('span_proposal',[None,{
+    'primary_interval':[0,2],'sparse_support_interval':[0,2],
+    'rejected_global_support_density':.5}])
+def test_owned_mocked_native_seam_uses_actual_families_and_keeps_preview_literal(monkeypatch,span_proposal):
     # Every raster/profile/fit/cell owner is mocked. This proves composition,
     # not source-pixel support or a successful observed source table.
     proposal={'status':'unaccepted_family_angles_candidate','hypothesis_kind':'rigid_rotation',
@@ -109,21 +112,28 @@ def test_owned_mocked_native_seam_uses_actual_families_and_keeps_preview_literal
     strokes=[geometry.RasterStroke(family,index,0.,1.,0,2,((0.,1.),(1.,1.)),
         2,0.,0.,0.,0.,2,0,angle) for index,(family,angle) in enumerate(angles)]
     monkeypatch.setattr(geometry.preview,'propose_from_mask',lambda *a,**k:proposal)
-    monkeypatch.setattr(geometry,'_profiles',lambda *a:([(s.family,0.,0.) for s in strokes],{'h':0.,'v':0.}))
+    span_before=copy.deepcopy(span_proposal)
+    monkeypatch.setattr(geometry,'_profiles',lambda *a:([(s.family,0.,0.,span_proposal) for s in strokes],{'h':0.,'v':0.}))
     def fitted(dark,family,origin,slope,index,budget,**kw):
+        assert kw['seed_slope']==0.
+        assert kw['primary_span']==(None if span_proposal is None else span_proposal['primary_interval'])
         return [strokes[index]],None
     monkeypatch.setattr(geometry,'_fit_and_support',fitted)
     passed=[]
-    def components(found,*args):
+    def components(found,*args,**kw):
+        assert kw=={'junctions':[]}
         passed.extend(found)
         return []
     monkeypatch.setattr(geometry,'_components',components)
     monkeypatch.setattr(geometry,'_cell_candidates',lambda *args:[])
+    monkeypatch.setattr(geometry,'_source_enclosures',lambda *args:[])
     page=geometry.Page('a'*64,1,'b'*64,2,2,300,0)
     result=geometry._observe_mask(object(),page,geometry.Budget(time.monotonic()+2),
         source_mode='L',encoding='png',png_dpi=None)
     assert passed==strokes
     assert proposal==before and result['proposal']==before
+    assert span_proposal==span_before
+    assert all(e.get('source_span_proposal')==span_proposal for e in result['anchor_fit_evidence'])
     assert result['full_resolution_validation']['native_family_classification'][
         'native_hypothesis_kind']=='bounded_two_family_shear'
     assert result['regions']==result['cells']==[]

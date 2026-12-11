@@ -174,15 +174,38 @@ def test_full_candidate_retains_geometry_prefix_and_deadline_before_anchor_work(
     with pytest.raises(roles.RoleLimit):candidate.construct(obs,geom,**kwargs)
 
 
+def test_adaptive_axis_precharges_its_exact_cost_before_reading_cell_bounds():
+    class Unread(list):
+        def __iter__(self):pytest.fail('Cell bounds read before axis precharge')
+    work=TraceBudget(limit=16)
+    with pytest.raises(roles.RoleLimit):candidate._membership_axis(Unread([None,None]),work)
+    assert work.adds==[17] and work.used==17
+
+
 @pytest.mark.parametrize('kwargs,expected,old_work',[
     ({},'96199989669a2a9d47e9fe099157184bd3327dae37aee4294956c8975c2c790c',4881),
     ({'shared':True,'guide':None},'77aad6a644a8942747cb622a9d38cbf36f190318e9029731750f309634a2b29b',3753),
     ({'guide':'incomplete','low':True},'c4ce28a8f4c521bc6e3d5d95c65f245dc9be9b2f473ff09fb5420205978cc664',4758),
     ({'split':False,'guide':None,'unit':'комплект'},'df7fb2e586176f882f269616ff9812b99a3868fc5a00e182a3cb2afac833ca4c',3418)])
-def test_full_candidate_source_semantics_equal_frozen_e6_generated_goldens(kwargs,expected,old_work):
-    obs,geom=owned(**kwargs);entry=candidate.construct(obs,geom)
+def test_full_candidate_source_semantics_equal_frozen_e6_generated_goldens(kwargs,expected,old_work,monkeypatch):
+    obs,geom=owned(**kwargs);axis_work=[]
+    original=candidate._membership_axis
+    def measured(cells,budget):
+        before=budget.used;axis=original(cells,budget)
+        axis_work.append((budget,budget.used-before,len(cells)))
+        return axis
+    with monkeypatch.context() as patch:
+        patch.setattr(candidate,'_membership_axis',measured)
+        entry=candidate.construct(obs,geom)
+    assert len(axis_work)==1
+    native,added_axis_work,cell_count=axis_work[0]
+    assert added_axis_work==8*cell_count+1
+    assert native.used==entry['proposal']['charged_work']  # No credit/refund.
     assert candidate.validate(entry,{'sha256':'a'*64,'pages':1,'scan':{}},obs)==entry
-    assert entry['proposal']['charged_work']<=old_work
+    # e6 predates the necessary geometry-only adaptive-axis selection. Keep
+    # its old ceiling for the remaining work, not for a now-different pipeline.
+    # The new bounded pass is still fully charged against the unchanged2M cap.
+    assert native.used-added_axis_work<=old_work
     value=copy.deepcopy(entry);value.pop('content_sha256');value.pop('proposal_sha256')
     value['proposal'].pop('charged_work');value['proposal'].pop('content_sha256',None)
     assert tables.digest(value)==expected

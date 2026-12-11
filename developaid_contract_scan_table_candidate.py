@@ -94,6 +94,22 @@ def _owner(box, cells, strokes, budget):
     return matches[0] if len(matches)==1 else None
 
 
+def _membership_axis(cells, budget):
+    """Charge the geometry-only adaptive choice separately from tree/query work."""
+    # Projected total interval length / axis span estimates overlap for point
+    # queries. Compare products (no division); ties retain the prior X choice.
+    budget.add(8*len(cells)+1)
+    low=[float('inf')]*2;high=[float('-inf')]*2;total=[0,0]
+    for cell in cells:
+        bounds=cell['bounds']
+        for axis in (0,1):
+            low[axis]=min(low[axis],bounds[axis]);high[axis]=max(high[axis],bounds[axis+2])
+            total[axis]+=bounds[axis+2]-bounds[axis]
+    span=[high[i]-low[i] for i in (0,1)]
+    return 1 if cells and span[1]>0 and (
+        span[0]<=0 or total[1]*span[0]<total[0]*span[1]) else 0
+
+
 class _CellMembership:
     """Ephemeral source-coverage index; never a persisted assertion or role parser."""
     def __init__(self, cells, words, strokes, page, budget):
@@ -116,19 +132,9 @@ class _CellMembership:
                 budget.add(2);self.unsafe.update((aliases[key],cell['index']))
             else:
                 budget.add();aliases[key]=cell['index']
-        # Select geometry sparsity, not semantic rows/columns. Projected total
-        # interval length / axis span estimates overlap for point queries.
-        # Compare products (no division); ties retain the prior X choice.
-        budget.add(8*len(cells)+1)
-        low=[float('inf')]*2;high=[float('-inf')]*2;total=[0,0]
-        for cell in cells:
-            bounds=cell['bounds']
-            for axis in (0,1):
-                low[axis]=min(low[axis],bounds[axis]);high[axis]=max(high[axis],bounds[axis+2])
-                total[axis]+=bounds[axis+2]-bounds[axis]
-        span=[high[i]-low[i] for i in (0,1)]
-        self.primary_axis=1 if cells and span[1]>0 and (
-            span[0]<=0 or total[1]*span[0]<total[0]*span[1]) else 0
+        # Geometry sparsity, never a semantic row/column choice. The charge
+        # remains in the SAME budget; exposing its boundary grants no refund.
+        self.primary_axis=_membership_axis(cells,budget)
         self.tree=self.y_tree=None;self._ready=set()
         self._tree(self.primary_axis)
         for word in words:
