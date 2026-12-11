@@ -352,8 +352,22 @@ def _unavailable(marker):
 
 class Reader:
     """Validate the stored DAG, then materialise one existing bounded view."""
-    def __init__(self, value, *, deadline=None, max_work=MAX_WORK):
-        self.budget=_Budget(deadline,max_work);budget=self.budget
+    def __init__(self, value, *, deadline=None, max_work=MAX_WORK, _budget=None):
+        if _budget is not None:
+            now=time.monotonic()
+            need(type(_budget)is _Budget
+                and type(_budget.limit)is int and 0<_budget.limit<=MAX_WORK
+                and type(_budget.used)is int and 0<=_budget.used<=_budget.limit
+                and type(_budget.deadline) in (int,float) and math.isfinite(_budget.deadline)
+                and now<_budget.deadline<=now+30
+                and type(max_work)is int and 0<max_work<=MAX_WORK
+                and (deadline is None or type(deadline) in (int,float) and math.isfinite(deadline)),
+                'body_cache_shared_budget')
+            limit=min(_budget.limit,max_work)
+            until=min(_budget.deadline,deadline if deadline is not None else float('inf'))
+            need(_budget.used<=limit and now<until,'body_cache_shared_budget')
+            _budget.limit=limit;_budget.deadline=until
+        self.budget=_budget if _budget is not None else _Budget(deadline,max_work);budget=self.budget
         fields={'schema','key_sets','nodes','pages','content_sha256'}
         need(type(value) is dict and (set(value)==fields or set(value)==fields|{'node_encoding'})
              and value['schema']==SCHEMA and ('node_encoding' not in value
@@ -513,7 +527,7 @@ def encoded(record):
     return type(marker) is dict and (marker.get('reader_version')==VERSION or 'body_cache' in marker)
 
 
-def page_views(record, *, tables=True, _progress=None):
+def page_views(record, *, tables=True, _progress=None, _budget=None):
     """Only new encoded records; legacy readers keep their existing branches."""
     marker=record.get('scan_body')
     need(type(marker) is dict and type(marker.get('reader_version')) is int
@@ -529,7 +543,7 @@ def page_views(record, *, tables=True, _progress=None):
     if marker.get('body_cache') is None:
         need(_unavailable(marker), 'body_cache_empty_state')
         return
-    reader=Reader(marker.get('body_cache'))
+    reader=Reader(marker.get('body_cache'),_budget=_budget)
     for page in reader.pages:
         need(page['page']<record['pages'], 'body_cache_page_binding')
         word=reader.view(page,'word');p=word.get('provenance')

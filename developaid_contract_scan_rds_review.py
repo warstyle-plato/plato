@@ -8,6 +8,7 @@ import developaid_contract_scan_body_cache as cache
 import developaid_contract_scan_quotes as quotes
 import developaid_contract_scan_rds_candidates as pending
 import developaid_contract_scan_table_roles as roles
+import developaid_contract_scan_evidence_catalogue as evidence_catalogue
 
 SCHEMA = 'contract-scan-rds-pending-review-v2'
 KEY = 'scan_rds_pending'
@@ -130,6 +131,15 @@ def _resolved(meta):
     return context
 
 
+def prepare_evidence(book,meta, *, text,problem):
+    try:
+        checked=_resolved(meta)
+        evidence_catalogue.prepare_sources(book,checked,encoder=_raw,text=text,problem=problem,notice=NOTICE)
+        return checked
+    except (pending.CandidateProblem,cache.CacheProblem,ValueError,KeyError,TypeError) as exc:
+        raise problem('Предложения скана недоступны: '+str(exc)) from None
+
+
 def append_sheet(book, meta, *, text, problem):
     """Common literal appendix for both export modes. No numeric coercion.
 
@@ -137,23 +147,15 @@ def append_sheet(book, meta, *, text, problem):
     only normalized summaries and exact catalogue refs; no whole expansion.
     """
     try:
-        checked = _resolved(meta)
+        checked = prepare_evidence(book,meta,text=text,problem=problem)
     except pending.CandidateProblem as exc:
         raise problem('Предложения скана недоступны: '+str(exc)) from None
     if checked is None or not checked['bundle']['sources']:
         return
-    total = getattr(book, '_developaid_scan_review_text_chars', 0)
     def put(sheet, row, column, value):
-        nonlocal total
         literal = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False,
             sort_keys=True, allow_nan=False, separators=(',', ':'))
-        literal = text(literal)
-        total += len(literal)
-        if total > quotes.MAX_TEXT:
-            raise problem('Текст проверки скана превышает допустимый объём.')
-        cell = sheet.cell(row, column, literal)
-        cell.data_type = 's'
-        book._developaid_scan_review_text_chars = total
+        evidence_catalogue.write(book,sheet,row,column,literal,text=text,problem=problem)
     sheet = book.create_sheet('Скан — предложения РДС')
     put(sheet, 1, 1, NOTICE)
     headers = ['Источник SHA256', 'Группа', 'Индекс', 'Тип', 'Причина',
@@ -179,16 +181,7 @@ def append_sheet(book, meta, *, text, problem):
                     put(sheet, row_index, column, literal)
                 row_index += 1
     sheet.freeze_panes = 'G3'
-    catalogue = book.create_sheet('Скан — каталог РДС')
-    put(catalogue, 1, 1, NOTICE)
-    put(catalogue, 2, 1, 'JSON UTF-8: соединить фрагменты столбца C по порядку для каждого источника.')
-    # Include every descriptor, source page/WORD/frame/cell and unknown audit
-    # operand. Chunks are storage boundaries, never omitted/truncated evidence.
-    row_index = 3
-    for source_index, item in enumerate(checked['bundle']['sources']):
-        literal = _raw({'proposal': item, 'record': checked['records'][source_index]}).decode('utf-8')
-        for chunk_index, start in enumerate(range(0, len(literal), 30_000)):
-            put(catalogue, row_index, 1, source_index)
-            put(catalogue, row_index, 2, chunk_index)
-            put(catalogue, row_index, 3, literal[start:start+30_000])
-            row_index += 1
+    # The exact old payload/chunks were written once before old WORD/table
+    # comments reference them. Keep the ordinary final sheet order unchanged.
+    catalogue=book[evidence_catalogue.TITLE]
+    book.move_sheet(catalogue,offset=len(book.worksheets)-1-book.worksheets.index(catalogue))

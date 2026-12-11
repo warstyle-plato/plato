@@ -498,11 +498,8 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         text=_text, number=_number, problem=ExportProblem)
     pending_export.append_gpr_review_sheet(book, meta.get('gpr_read_observations') or [],
         text=_text, number=_number, problem=ExportProblem)
-    scan_quote_export.append_review_sheet(book, meta.get('scan_source_quotes') or [],
-        text=_text, problem=ExportProblem)
-    scan_table_review.append_review_sheet(book, meta.get('scan_table_observations') or [],
-        text=_text, problem=ExportProblem, source_quotes=meta.get('scan_source_quotes') or [])
-    scan_rds_review.append_sheet(book, meta, text=_text, problem=ExportProblem)
+    scan_quote_export.append_scan_review_sheets(book,meta,meta.get('scan_source_quotes') or [],
+        text=_text,problem=ExportProblem)
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

@@ -13,6 +13,7 @@ import developaid_contract_scan_quotes as quotes
 import developaid_contract_scan_table_observations as scan_tables
 import developaid_contract_scan_table_review as scan_table_review
 import developaid_contract_scan_rds_review as scan_rds_review
+import developaid_contract_scan_evidence_catalogue as evidence_catalogue
 
 SCHEMA = 'contract-scan-source-review-export-v2'
 TITLE = 'Скан — текст'
@@ -90,19 +91,11 @@ def append_review_sheet(book, observations, *, text, problem):
     if not observations:
         return
     sheet = book.create_sheet(TITLE)
-    written = getattr(book, '_developaid_scan_review_text_chars', 0)
-    def put(row, column, value, note=''):
-        nonlocal written
-        value, note = text(value), text(note)
-        written += len(value) + len(note)
-        if written > quotes.MAX_TEXT:
-            raise problem('Текст проверки скана превышает допустимый размер.')
-        book._developaid_scan_review_text_chars = written
-        cell = sheet.cell(row, column, value)
-        cell.data_type = 's'  # OCR is always literal text, including =,+,-,@ prefixes.
+    def put(row, column, value, note='', selector=None, handle=None):
+        cell = evidence_catalogue.write(book,sheet,row,column,value,
+            note=note,reference=(handle,selector) if handle is not None and note else None,
+            text=text,problem=problem)
         cell.alignment = Alignment(vertical='top', wrap_text=True)
-        if note:
-            cell.comment = Comment(note, 'DevelopAid')
         return cell
     put(1, 1, quotes.NOTICE)
     put(2, 1, quotes.MODEL_NOTICE)
@@ -117,19 +110,17 @@ def append_review_sheet(book, observations, *, text, problem):
     row, total_words = 4, 0
     for observation in observations:
         source, quote = observation['source'], observation['quote']
-        p, amap = quote['provenance'], {a['word_id']: a for a in quote['assignments']}
-        fragments = {f['cell_id']: f for f in quote['cell_fragments']}
-        words = {w['id']: w for w in quote['words']}
+        p = quote['provenance']; notes=evidence_catalogue.WordNotes(quote)
+        amap,fragments,words=notes.assignments,notes.fragments,notes.words
+        handle=evidence_catalogue.attach_word(book,source,quote)
         first = True
-        for line in quote['lines']:
+        for line_index,line in enumerate(quote['lines']):
             row += 1
             ids = line['source_word_ids']
             total_words += len(ids)
             if total_words > quotes.MAX_WORDS:
                 raise problem('Слишком много слов для проверки скана.')
-            conflicts = {amap[wid].get('cell_id'): fragments[amap[wid]['cell_id']]['order_reason']
-                for wid in ids if amap[wid].get('cell_id') in fragments
-                and fragments[amap[wid]['cell_id']].get('order_reason')}
+            conflicts = notes.conflicts(line)
             unknown = line['order_reason'] is not None or bool(conflicts)
             content = (' | '.join(words[wid]['text'] for wid in ids) if unknown
                        else line['recognized_text'])
@@ -141,23 +132,14 @@ def append_review_sheet(book, observations, *, text, problem):
             count = sum(amap[wid].get('cell_id') is None for wid in ids)
             if count:
                 limitations.append('Не сопоставлено с ячейками: '+str(count)+' слов. Они сохранены в тексте.')
-            audit = {'native_line_identity': line['native_line_identity'],
-                'original_word_ids': ids, 'candidate_word_ids': line['ordered_word_ids'],
-                'order_reason': line['order_reason'], 'cell_order_limitations': conflicts,
-                'words': [words[wid] for wid in ids], 'assignments': [amap[wid] for wid in ids]}
             source_note = ''
             if first:
-                source_note = ('Номер страницы общего исходного документа не установлен. '
-                    'Диапазон страниц в имени файла не использован.\n'+
-                    '\n'.join(key+': '+str(value) for key, value in p.items())+
-                    '\nreader_result_sha256: '+str(quote['reader_result_sha256'])+
-                    '\nordering_result_sha256: '+str(quote['ordering_result_sha256'])+
-                    '\nlaunch_evidence: '+quote['launch_evidence'])
+                source_note = notes.source()
                 first = False
-            put(row, 1, source.get('filename') or source.get('title') or 'Исходный PDF', source_note)
+            put(row, 1, source.get('filename') or source.get('title') or 'Исходный PDF', source_note,
+                [0,p['local_page_zero_based']],handle)
             put(row, 2, str(p['local_page_zero_based']+1))
-            import json
-            put(row, 3, content, json.dumps(audit, ensure_ascii=False, allow_nan=False))
+            put(row, 3, content, notes.line(line_index),[1,p['local_page_zero_based'],line_index],handle)
             put(row, 4, ' '.join(limitations))
     for column, width in enumerate((38, 14, 100, 50), 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
@@ -169,6 +151,15 @@ def append_review_sheet(book, observations, *, text, problem):
     return sheet
 
 
+def append_scan_review_sheets(book,meta,observations, *, text,problem):
+    """One shared source operand/catalogue for both normal workbook seams."""
+    scan_rds_review.prepare_evidence(book,meta,text=text,problem=problem)
+    append_review_sheet(book,observations,text=text,problem=problem)
+    scan_table_review.append_review_sheet(book,meta.get('scan_table_observations') or [],
+        text=text,problem=problem,source_quotes=observations)
+    scan_rds_review.append_sheet(book,meta,text=text,problem=problem)
+
+
 def workbook(meta, *, text, problem, max_bytes):
     if (meta.get('schema') != SCHEMA or meta.get('mode') != 'source_review'
             or meta.get('financial_available') is not False or not meta.get('observations')):
@@ -177,10 +168,7 @@ def workbook(meta, *, text, problem, max_bytes):
     book.remove(book.active)
     book.properties.title = 'Распознанный текст скана — проверка источника'
     book.properties.creator = 'DevelopAid'
-    append_review_sheet(book, meta['observations'], text=text, problem=problem)
-    scan_table_review.append_review_sheet(book, meta.get('scan_table_observations') or [],
-        text=text, problem=problem, source_quotes=meta['observations'])
-    scan_rds_review.append_sheet(book, meta, text=text, problem=problem)
+    append_scan_review_sheets(book,meta,meta['observations'],text=text,problem=problem)
     output = io.BytesIO()
     book.save(output)
     raw = output.getvalue()

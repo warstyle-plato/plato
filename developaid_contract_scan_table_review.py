@@ -8,6 +8,7 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 import developaid_contract_scan_quotes as quotes
+import developaid_contract_scan_evidence_catalogue as evidence_catalogue
 from developaid_contract_scan_table_roles import ROLES
 
 TITLE = 'Скан — поля для проверки'
@@ -123,20 +124,11 @@ def append_review_sheet(book, observations, *, text, problem, source_quotes=None
     except quotes.QuoteProblem as exc:
         raise problem(str(exc)) from None
     sheet = book.create_sheet(TITLE)
-    written = getattr(book, '_developaid_scan_review_text_chars', 0)
-
-    def put(row, column, value, note=''):
-        nonlocal written
-        value, note = text(value), text(note)
-        written += len(value) + len(note)
-        if written > quotes.MAX_TEXT:
-            raise problem('Текст проверки скана превышает допустимый размер.')
-        book._developaid_scan_review_text_chars = written
-        cell = sheet.cell(row, column, value)
-        cell.data_type = 's'
+    def put(row, column, value, note='', selector=None, handle=None):
+        cell = evidence_catalogue.write(book,sheet,row,column,value,
+            note=note,reference=(handle,selector) if handle is not None and note else None,
+            text=text,problem=problem)
         cell.alignment = Alignment(vertical='top', wrap_text=True)
-        if note:
-            cell.comment = Comment(note, 'DevelopAid')
         return cell
 
     labels = ('Исходный файл', 'Страница файла', 'Строка источника', *LABELS, 'Ограничения')
@@ -150,28 +142,10 @@ def append_review_sheet(book, observations, *, text, problem, source_quotes=None
         source, proposal = item['source'], item['proposal']
         import developaid_contract_scan_continuation as continuation
         relation = item.get('continuation')
-        relation_sha = quotes.digest(relation) if relation else None
         page = proposal['local_page_zero_based'] + 1
         rows = proposal.get('rows') or []
-        # Header witnesses recur in every field. Keep one lossless catalogue
-        # per source page; field comments explicitly reference that catalogue.
-        # This shares evidence without spending the text cap on duplicate JSON.
-        paths, path_ids = [], {}
-        for entry in rows:
-            for field in entry['fields'].values():
-                path = field.get('label_path')
-                if path:
-                    key = json.dumps(path,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':'))
-                    if key not in path_ids:
-                        path_ids[key] = len(paths);paths.append(path)
-        catalogue = {'schema':'scan-field-label-path-catalogue-v1','source_sha256':source['sha256'],
-            'local_page_zero_based':page-1,'label_paths':paths} if paths else None
-        catalogue_sha = quotes.digest(catalogue) if catalogue else None
-        basis = {}
-        if catalogue:
-            basis.update(label_path_catalogue_sha256=catalogue_sha,label_path_catalogue=catalogue)
-        if relation:
-            basis.update(continuation_sha256=relation_sha,continuation=relation)
+        notes=evidence_catalogue.TableNotes(source['sha256'],proposal,relation)
+        handle=evidence_catalogue.attach_table(book,source,item)
         if not rows:
             row += 1
             put(row, 1, source.get('filename') or source.get('title') or 'Исходный PDF')
@@ -180,47 +154,23 @@ def append_review_sheet(book, observations, *, text, problem, source_quotes=None
         for number, entry in enumerate(rows, 1):
             row += 1
             put(row, 1, source.get('filename') or source.get('title') or 'Исходный PDF',
-                json.dumps(basis,ensure_ascii=False,allow_nan=False) if number == 1 and basis else '')
+                notes.basis() if number==1 else '',[2,page-1],handle)
             put(row, 2, str(page))
             if entry.get('kind') == 'header_annotation':
                 from developaid_contract_scan_table_candidate import annotation_text
-                put(row, 3, annotation_text(entry['header_annotation']), json.dumps({
-                    'source_sha256':source['sha256'], 'local_page_zero_based':page-1,
-                    'global_original_page':None, 'header_annotation':entry['header_annotation'],
-                    'word_observation_sha256':proposal['word_observation_sha256'],
-                    'geometry_observation_sha256':proposal.get('geometry_observation_sha256')},
-                    ensure_ascii=False,allow_nan=False))
+                put(row, 3, annotation_text(entry['header_annotation']),notes.annotation(number-1),
+                    [3,page-1,number-1],handle)
             else:
                 if unlabelled(item):
                     words = inventory.row(item, entry)
                     put(row, 3, ' | '.join(word['text'] for word in words) if words else
-                        NO_ATTACHED_WORDS, json.dumps({
-                            'source_sha256':source['sha256'], 'local_page_zero_based':page-1,
-                            'global_original_page':None, 'source_H_stroke_pair':entry['source_H_stroke_pair'],
-                            'source_word_ids':entry['source_word_ids'], 'unresolved_word_ids':entry['unresolved_word_ids'],
-                            'words':words, 'order_reason':'source_role_and_order_unconfirmed',
-                            'word_observation_sha256':proposal['word_observation_sha256'],
-                            'geometry_observation_sha256':proposal.get('geometry_observation_sha256')},
-                            ensure_ascii=False,allow_nan=False))
+                        NO_ATTACHED_WORDS,notes.band(number-1,words),[4,page-1,number-1],handle)
                 else:
                     put(row, 3, str(number)+' · не подтверждена как работа')
             for column, role in enumerate(ROLES, 4):
                 original_field = entry['fields'][role]
                 field = continuation.field(item, number-1, role, original_field)
-                note = {'source_sha256': source['sha256'], 'local_page_zero_based': page-1,
-                        'global_original_page': None, 'field_role': role, 'evidence': original_field,
-                        'word_observation_sha256': proposal['word_observation_sha256'],
-                        'geometry_observation_sha256': proposal.get('geometry_observation_sha256')}
-                if original_field.get('label_path'):
-                    key = json.dumps(original_field['label_path'],ensure_ascii=False,allow_nan=False,
-                        sort_keys=True,separators=(',',':'))
-                    note['evidence'] = {key:value for key,value in original_field.items() if key != 'label_path'}
-                    note.update(evidence_encoding='field-label-path-reference-v1',
-                        label_path_reference={'catalogue_sha256':catalogue_sha,'index':path_ids[key]})
-                if relation and relation['state'] == 'proposed' and role in relation['rows'][number-1]:
-                    note['continuation'] = {'relation_sha256':relation_sha,
-                        'field':relation['rows'][number-1][role]}
-                put(row, column, field_text(field), json.dumps(note, ensure_ascii=False, allow_nan=False))
+                put(row,column,field_text(field),notes.field(number-1,role),[5,page-1,number-1,role],handle)
             detail = (UNLABELLED_NOTICE+' Порядок слов не подтверждён; показаны отдельные слова через |.'
                 if unlabelled(item) else
                 'Предложение по подписи графы, геометрии и исходным словам; в расчёт не включено.')
