@@ -10,6 +10,7 @@ import developaid_contract_scan_quotes as quotes
 import developaid_contract_scan_quote_export as review
 import developaid_contract_comparison_export as rds_export
 import developaid_contract_gpr_export as gpr_export
+import developaid_contract_scan_rds_review as scan_rds_review
 from tests.contract_rds_fixtures import native_card, PROJECT, CUT, CONTRACT
 
 
@@ -175,6 +176,7 @@ def source_card(record=None):
         'documents': [record or quoted_record()], 'rds_comparison': {'available': False, 'detail': 'Нет действующей РДС.'},
         'gpr': {'project': PROJECT, 'contract_id': CONTRACT, 'guard': 'c'*64,
                 'source': None, 'schedule': None, 'preview': None}}
+    cached[scan_rds_review.KEY] = scan_rds_review.prepare(cached['documents'])
     cached['scan_source_quotes'] = quotes.visible_previews(cached)
     cached['comparison_export'] = rds_export.bind_snapshot(PROJECT, CUT, CONTRACT, cached, {})
     cached['gpr_export'] = gpr_export.bind_snapshot(PROJECT, CUT, CONTRACT, cached, {})

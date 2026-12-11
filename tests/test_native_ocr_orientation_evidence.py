@@ -9,7 +9,9 @@ import document_processing
 import pdf_ocr
 import developaid_contract_scan as scan
 import developaid_contract_scan_quotes as quotes
-from tests.test_contract_native_scan_producer import native_pages, profile, record, word_tsv, HEADER
+from tests.test_contract_native_scan_producer import (
+    native_pages, profile, record, stored_quotes, stored_tables, word_tsv, HEADER,
+)
 
 SOURCE = hashlib.sha256(b'%PDF-OWNED').hexdigest()
 GOOD = HEADER+'\nКачественный текст учебного примера сохраняется без изменения исходных слов.'
@@ -65,7 +67,7 @@ def test_measured_native_quality_beats_more_upside_down_gibberish_words(candidat
     assert decision['reason'] == 'quality_margin_supported' and decision['margin'] >= 10
     assert found['contract']['number'] == '12-ТСТ' and found['scan']['confirmed_at'] is None
     assert found['scan']['text'] == GOOD and scan.body_current(found)
-    quote, = found['scan_source_quotes']
+    quote, = stored_quotes(found)
     assert quote['provenance']['frame_sha256'] == hashlib.sha256(b'OWNED:0:90').hexdigest()
     assert decision['text_sha256'] == hashlib.sha256(GOOD.encode()).hexdigest()
 
@@ -107,8 +109,9 @@ def test_unresolved_page_is_read_and_literal_without_header_geometry_or_roles(ca
     assert files._requires_refresh(found) is False
     assert files._requires_selected_refresh(found, True) is False
     assert files._requires_selected_refresh(found, False) is False
-    assert found['scan_table_observations'][0]['proposal']['rows'] == []
-    quote, = found['scan_source_quotes']
+    table, = stored_tables(found)
+    assert table['proposal']['rows'] == []
+    quote, = stored_quotes(found)
     assert [w['text'] for w in quote['words']] == expected.split()
     assert any('ориентация и качество чтения не подтверждены' in w for w in found['warnings'])
     if kind == 'short_good':
@@ -119,7 +122,7 @@ def test_literal_zero_dash_formula_tokens_and_exact_selected_process_pair_surviv
     text = GOOD+'\n0 0.00 — =SUM(1,2) +cmd @literal'
     candidates['values'][0] = page(text)
     found = record()
-    quote, = found['scan_source_quotes']
+    quote, = stored_quotes(found)
     assert [w['text'] for w in quote['words']] == text.split()
     assert quote['financial_adoption'] is quote['text_accuracy_accepted'] is False
     assert found['scan_body']['orientation_decisions'][0]['tsv_sha256'] == quote['provenance']['tsv_sha256']

@@ -338,18 +338,25 @@ def test_ordinary_producer_cache_feeds_the_same_native_source_review_books(nativ
     import developaid_contract_gpr_export as gpr_export
     import developaid_contract_comparison_export as rds_export
     import developaid_contract_scan_quote_export as review
-    from tests.test_contract_scan_source_quotes import source_card
+    from tests.test_contract_scan_source_quotes import source_card, PROJECT, CUT, CONTRACT
     produced = record()
     cached = source_card(produced)
     meta = cached['source_review_export'][variant]
+    assert meta.get('available') is True, meta
     assert cached['comparison_export']['available'] is cached['gpr_export']['available'] is False
+    meta = review.select_snapshot(cached, PROJECT, CUT, CONTRACT, meta['revision'],
+                                 variant, rds_export.ExportProblem)
     raw = (gpr_export.workbook(meta, cached) if variant == 'gpr'
            else rds_export.workbook(meta, cached['rds_comparison'], []))
     book = load_workbook(io.BytesIO(raw))
     import developaid_contract_scan_table_review as table_review
-    assert book.sheetnames == [review.TITLE, table_review.TITLE]
+    import developaid_contract_scan_evidence_catalogue as catalogue
+    assert book.sheetnames == [review.TITLE, table_review.TITLE,
+                              'Скан — предложения РДС', catalogue.TITLE]
     assert 'Поля таблицы не определены' in book[table_review.TITLE]['N4'].value
-    audit = [json.loads(row[2].comment.text) for row in book.active if row[2].comment]
+    decoder = catalogue.CommentReader(book)
+    audit = [json.loads(decoder.resolve(row[2].comment.text))
+             for row in book[review.TITLE] if row[2].comment]
     listed = [word for row in audit for word in row['words']]
     canonical = [word for quote in stored_quotes(produced) for word in quote['words']]
     assert listed == canonical and len({w['id'] for w in listed}) == len(listed)
