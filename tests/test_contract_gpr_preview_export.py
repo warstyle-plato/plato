@@ -47,7 +47,7 @@ def test_exact_preview_draft_preserves_sources_flags_and_three_native_sheets(car
     before = copy.deepcopy(result)
     native = {p.name: p.read_bytes() for p in card[0].iterdir() if p.is_file()}
     meta = export.select_snapshot(result, PROJECT, CUT, ROW['id'], result['gpr_export']['revision'])
-    assert meta['schema'] == 'contract-gpr-performance-xlsx-v14'
+    assert meta['schema'] == 'contract-gpr-performance-xlsx-v15'
     assert meta['mode'] == 'preview' and meta['draft'] is True
     assert meta['gpr_binding']['source'] == result['gpr']['preview']['source']
     assert 'ЧЕРНОВИК' in meta['filename'] and 'contract-gpr-draft-' in export.disposition(meta)
