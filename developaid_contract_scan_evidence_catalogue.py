@@ -10,8 +10,11 @@ import developaid_contract_scan_body_cache as cache
 import developaid_contract_scan_quotes as quotes
 import developaid_contract_scan_table_observations as tables
 
-SCHEMA='scan-shared-source-catalogue-v2'
-COMMENT_SCHEMA='scan-evidence-ref-v2'
+SCHEMA='scan-shared-source-catalogue-v3'
+COMMENT_SCHEMA='scan-evidence-ref-v3'
+LEGACY_SCHEMA='scan-shared-source-catalogue-v2'
+LEGACY_COMMENT_SCHEMA='scan-evidence-ref-v2'
+ORDER_SCHEMA='scan-json-object-order-v1'
 TITLE='Скан — каталог РДС'
 CHUNK_CHARS=30000
 CELL_CHARS=32767
@@ -22,6 +25,54 @@ _STATE='_developaid_scan_evidence_catalogue'
 
 def _sha(raw):return hashlib.sha256(raw).hexdigest()
 def _json(value):return json.dumps(value,ensure_ascii=False,allow_nan=False)
+
+
+def _capture_order(value,budget):
+    """Only dictionary key order, in canonical-key traversal; no source values."""
+    key_sets=[];identifiers={};objects=[];pending=[value]
+    while pending:
+        budget.add();item=pending.pop()
+        if type(item)is dict:
+            budget.add(len(item)*(1+len(item).bit_length()))
+            keys=tuple(item)
+            if keys not in identifiers:
+                identifiers[keys]=len(key_sets);key_sets.append(list(keys))
+            objects.append(identifiers[keys])
+            pending.extend(item[key] for key in reversed(sorted(item)))
+        elif type(item)is list:
+            budget.add(len(item));pending.extend(reversed(item))
+    return {'schema':ORDER_SCHEMA,'key_sets':key_sets,'objects':objects}
+
+
+def _restore_order(value,recipe,budget):
+    """Rebuild the same typed JSON values with an explicit validated order."""
+    cache._raw(value,budget,logical=True);cache._raw(recipe,budget,logical=True)
+    if (type(recipe)is not dict or set(recipe)!={'schema','key_sets','objects'}
+            or recipe['schema']!=ORDER_SCHEMA or type(recipe['key_sets'])is not list
+            or type(recipe['objects'])is not list):raise ValueError('scan_evidence_json_order')
+    key_sets=recipe['key_sets'];objects=recipe['objects']
+    for keys in key_sets:
+        budget.add(1+len(keys) if type(keys)is list else 1)
+        if type(keys)is not list or any(type(key)is not str for key in keys) or len(set(keys))!=len(keys):
+            raise ValueError('scan_evidence_json_order_keys')
+    result=[None];pending=[(value,result,0)];position=0
+    while pending:
+        budget.add();item,parent,slot=pending.pop()
+        if type(item)is dict:
+            budget.add(len(item)*(1+len(item).bit_length()))
+            if position>=len(objects):raise ValueError('scan_evidence_json_order_count')
+            index=objects[position];position+=1
+            if type(index)is not int or not 0<=index<len(key_sets):raise ValueError('scan_evidence_json_order_index')
+            keys=key_sets[index]
+            if set(keys)!=set(item):raise ValueError('scan_evidence_json_order_members')
+            output={key:None for key in keys};parent[slot]=output
+            pending.extend((item[key],output,key) for key in reversed(sorted(item)))
+        elif type(item)is list:
+            budget.add(len(item));output=[None]*len(item);parent[slot]=output
+            pending.extend((item[index],output,index) for index in range(len(item)-1,-1,-1))
+        else:parent[slot]=item
+    if position!=len(objects):raise ValueError('scan_evidence_json_order_count')
+    return result[0]
 
 
 def _charge(book,count,problem):
@@ -207,7 +258,7 @@ class _Catalogue:
     def __init__(self,book, *, text,problem,notice):
         if TITLE in book.sheetnames:raise problem('Сохранённый каталог нельзя дополнять с новым счётчиком объёма.')
         self.book,self.text,self.problem=book,text,problem
-        self.sheet=book.create_sheet(TITLE);self.next_row=3;self.entries={};self.sources={};self.raw_ids={}
+        self.sheet=book.create_sheet(TITLE);self.next_row=3;self.entries={};self.sources={};self.raw_ids={};self.order_ids={}
         self.decoder=_Decoder(self.read_entry)
         self.put(1,1,notice);self.put(1,2,SCHEMA)
         self.put(2,1,'JSON UTF-8: соединить фрагменты столбца C по порядку для каждого источника.')
@@ -256,8 +307,26 @@ class _Catalogue:
         # operation guards; no JSON/string/numeric conversion is inferred.
         cache._raw(note,self.decoder.budget,logical=True)
         actual=self.decoder.note(key,selector)
-        if actual!=note:raise self.problem('Комментарий не восстанавливается из исходного каталога.')
-        return json.dumps([COMMENT_SCHEMA,key[0],key[1],selector,_sha(note.encode('utf-8'))],
+        order=None
+        if actual!=note:
+            # A canonical source payload preserves values/types, not insertion
+            # order of separately derived preview dictionaries. Store ONLY that
+            # formatting order; it is never a substitute source operand.
+            cache._raw(actual,self.decoder.budget,logical=True)
+            try:expected,value=json.loads(note),json.loads(actual)
+            except (ValueError,TypeError):
+                raise self.problem('Комментарий не восстанавливается из исходного каталога.') from None
+            if cache._raw(expected,self.decoder.budget,logical=True)!=cache._raw(value,self.decoder.budget,logical=True):
+                raise self.problem('Комментарий не восстанавливается из исходного каталога.')
+            recipe=_capture_order(expected,self.decoder.budget)
+            if _json(_restore_order(value,recipe,self.decoder.budget))!=note:
+                raise self.problem('Комментарий не восстанавливается из исходного каталога.')
+            raw=cache._raw(recipe,self.decoder.budget,logical=True)
+            identifier=self.order_ids.get(raw)
+            if identifier is None:
+                identifier='order:'+str(len(self.order_ids));self.order_ids[raw]=identifier
+            order=[identifier,self.add(identifier,'json_order',raw.decode('utf-8'))]
+        return json.dumps([COMMENT_SCHEMA,key[0],key[1],selector,_sha(note.encode('utf-8')),order],
                           ensure_ascii=False,separators=(',',':'))
 
     def raw_reference(self,note):
@@ -267,7 +336,7 @@ class _Catalogue:
         if identifier is None:
             identifier='comment:'+str(len(self.raw_ids));self.raw_ids[canonical]=identifier
         sha=self.add(identifier,'comment',note)
-        return json.dumps([COMMENT_SCHEMA,identifier,sha,None,_sha(note.encode('utf-8'))],separators=(',',':'))
+        return json.dumps([COMMENT_SCHEMA,identifier,sha,None,_sha(note.encode('utf-8')),None],separators=(',',':'))
 
 
 def prepare_sources(book,checked, *, encoder,text,problem,notice):
@@ -332,7 +401,7 @@ class CommentReader:
     """Offline reversible audit views, never financial/source adoption."""
     def __init__(self,book):
         sheet=book[TITLE]
-        if sheet.cell(1,2).value!=SCHEMA:raise ValueError('scan_evidence_schema')
+        if sheet.cell(1,2).value not in (SCHEMA,LEGACY_SCHEMA):raise ValueError('scan_evidence_schema')
         self.decoder=_Decoder(self._read);self.rows=[];characters=0
         # Freeze one private actual catalogue preimage for this read operation.
         # A subsequent operation uses a new reader, never a claimed SHA cache.
@@ -359,7 +428,7 @@ class CommentReader:
                     raise ValueError('scan_evidence_entry_size')
             current=(values[5],int(values[6]),int(values[7]),int(values[8]))
             if kind is None:kind,count,chars,size=current
-            if (current!=(kind,count,chars,size) or kind not in ('source','comment')
+            if (current!=(kind,count,chars,size) or kind not in ('source','comment','json_order')
                     or not 0<chars<=quotes.MAX_TEXT or not 0<size<=4*quotes.MAX_TEXT):
                 raise ValueError('scan_evidence_entry_binding')
             chunks.append(values[2])
@@ -371,9 +440,10 @@ class CommentReader:
     def resolve(self,note):
         try:ref=json.loads(note)
         except (ValueError,TypeError):return note
-        if not isinstance(ref,list) or not ref or ref[0]!=COMMENT_SCHEMA:return note
-        if len(ref)!=5:raise ValueError('scan_evidence_reference')
-        _,identifier,sha,selector,value_sha=ref;key=(identifier,sha)
+        if not isinstance(ref,list) or not ref or ref[0] not in (COMMENT_SCHEMA,LEGACY_COMMENT_SCHEMA):return note
+        if ref[0]==LEGACY_COMMENT_SCHEMA and len(ref)==5:ref=[*ref,None]
+        elif ref[0]!=COMMENT_SCHEMA or len(ref)!=6:raise ValueError('scan_evidence_reference')
+        _,identifier,sha,selector,value_sha,order=ref;key=(identifier,sha)
         if ((type(identifier)is not int or identifier<0) and
                 (type(identifier)is not str or not identifier.startswith('comment:') or not identifier[8:].isdecimal())):
             raise ValueError('scan_evidence_entry_identifier')
@@ -381,6 +451,15 @@ class CommentReader:
             raise ValueError('scan_evidence_reference_sha')
         kind,value=self.decoder.entry(*key)
         actual=value if kind=='comment' and selector is None else self.decoder.note(key,selector)
+        if order is not None:
+            if (kind!='source' or type(order)is not list or len(order)!=2 or type(order[0])is not str
+                    or not order[0].startswith('order:') or not order[0][6:].isdecimal()
+                    or type(order[1])is not str or not quotes.SHA.fullmatch(order[1])):
+                raise ValueError('scan_evidence_order_reference')
+            order_kind,literal=self.decoder.entry(*order)
+            if order_kind!='json_order':raise ValueError('scan_evidence_order_reference')
+            cache._raw(actual,self.decoder.budget,logical=True)
+            actual=_json(_restore_order(json.loads(actual),json.loads(literal),self.decoder.budget))
         cache._raw(actual,self.decoder.budget,logical=True)
         if _sha(actual.encode('utf-8'))!=value_sha:raise ValueError('scan_evidence_value_sha')
         return actual
@@ -389,7 +468,7 @@ class CommentReader:
 def resolve_comment(book,note):
     try:ref=json.loads(note)
     except (ValueError,TypeError):return note
-    if not isinstance(ref,list) or not ref or ref[0]!=COMMENT_SCHEMA:return note
+    if not isinstance(ref,list) or not ref or ref[0] not in (COMMENT_SCHEMA,LEGACY_COMMENT_SCHEMA):return note
     reader=getattr(book,'_developaid_scan_comment_reader',None)
     if reader is None:reader=CommentReader(book);book._developaid_scan_comment_reader=reader
     return reader.resolve(note)

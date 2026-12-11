@@ -20,6 +20,7 @@ import developaid_contract_comparison_export as rds
 from tests.test_contract_scan_body_cache import legacy_fixture
 from tests.test_scan_caption_guide_unit_candidate import owned,reseal_words
 from tests.test_contract_scan_rds_review import owned_record
+from tests.test_scan_document_continuation import document
 
 
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,allow_nan=False,separators=(',',':')).encode()
@@ -61,6 +62,89 @@ def crowded_word_record():
             'source_sha256':'f'*64,'total_pages':1}
     return {'sha256':'f'*64,'pages':1,'scan':{},'filename':'OWNED.pdf',
             **cache.component(marker,cache.pack([(word,candidate.construct(word,geometry))]))}
+
+
+def continuation_record(page=1):
+    legacy=document(page=page)
+    marker={'reader_version':cache.VERSION,'financial_adoption':False,'header_approval':False,
+        'source_sha256':legacy['sha256'],'total_pages':legacy['pages']}
+    record={key:legacy[key] for key in ('sha256','pages','scan','filename')}
+    record.update(cache.component(marker,cache.pack(list(zip(
+        legacy['scan_source_quotes'],legacy['scan_table_observations'])))))
+    return record
+
+
+@pytest.mark.parametrize('page',[1,2])
+def test_two_page_basis_keeps_native_json_order_and_all_old_comments_verbatim(page):
+    meta=source_meta(continuation_record(page));before=copy.deepcopy(meta);book=book_for(meta)
+    reader=evidence.CommentReader(book);row=4;ordered=[]
+    for item in meta['scan_table_observations']:
+        notes=evidence.TableNotes(item['source']['sha256'],item['proposal'],item.get('continuation'))
+        sheet=book[table_review.TITLE]
+        first=sheet.cell(row,1).comment
+        if notes.basis():
+            assert reader.resolve(first.text)==notes.basis()
+            if item.get('continuation'):
+                ref=json.loads(first.text);assert ref[5] is not None
+                ordered.append(first.text)
+        for index,source_row in enumerate(item['proposal']['rows']):
+            for column,role in enumerate(table_review.ROLES,4):
+                assert reader.resolve(sheet.cell(row+index,column).comment.text)==notes.field(index,role)
+        row+=len(item['proposal']['rows'])
+    assert len(ordered)==1 and meta==before
+    assert physical_text(book)==book._developaid_scan_review_text_chars<=quotes.MAX_TEXT
+    rows=list(book[evidence.TITLE].values)[2:]
+    source=json.loads(''.join(row[2] for row in rows if row[5]=='source'))
+    assert canonical(source)==canonical({'proposal':meta['_scan_rds_pending_context']['bundle']['sources'][0],
+        'record':meta['_scan_rds_pending_context']['records'][0]})
+    assert {row[5] for row in rows}=={'source','json_order'}
+    raw=io.BytesIO();book.save(raw);loaded=load_workbook(io.BytesIO(raw.getvalue()))
+    reopened=evidence.CommentReader(loaded)
+    for title in (exports.TITLE,table_review.TITLE):
+        for source_row in book[title]:
+            for cell in source_row:
+                current=loaded[title][cell.coordinate]
+                assert (current.value,current.data_type)==(cell.value,cell.data_type)
+                if cell.comment:assert reopened.resolve(current.comment.text)==reader.resolve(cell.comment.text)
+
+
+def test_order_recipe_preserves_only_key_order_without_changing_typed_values_or_spelling():
+    expected={'я':{'second':-0.0,'first':True},'a':[{'z':None,'value':'=1+1','b':0.0},False,0,2**60]}
+    original=json.dumps(expected,ensure_ascii=False,allow_nan=False)
+    stored=json.loads(canonical(expected));budget=cache._Budget()
+    recipe=evidence._capture_order(expected,budget)
+    restored=evidence._restore_order(stored,recipe,budget)
+    assert json.dumps(restored,ensure_ascii=False,allow_nan=False)==original
+    assert canonical(restored)==canonical(expected) and restored['я']['second'].hex()==(-0.0).hex()
+    assert set(recipe)=={'schema','key_sets','objects'}
+    assert '=1+1' not in canonical(recipe).decode() and str(2**60) not in canonical(recipe).decode()
+    with pytest.raises(cache.CacheProblem):evidence._capture_order(expected,cache._Budget(max_work=1))
+
+
+@pytest.mark.parametrize('change',['missing','bool_index','duplicate_keys','different_members','extra_object'])
+def test_order_recipe_incomplete_or_invalid_members_refuse(change):
+    value={'z':{'b':1,'a':None},'a':False};recipe=evidence._capture_order(value,cache._Budget())
+    if change=='missing':recipe['objects'].pop()
+    elif change=='bool_index':recipe['objects'][0]=False
+    elif change=='duplicate_keys':recipe['key_sets'][0].append(recipe['key_sets'][0][0])
+    elif change=='different_members':recipe['key_sets'][0][0]='OWNED different key'
+    else:recipe['objects'].append(0)
+    with pytest.raises(ValueError):evidence._restore_order(value,recipe,cache._Budget())
+
+
+def test_prior_v2_plain_source_refs_remain_offline_readable():
+    book=book_for(source_meta(owned_record()));book[evidence.TITLE].cell(1,2).value=evidence.LEGACY_SCHEMA
+    expected=[]
+    for title in (exports.TITLE,table_review.TITLE):
+        for row in book[title]:
+            for cell in row:
+                if cell.comment:
+                    ref=json.loads(cell.comment.text);assert ref[-1] is None
+                    ref[0]=evidence.LEGACY_COMMENT_SCHEMA
+                    cell.comment.text=json.dumps(ref[:-1],ensure_ascii=False,separators=(',',':'))
+                    expected.append(cell.comment.text)
+    reader=evidence.CommentReader(book)
+    assert all(isinstance(reader.resolve(note),str) for note in expected)
 
 
 def test_complete_one_catalogue_and_all_word_table_comments_resolve_verbatim():
