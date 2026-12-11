@@ -113,6 +113,38 @@ def test_native_upload_links_and_full_comparison_export(native):
         ROW['contract_date']=ROW_date
 
 
+def test_spreadsheet_act_survives_native_card_delivery_and_both_exports(native, monkeypatch):
+    from tests.test_contract_spreadsheet_ks2 import workbook
+    client, base, card = native
+    monkeypatch.setitem(ROW, 'contract_date', '2025-09-01')
+    monkeypatch.setitem(ROW, 'customer', 'ООО Учебный заказчик')
+    estimate = decoded(client, client.post('/monitor/contracts/card-v1/document-upload', json={**base,
+        'filename': 'Synthetic estimate.pdf', 'content_base64': base64.b64encode(estimate_pdf()).decode()}))
+    assert estimate['ok'], estimate.get('detail')
+    protected = {path.name: path.read_bytes() for path in card[0].iterdir() if path.is_file()}
+    raw = workbook(contractor=ROW['contractor'], contract_date=ROW['contract_date'], row=ROW)
+    uploaded = decoded(client, client.post('/monitor/contracts/card-v1/document-upload', json={**base,
+        'filename': 'Synthetic act.xlsx', 'content_base64': base64.b64encode(raw).decode()}))
+    assert uploaded['ok'], uploaded.get('detail')
+    record, = [item for item in uploaded['documents'] if item.get('original_format') == 'xlsx']
+    assert record['act']['positions'][0]['source']['cells']['quantity'] == 'E13'
+    assert (card[0]/(record['sha256']+'.xlsx')).read_bytes() == raw
+    assert all((card[0]/name).read_bytes() == content for name, content in protected.items())
+    opened = decoded(client, client.post('/monitor/contracts/card-v1/documents', json=base))
+    assert opened['ok'] and any(item.get('sha256') == record['sha256'] for item in opened['documents'])
+    for kind, key in (('gpr', 'gpr_export'), ('comparison', 'comparison_export')):
+        meta = opened[key]
+        assert meta['available'], meta.get('detail')
+        body = {**base, 'ticket': opened['ticket'], 'revision': meta['revision']}
+        if kind == 'comparison':
+            body['selected_tokens'] = meta['row_tokens']
+        response = client.post('/monitor/contracts/card-v1/'+kind+'.xlsx', json=body)
+        assert response.status_code == 200, response.text
+        exported = load_workbook(io.BytesIO(response.content))
+        assert exported.active.max_row > 1
+    assert all((card[0]/name).read_bytes() == content for name, content in protected.items())
+
+
 def test_native_scan_header_confirmation_full_ack(native):
     client,base,card=native
     # A source record of the existing synthetic graph is made an unconfirmed

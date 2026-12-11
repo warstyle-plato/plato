@@ -321,7 +321,8 @@ def guard(folders, *, _presentation=None):
                     raise ContractFilesProblem('Состав источников ГПР изменился во время чтения.')
                 inventory.append([folder.name, path.name, hashlib.sha256(raw).hexdigest()])
                 entries += 1
-        for path in sorted(folder.glob('*.pdf')):
+        for path in sorted(path for path in folder.glob('*')
+                           if path.suffix in {'.pdf', '.xls', '.xlsx'}):
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_BYTES:
                 raise ContractFilesProblem('Источник ГПР не подходит для ограниченной проверки.')

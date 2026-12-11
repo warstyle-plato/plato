@@ -20,7 +20,7 @@ import urllib.request
 import zipfile
 import developaid_contract_identity_store as ns
 
-SCHEMA = 'contract-disk-intake-v6'
+SCHEMA = 'contract-disk-intake-v7'
 API = 'https://cloud-api.yandex.net/v1/disk/public/resources'
 ACT_ROLES = {'Экономист', 'Сметчик'}
 ROLES = {'Юрист'} | ACT_ROLES
@@ -326,7 +326,7 @@ def native_hashes(project):
             count += 1
             need(count <= 500, 'Слишком много карточек для одной проверки источников.')
             hashes = set()
-            for path in card.glob('*.pdf'):
+            for path in (path for path in card.iterdir() if path.suffix in {'.pdf', '.xls', '.xlsx'}):
                 need(HASH.fullmatch(path.stem) and not path.is_symlink(), 'Исходник документа требует проверки.')
                 need(len(hashes) < 500, 'Слишком много исходников в одной карточке.')
                 if (card/(path.stem+'.json')).is_file():
@@ -386,17 +386,24 @@ def legal_identity(row):
 
 def known(entry, hashes):
     sha, project = entry['sha256'], hashes['project']
-    if entry['family'] == 'pdf':
+    if entry['family'] in {'pdf', 'ks2'}:
         family = entry.get('source_family') or [entry.get('contract_id')]
         owner = next((member for member in family if sha in hashes['documents'].get(member, set())), None)
         if owner is None:
             return False
         card = ns.project_root(project)/'contract_documents'/owner
-        raw = ns.read_bytes(card/(sha+'.pdf'), MAX_FILE)
         record = ns.read_bytes(card/(sha+'.json'), 16*1024*1024)
-        need(raw and hashlib.sha256(raw).hexdigest() == sha and record and json.loads(record).get('sha256') == sha,
-             'Сохранённый PDF не совпал с его отпечатком. Проверьте исходник карточки.')
-        if pdf_role_reason(entry, json.loads(record)):
+        need(record, 'Сохранённая карточка исходника отсутствует.')
+        record = ns.strict_json(record)
+        import developaid_contract_files as files
+        suffix = files.original_suffix(record)
+        need(suffix == '.pdf' if entry['family'] == 'pdf' else suffix in {'.xls', '.xlsx'},
+             'Формат сохранённого исходника не совпал с проверкой.')
+        raw = ns.read_bytes(card/(sha+suffix), MAX_FILE)
+        need(raw and hashlib.sha256(raw).hexdigest() == sha and record.get('sha256') == sha,
+             ('Сохранённый PDF' if suffix == '.pdf' else 'Сохранённый исходник')
+             + ' не совпал с его отпечатком. Проверьте исходник карточки.')
+        if pdf_role_reason(entry, record):
             return False
         return True
     if entry['identity'] not in hashes['ks6'].get(sha, set()):
@@ -449,6 +456,7 @@ def scan(project, source, cut, *, client=None, row_provider=None):
             matches = [] if common else match_rows(loc, candidates)
             suffix = PurePosixPath(item['filename']).suffix.lower()
             family = ('ks6' if purpose in {'ks6_book','summary_book'} and suffix in {'.xls','.xlsx','.xlsm'} else
+                      'ks2' if purpose == 'ks2_pdf' and suffix in {'.xls','.xlsx'} else
                       'pdf' if purpose in {'legal_pdf','ks2_pdf'} and suffix == '.pdf' else '')
             row = matches[0] if len(matches) == 1 else None
             scope = 'project' if common else row['id'] if row else ns.digest(dict(party=loc['party'], contract=loc['contract']))
@@ -460,7 +468,7 @@ def scan(project, source, cut, *, client=None, row_provider=None):
                 entry['kinds'].append(loc['kind'])
             if not family:
                 entry.update(status='review', reason='Excel-приложение сохранено на Диске, но его приём как РДС или ГПР пока не поддерживается. Это не КС-6; нужен отдельный поддерживаемый разбор.' if purpose=='legal_pdf' and suffix in {'.xls','.xlsx','.xlsm'} else
-                    'Для договора, допников, приложений и КС-2 нужен PDF; для КС-6 и общей сводной — XLS, XLSX либо XLSM.')
+                    'Для договора, допников и приложений нужен PDF; для КС-2 — PDF, XLS или XLSX; для КС-6 и общей сводной — XLS, XLSX либо XLSM.')
             elif not common and row is None:
                 entry.update(status='review', reason='Договор не найден однозначно. Сверьте реквизиты или сначала создайте карточку через приём исходного PDF.')
             elif family == 'ks6' and entry['sha256'] in hashes['ks6'] and not known(entry, hashes):
@@ -513,6 +521,21 @@ def check_ks6(entry, raw, row):
                  ledger.get('contract_date') == row.get('contract_date'),
                  'Реквизиты внутри КС-6а не совпадают с договором. Имя папки не подтверждает принадлежность файла.')
     return dict(kind='ks6', files=parsed['files'], ledgers=len(parsed['ledgers']), summary_contracts=len(parsed['summary_contracts']))
+
+
+def check_ks2(entry, raw, row):
+    import developaid_contract_spreadsheet_acts as spreadsheet_acts
+    record = spreadsheet_acts.document(entry['filename'], raw)
+    spreadsheet_acts.require_identity(record, row)
+    act = record['act']
+    need(bool(act.get('positions')) and not act.get('unread_positions'),
+         'В книге КС-2 есть непрочитанные позиции или не найдены объёмы. Сверьте исходные ячейки.')
+    need(not any((position.get('source') or {}).get('uncached_formulas') for position in act['positions']),
+         'В позициях КС-2 есть формулы без сохранённого результата. Откройте и сохраните книгу в Excel.')
+    need(all(act.get(key) is not None for key in ('number','date','start','finish','total')),
+         'В книге КС-2 не подтверждены номер, дата, отчётный период или итог акта.')
+    return dict(kind='ks2', acts=1, positions=len(act['positions']),
+                document=record, financial_acceptance=False)
 
 def pdf_party_proofs(raw, row):
     """Reuse native explicit party/role clauses; folder hints are not evidence."""
@@ -603,11 +626,13 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
             raw = client.download(view['source'],entry['locations'][0]['path'],entry['sha256'],entry['bytes'])
         need(len(raw) == entry['bytes'] and hashlib.sha256(raw).hexdigest() == entry['sha256'], 'Исходник не совпал с проверенным файлом.')
         try:
-            if entry['family'] == 'pdf':
+            if entry['family'] in {'pdf', 'ks2'}:
                 need(entry.get('source_family') == native_family(project,row), 'Состав исходных карточек изменился. Проверьте каталог заново.')
-            before = capture_source_guard(project,row,pdf=entry['family']=='pdf')
-            proof = check_pdf(entry,raw,native_owner(row)) if entry['family'] == 'pdf' else check_ks6(entry,raw,native_owner(row,execution=True))
-            after = capture_source_guard(project,row,pdf=entry['family']=='pdf')
+            before = capture_source_guard(project,row,pdf=entry['family'] in {'pdf', 'ks2'})
+            proof = (check_pdf(entry,raw,native_owner(row)) if entry['family'] == 'pdf' else
+                     check_ks2(entry,raw,native_owner(row)) if entry['family'] == 'ks2' else
+                     check_ks6(entry,raw,native_owner(row,execution=True)))
+            after = capture_source_guard(project,row,pdf=entry['family'] in {'pdf', 'ks2'})
             need(before == after, 'Источники изменились во время разбора. Повторите проверку.')
             entry.update(status='ready',proof=proof,source_policy=after)
         except ValueError as exc:
@@ -640,7 +665,7 @@ def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=No
             need(COMMON in entry['kinds'] or row and row_guard(row) == entry['row_guard'], 'Реквизиты договора изменились. Повторите проверку перед применением.')
             raw = ns.read_bytes(root/'bytes'/(entry['sha256']+'.bin'),MAX_FILE)
             need(raw and len(raw) == entry['bytes'] and hashlib.sha256(raw).hexdigest() == entry['sha256'], 'Проверенный оригинал отсутствует или изменился.')
-            if entry['family']=='pdf':
+            if entry['family'] in {'pdf', 'ks2'}:
                 need(entry.get('source_family') == native_family(project,row), 'Состав исходных карточек изменился. Проверьте каталог заново.')
             if known(entry,hashes):
                 outcomes.append(dict(id=entry['id'],status='already',sha256=entry['sha256']))
@@ -648,10 +673,12 @@ def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=No
             # Validate the entire batch before the first native business write.
             if entry['family'] == 'pdf':
                 check_pdf(entry,raw,native_owner(row))
+            elif entry['family'] == 'ks2':
+                check_ks2(entry,raw,native_owner(row))
             else:
                 check_ks6(entry,raw,native_owner(row,execution=True))
             pending.append((entry,raw,row))
-        documents = [(entry,raw,row) for entry,raw,row in pending if entry['family']=='pdf']
+        documents = [(entry,raw,row) for entry,raw,row in pending if entry['family'] in {'pdf', 'ks2'}]
         books = [(entry,raw) for entry,raw,_ in pending if entry['family']=='ks6']
         baselines, carried = {}, {}
         for entry,_,_ in documents:

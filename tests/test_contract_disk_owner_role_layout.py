@@ -143,7 +143,7 @@ def test_old_wrong_role_folders_are_visible_issues_without_download_or_admission
 @pytest.mark.parametrize('path',[
     '/Юрист/Учебный подрядчик/A-12/ГПР.xlsx',
     '/Юрист/Учебный подрядчик/A-12/Приложения/РДС.xlsm',
-    '/Сметчик/Учебный подрядчик/A-12/КС-2/Акт.xlsx',
+    '/Сметчик/Учебный подрядчик/A-12/КС-2/Акт.xlsm',
     '/Сметчик/Учебный подрядчик/A-12/КС-6/Ведомость.pdf',
 ])
 def test_wrong_file_family_is_held_without_reinterpreting_it_as_ks6(setup,path):

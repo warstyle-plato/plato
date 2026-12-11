@@ -1876,36 +1876,46 @@ def _act_layout(cells):
 _SECTION_TOTAL = re.compile(r'(?:итого|всего)\s+по\s+(?:под)?(?:раздел|глав)')
 
 
+def _act_location(page, source=None):
+    if source is not None:
+        return f'Лист «{source["sheet"]}», строка {source["row"]}'
+    return f'Стр. {page}'
+
+
 def _settle_heading(act, state, number=''):
     """A row with a volume but no cost is a heading only when the next row is numbered inside it (6.1 → 6.1.1)."""
     heading, state['heading'] = state['heading'], None
     if heading is None or (heading['number'] and number.startswith(heading['number'] + '.')):
         return
     if heading.get('zero_cost'):
-        warning = (f'Стр. {heading["page"]}: строка № {heading["order"]} акта «{heading["name"][:80]}» '
+        warning = (f'{_act_location(heading["page"], heading.get("source"))}: строка № {heading["order"]} акта «{heading["name"][:80]}» '
                    'не распознана как позиция: не хватает единицы, объёма или стоимости.')
         act['warnings'].append(warning)
         act.setdefault('unread_positions', []).append({
             'number': heading['number'], 'name': heading['name'], 'unit': '',
             'page': heading['page'], 'row': int(heading['order']), 'warning': warning,
-            'kind': 'incomplete_position'})
+            'kind': 'incomplete_position', **({'source': heading['source']} if 'source' in heading else {})})
         return
     state['group'] = heading['previous']
-    warning = (f'Стр. {heading["page"]}: у строки № {heading["order"]} акта «{heading["name"][:80]}» '
+    warning = (f'{_act_location(heading["page"], heading.get("source"))}: у строки № {heading["order"]} акта «{heading["name"][:80]}» '
                            'есть единица и объём, но нет цены и стоимости. Это не позиция, и это не заголовок '
                            'группы: следующая строка не входит в неё по номеру. Её объём не учтён.')
     act['warnings'].append(warning)
     act.setdefault('unread_positions', []).append({
         'number': heading['number'], 'name': heading['name'], 'unit': heading.get('unit') or '',
         'page': heading['page'], 'row': int(heading['order']), 'warning': warning,
-        'kind': 'unpriced_non_heading'})
+        'kind': 'unpriced_non_heading', **({'source': heading['source']} if 'source' in heading else {})})
 
 
-def _act_rows(cells, columns, page_number, act, state):
+def _act_rows(cells, columns, page_number, act, state, *, source_rows=None):
     """Positions of the act: a row with its number by order, unit, volume and cost; headings name their section."""
     money = columns['money']
     costs = money[len(money)//2:] if len(money) != 3 else money[2:]
-    for row in cells:
+    if source_rows is not None and len(source_rows) != len(cells):
+        raise ValueError('Происхождение строк акта не совпало с таблицей.')
+    for index, row in enumerate(cells):
+        source = source_rows[index] if source_rows is not None else None
+        location = _act_location(page_number, source)
         if len(row) <= money[-1] or not any(cell.strip() for cell in row):
             continue
         if state['table_total'] is not None:
@@ -1953,7 +1963,8 @@ def _act_rows(cells, columns, page_number, act, state):
             # Keep former parsed child fields unchanged; this is not a new work.
             _settle_heading(act, state, number)
             state['heading'] = {'order': order, 'number': number, 'name': name,
-                                'page': page_number, 'previous': state['group'], 'zero_cost': True}
+                                'page': page_number, 'previous': state['group'], 'zero_cost': True,
+                                **({'source': source} if source is not None else {})}
             continue
         if all(v is None and _space(row[n]) in ('', '-') for n, v in zip(money, values)):
             # A heading may give the volume of its works and leave the cost to them.
@@ -1965,26 +1976,28 @@ def _act_rows(cells, columns, page_number, act, state):
                 state['group'] = name
             if unit or quantity is not None:
                 state['heading'] = {'order': order, 'number': number if _CODE.match(number) else '', 'name': name,
-                                    'page': page_number, 'previous': previous, 'unit': unit}
+                                    'page': page_number, 'previous': previous, 'unit': unit,
+                                    **({'source': source} if source is not None else {})}
             continue
         _settle_heading(act, state, number)
         if not unit or quantity is None or amount['total'] is None:
-            warning = (f'Стр. {page_number}: строка № {order} акта «{name[:80]}» не распознана как '
+            warning = (f'{location}: строка № {order} акта «{name[:80]}» не распознана как '
                        'позиция: не хватает единицы, объёма или стоимости.')
             act['warnings'].append(warning)
             act.setdefault('unread_positions', []).append({
                 'number': number if _CODE.match(number) else '', 'name': name, 'unit': unit,
                 'page': page_number, 'row': int(order), 'warning': warning,
-                'kind': 'incomplete_position'})
+                'kind': 'incomplete_position', **({'source': source} if source is not None else {})})
             continue
         if not _CODE.match(number):
-            act['warnings'].append(f'Стр. {page_number}: у строки № {order} акта «{name[:80]}» нет номера позиции '
+            act['warnings'].append(f'{location}: у строки № {order} акта «{name[:80]}» нет номера позиции '
                                    'по смете: с расчётом договорной стоимости её не связать по номеру.')
         act['positions'].append({'row': int(order), 'number': number if _CODE.match(number) else '', 'name': name,
                                  'unit': unit, 'quantity': quantity,
                                  'quantity_basis': 'work' if work is not None else 'material',
                                  'quantity_material': material, 'unit_price': price, 'amount': amount,
-                                 'section': state['section'], 'group': state['group'], 'page': page_number})
+                                 'section': state['section'], 'group': state['group'], 'page': page_number,
+                                 **({'source': source} if source is not None else {})})
 
 
 def _act_positions(document, act):
@@ -2016,6 +2029,11 @@ def _act_positions(document, act):
         return
     _settle_heading(act, state)
     act['table_total'] = state['table_total']
+    _validate_act_positions(act)
+
+
+def _validate_act_positions(act):
+    """The same value/total checks for native PDF and spreadsheet act rows."""
     for position in act['positions']:
         price, amount = position['unit_price'], position['amount']
         for part in ('total', 'material', 'work'):

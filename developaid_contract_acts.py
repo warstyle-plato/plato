@@ -181,8 +181,9 @@ def accumulated(records: list[dict], cut: str) -> dict:
                                    "quantity_material": p.get("quantity_material"),
                                    "unit_price": dict(p.get("unit_price") or {}),
                                    "amount_components": dict(p.get("amount") or {}),
-                                   "source": {"sha256": record.get("sha256"), "page": p.get("page"),
-                                              "row": p.get("row")}})
+                                   "source": {**dict(p.get('source') or {}),
+                                              "sha256": record.get("sha256"), "page": p.get("page"),
+                                              "row": (p.get('source') or {}).get('row', p.get("row"))}})
     warnings = []
     for key in [k for k in positions if k[0] and not k[4]]:
         # A position read without its section joins the one section of the card with the same position.
