@@ -1980,6 +1980,103 @@ def change_snapshot_activity(project: str, snapshot_id: str, expected_revision: 
             return dict(snapshot_inventory(project), changed_snapshot_id=snapshot_id, restored=restore)
 
 
+def _history_zip_work(raw: bytes) -> tuple[int, int]:
+    """Only a resource inventory; the native ZIP reader still validates it."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            return len(entries), sum(entry.file_size for entry in entries if not entry.is_dir())
+    except (zipfile.BadZipFile, OSError):
+        raise LedgerConflict('Оригинал исторической ведомости не подтверждён.') from None
+
+
+def _legacy_history_hashes(project: str, root: Path, manifest_path: Path, manifest_pin: tuple,
+                           sources: list[dict], budget: dict) -> dict[str, str]:
+    """Prove missing legacy fingerprints from exact immutable member bytes.
+
+    This never reparses a workbook or rewrites a manifest. Removed snapshots
+    are deliberately treated like every other retained original.
+    """
+    import developaid_monitor_original_archive as original
+    original_pin = None
+    def unchanged(directory):
+        for name, pin in ((manifest_path.name, manifest_pin),
+                          (manifest_path.stem+'.zip', original_pin)):
+            current = original._at(directory, name)
+            if current is None or original._pin(current) != pin:
+                raise LedgerConflict('История исходных ведомостей изменилась во время проверки.')
+    try:
+        original._snapshot_id(manifest_path.stem)
+        with original._location(project, unchanged) as directory:
+            if original._pin(os.fstat(directory)) != original._pin(root.stat(follow_symlinks=False)):
+                raise LedgerConflict('Хранилище истории исходных ведомостей изменилось.')
+            unchanged_manifest = original._at(directory, manifest_path.name)
+            if unchanged_manifest is None or original._pin(unchanged_manifest) != manifest_pin:
+                raise LedgerConflict('История исходных ведомостей изменилась во время проверки.')
+            remaining = MAX_ARCHIVE_BYTES-budget['bytes']
+            if remaining <= 0:
+                raise LedgerConflict('История исходников превышает предел проверки оригиналов.')
+            raw, original_pin = original._read_at(directory, manifest_path.stem+'.zip',
+                min(original.MAX_ORIGINAL_BYTES, remaining), positive=True)
+            if hashlib.sha256(raw).hexdigest() != manifest_path.stem[11:]:
+                raise LedgerConflict('Оригинал исторической ведомости не совпал с её отпечатком.')
+            count, unpacked = _history_zip_work(raw)
+            if budget['files']+count > MAX_FILES or budget['unpacked']+unpacked > MAX_UNPACKED_BYTES:
+                raise LedgerConflict('История исходников превышает предел проверки оригиналов.')
+            budget['bytes'] += len(raw)
+            budget['files'] += count
+            budget['unpacked'] += unpacked
+            members = {name: hashlib.sha256(payload).hexdigest() for name, payload in
+                       _zip_members(raw, skip_unsupported=True) if payload is not None}
+            supported = [source for source in sources
+                         if PurePosixPath(source.get('filename') or '').suffix.lower() in SUPPORTED
+                         and not (source.get('filename') or '').startswith('__MACOSX/')]
+            names = [source.get('filename') for source in supported]
+            if len(set(names)) != len(names) or set(names) != set(members):
+                raise LedgerConflict('Файлы исторической ведомости не сопоставлены с оригиналом однозначно.')
+            for source in supported:
+                sha = source.get('sha256')
+                if source.get('status') != 'ignored' and sha not in (None, '') and sha != members[source['filename']]:
+                    raise LedgerConflict('Отпечаток файла исторической ведомости не совпал с оригиналом.')
+            return members
+    except (original.OriginalArchiveProblem, OSError):
+        raise LedgerConflict('Оригинал исторической ведомости не подтверждён.') from None
+
+
+def _history_file_hashes(project: str, root: Path, incoming: bytes) -> set[str]:
+    """All retained history, using a bounded original-only legacy proof."""
+    import developaid_contract_identity_store as identity_store
+    import developaid_monitor_original_archive as original
+    manifests = [path for path in root.glob('*.json') if re.fullmatch(r'\d{4}-\d{2}-\d{2}-[0-9a-f]{64}',path.stem)]
+    if len(manifests) > 128:
+        raise LedgerConflict('История снимков требует отдельной сверки.')
+    count, unpacked = _history_zip_work(incoming)
+    work = {'bytes': len(incoming), 'files': count, 'unpacked': unpacked}
+    seen, budget = set(), 0
+    for manifest_path in manifests:
+        try:
+            pin = original._pin(manifest_path.stat(follow_symlinks=False))
+        except FileNotFoundError:
+            raise LedgerConflict('История исходных ведомостей не подтверждена.') from None
+        raw = identity_store.read_bytes(manifest_path, MAX_PARSED_BYTES)
+        if raw is None:
+            raise LedgerConflict('История исходных ведомостей не подтверждена.')
+        budget += len(raw)
+        if budget > 64*1024*1024:
+            raise LedgerConflict('История снимков превышает предел проверки.')
+        sources = json.loads(raw).get('files') or []
+        relevant = [source for source in sources if source.get('status') != 'ignored'
+                    and PurePosixPath(source.get('filename') or '').suffix.lower() in SUPPORTED]
+        for source in relevant:
+            sha = source.get('sha256')
+            if sha not in (None, '') and (not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha)):
+                raise LedgerConflict('История исходных ведомостей не подтверждена.')
+        legacy = (_legacy_history_hashes(project, root, manifest_path, pin, sources, work)
+                  if any(source.get('sha256') in (None, '') for source in relevant) else {})
+        seen.update(source.get('sha256') or legacy[source['filename']] for source in relevant)
+    return seen
+
+
 def store_archive(project: str, data: bytes, taken_at: Any, filename: str = '', *, source_policy: dict | None = None) -> dict:
     day = _iso(taken_at)
     digest = hashlib.sha256(data).hexdigest()
@@ -1999,23 +2096,7 @@ def store_archive(project: str, data: bytes, taken_at: Any, filename: str = '', 
             # The native archive lock covers this last-state check and commit.
             # In particular a source removed after preflight cannot reappear in
             # a newly named archive or under a different snapshot date.
-            manifests = [path for path in root.glob('*.json') if re.fullmatch(r'\d{4}-\d{2}-\d{2}-[0-9a-f]{64}',path.stem)]
-            if len(manifests) > 128:
-                raise LedgerConflict('История снимков требует отдельной сверки.')
-            seen, budget = set(), 0
-            for manifest_path in manifests:
-                raw = identity_store.read_bytes(manifest_path, MAX_PARSED_BYTES)
-                if raw is None:
-                    raise LedgerConflict('История исходных ведомостей не подтверждена.')
-                budget += len(raw)
-                if budget > 64*1024*1024:
-                    raise LedgerConflict('История снимков превышает предел проверки.')
-                for source in json.loads(raw).get('files') or []:
-                    sha = source.get('sha256')
-                    if source.get('status') != 'ignored' and PurePosixPath(source.get('filename') or '').suffix.lower() in SUPPORTED:
-                        if not isinstance(sha,str) or not re.fullmatch(r'[0-9a-f]{64}',sha):
-                            raise LedgerConflict('История исходных ведомостей не подтверждена.')
-                        seen.add(sha)
+            seen = _history_file_hashes(project, root, data)
             incoming = {source.get('sha256') for source in parsed['files'] if source.get('sha256')}
             if incoming & seen:
                 raise LedgerConflict('Одна из ведомостей уже сохранена, в том числе среди исключённых снимков. Повторите проверку; автоматического восстановления нет.')

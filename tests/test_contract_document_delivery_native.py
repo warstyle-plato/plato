@@ -15,7 +15,7 @@ import main
 import developaid_contract_files as files
 import developaid_contract_gpr as gpr
 import developaid_monitor_contracts as contracts
-from tests.test_contract_relative_gpr_calendar import card, ROW, PROJECT, CUT, KEY
+from tests.test_contract_relative_gpr_calendar import card, ROW, PROJECT, CUT, KEY, complete_source_setup
 from tests.test_contract_documents_are_read_from_their_tables import estimate_pdf
 from tests.test_contract_logical_ownership import pair
 
@@ -68,7 +68,7 @@ def test_native_document_source_anchor_remove_restore_and_closed_exports(native)
     assert client.post('/monitor/contracts/gpr.xlsx',json=gpr_body).status_code==409
     result=client.post('/monitor/contracts/card-v1/gpr.xlsx',json=gpr_body)
     assert result.status_code==200,result.text
-    assert load_workbook(io.BytesIO(result.content)).sheetnames==['ГПР','Выполнение','Численность подрядчика']
+    assert load_workbook(io.BytesIO(result.content)).sheetnames==['ГПР','Выполнение','ГПР — условия начала','Численность подрядчика']
     comparison={**base,'ticket':changed['ticket'],'revision':changed['comparison_export'].get('revision','f'*64),
                 'selected_tokens':changed['comparison_export'].get('row_tokens',[])}
     # This fixture has no estimate; native comparison export has the same
@@ -119,6 +119,7 @@ def test_native_scan_header_confirmation_full_ack(native):
     # scan fixture; native confirm_scan owns all header write semantics.
     source=files._stored(card[0]/(card[1]+'.json'))
     source['scan']={'read':{'contract':source['contract']},'confirmed_at':None,'page':1}
+    complete_source_setup(source)
     files._json(card[0]/(card[1]+'.json'),source)
     before=files._stored(card[0]/(card[1]+'.json'))
     confirmed=decoded(client,client.post('/monitor/contracts/card-v1/document-confirm',json={**base,

@@ -22,6 +22,7 @@ from developaid_contract_rds import LAYOUT, FIELDS, SCHEDULE_REPORTING_SCHEMA, r
 from developaid_contract_fact import _money
 import developaid_contract_estimate_discovery as estimate_discovery
 import developaid_contract_pending_export as pending_export
+import developaid_contract_gpr as gpr
 
 SCHEMA = "contract-rds-plan-fact-export-v11"
 # One column map owns ordering, formulas and widths for all monetary components.
@@ -79,6 +80,13 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
     discoveries = estimate_discovery.visible_previews(result)
     if discoveries:
         context['estimate_discoveries'] = discoveries
+    observations = gpr.visible_read_observations(result)
+    if observations:
+        context['gpr_read_observations'] = observations
+    import developaid_contract_relative_start as relative_start
+    conditions = relative_start.visible_previews(result)
+    if conditions:
+        context['relative_start_conditions'] = conditions
     if result.get("source_correction"):
         context["source_correction"] = result["source_correction"]
     if result.get('gpr'):
@@ -460,6 +468,10 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
     sheet.oddFooter.center.text = 'Страница &P из &N'
     pending_export.append_review_sheet(book, meta.get('estimate_discoveries') or [],
         text=_text, number=_number, problem=ExportProblem)
+    pending_export.append_gpr_review_sheet(book, meta.get('gpr_read_observations') or [],
+        text=_text, number=_number, problem=ExportProblem)
+    pending_export.append_relative_start_conditions(book, meta.get('relative_start_conditions') or [],
+        text=_text, problem=ExportProblem)
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

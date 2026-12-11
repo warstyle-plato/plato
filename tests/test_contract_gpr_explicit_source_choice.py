@@ -13,7 +13,7 @@ import developaid_contract_files as files
 import developaid_contract_gpr as gpr
 import developaid_contract_gpr_export as export
 import developaid_monitor_contracts as contracts
-from tests.test_contract_relative_gpr_calendar import (card, record, ROW, PROJECT, CUT, KEY, finished)
+from tests.test_contract_relative_gpr_calendar import (card, record, ROW, PROJECT, CUT, KEY, finished, complete_source_setup)
 
 
 def twins(card, pending=False):
@@ -92,6 +92,7 @@ def test_older_future_removed_unconfirmed_or_unsigned_cannot_be_selected(card,wh
         value=files._stored(folder/(wanted+'.json'))
         if which=='removed':value['removed_at']='2026-02-10T00:00:00+00:00'
         else:value['scan']={'confirmed_at':'not-a-timestamp' if which=='malformed_confirmation' else None,'manual_note':'not confirmed'}
+        complete_source_setup(value)
         files._json(folder/(wanted+'.json'),value)
     current=files.listing(PROJECT,ROW['id'],CUT)
     with pytest.raises(files.ContractFilesProblem):activate(current,wanted,signed=which!='unsigned')
@@ -119,6 +120,7 @@ def test_recorded_choice_component_change_requires_new_review(card,change):
     elif change=='confirmation':value['scan']={'confirmed_at':'2026-02-08T00:00:00+00:00'}
     elif change=='withdrawal':value['removed_at']='2026-02-10T00:00:00+00:00'
     else:value['agreement']['number']='9'
+    complete_source_setup(value)
     files._json(path,value)
     assert (files.listing(PROJECT,ROW['id'],CUT)['gpr']['source'] or {}).get('sha256')!=second
 
@@ -130,6 +132,7 @@ def test_same_sort_order_is_not_same_legal_identity(card,kind):
         value=files._stored(folder/(sha+'.json'))
         if kind=='different_legal_DS':value['agreement']['number']=number
         elif sha==second:value['contract']['number']='OTHER'
+        complete_source_setup(value)
         files._json(folder/(sha+'.json'),value)
     current=files.listing(PROJECT,ROW['id'],CUT)
     assert all(not x['can_activate'] for x in current['gpr']['pending'])
@@ -169,7 +172,7 @@ def test_anchor_changes_do_not_invalidate_source_choice_component(card):
 
 
 def test_single_source_V1_activation_compatibility(card):
-    folder,sha,value=card;value['gpr_pending']=True;files._json(folder/(sha+'.json'),value)
+    folder,sha,value=card;value['gpr_pending']=True;complete_source_setup(value);files._json(folder/(sha+'.json'),value)
     current=files.listing(PROJECT,ROW['id'],CUT)
     chosen=activate(current,sha)
     event=gpr.events(folder)[0];event.pop('source_choice');event.pop('event_id');event['event_id']=gpr.digest(event)
@@ -194,7 +197,7 @@ def test_native_admin_choice_refreshes_control_and_denies_old_ticket(card,monkey
     exported=client.post('/monitor/contracts/gpr.xlsx',json={**base,'ticket':updated['ticket'],'revision':updated['gpr_export']['revision']})
     assert exported.status_code == 200
     workbook = load_workbook(io.BytesIO(exported.content))
-    assert workbook.sheetnames == ['ГПР', 'Выполнение', 'Численность подрядчика']
+    assert workbook.sheetnames == ['ГПР', 'Выполнение', 'ГПР — условия начала', 'Численность подрядчика']
     assert all(workbook[name].max_row > 1 for name in workbook.sheetnames)
 
 
@@ -291,6 +294,7 @@ def test_different_graphs_are_not_merged_or_chosen_by_equivalence(card):
     folder,_,_,first,second=twins(card)
     value=files._stored(folder/(first+'.json'));value['schedule']['lines'][0]['name']='Different actual source graph'
     value['schedule']['lines'][0]['relative_segments']=[{'start_day':8,'finish_day':14,'start_offset':7,'end_offset':14}]
+    complete_source_setup(value)
     files._json(folder/(first+'.json'),value)
     current=files.listing(PROJECT,ROW['id'],CUT);assert current['gpr']['source'] is None
     selected=activate(current,first)

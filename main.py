@@ -1383,12 +1383,14 @@ def _send_model_archive(chat_id: int) -> None:
         return
     _send_message(chat_id, "<i>Собираю Excel-модель…</i>")
     try:
-        model_bytes, model_filename, model_meta = core.build_project_workbook(
+        model_bytes, model_filename, model_meta = core.telegram_project_workbook(
+            chat_id,
             context.get("inputs") or {},
             context.get("tep") or {},
             context.get("rates") or [],
             context.get("phasing") or {},
             project_name=str(context.get("project_name") or ""),
+            cadastral_numbers=(context.get("session_data") or {}).get("cad") or [],
         )
     except Exception as exc:
         core._TELEGRAM_RUNTIME["last_error"] = "Модель: " + core._error_location(exc)
@@ -1398,9 +1400,8 @@ def _send_model_archive(chat_id: int) -> None:
             f"<i>{html.escape(core._error_location(exc)[:300])}</i>",
         )
         return
-    if model_meta.get("missing"):
-        core._TELEGRAM_RUNTIME["last_error"] = core.workbook_label(model_meta) + ", без соответствия: " + "; ".join(
-            str(item) for item in model_meta["missing"][:6])
+    if warning := core.workbook_warning(model_meta):
+        core._TELEGRAM_RUNTIME["last_error"] = warning
     core._telegram_send_document_bytes(
         chat_id, model_bytes, model_filename,
         caption=core.workbook_caption(model_meta),

@@ -281,3 +281,61 @@ def test_partial_or_malformed_parsed_contract_is_not_autoassigned(setup,monkeypa
     assert 'номер и дата договора' in staged['entries'][0]['reason']
     with pytest.raises(disk.DiskSourceProblem,match='Нет проверенных'):
         disk.apply('Fixture',staged['stage_token'])
+
+
+@pytest.mark.parametrize('stale_kind', ['changed', 'missing'])
+def test_stale_first_entry_does_not_read_it_or_starve_independent_second(setup, monkeypatch, stale_kind):
+    import developaid_contract_files as files
+    second_row = {**ROW, 'id': 'b'*64, 'contract': 'B-22'}
+    monkeypatch.setattr(disk, 'rows', lambda *a: [dict(ROW), dict(second_row)])
+    first_raw, second_raw = b'%PDF-first-fixture', b'%PDF-second-fixture'
+    first_path = next(iter(source(first_raw)))
+    second_path = next(iter(source(second_raw, number='B-22')))
+    client = Client({first_path: first_raw, second_path: second_raw})
+    view = disk.scan('Fixture', URL, '2026-11-25', client=client)
+    by_contract = {entry['contract_id']: entry for entry in view['entries']}
+    first, second = by_contract[ROW['id']], by_contract[second_row['id']]
+    assert first['status'] == second['status'] == 'new'
+    # Even a retained staging copy of the stale entry must not be read.
+    stale_path = disk.folder('Fixture')/'bytes'/(first['sha256']+'.bin')
+    disk.save(stale_path, first_raw, raw=True)
+    current = ([{**ROW, 'contract_date': '2026-02-02'}, dict(second_row)]
+               if stale_kind == 'changed' else [dict(second_row)])
+    monkeypatch.setattr(disk, 'rows', lambda *a: current)
+    guard_calls, cache_reads, parsed = [], [], []
+    real_guard, real_read = disk.row_guard, disk.ns.read_bytes
+    def guarded_row(row):
+        guard_calls.append(row['id'])
+        return real_guard(row)
+    def guarded_read(path, *args, **kwargs):
+        if str(path).endswith('.bin'):
+            cache_reads.append(str(path))
+            if str(path) == str(stale_path):
+                pytest.fail('stale entry reached retained source-byte read')
+        return real_read(path, *args, **kwargs)
+    def check_pdf(entry, raw, row):
+        assert entry['id'] == second['id'] and raw == second_raw and row == second_row
+        parsed.append(entry['id'])
+        return {'kind': 'pdf', 'fixture': 'independent-second'}
+    def no_import_or_apply(*args, **kwargs):
+        pytest.fail('staging must not import or apply sources')
+    monkeypatch.setattr(disk, 'row_guard', guarded_row)
+    monkeypatch.setattr(disk.ns, 'read_bytes', guarded_read)
+    monkeypatch.setattr(disk, 'check_pdf', check_pdf)
+    monkeypatch.setattr(disk, 'apply', no_import_or_apply)
+    monkeypatch.setattr(files, 'store', no_import_or_apply)
+    monkeypatch.setattr(ledgers, 'store_archive', no_import_or_apply)
+    staged = disk.stage('Fixture', view['revision'], [first['id'], second['id']], client=client)
+    assert [entry['id'] for entry in staged['entries']] == [first['id'], second['id']]
+    held, ready = staged['entries']
+    assert held['status'] == 'review'
+    assert held['reason'] == 'Реквизиты договора изменились. Проверьте каталог заново.'
+    assert 'proof' not in held and 'source_policy' not in held
+    assert ready['status'] == 'ready' and ready['proof']['fixture'] == 'independent-second'
+    assert guard_calls == ([ROW['id'], second_row['id']] if stale_kind == 'changed' else [second_row['id']])
+    assert cache_reads == [] and client.downloads == [second_path] and parsed == [second['id']]
+    saved = disk.load(disk.folder('Fixture')/'stages'/(staged['stage_token']+'.json'))
+    assert saved['entries'] == staged['entries'] and saved['catalog_revision'] == view['revision']
+    assert saved['scope'] == staged['scope'] == view['scope']
+    assert not list((monitor._project_dir('Fixture')/'contract_documents').glob('**/*.pdf'))
+    assert not ledgers.list_snapshots('Fixture')

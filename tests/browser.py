@@ -112,6 +112,16 @@ def chromium_or_skip() -> Path:
     return chrome
 
 
+def _shutdown_server(server, thread, port: int) -> None:
+    # Закрытая страница ещё не означает, что её /strategy-compare закончен.
+    # Пока запрос жив, он читает общие provider/path/env следующей проверки.
+    # Дожидаемся своего сервера и явно отказываем, если он не завершился.
+    server.should_exit = True
+    thread.join(timeout=60)
+    if thread.is_alive():
+        raise RuntimeError(f"сервер проверок на порту {port} не завершил свои запросы")
+
+
 @contextlib.contextmanager
 def serve(app, port: int):
     """Поднять приложение на 127.0.0.1:port и отдать адрес его корня.
@@ -142,14 +152,12 @@ def serve(app, port: int):
             break
         time.sleep(0.05)
     if not server.started:
-        server.should_exit = True
-        thread.join(timeout=10)
+        _shutdown_server(server, thread, port)
         raise RuntimeError(f"сервер проверок не поднялся на порту {port}")
     try:
         yield f"http://127.0.0.1:{port}"
     finally:
-        server.should_exit = True
-        thread.join(timeout=10)
+        _shutdown_server(server, thread, port)
 
 
 # ---------------------------------------------------------------------------

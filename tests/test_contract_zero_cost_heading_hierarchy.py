@@ -137,9 +137,9 @@ def test_unprinted_cached_total_stays_legacy_while_new_source_observation_is_pen
     folder=tmp_path/('c'*64);folder.mkdir();path=folder/(sha+'.json')
     (folder/(sha+'.pdf')).write_bytes(raw);files._json(path,record)
     calls=[];native=documents.read
-    def read(data):
+    def read(data, **kwargs):
         calls.append(data)
-        return native(data)
+        return native(data, **kwargs)
     monkeypatch.setattr(documents,'read',read)
     fresh=files._current(folder,sha);after=path.read_bytes()
     assert files._current(folder,sha)==fresh and path.read_bytes()==after
@@ -202,9 +202,9 @@ def test_hierarchy_only_refresh_keeps_native_price_approval_and_reader_witness(p
     files._json(path,old)
     before=copy.deepcopy(journal.load(PROJECT));evidence=identity.document_evidence(old,sha)
     calls=[];native=documents.read
-    def observed(data):
+    def observed(data, **kwargs):
         calls.append(data)
-        return native(data)
+        return native(data, **kwargs)
     monkeypatch.setattr(documents,'read',observed)
     for _ in range(2):
         current,=contracts.build(PROJECT,CUT,include_history=False)['rows']
