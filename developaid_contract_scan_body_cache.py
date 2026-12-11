@@ -7,6 +7,8 @@ renderer, OCR, role parser, financial interpretation or adoption operation.
 from __future__ import annotations
 
 import hashlib
+import base64
+import binascii
 import json
 import math
 import re
@@ -14,6 +16,7 @@ import time
 
 SCHEMA = 'contract-scan-body-dictionary-v1'
 NODE_ENCODING = 'native-scalars-v1'
+PACKED_REFS_ENCODING = 'native-varint-v2'
 VERSION = 6
 MAX_BYTES = 1024 * 1024
 MAX_NODES = 100_000
@@ -93,10 +96,56 @@ def _digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def _pack_refs(refs, budget):
+    # References are encoder-owned backwards IDs. Charge their walk and byte
+    # blocks before allocating the bounded temporary varint/base64 containers.
+    budget.add(len(refs)+2+(7*len(refs)+63)//64)
+    raw=bytearray()
+    for ref in refs:
+        while ref>=128:
+            raw.append((ref&127)|128);ref>>=7
+        raw.append(ref)
+    return base64.b64encode(raw).decode('ascii')
+
+
+def _unpack_refs(encoded, index, budget):
+    need(type(encoded) is str and len(encoded)<=4*MAX_NODES, 'body_cache_packed_refs')
+    budget.add(2+2*(len(encoded)+63)//64)
+    try:
+        raw=base64.b64decode(encoded,validate=True)
+    except (ValueError,UnicodeError,binascii.Error):
+        raise CacheProblem('body_cache_packed_refs') from None
+    need(base64.b64encode(raw).decode('ascii')==encoded, 'body_cache_packed_refs')
+    refs=[];value=shift=0
+    for byte in raw:
+        need(shift<=14, 'body_cache_packed_refs')
+        value|=(byte&127)<<shift
+        if byte&128:
+            shift+=7
+        else:
+            need((shift==0 or byte!=0) and 0<=value<index
+                 and len(refs)<MAX_NODES, 'body_cache_reference')
+            budget.add();refs.append(value);value=shift=0
+    need(shift==0, 'body_cache_packed_refs')
+    return refs
+
+
+def _container(head, refs, budget):
+    # The new explicit format tag is shorter than the old tag. Select only a
+    # strictly smaller container; a graph with none stays byte-identical v1.
+    if len(refs)>=2:
+        encoded=_pack_refs(refs,budget)
+        saving=sum(len(str(ref))+1 for ref in refs)-(len(encoded)+3)
+        if saving>0:
+            return [head,encoded],True
+    return [head,*refs],False
+
+
 def pack(pages, *, deadline=None, max_work=MAX_WORK):
     """Consume at most three (WORD, optional table) pairs, one view at a time."""
     budget=_Budget(deadline,max_work);keys=[];key_ids={};nodes=[];node_ids={};roots=[]
     scalar_tokens={};scalar_token_bytes=0
+    packed_refs_used=False
     # The producer has already returned these bounded page observations. Do
     # not run an arbitrary iterator/callback, or fetch a fourth page to learn
     # that the limit was exceeded.
@@ -119,7 +168,7 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
             except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
                 raise CacheProblem('body_cache_json') from None
         def encode(value,depth=0):
-            nonlocal view_nodes,scalar_token_bytes
+            nonlocal view_nodes,scalar_token_bytes,packed_refs_used
             view_nodes+=1;budget.add()
             need(depth<=MAX_DEPTH and view_nodes<=MAX_NODES,'body_cache_view_limit')
             if type(value) is dict:
@@ -170,8 +219,11 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
             # JSON already preserves the scalar type, including float -0.0.
             # Only containers need a tag: 0 is an array, a negative head is
             # -(key-set id + 1). References remain unchanged integer IDs.
-            stored=([-(node[1]+1),*node[2]] if node[0]=='o' else
-                    [0,*node[1]] if node[0]=='a' else node[1])
+            if node[0] in ('a','o'):
+                stored,packed=_container(-(node[1]+1) if node[0]=='o' else 0,
+                                         node[-1],budget)
+                packed_refs_used|=packed
+            else:stored=node[1]
             index=len(nodes);nodes.append(stored);node_ids[identity]=index
             if node[0] not in ('a','o'):scalar_tokens[index]=encoded_scalar
             return index
@@ -197,7 +249,7 @@ def pack(pages, *, deadline=None, max_work=MAX_WORK):
         roots.append({'page':p['local_page_zero_based'],'word':word_ref,'word_sha256':word_sha,
                       'table':table_ref,'table_sha256':table_sha})
     need(bool(roots) and [r['page'] for r in roots]==sorted(seen), 'body_cache_page_order')
-    value={'schema':SCHEMA,'node_encoding':NODE_ENCODING,
+    value={'schema':SCHEMA,'node_encoding':PACKED_REFS_ENCODING if packed_refs_used else NODE_ENCODING,
            'key_sets':keys,'nodes':nodes,'pages':roots}
     # This flat DAG is owned by the encoder above: every key set, typed node,
     # backwards reference, root and count was checked before allocation. Do
@@ -246,7 +298,7 @@ class Reader:
         fields={'schema','key_sets','nodes','pages','content_sha256'}
         need(type(value) is dict and (set(value)==fields or set(value)==fields|{'node_encoding'})
              and value['schema']==SCHEMA and ('node_encoding' not in value
-                 or value['node_encoding']==NODE_ENCODING), 'body_cache_shape')
+                 or value['node_encoding'] in (NODE_ENCODING,PACKED_REFS_ENCODING)), 'body_cache_shape')
         need(type(value['content_sha256']) is str and SHA.fullmatch(value['content_sha256']),
              'body_cache_digest')
         raw=_raw({k:v for k,v in value.items() if k!='content_sha256'},budget)
@@ -260,16 +312,20 @@ class Reader:
         need(type(self._keys) is list and len(self._keys)<=MAX_NODES and type(self._nodes) is list
              and 0 < len(self._nodes)<=MAX_NODES and type(self._pages) is list
              and 0 < len(self._pages)<=MAX_PAGES, 'body_cache_count')
-        if frozen.get('node_encoding')==NODE_ENCODING:
+        if frozen.get('node_encoding') in (NODE_ENCODING,PACKED_REFS_ENCODING):
             normalized=[]
             for index,node in enumerate(self._nodes):
                 budget.add()
                 if type(node) is list:
                     need(0<len(node)<=MAX_NODES+1 and type(node[0]) is int and node[0]<=0,
                          'body_cache_node')
-                    budget.add(len(node))
-                    normalized.append(['a',node[1:]] if node[0]==0
-                                      else ['o',-node[0]-1,node[1:]])
+                    if (frozen['node_encoding']==PACKED_REFS_ENCODING and len(node)==2
+                            and type(node[1]) is str):
+                        refs=_unpack_refs(node[1],index,budget)
+                    else:
+                        budget.add(len(node));refs=node[1:]
+                    normalized.append(['a',refs] if node[0]==0
+                                      else ['o',-node[0]-1,refs])
                 else:
                     tag={type(None):'n',bool:'b',int:'i',float:'f',str:'s'}.get(type(node))
                     need(tag is not None,'body_cache_scalar_type')

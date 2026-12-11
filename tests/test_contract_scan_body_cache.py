@@ -1,5 +1,6 @@
 """Lossless typed evidence views and pre-expansion resource counterexamples."""
 import copy
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -38,9 +39,24 @@ def legacy_fixture():
     return json.loads((Path(__file__).parent/'fixtures/contract_scan_body_legacy_owned.json').read_text())
 
 
+def native_scalar_v1_fixture():
+    # Independent old protocol, not whatever the current encoder selects.
+    value=legacy_fixture()
+    value['node_encoding']=cache.NODE_ENCODING
+    value['nodes']=[[-(n[1]+1),*n[2]] if n[0]=='o' else
+                    [0,*n[1]] if n[0]=='a' else n[1] for n in value['nodes']]
+    return seal(value)
+
+
 def test_legacy_string_tag_fixture_keeps_its_literal_typed_views():
     value=legacy_fixture();assert 'node_encoding' not in value
     reader=cache.Reader(value);page=reader.pages[0]
+    assert canonical(reader.view(page,'word'))==canonical(word())
+    assert canonical(reader.view(page,'table'))==canonical(table())
+
+
+def test_prior_native_scalar_v1_fixture_keeps_every_literal_typed_view():
+    reader=cache.Reader(native_scalar_v1_fixture());page=reader.pages[0]
     assert canonical(reader.view(page,'word'))==canonical(word())
     assert canonical(reader.view(page,'table'))==canonical(table())
 
@@ -117,7 +133,7 @@ def test_resealed_graph_cannot_weaken_references_types_or_view_commitments(bad):
 @pytest.mark.parametrize('bad',['bool_ref','self_ref','negative_ref','outside_ref','bool_tag',
                               'positive_tag','encoding','root_bool','view_digest','orphan','mixed_legacy'])
 def test_explicit_native_scalar_format_never_guesses_or_weakens_reference_checks(bad):
-    value=cache.pack([(word(),table())]);assert value['node_encoding']==cache.NODE_ENCODING
+    value=native_scalar_v1_fixture();assert value['node_encoding']==cache.NODE_ENCODING
     array=next(node for node in value['nodes'] if type(node) is list and node[0]==0 and len(node)>1)
     if bad=='bool_ref':array[1]=True
     elif bad=='self_ref':array[1]=value['nodes'].index(array)
@@ -221,3 +237,77 @@ def test_none_cache_cannot_hide_partial_or_claimed_complete_evidence(bad):
     elif bad=='empty_reason':marker['errors']=[]
     else:marker['errors']=[False]
     with pytest.raises(cache.CacheProblem,match='empty_state'):cache.component(marker,None)
+
+
+def test_varint_container_variant_keeps_complete_typed_views_and_shrinks_native_graph():
+    values=[(word(extra=['OWNED-'+str(i) for i in range(400)]),table()),(word(1),None)]
+    encoded=cache.pack(values)
+    assert encoded['node_encoding']==cache.PACKED_REFS_ENCODING
+    reader=cache.Reader(encoded)
+    for page,(w,t) in zip(reader.pages,values):
+        assert canonical(reader.view(page,'word'))==canonical(w)
+        assert canonical(reader.view(page,'table'))==canonical(t)
+    # Independent prior-format representation of exactly the decoded graph.
+    native=copy.deepcopy(encoded)
+    native['node_encoding']=cache.NODE_ENCODING
+    native['nodes']=[[-(n[1]+1),*n[2]] if n[0]=='o' else
+                     [0,*n[1]] if n[0]=='a' else n[1] for n in reader._nodes]
+    seal(native)
+    assert len(canonical(encoded))<len(canonical(native))
+    old=cache.Reader(native)
+    assert [canonical(old.view(p,'word')) for p in old.pages]==[
+        canonical(w) for w,_ in values]
+    fields=reader.view(reader.pages[0],'table')['fields']
+    assert type(fields['zero']) is int and type(fields['false']) is bool
+    assert type(fields['decimal']) is float and fields['negative_zero'].hex()==(-0.0).hex()
+
+
+def test_small_graph_keeps_the_prior_native_scalar_encoding_without_extra_metadata():
+    value=cache.pack([({'provenance':{'source_sha256':'a'*64,'local_page_zero_based':0},
+                       'words':[]},None)])
+    assert value['node_encoding']==cache.NODE_ENCODING
+    assert all(type(n) is not list or all(type(ref) is int for ref in n)
+               for n in value['nodes'])
+
+
+def test_shortest_unsigned_varints_round_trip_across_reference_widths():
+    refs=[0,1,127,128,16383,16384,99998]
+    encoded=cache._pack_refs(refs,cache._Budget())
+    assert cache._unpack_refs(encoded,99999,cache._Budget())==refs
+    assert base64.b64decode(encoded)==b'\x00\x01\x7f\x80\x01\xff\x7f\x80\x80\x01\x9e\x8d\x06'
+
+
+@pytest.mark.parametrize('payload',[
+    b'\x80\x00', b'\x80', b'\x80\x80\x80\x00', b'\x01'])
+def test_incomplete_overlong_or_non_backwards_varints_are_refused(payload):
+    with pytest.raises(cache.CacheProblem):
+        cache._unpack_refs(base64.b64encode(payload).decode(),1,cache._Budget())
+
+
+@pytest.mark.parametrize('payload',['*','AB==','AA=','é'])
+def test_base64_reference_spelling_is_exact_and_canonical(payload):
+    with pytest.raises(cache.CacheProblem):
+        cache._unpack_refs(payload,1,cache._Budget())
+
+
+def test_packed_reference_decoder_charges_before_allocating_or_appending():
+    with pytest.raises(cache.CacheProblem,match='resource_limit'):
+        cache._unpack_refs('AA==',1,cache._Budget(max_work=1))
+    with pytest.raises(cache.CacheProblem,match='packed_refs'):
+        cache._unpack_refs('A'*(4*cache.MAX_NODES+4),1,cache._Budget())
+    with pytest.raises(cache.CacheProblem,match='reference'):
+        cache._unpack_refs(base64.b64encode(b'\0'*(cache.MAX_NODES+1)).decode(),
+                           1,cache._Budget())
+
+
+@pytest.mark.parametrize('bad',['overlong','truncated','self_ref','noncanonical_base64'])
+def test_untrusted_packed_graph_is_checked_before_any_view_can_be_materialized(bad):
+    value=cache.pack([(word(extra=['OWNED-'+str(i) for i in range(400)]),table())])
+    index,node=next((i,n) for i,n in enumerate(value['nodes'])
+                   if type(n) is list and len(n)==2 and type(n[1]) is str)
+    if bad=='overlong':node[1]=base64.b64encode(b'\x80\x00').decode()
+    elif bad=='truncated':node[1]=base64.b64encode(b'\x80').decode()
+    elif bad=='self_ref':node[1]=cache._pack_refs([index],cache._Budget())
+    else:node[1]='AB=='
+    seal(value)
+    with pytest.raises(cache.CacheProblem):cache.Reader(value)
