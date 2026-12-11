@@ -105,6 +105,10 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
     if table_observations:
         context['scan_table_observations'] = table_observations
     context[scan_rds_review.KEY] = scan_rds_review.binding(result, problem=ExportProblem)
+    import developaid_contract_relative_start as relative_start
+    conditions = relative_start.visible_previews(result)
+    if conditions:
+        context['relative_start_conditions'] = conditions
     if result.get("source_correction"):
         context["source_correction"] = result["source_correction"]
     if result.get('gpr'):
@@ -500,6 +504,8 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         text=_text, number=_number, problem=ExportProblem)
     scan_quote_export.append_scan_review_sheets(book,meta,meta.get('scan_source_quotes') or [],
         text=_text,problem=ExportProblem)
+    pending_export.append_relative_start_conditions(book, meta.get('relative_start_conditions') or [],
+        text=_text, problem=ExportProblem)
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

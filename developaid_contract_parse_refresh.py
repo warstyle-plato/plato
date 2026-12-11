@@ -12,6 +12,7 @@ import re
 import document_processing
 
 import developaid_contract_documents as documents
+import developaid_contract_relative_start as relative_start
 import developaid_contract_files as files
 import developaid_contract_estimate_composition as composition
 import developaid_contract_identity as identity
@@ -143,6 +144,9 @@ def _plan(project, cut, context, groups, read, source_context, selected_document
         'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
         'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
         'gpr_read_observation_schema': gpr.READ_SCHEMA, 'gpr_read_observation_reader': gpr.READ_VERSION,
+        'relative_start_condition_schema': relative_start.SCHEMA, 'relative_start_condition_reader': relative_start.VERSION,
+        'relative_start_native_text_schema': relative_start.WITNESS_SCHEMA,
+        'relative_start_native_text_reader': relative_start.WITNESS_VERSION,
         'estimate_composition_reader': composition.READER_VERSION,
         'estimate_reader': documents.ESTIMATE_READER_VERSION,
         'estimate_layout_reader': documents.ESTIMATE_LAYOUT_READER_VERSION,

@@ -225,13 +225,21 @@ def test_raw_history_prepares_before_any_legacy_overwrite(pair, monkeypatch):
 
 
 def test_price_approval_does_not_activate_newly_discovered_graph(pair, monkeypatch):
-    folder, sha, _, old, _, state = approved_price(pair, monkeypatch)
+    import pymupdf
+    import developaid_contract_relative_start as relative_start
+    folder, sha, raw, old, _, state = approved_price(pair, monkeypatch)
+    with pymupdf.open(stream=raw, filetype='pdf') as pdf:
+        native_texts = [page.get_text() for page in pdf]
     reader = documents.read
-    def discovered(raw):
-        result = reader(raw)
-        result['schedule'] = {'calendar_basis': 'relative', 'columns': [], 'resources': [],
-            'lines': [{'code': '1', 'name': 'Newly discovered graph', 'start': None, 'finish': None,
+    def discovered(content):
+        assert content == raw
+        result = reader(content)
+        result['schedule'] = {'pages': [1], 'calendar_basis': 'relative', 'columns': [], 'resources': [],
+            'lines': [{'code': '1', 'name': 'Newly discovered graph', 'page': 1, 'start': None, 'finish': None,
                        'relative_segments': [{'start_day': 1, 'finish_day': 7}]}]}
+        # This wrapper owns the synthetic graph discovery and must emit the
+        # same complete native-text operand as the ordinary relative parser.
+        result[relative_start.PARSED_FIELD] = relative_start.native_text_operand(native_texts)
         return result
     monkeypatch.setattr(documents, 'read', discovered)
     assert not (old.get('schedule') or {}).get('lines')
@@ -239,6 +247,11 @@ def test_price_approval_does_not_activate_newly_discovered_graph(pair, monkeypat
     assert row['source_correction']['fresh'] and row['amount'] == 2000
     record = files._stored(folder/(sha+'.json'))
     assert record['gpr_pending'] is True and record[provenance.FIELD]
+    assert relative_start.current(record) and not files._requires_refresh(record)
+    marker = relative_start.validate(record)
+    assert marker['proposal']['conditions'] == []
+    assert marker['financial_adoption'] is False
+    assert record[relative_start.WITNESS_FIELD]['page_texts'] == native_texts
     listing = files.listing(PROJECT, pair['new'], CUT)
     assert listing['gpr']['source'] is None
     assert listing['gpr']['preview']['source']['sha256'] == sha

@@ -49,6 +49,14 @@ def fixture_stage(card, monkeypatch, *, parsed_schedule=True, stale_schedule=Tru
     old['schedule']['assumption'] = documents.CHART_DATES_ASSUMPTION
     old['schedule']['reader_version'] = 1 if stale_schedule else documents.GPR_READER_VERSION
     old.pop('estimate_layout',None)
+    # This fixture deliberately changes the active schedule/source preimage.
+    # The unrelated start-condition component is completed at that new OWNED
+    # parser boundary, without interpreting a source or accepting dates.
+    import developaid_contract_relative_start as relative_start
+    prior = old.pop(relative_start.FIELD, None)
+    if prior is not None:
+        witness = old.pop(relative_start.WITNESS_FIELD)
+        old.update(relative_start.build(old, witness['page_texts'], prior['coverage']))
     files._json(folder/(sha+'.json'),old)
     raw = (folder/(sha+'.pdf')).read_bytes()  # Newly OWNED bytes from fixture, not an original.
     parsed = parser_result(old,raw,schedule=parsed_schedule)
@@ -278,6 +286,8 @@ def test_pending_appendix_same_in_both_native_formatters_without_availability_ch
     gpr_book=load_workbook(io.BytesIO(gpr_export.workbook(listed['gpr_export'],listed)))
     other=native_card();other['documents'].append(fresh)
     other['gpr']={'read_observations':gpr.read_observation_previews([fresh])}
+    import developaid_contract_relative_start as relative_start
+    other['gpr']['start_condition_observations']=relative_start.previews([fresh])
     other['comparison_export']=comparison_export.bind_snapshot('Учебный проект',other['rds_comparison']['cut'],other['contract_id'],other,{})
     meta=other['comparison_export']
     rds_book=load_workbook(io.BytesIO(comparison_export.workbook(meta,other['rds_comparison'],other['rds_comparison']['rows'])))

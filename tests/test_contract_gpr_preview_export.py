@@ -15,13 +15,14 @@ import developaid_contract_rds as rds
 import developaid_contract_workforce as workforce
 import developaid_monitor_contracts as contracts
 import developaid_monitor_daily as daily
-from tests.test_contract_relative_gpr_calendar import card, record, ROW, PROJECT, CUT, KEY, finished
+from tests.test_contract_relative_gpr_calendar import card, record, ROW, PROJECT, CUT, KEY, finished, complete_source_setup
 
 
 def pending_card(card):
     folder, sha, _ = card
     value = files._stored(folder/(sha+'.json'))
     value['gpr_pending'] = True
+    complete_source_setup(value)
     files._json(folder/(sha+'.json'), value)
     return folder, sha
 
@@ -52,7 +53,7 @@ def test_exact_preview_draft_preserves_sources_flags_and_three_native_sheets(car
     assert meta['gpr_binding']['source'] == result['gpr']['preview']['source']
     assert 'ЧЕРНОВИК' in meta['filename'] and 'contract-gpr-draft-' in export.disposition(meta)
     book = load_workbook(io.BytesIO(export.workbook(meta, result)))
-    assert book.sheetnames == ['ГПР', 'Выполнение', 'Численность подрядчика']
+    assert book.sheetnames == ['ГПР', 'Выполнение', 'ГПР — условия начала', 'Численность подрядчика']
     for sheet in book:
         assert sheet['A1'].value.startswith(export.DRAFT_NOTICE)
         assert sheet.row_dimensions[1].height >= 105
@@ -90,6 +91,13 @@ def test_cached_preview_context_change_cannot_reuse_bound_revision(card, defect)
         result['gpr']['workforce']['reason'] = 'Changed workforce source'
     else:
         result['gpr']['documents_raw_id'] = 'f'*64
+    if defect == 'document':
+        # A changed protected source now fails the earlier native-text seal,
+        # before the later export revision comparison can be reached.
+        import developaid_contract_relative_start as relative_start
+        with pytest.raises(relative_start.ConditionProblem,match='Происхождение предложения условий начала ГПР не подтверждено'):
+            export.select_snapshot(result, PROJECT, CUT, ROW['id'], old_revision)
+        return
     with pytest.raises(export.rds_export.ExportProblem, match='изменилась'):
         export.select_snapshot(result, PROJECT, CUT, ROW['id'], old_revision)
 
@@ -164,7 +172,7 @@ def test_native_preview_download_owner_context_and_source_changes(card, monkeypa
     assert response.headers['cache-control'] == 'private, no-store'
     assert 'contract-gpr-draft-' in response.headers['content-disposition']
     book = load_workbook(io.BytesIO(response.content))
-    assert book.sheetnames == ['ГПР', 'Выполнение', 'Численность подрядчика']
+    assert book.sheetnames == ['ГПР', 'Выполнение', 'ГПР — условия начала', 'Численность подрядчика']
     assert all(sheet['A1'].value.startswith(export.DRAFT_NOTICE) for sheet in book)
     assert {p.name: p.read_bytes() for p in card[0].iterdir() if p.is_file()} == before
     for wrong in ({'key': 'wrong'}, {'session': 'other-owner'}, {'project': 'Other project'},

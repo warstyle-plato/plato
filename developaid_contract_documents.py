@@ -2272,4 +2272,7 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
         [i for i, text in enumerate(texts, 1) if _ESTIMATE_TITLE.search(text)],
         [page for estimate in out['estimates'] for page in estimate['pages']],
         ESTIMATE_READER_VERSION, composition.READER_VERSION)
+    if (out.get('schedule') or {}).get('calendar_basis') == 'relative':
+        import developaid_contract_relative_start as relative_start
+        out[relative_start.PARSED_FIELD] = relative_start.native_text_operand(texts)
     return out
