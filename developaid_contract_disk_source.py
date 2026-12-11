@@ -315,7 +315,9 @@ def match_rows(loc, candidates, *, spreadsheet_hint=False):
         return exact
     # A folder is only a way to find candidates for native content checks.
     # Preserve the ordered tokens: 12/3 is not 123. Never alter legal identity.
-    tokens = lambda value: re.findall(r'[^\W_]+', label(value).casefold())
+    def tokens(value):
+        parts = [part for part in re.split(r'[/_.\-\s]+', label(value).casefold()) if part]
+        return parts if all(part.isalnum() for part in parts) else []
     wanted = tokens(loc['contract'])
     return [row for row in party if wanted and tokens(contracts._contract_number(row.get('contract'))) == wanted]
 

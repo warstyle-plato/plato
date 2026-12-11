@@ -34,7 +34,7 @@ def _numeric(value):
 
 def _spreadsheet_fact_sources(sources):
     """Present existing accepted act coordinates; never select or infer inputs."""
-    notes = []
+    notes, shown = [], 0
     for evidence in sources or []:
         source = evidence.get('source') or {}
         filename, sheet, row = source.get('filename'), source.get('sheet'), source.get('row')
@@ -65,7 +65,11 @@ def _spreadsheet_fact_sources(sources):
             if first and last:
                 note += ' Ячейки отчётного периода: '+first+' — '+last+'.'
         if note not in notes:
+            if shown+len(note)+1 > 12000:
+                notes.append('Дополнительные источники сохранены в полном происхождении факта в карточке договора.')
+                break
             notes.append(note)
+            shown += len(note)+1
     return ' '.join(notes)
 
 

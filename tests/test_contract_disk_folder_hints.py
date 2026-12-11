@@ -57,6 +57,19 @@ def test_separators_do_not_join_distinct_number_tokens():
                            [{**ROW, 'contract': '12/3'}], spreadsheet_hint=True) == []
 
 
+@pytest.mark.parametrize('separator', ['/', '_', '-', '.', ' '])
+def test_only_declared_folder_separators_can_form_a_hint(separator):
+    loc = dict(role='Экономист', party='Учебный подрядчик', contract=separator.join(('12', '3', '4', 'A')))
+    row = {**ROW, 'contract': '12/3.4-A'}
+    assert disk.match_rows(loc, [row], spreadsheet_hint=True) == [row]
+
+
+@pytest.mark.parametrize('separator', [':', '?'])
+def test_other_punctuation_cannot_form_a_folder_hint(separator):
+    loc = dict(role='Экономист', party='Учебный подрядчик', contract='12'+separator+'3')
+    assert disk.match_rows(loc, [{**ROW, 'contract': '12/3'}], spreadsheet_hint=True) == []
+
+
 @pytest.mark.parametrize('filename,role,kind', [('Акт.pdf', 'Экономист', 'КС-2'),
     ('Акт.xlsm', 'Экономист', 'КС-2'), ('Договор.pdf', 'Юрист', 'Договор'),
     ('Расчёт.xlsx', 'Юрист', 'РДС')])

@@ -367,3 +367,19 @@ def test_printed_start_does_not_change_period_end_cutoff_or_edition_pricing(has_
     assert before_end['positions'] == [] and before_end['later'] == 1
     earlier = fact.build([prior, current], current['sha256'], None, '2026-01-30', before_end)
     assert earlier['total'] is None and earlier['rds_positions'] == []
+
+
+def test_spreadsheet_source_comment_is_bounded_and_does_not_invent_lineage():
+    import copy
+    import developaid_contract_rds as rds
+    source = {'filename': 'Учебный акт.xlsx', 'sheet': 'Акт', 'row': 13,
+              'file_sha256': 'a'*64, 'sha256': 'a'*64, 'cells': {'quantity': 'E13'}}
+    evidence = {'source': source, 'start': '2026-01-01', 'end': '2026-01-31'}
+    for changes in ({'sha256': 'b'*64}, {'cells': {'quantity': 'E14'}}, {'sheet': ''}):
+        assert rds._spreadsheet_fact_sources([{**evidence, 'source': {**source, **changes}}]) == ''
+    many = [{**copy.deepcopy(evidence), 'source': {**source, 'filename': 'Учебный акт '+str(i)+'.xlsx'}}
+            for i in range(200)]
+    before = copy.deepcopy(many)
+    comment = rds._spreadsheet_fact_sources(many)
+    assert len(comment) < 12500 and 'Дополнительные источники сохранены' in comment
+    assert 'Учебный акт 0.xlsx' in comment and many == before
