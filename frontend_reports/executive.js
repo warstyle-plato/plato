@@ -10,6 +10,8 @@
   ]);
   const $ = (id) => document.getElementById(id);
   const content = (key) => $(key === 'budget' ? 'reportBox' : 'reportsContent-' + key);
+  const SNAPSHOT_SOFT_WAIT_MS = 120000;
+  const SNAPSHOT_HARD_WAIT_MS = 600000;
   let section = readSection();
   let financeView = readFinanceView(section);
   let authenticated = false;
@@ -801,33 +803,55 @@
     $('reportsLoading').hidden = false;
     $('reportsLoadingMessage').textContent = 'Загружаем сводку, ГПР, бюджет, продажи и рынок.';
     $('reportsResults').setAttribute('aria-busy', 'true');
-    const deadline = Date.now() + 120000;
-    const timeoutMessage = 'Сервер не успел подготовить сводку за две минуты. Повторите попытку или выберите другой период.';
-    const timer = setTimeout(() => controller.abort(), 120000);
+    const softDeadline = Date.now() + SNAPSHOT_SOFT_WAIT_MS;
+    const deadline = Date.now() + SNAPSHOT_HARD_WAIT_MS;
+    const timeoutMessage = 'Не удалось получить полную сводку за десять минут. Повторите загрузку позже или выберите другой период.';
+    let accepted = false;
+    const updateWaitingMessage = (detail) => {
+      if (current !== epoch || controller.signal.aborted) return;
+      if (Date.now() >= softDeadline) {
+        $('reportsLoadingMessage').textContent = accepted
+          ? 'Сводка ещё собирается. Все разделы появятся вместе. Можно продолжить ожидание или вернуться к параметрам.'
+          : 'Сервер пока не подтвердил подготовку сводки. Можно продолжить ожидание или вернуться к параметрам.';
+      } else if (typeof detail === 'string' && detail) $('reportsLoadingMessage').textContent = detail;
+    };
+    const softTimer = setTimeout(updateWaitingMessage, SNAPSHOT_SOFT_WAIT_MS);
+    const timer = setTimeout(() => controller.abort(), SNAPSHOT_HARD_WAIT_MS);
+    let stop;
+    const interrupted = new Promise((resolve, reject) => {
+      stop = () => reject(new DOMException('Aborted', 'AbortError'));
+      controller.signal.addEventListener('abort', stop, {once: true});
+    });
     const checkDeadline = () => {
       if (Date.now() >= deadline || controller.signal.aborted) throw new Error(timeoutMessage);
     };
     try {
-      let data = await api('snapshot', {body: {project, date, period}, signal: controller.signal});
-      if (current !== epoch) return;
-      checkDeadline();
-      const ticket = data.ticket;
-      if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
-      setProgress(25);
-      while (data.pending) {
-        if (typeof data.detail === 'string' && data.detail) $('reportsLoadingMessage').textContent = data.detail;
-        await waitForResult(controller.signal);
-        checkDeadline();
-        data = await api('result', {body: {ticket}, signal: controller.signal});
+      // Cancellation and the hard limit also settle an unresponsive transport.
+      // A late response still passes the epoch, deadline and completeness gates.
+      await Promise.race([interrupted, (async () => {
+        let data = await api('snapshot', {body: {project, date, period}, signal: controller.signal});
         if (current !== epoch) return;
         checkDeadline();
-      }
-      if (data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
-        || !Array.from(sections.keys()).every((key) => Object.hasOwn(data.sections, key))) {
-        throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
-      }
-      setProgress(75);
-      renderBundle(data);
+        const ticket = data.ticket;
+        if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
+        accepted = true;
+        setProgress(25);
+        while (data.pending === true) {
+          updateWaitingMessage(data.detail);
+          await waitForResult(controller.signal);
+          checkDeadline();
+          data = await api('result', {body: {ticket}, signal: controller.signal});
+          if (current !== epoch) return;
+          checkDeadline();
+          if (data.ticket !== ticket) throw new Error('Сборка не соответствует выбранному запросу. Повторите загрузку.');
+        }
+        if (data.pending !== false || data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
+          || !Array.from(sections.keys()).every((key) => Object.hasOwn(data.sections, key))) {
+          throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
+        }
+        setProgress(75);
+        renderBundle(data);
+      })()]);
     } catch (error) {
       if (current !== epoch) return;
       if (handleAccessFailure(error)) return;
@@ -835,7 +859,9 @@
       $('reportsFailureMessage').textContent = controller.signal.aborted ? timeoutMessage : errorMessage(error);
       $('reportsFailure').hidden = false;
     } finally {
+      clearTimeout(softTimer);
       clearTimeout(timer);
+      controller.signal.removeEventListener('abort', stop);
       if (current === epoch) { activeRequest = undefined; $('reportsResults').removeAttribute('aria-busy'); }
     }
   }
