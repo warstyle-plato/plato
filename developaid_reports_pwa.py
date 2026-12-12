@@ -19,6 +19,11 @@ _REPORT_ICON_FILES = {size: f'reports-v1-{size}.png' for size in (180, 192, 512)
 _REPORT_ICON_ALIASES = {'icon-192.png': _REPORT_ICON_FILES[192],
                         'icon-512.png': _REPORT_ICON_FILES[512],
                         'maskable-512.png': _REPORT_ICON_FILES[512]}
+# Build paths only from this server-owned inventory, before reading any request.
+_REPORT_ICON_PATHS = {name: FRONTEND / 'icons' / name
+                      for name in _REPORT_ICON_FILES.values()}
+_REPORT_ICON_PATHS.update({alias: _REPORT_ICON_PATHS[target]
+                           for alias, target in _REPORT_ICON_ALIASES.items()})
 _DESTINATIONS = {str(link["href"]): link for role in management_contour.ROLES
                  for link in role["links"]}
 SECTIONS = (
@@ -141,11 +146,10 @@ def install(app: FastAPI, core) -> None:
 
     @app.get('/reports/icons/{name}', include_in_schema=False)
     def reports_icon(name: str) -> FileResponse:
-        name = _REPORT_ICON_ALIASES.get(name, name)
-        if name not in _REPORT_ICON_FILES.values():
+        path = _REPORT_ICON_PATHS.get(name)
+        if path is None:
             raise HTTPException(404, 'Иконка не найдена')
-        return FileResponse(FRONTEND / 'icons' / name,
-                            media_type='image/png', headers=_NO_CACHE)
+        return FileResponse(path, media_type='image/png', headers=_NO_CACHE)
 
     @app.get('/reports/sw.js', include_in_schema=False)
     def reports_worker() -> Response:

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import developaid_reports_access as access
-from developaid_reports_pwa import SECTIONS, app_url
+from developaid_reports_pwa import FRONTEND, SECTIONS, app_url
 
 VIEW = 'pwa-viewer-test-password'
 USER = 610001
@@ -79,6 +79,32 @@ def test_public_assets_are_strict_and_worker_is_revalidated(client):
     assert worker.status_code == 200 and '__REPORTS_BUILD__' not in worker.text
     assert worker.headers['service-worker-allowed'] == '/'
     assert worker.headers['cache-control'] == 'no-cache'
+
+
+@pytest.mark.parametrize(('name', 'filename'), [
+    ('reports-v1-180.png', 'reports-v1-180.png'),
+    ('reports-v1-192.png', 'reports-v1-192.png'),
+    ('reports-v1-512.png', 'reports-v1-512.png'),
+    ('icon-192.png', 'reports-v1-192.png'),
+    ('icon-512.png', 'reports-v1-512.png'),
+    ('maskable-512.png', 'reports-v1-512.png'),
+])
+def test_report_icons_serve_the_fixed_file_for_each_supported_name(client, name, filename):
+    response = client.get('/reports/icons/' + name)
+    assert response.status_code == 200
+    assert response.content == (FRONTEND / 'icons' / filename).read_bytes()
+    assert response.headers['content-type'] == 'image/png'
+    assert response.headers['cache-control'] == 'no-cache'
+    assert response.headers['x-content-type-options'] == 'nosniff'
+
+
+@pytest.mark.parametrize('name', [
+    'reports-v1-181.png', 'reports-v1.svg', 'main.py',
+    '%2e%2e%2fmain.py', '%2fetc%2fpasswd', '..%5cmain.py',
+    '%252e%252e%252fmain.py', 'reports-v1-192.png%00',
+])
+def test_report_icons_reject_unknown_and_path_like_names(client, name):
+    assert client.get('/reports/icons/' + name).status_code == 404
 
 
 @pytest.fixture
