@@ -48,10 +48,17 @@ import browser_launch  # noqa: E402
 def chromium_path() -> Path | None:
     """Полный Chromium этой машины — или `None`, если его тут нет.
 
-    Берётся первый `chrome` из перебора сервиса: у него полный браузер идёт
-    раньше headless shell, а запускать проверки страницы надо именно полным —
-    у shell нет ни окна, ни его геометрии, а геометрия здесь и есть предмет.
+    Сначала проверяется явно заданный сервису полный браузер, затем первый
+    `chrome` из его перебора. Headless shell не подходит: проверки страницы
+    должны выполняться полным браузером с геометрией окна.
     """
+    configured = os.environ.get("CHROMIUM_EXECUTABLE_PATH") or ""
+    if configured:
+        path = Path(configured)
+        if (path.name in {"chrome", "chromium", "chromium-browser"}
+                and path.is_file() and not path.is_symlink()
+                and os.access(path, os.X_OK)):
+            return path
     for path in browser_launch.executable_paths():
         if os.path.basename(path) == "chrome":
             return Path(path)
