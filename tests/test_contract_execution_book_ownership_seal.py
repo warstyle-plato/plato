@@ -1,5 +1,6 @@
 """Financial admission includes the native ownership inputs, not only KS books."""
 import copy
+import threading
 import time
 
 import pytest
@@ -57,7 +58,9 @@ def test_native_family_revoked_after_execution_cannot_bless_old_financial_result
     book_pin = books.journal_pin(PROJECT)
     native = main.core._monitor_cumulative_execute
     changed = []
+    workers = []
     def execute(operation, payload, archive=b''):
+        workers.append(threading.current_thread())
         value = native(operation, payload, archive)
         if operation == 'view':
             assert value['register']['rows'][0]['completed'] == 400
@@ -68,11 +71,17 @@ def test_native_family_revoked_after_execution_cannot_bless_old_financial_result
     client = TestClient(main.core.app)
     response = finished(client, client.post('/monitor/contracts/build',
         json={**AUTH, 'project': PROJECT, 'cut': CUT}))
+    # Polling can see the native revocation before its worker returns and
+    # records `changed`. Finish that worker before checking or undoing mocks.
+    assert len(workers) == 1, (response.status_code, response.text)
+    workers[0].join(10)
+    assert not workers[0].is_alive(), 'Temporary native worker did not finish'
     assert changed and books.journal_pin(PROJECT) == book_pin
     current = contracts.build(PROJECT, CUT, include_history=False)
     row = next(r for r in current['rows'] if r['id'] == selected['old'])
     assert row['execution_book_choice']['state'] == 'stale' and row['completed'] is None
     assert response.status_code == 409
+    assert response.headers['x-monitor-job-error'] == 'source_changed'
 
 
 def test_saved_financial_and_readonly_inventory_refuse_later_family_revocation(selected):

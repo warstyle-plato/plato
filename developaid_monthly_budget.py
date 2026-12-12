@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import developaid_actuals as actuals
+import developaid_monthly_budget_cache as budget_cache
 import developaid_monitor as monitor
 
 _MONTHS = {name: number for number, name in enumerate(
@@ -165,6 +166,7 @@ def _month_header(rows: list[list[Any]]) -> tuple[int | None, list[tuple[int, st
     return None, []
 
 
+@budget_cache.cached
 def read_budget(data: bytes) -> dict[str, Any]:
     """Разобрать план-факт БДДС: план и факт нужных строк по месяцам.
 
