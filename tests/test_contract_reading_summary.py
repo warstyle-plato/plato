@@ -19,6 +19,14 @@ def render(value):
     return result['html']
 
 
+def wait_for_native_card(page, contract_id):
+    """The visible shell precedes the native response that replaces its summary."""
+    page.wait_for_function(
+        'id => contractDocumentsState.id === id && '
+        'contractDocumentsState.deliveryMode === CONTRACT_CARD_DELIVERY.mode && '
+        'contractDocumentTransfer === null', arg=contract_id)
+
+
 def test_known_calendar_and_rds_counts_survive_a_missing_execution_fact():
     value = source_shape(rows=[{'start': '2026-03-01', 'finish': '2026-03-09'}] * 7,
                          fact_rows=[], source_works=7)
@@ -118,6 +126,7 @@ def test_mixed_calendar_summary_wraps_inside_a_phone_card(tmp_path):
         page.locator('#contractsTab').click()
         page.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-open').click()
         page.locator('#contractCardSummary').wait_for(state='visible')
+        wait_for_native_card(page, CONTRACT)
         page.evaluate('''([id, details]) => {
             document.getElementById('contractCardSummary').innerHTML =
                 contractCardSummary(contractById(id, false), details);
@@ -145,6 +154,7 @@ def test_reading_summary_is_visible_once_above_the_native_calculation_tiles(widt
         page.locator('#contractsTab').click()
         page.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-open').click()
         page.locator('#contractCardSummary').wait_for(state='visible')
+        wait_for_native_card(page, CONTRACT)
         page.evaluate('''([id, details]) => {
             document.getElementById('contractCardSummary').innerHTML =
                 contractCardSummary(contractById(id, false), details);
