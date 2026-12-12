@@ -784,17 +784,26 @@
     $('reportsLoading').hidden = false;
     $('reportsLoadingMessage').textContent = 'Загружаем сводку, ГПР, бюджет, продажи и рынок.';
     $('reportsResults').setAttribute('aria-busy', 'true');
+    const deadline = Date.now() + 120000;
+    const timeoutMessage = 'Сервер не успел подготовить сводку за две минуты. Повторите попытку или выберите другой период.';
+    const timer = setTimeout(() => controller.abort(), 120000);
+    const checkDeadline = () => {
+      if (Date.now() >= deadline || controller.signal.aborted) throw new Error(timeoutMessage);
+    };
     try {
       let data = await api('snapshot', {body: {project, date, period}, signal: controller.signal});
       if (current !== epoch) return;
+      checkDeadline();
       const ticket = data.ticket;
       if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
       setProgress(25);
       while (data.pending) {
         if (typeof data.detail === 'string' && data.detail) $('reportsLoadingMessage').textContent = data.detail;
         await waitForResult(controller.signal);
+        checkDeadline();
         data = await api('result', {body: {ticket}, signal: controller.signal});
         if (current !== epoch) return;
+        checkDeadline();
       }
       if (data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
         || !Array.from(sections.keys()).every((key) => Object.hasOwn(data.sections, key))) {
@@ -803,18 +812,26 @@
       setProgress(75);
       renderBundle(data);
     } catch (error) {
-      if (current !== epoch || error.name === 'AbortError') return;
+      if (current !== epoch) return;
       if (handleAccessFailure(error)) return;
       clearResults();
-      $('reportsFailureMessage').textContent = errorMessage(error);
+      $('reportsFailureMessage').textContent = controller.signal.aborted ? timeoutMessage : errorMessage(error);
       $('reportsFailure').hidden = false;
     } finally {
+      clearTimeout(timer);
       if (current === epoch) { activeRequest = undefined; $('reportsResults').removeAttribute('aria-busy'); }
     }
   }
   $('reportsContext').addEventListener('submit', (event) => { event.preventDefault(); loadCurrent(); });
   $('reportsRefresh').addEventListener('click', loadCurrent);
   $('reportsRetry').addEventListener('click', loadCurrent);
+  $('reportsCancelLoading').addEventListener('click', () => {
+    invalidate();
+    requestedContext = undefined;
+    clearResults();
+    $('reportsResults').removeAttribute('aria-busy');
+    $('reportsProject').focus();
+  });
   $('reportsCommentaryButton').addEventListener('click', requestCommentary);
   $('reportsCommentaryRetry').addEventListener('click', requestCommentary);
   $('reportsNavigation').addEventListener('click', (event) => {
