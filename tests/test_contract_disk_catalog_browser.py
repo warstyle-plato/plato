@@ -94,11 +94,16 @@ def test_pending_stage_freezes_controls_and_context_reset_rejects_late_result(wi
     from playwright.sync_api import expect
     with browser_page(width) as (page, _, errors):
         calls, data = install(page)
+        expect(page.locator('#contractDiskApply')).to_have_attribute('aria-describedby', 'contractDiskApplyReason')
+        expect(page.locator('#contractDiskApplyReason')).to_have_attribute('role', 'status')
+        expect(page.locator('#contractDiskApplyReason')).to_have_attribute('aria-live', 'polite')
+        expect(page.locator('#contractDiskApplyReason')).to_contain_text('после проверки выбранных')
         pending = []
         page.route('**/monitor/contracts/disk/stage', lambda route: pending.append(route))
         page.locator('.contract-disk-choice').first.check()
         page.locator('#contractDiskStage').click()
         expect(page.locator('#contractDiskMsg')).to_contain_text('Загружаю выбранные исходники')
+        expect(page.locator('#contractDiskApplyReason')).to_contain_text('Дождитесь завершения обработки')
         for id_ in ('contractDiskStatus', 'contractDiskFamily', 'contractDiskSearch',
                     'contractDiskSelectVisible', 'contractDiskClear', 'contractDiskApply'):
             expect(page.locator('#' + id_)).to_be_disabled()
@@ -111,6 +116,7 @@ def test_pending_stage_freezes_controls_and_context_reset_rejects_late_result(wi
         expect(page.locator('#contractDiskCatalog')).to_be_hidden()
         expect(page.locator('#contractDiskApply')).to_be_disabled()
         expect(page.locator('#contractDiskMsg')).to_be_empty()
+        expect(page.locator('#contractDiskApplyReason')).to_be_empty()
         assert page.evaluate('contractDiskState') is None and len(calls) == 1 and not errors
 
 
@@ -133,17 +139,17 @@ def test_all_review_catalog_has_explicit_empty_default_and_never_enables_apply(w
 
 
 @pytest.mark.parametrize('width', [390, 1440])
-@pytest.mark.parametrize('mixed', [False, True])
-def test_completed_stage_reports_no_ready_files_and_preserves_mixed_batch_eligibility(width, mixed):
+@pytest.mark.parametrize('ready_count', [0, 1, 2])
+def test_completed_stage_preserves_server_notice_and_explains_apply_eligibility(width, ready_count):
     from playwright.sync_api import expect
     with browser_page(width) as (page, _, errors):
         calls, data = install(page)
         reason = 'Реквизиты договора изменились. Проверьте каталог заново.'
         entries = [{**data['entries'][i], 'status': 'review', 'reason': reason} for i in (0, 3)]
-        if mixed:
-            entries[1].update(status='ready', reason='')
-        notice = ('Готово к применению: 1. Требуют сверки: 1. '
-                  'Применение обновит Монитор только по проверенным файлам.' if mixed else
+        for entry in entries[2-ready_count:]:
+            entry.update(status='ready', reason='')
+        notice = (f'Готово к применению: {ready_count}. Требуют сверки: {2-ready_count}. '
+                  'Применение обновит Монитор только по проверенным файлам.' if ready_count else
                   'Ни один файл не готов к применению. Требуют сверки: 2. '
                   'Причины указаны под каждым файлом.')
 
@@ -152,7 +158,7 @@ def test_completed_stage_reports_no_ready_files_and_preserves_mixed_batch_eligib
             assert body['key'] == KEY and body['item_ids'] == [data['entries'][i]['id'] for i in (0, 3)]
             calls.append(('/monitor/contracts/disk/stage', body))
             route.fulfill(json=dict(ok=True, pending=False, disk_source=dict(
-                stage_token='d' * 64, entries=entries, counts={'ready': int(mixed), 'review': 2-int(mixed)},
+                stage_token='d' * 64, entries=entries, counts={'ready': ready_count, 'review': 2-ready_count},
                 notice=notice)))
 
         page.route('**/monitor/contracts/disk/stage', stage)
@@ -161,13 +167,25 @@ def test_completed_stage_reports_no_ready_files_and_preserves_mixed_batch_eligib
         page.locator('#contractDiskStage').click()
 
         expect(page.locator('#contractDiskMsg')).to_have_text(notice)
-        expect(page.locator('#contractDiskMsg')).to_have_class(re.compile(r'\b'+('ok' if mixed else 'warn')+r'\b'))
-        expect(page.locator('#contractDiskList')).to_contain_text(reason)
+        expect(page.locator('#contractDiskMsg')).to_have_class(re.compile(r'\b'+('ok' if ready_count else 'warn')+r'\b'))
+        if ready_count < 2:
+            expect(page.locator('#contractDiskList')).to_contain_text(reason)
         expect(page.locator('.contract-disk-choice')).to_have_count(0)
-        if mixed:
+        expect(page.locator('#contractDiskSelectedSummary')).to_contain_text('Выбранные файлы: 2')
+        assert page.evaluate('contractDiskState.selected.size') == 2
+        if ready_count:
             expect(page.locator('#contractDiskApply')).to_be_enabled()
+            expect(page.locator('#contractDiskApplyReason')).to_have_text(
+                'Можно применить проверенные файлы. Файлы для сверки останутся без изменений.')
         else:
             expect(page.locator('#contractDiskApply')).to_be_disabled()
+            expect(page.locator('#contractDiskApplyReason')).to_have_text(
+                'Применение недоступно: готовых файлов нет. Причины указаны под файлами.')
+            expect(page.locator('#contractDiskApplyReason')).to_have_class('msg warn')
+        page.locator('#contractDiskSearch').fill('нет результата')
+        expect(page.locator('#contractDiskSelectionCount')).to_contain_text('Скрыто фильтром из выбранных: 2')
+        assert page.locator('#contractDiskApply').is_enabled() == bool(ready_count)
+        expect(page.locator('#contractDiskMsg')).to_have_text(notice)
         assert len(calls) == 2 and not errors
 
 
