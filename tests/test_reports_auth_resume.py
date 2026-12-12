@@ -158,4 +158,3 @@ def test_cancelled_login_is_not_reopened_by_a_return_from_background(viewer):
     expect(page.locator('#reportsLogin')).to_be_visible()
     expect(page.locator('#reportsWorkspace')).to_be_hidden()
     assert state['sessions'] == before
-
