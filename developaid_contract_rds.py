@@ -32,6 +32,47 @@ def _numeric(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
+def _spreadsheet_fact_sources(sources):
+    """Present existing accepted act coordinates; never select or infer inputs."""
+    notes, shown = [], 0
+    for evidence in sources or []:
+        source = evidence.get('source') or {}
+        filename, sheet, row = source.get('filename'), source.get('sheet'), source.get('row')
+        sha = source.get('file_sha256')
+        coordinate = (source.get('cells') or {}).get('quantity')
+        if (not isinstance(filename, str) or not filename.lower().endswith(('.xls', '.xlsx'))
+                or not isinstance(sheet, str) or not sheet or type(row) is not int or row <= 0
+                or not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha)
+                or source.get('sha256') != sha or not isinstance(coordinate, str)
+                or not re.fullmatch(r'[A-Z]+'+str(row), coordinate)):
+            continue
+        note = 'КС-2: '+filename+'; SHA256: '+sha+'; лист «'+sheet+'», ячейка '+coordinate+'.'
+        start, end = evidence.get('start'), evidence.get('end')
+        try:
+            valid = all(isinstance(day, str) and dt.date.fromisoformat(day).isoformat() == day
+                        for day in (start, end)) and start <= end
+        except ValueError:
+            valid = False
+        if valid:
+            note += ' Отчётный период: '+start+' — '+end+'.'
+            period = source.get('period_source') or {}
+            def period_cell(key):
+                ref = period.get(key) or {}
+                address = (ref.get('cells') or {}).get('value')
+                return address if (ref.get('file_sha256') == sha and ref.get('sheet') == sheet
+                    and isinstance(address, str) and re.fullmatch(r'[A-Z]+[1-9][0-9]*', address)) else None
+            first, last = period_cell('start'), period_cell('finish')
+            if first and last:
+                note += ' Ячейки отчётного периода: '+first+' — '+last+'.'
+        if note not in notes:
+            if shown+len(note)+1 > 12000:
+                notes.append('Дополнительные источники сохранены в полном происхождении факта в карточке договора.')
+                break
+            notes.append(note)
+            shown += len(note)+1
+    return ' '.join(notes)
+
+
 def _loaded_ks2_scope(fact, estimates):
     """Determine reportable absence from native parsed acts, never from an empty fact cell."""
     evidence = fact.get('act_evidence') or {}
@@ -637,6 +678,10 @@ def build(listed: dict) -> dict:
                     comments['fact_quantity'] = 'Нулевой объём выполненной работы подтверждён отдельной записью КС-6а; поставка не подтверждает монтаж.'
                     comments['fact'] = 'Полная стоимость работ и поставки не подтверждена. '+unread[identity]['reason']
             row['physical_audit'] = audit_position(position, identity, observed, binding)
+            if fact.get('source') == 'ks2' and _numeric(row['fact_quantity']):
+                source_note = _spreadsheet_fact_sources(row['physical_audit']['accepted_sources'])
+                if source_note:
+                    comments['fact_quantity'] = (comments.get('fact_quantity', '')+' '+source_note).strip()
             if row['physical_audit']['state'] == 'accounted_zero_physical_unknown':
                 row['accounted_work_quantity'] = row['fact_quantity']
                 row['fact_quantity'] = None

@@ -59,9 +59,13 @@ def _path(root, *parts):
     return path
 
 
-def _read_state(project):
+def _read_state(project, *, _registry_pin=None, _read=None):
     root = _root(project)
-    raw = namespace.read_bytes(_path(root, REGISTRY), MAX_REGISTRY_BYTES)
+    read = namespace.read_bytes if _read is None else _read
+    raw = read(_path(root, REGISTRY), MAX_REGISTRY_BYTES)
+    if _registry_pin is not None:
+        _registry_pin.update(present=raw is not None, bytes=len(raw) if raw is not None else None,
+            sha256=hashlib.sha256(raw).hexdigest() if raw is not None else None)
     if raw is None:
         return {'schema': SCHEMA, 'project_scope': namespace.project_scope(project), 'revision': 0, 'sources': []}
     state = namespace.strict_json(raw)
@@ -322,6 +326,19 @@ def commit(project, content, *, filename, expected_revision, preview_token, acto
                 'source_sha256': evidence['source_sha256'], 'financial_acceptance': False}
 
 
+def metadata_sources(project, cut, *, _read):
+    """Validated owner descriptors and exact registry pin; no PDF body read.
+
+    This enumerates preparation reachability only. `sources` still verifies
+    every retained original before ordinary financial/document consumers use it.
+    """
+    with namespace.namespace(project):
+        pin={}
+        state=_read_state(project,_registry_pin=pin,_read=_read)
+        return {'sources':[source for source in state['sources']
+            if source['evidence']['identity']['contract_date']<=cut], 'registry':pin}
+
+
 def sources(project, cut):
     """Bounded, verified native originals; never enumerate caller paths."""
     if not _path(_root(project), REGISTRY).exists():
@@ -348,10 +365,15 @@ def attach(project, cut, register):
     if not retained:
         return register
     rows = register['rows']
+    try:
+        families=contracts.document_families(rows,retained)
+    except contracts.ContractProblem as exc:
+        raise IntakeProblem(str(exc),409) from None
+    owners={sha:family['owner_id'] for family in families for sha in family['source_sha256s']}
     added = 0
     for source in retained:
         identity = source['evidence']['identity']
-        matches = [row for row in rows if contracts._identity(row) == contracts._identity(identity)]
+        matches = [row for row in rows if row['id']==owners[source['source_sha256']]]
         _need(len(matches) <= 1, 'PDF подходит нескольким исходным карточкам; принадлежность требует уточнения.', 409)
         if matches:
             row = matches[0]

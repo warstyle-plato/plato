@@ -517,7 +517,7 @@ def from_acts(performed: dict | None) -> list[dict]:
                          "quantity_material": part.get('quantity_material'),
                          "unit_price": part.get('unit_price') or {},
                          "amount_components": part.get('amount_components') or {},
-                         "start": None, "end": part["day"], "label": f"акт КС-2 № {part['act'] or 'без номера'}",
+                         "start": part.get('start'), "end": part["day"], "label": f"акт КС-2 № {part['act'] or 'без номера'}",
                          "item": None, "preliminary": part["preliminary"], "source": part.get('source') or {}})
     return rows
 

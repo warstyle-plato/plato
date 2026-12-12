@@ -281,13 +281,15 @@ def _bounded_row(row, budget: dict) -> list[Any]:
 
 @stage_profile.stage('workbook_parse')
 def _read_workbook(filename: str, data: bytes, budget: dict | None = None, *,
-                   sheet_names: set[str] | None = None) -> list[tuple[str, list[list[Any]]]]:
+                   sheet_names: set[str] | None = None,
+                   include_header_merges: bool = False) -> list[tuple[str, list[list[Any]]]]:
     budget = budget if budget is not None else {'text_bytes': 0}
     suffix = PurePosixPath(filename).suffix.lower()
     if suffix == '.xls':
         try:
             import xlrd
-            wb = xlrd.open_workbook(file_contents=data, on_demand=True)
+            wb = xlrd.open_workbook(file_contents=data, on_demand=True,
+                                    formatting_info=include_header_merges)
             try:
                 if wb.nsheets > MAX_SHEETS:
                     raise LedgerProblem('В книге слишком много листов.')
@@ -316,8 +318,22 @@ def _read_workbook(filename: str, data: bytes, budget: dict | None = None, *,
                             except (ValueError, OverflowError):
                                 return None
                         return cell.value
-                    out.append((sheet.name, [_bounded_row([saved_value(r, c) for c in range(sheet.ncols)], budget)
-                                             for r in range(sheet.nrows)]))
+                    values = [_bounded_row([saved_value(r, c) for c in range(sheet.ncols)], budget)
+                              for r in range(sheet.nrows)]
+                    if include_header_merges:
+                        merges = []
+                        for top, bottom, left, right in sheet.merged_cells:
+                            if not 0 <= top < 45:
+                                continue
+                            if not (top < bottom <= MAX_ROWS and 0 <= left < right <= MAX_COLUMNS):
+                                raise LedgerProblem('В книге не распознана объединённая шапка таблицы.')
+                            merges.append((top, left, bottom-1, right-1))
+                            if len(merges) > 45 * MAX_COLUMNS:
+                                raise LedgerProblem('В книге слишком много объединений в шапке таблицы.')
+                        rows = _SheetRows(header_merges=merges)
+                        rows.extend(values)
+                        values = rows
+                    out.append((sheet.name, values))
                     wb.unload_sheet(index)
                 return out
             finally:

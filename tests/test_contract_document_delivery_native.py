@@ -113,6 +113,100 @@ def test_native_upload_links_and_full_comparison_export(native):
         ROW['contract_date']=ROW_date
 
 
+@pytest.mark.parametrize('kill_act_consumer', [False, True])
+def test_spreadsheet_act_survives_native_card_delivery_and_both_exports(native, monkeypatch, kill_act_consumer):
+    from tests.test_contract_spreadsheet_ks2 import workbook
+    import datetime as dt
+    import developaid_contract_acts as acts
+    import developaid_contract_comparison_export as comparison_export
+    from openpyxl import load_workbook
+    client, base, card = native
+    monkeypatch.setitem(ROW, 'contract_date', '2025-09-01')
+    monkeypatch.setitem(ROW, 'customer', 'ООО Учебный заказчик')
+    # Finish this OWNED synthetic GPR producer with the same contract identity
+    # as the drawn RDS before opening any card or exercising a source guard.
+    from tests.test_contract_relative_gpr_calendar import record as completed_gpr_fixture
+    source_sha, source = completed_gpr_fixture(card[0])
+    assert source_sha == card[1]
+    source['schedule'] = {'pages': [1], 'calendar_basis': 'calendar', 'columns': [],
+        'lines': [{'code': '1', 'name': 'Разработка грунта экскаватором',
+                   'start': '2026-02-02', 'finish': '2026-02-22', 'parent': None, 'page': 1}],
+        'resources': [], 'warnings': [], 'corrections': []}
+    complete_source_setup(source)
+    files._json(card[0]/(source_sha+'.json'), source)
+    estimate = decoded(client, client.post('/monitor/contracts/card-v1/document-upload', json={**base,
+        'filename': 'Synthetic estimate.pdf', 'content_base64': base64.b64encode(estimate_pdf()).decode()}))
+    assert estimate['ok'], estimate.get('detail')
+    estimate_source = next(item for item in estimate['documents'] if item.get('estimates'))
+    linked = decoded(client, client.post('/monitor/contracts/card-v1/document-links', json={**base,
+        'sha256': estimate_source['sha256'], 'estimate': 0, 'choices': [{'index': 0, 'lines': ['1']}]}))
+    assert linked['ok'], linked.get('detail')
+    before_position = next(item for item in linked['rds_comparison']['rows'] if item['number'] == '1.1')
+    assert before_position['fact_quantity'] != 2
+    protected = {path.name: path.read_bytes() for path in card[0].iterdir() if path.is_file()}
+    book = load_workbook(io.BytesIO(workbook(contractor=ROW['contractor'],
+        contract_date=ROW['contract_date'], row=ROW)))
+    for address, value in {'E8': dt.datetime(2026, 2, 11), 'F8': dt.datetime(2026, 2, 2),
+        'G8': dt.datetime(2026, 2, 10), 'B13': '1.1', 'C13': 'Разработка грунта экскаватором',
+        'D13': 'м3', 'F13': 500, 'G13': 1000, 'G14': 1000}.items():
+        book.active[address] = value
+    out = io.BytesIO(); book.save(out); raw = out.getvalue()
+    if kill_act_consumer:
+        original = acts.accumulated
+        def ignored_act(*args, **kwargs):
+            return {**original(*args, **kwargs), 'positions': []}
+        monkeypatch.setattr(acts, 'accumulated', ignored_act)
+    uploaded = decoded(client, client.post('/monitor/contracts/card-v1/document-upload', json={**base,
+        'filename': 'Synthetic act.xlsx', 'content_base64': base64.b64encode(raw).decode()}))
+    assert uploaded['ok'], uploaded.get('detail')
+    record, = [item for item in uploaded['documents'] if item.get('original_format') == 'xlsx']
+    assert record['act']['positions'][0]['source']['cells']['quantity'] == 'E13'
+    assert (card[0]/(record['sha256']+'.xlsx')).read_bytes() == raw
+    assert all((card[0]/name).read_bytes() == content for name, content in protected.items())
+    opened = decoded(client, client.post('/monitor/contracts/card-v1/documents', json=base))
+    assert opened['ok'] and any(item.get('sha256') == record['sha256'] for item in opened['documents'])
+    def contribution(quantity, comment):
+        assert quantity == 2
+        assert all(part in comment for part in (record['sha256'], 'лист «Акт»', 'E13',
+            '2026-02-02', '2026-02-10', 'Ячейки отчётного периода: F8 — G8'))
+    position = next(item for item in opened['rds_comparison']['rows'] if item['number'] == '1.1')
+    if kill_act_consumer:
+        with pytest.raises(AssertionError):
+            contribution(position['fact_quantity'], position['comments'].get('fact_quantity', ''))
+    else:
+        assert opened['fact']['source'] == 'ks2'
+        assert opened['rds_comparison']['remaining_start'] == '2026-02-01'
+        assert position['start'] == '2026-02-02' and position['finish'] == '2026-02-22'
+        observed, = opened['fact']['rds_positions']
+        evidence, = observed['sources']
+        assert observed['work_quantity'] == 2 and observed['work_amount'] == 1000
+        assert (evidence['start'], evidence['end']) == ('2026-02-02', '2026-02-10')
+        assert evidence['source']['file_sha256'] == evidence['source']['sha256'] == record['sha256']
+        assert evidence['source']['sheet'] == 'Акт' and evidence['source']['cells']['quantity'] == 'E13'
+        assert evidence['source']['period_source']['start']['cells']['value'] == 'F8'
+        contribution(position['fact_quantity'], position['comments']['fact_quantity'])
+    for kind, key in (('gpr', 'gpr_export'), ('comparison', 'comparison_export')):
+        meta = opened[key]
+        assert meta['available'], meta.get('detail')
+        body = {**base, 'ticket': opened['ticket'], 'revision': meta['revision']}
+        if kind == 'comparison':
+            body['selected_tokens'] = meta['row_tokens']
+        response = client.post('/monitor/contracts/card-v1/'+kind+'.xlsx', json=body)
+        assert response.status_code == 200, response.text
+        exported = load_workbook(io.BytesIO(response.content))
+        sheet = exported['Выполнение'] if kind == 'gpr' else exported.active
+        number, = [row for row in range(7, sheet.max_row+1)
+                   if sheet.cell(row, 1).value == '1.1' and sheet.cell(row, 2).value == position['name']]
+        cell = sheet.cell(number, comparison_export.COLUMN_INDEX['fact_quantity'])
+        if kill_act_consumer:
+            with pytest.raises(AssertionError):
+                contribution(cell.value, cell.comment.text if cell.comment else '')
+        else:
+            contribution(cell.value, cell.comment.text)
+            assert sheet.cell(number, comparison_export.COLUMN_INDEX['work_fact']).value == 1000
+    assert all((card[0]/name).read_bytes() == content for name, content in protected.items())
+
+
 def test_native_scan_header_confirmation_full_ack(native):
     client,base,card=native
     # A source record of the existing synthetic graph is made an unconfirmed

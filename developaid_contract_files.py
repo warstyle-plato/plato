@@ -168,7 +168,13 @@ def _named_in_scan(record: dict, row: dict) -> bool:
 
 def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False) -> dict:
     try:
-        read = documents.read(content, native_only=True) if native_only else documents.read(content)
+        if not content.startswith(b'%PDF') and Path(filename).suffix.lower() in {'.xls', '.xlsx'}:
+            if native_only:
+                raise ContractFilesProblem('Книга КС-2 не является исходником РДС или ГПР.')
+            import developaid_contract_spreadsheet_acts as spreadsheet_acts
+            read = spreadsheet_acts.document(filename, content)
+        else:
+            read = documents.read(content, native_only=True) if native_only else documents.read(content)
         if native_only and (type(read) is not dict or read.get('scan') is not None or read.get('act') is not None):
             raise ContractFilesProblem('Новый разбор не является нативным документом без акта; прежний источник сохранён.')
         if native_only:
@@ -213,18 +219,19 @@ def _relative_start_native_patch(record, texts, coverage):
 
 
 def store(project: str, row: dict, filename: str, content: bytes, *, source_policy: dict | None = None) -> dict:
-    """Keep a PDF; optional automatic intake preserves existing source lifecycles."""
+    """Keep a PDF or a direct KS2 spreadsheet, preserving source lifecycles."""
     if source_policy is not None:
         return _store_preserving_sources(project, row, filename, content, source_policy)
     return _store_core(project, row, filename, content)
 
 
 def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow_restore=True, before_write=None) -> dict:
-    """Read and keep one PDF of the contract `row`; the same file twice is one file."""
+    """Read and keep one document of `row`; the same file twice is one file."""
     folder = _directory(project, row.get("id"))
     if not content or len(content) > MAX_BYTES:
-        raise ContractFilesProblem("Выберите непустой PDF размером не больше 20 МБ.")
-    if not content.startswith(b"%PDF"):
+        raise ContractFilesProblem("Выберите непустой PDF или книгу КС-2 XLS/XLSX размером не больше 20 МБ.")
+    suffix = '.pdf' if content.startswith(b'%PDF') else Path(str(filename)).suffix.lower()
+    if suffix not in {'.pdf', '.xls', '.xlsx'}:
         raise ContractFilesProblem("Файл не открылся как PDF. Сохраните документ в PDF заново, например выгрузкой из системы электронного документооборота, и загрузите ещё раз.")
     sha = hashlib.sha256(content).hexdigest()
     folder = _document_folder(project, row.get('id'), sha, {'document_source_ids': row.get('document_source_ids') or []})
@@ -232,7 +239,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
     # Identity inventory/CAS shares this native lock, including first upload.
     with _locked(folder):
         existing = folder / f"{sha}.json"
-        if existing.exists() and (folder / f"{sha}.pdf").exists():
+        if existing.exists() and (folder / f"{sha}{suffix}").exists():
             if not allow_restore:
                 record = _preserved_record(folder, sha)
                 return {**_summary(record), "already": True, "restored": False,
@@ -252,6 +259,12 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             reason = _same_contract(record.get("contract"), row)
             if reason:
                 raise ContractFilesProblem(reason)
+            if record.get('original_format') in {'xls', 'xlsx'}:
+                import developaid_contract_spreadsheet_acts as spreadsheet_acts
+                try:
+                    spreadsheet_acts.require_identity(record, row)
+                except ValueError as exc:
+                    raise ContractFilesProblem(str(exc)) from None
         if (record.get('schedule') or {}).get('lines') and any(
                 (prior.get('schedule') or {}).get('lines') and not prior.get('removed_at')
                 for prior in _all_records(_folders(project, row['id'], row))):
@@ -262,7 +275,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             before_write(record)
         if native_start_witness is not None:
             record.update(_relative_start_native_patch(record,native_start_witness['page_texts'],native_start_witness['coverage']))
-        _write(folder / f"{sha}.pdf", content)
+        _write(folder / f"{sha}{suffix}", content)
         _json(existing, record)
         return {**_summary(record), "already": False, "restored": False}
 
@@ -297,14 +310,23 @@ def identity_store_digest(value):
 
 def _preserved_record(folder: Path, sha: str) -> dict:
     import developaid_contract_identity_store as namespace
-    raw = namespace.read_bytes(folder/(sha+'.pdf'), MAX_BYTES)
     metadata = namespace.read_bytes(folder/(sha+'.json'), 16*1024*1024)
-    if not raw or hashlib.sha256(raw).hexdigest() != sha or not metadata:
+    if not metadata:
         raise ContractFilesProblem('Сохранённый исходник не совпал с отпечатком; автоматический приём остановлен.')
     record = namespace.strict_json(metadata)
     if not isinstance(record, dict) or record.get('sha256') != sha:
         raise ContractFilesProblem('Сохранённая карточка исходника не подтверждена.')
+    raw = namespace.read_bytes(folder/(sha+original_suffix(record)), MAX_BYTES)
+    if not raw or hashlib.sha256(raw).hexdigest() != sha:
+        raise ContractFilesProblem('Сохранённый исходник не совпал с отпечатком; автоматический приём остановлен.')
     return record
+
+
+def original_suffix(record: dict) -> str:
+    kind = record.get('original_format', 'pdf')
+    if type(kind) is not str or kind not in {'pdf', 'xls', 'xlsx'}:
+        raise ContractFilesProblem('Формат сохранённого оригинала не подтверждён.')
+    return '.' + kind
 
 
 def _store_preserving_sources(project, row, filename, content, expected):
@@ -317,8 +339,9 @@ def _store_preserving_sources(project, row, filename, content, expected):
             or expected.get('family') != family
             or any(not re.fullmatch(r'[0-9a-f]{64}', str(expected.get(key) or '')) for key in ('bindings_sha256','archive_revision','decision_head'))):
         raise ContractFilesProblem('Проверка исходников относится к другому составу карточек.')
-    if not content or len(content) > MAX_BYTES or not content.startswith(b'%PDF'):
-        raise ContractFilesProblem('Выберите непустой PDF размером не больше 20 МБ.')
+    suffix = '.pdf' if isinstance(content, bytes) and content.startswith(b'%PDF') else Path(str(filename)).suffix.lower()
+    if not content or len(content) > MAX_BYTES or suffix not in {'.pdf', '.xls', '.xlsx'}:
+        raise ContractFilesProblem('Выберите непустой PDF или книгу КС-2 XLS/XLSX размером не больше 20 МБ.')
     sha = hashlib.sha256(content).hexdigest()
     # Identity/project lock is held by the caller. Acquire the complete family
     # in native global order before choosing a storage target or pinning state.
@@ -330,7 +353,7 @@ def _store_preserving_sources(project, row, filename, content, expected):
     lock = contextlib.nullcontext() if wanted.issubset(held) else identity._binding_locks(project, family, correction=True)
     with lock:
         folder = _document_folder(project, row['id'], sha, row)
-        if (folder/(sha+'.json')).exists() or (folder/(sha+'.pdf')).exists():
+        if (folder/(sha+'.json')).exists() or (folder/(sha+suffix)).exists():
             record = _preserved_record(folder, sha)
             return {**_summary(record), 'already': True, 'restored': False,
                     'preserved_removed': bool(record.get('removed_at')),
@@ -416,6 +439,12 @@ def _component_refresh_fields(record: dict) -> set[str]:
 
 
 def _requires_refresh(record: dict) -> bool:
+    if record.get('original_format') in {'xls', 'xlsx'}:
+        import developaid_contract_spreadsheet_acts as spreadsheet_acts
+        version = record.get('spreadsheet_reader')
+        if type(version) is not int or not 0 < version <= spreadsheet_acts.READER_VERSION:
+            raise ContractFilesProblem('Версия разбора книги КС-2 не подтверждена; прежний документ сохранён.')
+        return version != spreadsheet_acts.READER_VERSION
     if record.get('scan') is not None:
         return False
     reader = record.get('reader')
@@ -449,10 +478,10 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
             _metadata_read=None, _stage=False) -> dict:
     import developaid_contract_ownership as ownership
     ownership.require_unpinned_refresh(folder.name)
-    path, pdf = folder / f"{sha}.json", folder / f"{sha}.pdf"
+    path, pdf = folder / f"{sha}.json", folder / (sha + original_suffix(record))
     if record.get('reader') == documents.READER_VERSION and type(record.get('reader')) is not int:
         raise ContractFilesProblem('Тип версии сохранённого разбора не подтверждён.')
-    cache_only = record.get('reader') == documents.READER_VERSION
+    cache_only = record.get('reader') == documents.READER_VERSION and original_suffix(record) == '.pdf'
     protected_before = None
     if cache_only:
         import developaid_contract_gpr as gpr
@@ -574,10 +603,10 @@ def _publish_reread(path, fresh, expected_metadata_sha256, metadata_read=None):
     _json(path, fresh)
 
 
-def _verify_refresh_pdf(folder, sha, verified):
+def _verify_refresh_pdf(folder, sha, verified, record=None):
     import developaid_contract_identity_store as namespace
     try:
-        raw = namespace.read_bytes(folder/(sha+'.pdf'), len(verified))
+        raw = namespace.read_bytes(folder/(sha+original_suffix(record or {})), len(verified))
     except namespace.IdentityProblem:
         raise ContractFilesProblem('Исходный PDF изменился во время обновления разбора.') from None
     if raw is None or hashlib.sha256(raw).hexdigest() != sha:
@@ -586,7 +615,8 @@ def _verify_refresh_pdf(folder, sha, verified):
 
 def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]], budget: dict | None = None,
                         approvals: dict | None = None, *, selected_documents: frozenset | None = None,
-                        _proof_budget=None, _future_price_passes=None) -> dict | None:
+                        _proof_budget=None, _future_price_passes=None, raw_document_id: str | None = None,
+                        _preserve_missing_folders=False) -> dict | None:
     """Refresh bounded derived caches BEFORE the first ownership binding pin.
 
     The caller passes only already relevant native identity groups. Existing
@@ -600,8 +630,18 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
     approvals = approvals or {}
     before_read, after_read = None, None
     scan_read = _proof_budget.phase() if _proof_budget is not None else None
-    groups = [(tuple(identity.correction_ids(list(members)) if correction else identity._ids(list(members))), correction)
-              for members, correction in groups]
+    if raw_document_id is not None:
+        raw_ids=identity._ids([raw_document_id],pair=False)
+        if (groups or approvals or len(raw_ids)!=1 or not isinstance(selected_documents,frozenset)
+                or len(selected_documents)!=1 or any(not isinstance(key,tuple) or len(key)!=2
+                    or key[0]!=raw_document_id or not isinstance(key[1],str)
+                    or not re.fullmatch(r'[0-9a-f]{64}',key[1]) for key in selected_documents)):
+            raise ContractFilesProblem('Состав отдельного обновления исходной карточки не подтверждён.')
+        # Internal iterator only: inventory dispatch below retains explicit raw semantics.
+        groups=[((raw_document_id,),False)]
+    else:
+        groups = [(tuple(identity.correction_ids(list(members)) if correction else identity._ids(list(members))), correction)
+                  for members, correction in groups]
     if selected_documents is not None and (len(selected_documents) != 1 or any(
             not isinstance(item, tuple) or len(item) != 2
             or not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) for value in item)
@@ -640,16 +680,23 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         return
     identifiers = sorted({identifier for members, _ in groups for identifier in members})
     folders = [identity._safe_path(project, 'contract_documents', identifier) for identifier in identifiers]
+    if _preserve_missing_folders:
+        # Preparation owns the project lock and pins absence before/after its job.
+        if _proof_budget is None or namespace._HELD_IDENTITY_LOCK.get() is None:
+            raise ContractFilesProblem('Блокировка подготовки документов не подтверждена.')
+        lock_folders=[folder for folder in folders if folder.exists()]
+    else:
+        lock_folders=folders
     held = {str(Path(value).absolute()) for value in _held.__dict__.get('folders', set())}
     for value in namespace._HELD_NATIVE_LOCKS.get():
         path = Path(value)
         if path.name == '.lock' and path.parent.parent.name == 'contract_documents':
             held.add(str(path.parent.absolute()))
-    if held and not {str(folder.absolute()) for folder in folders} <= held:
+    if held and not {str(folder.absolute()) for folder in lock_folders} <= held:
         raise ContractFilesProblem('Для обновления разборов нужна полная блокировка исходных карточек. '
                                    'Обновите реестр перед повторной операцией.')
     with contextlib.ExitStack() as locks:
-        for folder in sorted(folders):
+        for folder in sorted(lock_folders):
             locks.enter_context(_locked(folder))
         if _proof_budget is not None:
             # All are reserved before any own write. None shares cached
@@ -662,8 +709,10 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         # Validate under native locks, before reading or writing derived data.
         before_by_group = {}
         for members, correction in groups:
-            inventory = identity.metadata_inventory(project, list(members), correction=correction,
-                _read=before_read.inventory() if before_read is not None else None)
+            inventory_read=before_read.inventory() if before_read is not None else None
+            inventory = (identity.raw_document_metadata_inventory(project,raw_document_id,_read=inventory_read)
+                if raw_document_id is not None else identity.metadata_inventory(project,list(members),
+                    correction=correction,_read=inventory_read))
             before_by_group[members] = inventory
             if before_read is None:
                 budget['metadata_files'] += inventory['metadata_files_read']
@@ -684,7 +733,7 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
                 record, metadata = cached(path, before_read)
                 if not _requires_refresh(record):
                     continue
-                pdf = folder/(path.stem+'.pdf')
+                pdf = folder/(path.stem+original_suffix(record))
                 if not pdf.exists():
                     raise ContractFilesProblem('Исходный PDF для обновления разбора не найден. Проверьте хранилище проекта.')
                 # The parser receives these exact no-follow descriptor bytes.
@@ -742,13 +791,13 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
             passes = (4+any(not correction for _, correction in groups)
                       if _future_price_passes is None else _future_price_passes)
             _proof_budget.reserve_price_proofs(future_pdfs, passes, after_pdfs)
-            for folder, sha, _, verified, _, _ in candidates:
-                _verify_refresh_pdf(folder, sha, verified)
+            for folder, sha, record, verified, _, _ in candidates:
+                _verify_refresh_pdf(folder, sha, verified, record)
             for path, fresh, previous_metadata in staged:
                 _publish_reread(path, fresh, previous_metadata, write_read)
         else:
-            for folder, sha, _, verified, _, _ in candidates:
-                _verify_refresh_pdf(folder, sha, verified)
+            for folder, sha, record, verified, _, _ in candidates:
+                _verify_refresh_pdf(folder, sha, verified, record)
 
         def sealed(inventory, *, after=False):
             observed = copy.deepcopy(inventory)
@@ -773,8 +822,10 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         # An owner deadline/links/header or any other metadata edit during
         # parsing cannot be absorbed into the first ownership binding pin.
         for members, correction in groups:
-            after = identity.metadata_inventory(project, list(members), correction=correction,
-                _read=after_read.inventory() if after_read is not None else None)
+            inventory_read=after_read.inventory() if after_read is not None else None
+            after = (identity.raw_document_metadata_inventory(project,raw_document_id,_read=inventory_read)
+                if raw_document_id is not None else identity.metadata_inventory(project,list(members),
+                    correction=correction,_read=inventory_read))
             if after_read is None:
                 budget['metadata_files'] += after['metadata_files_read']
                 budget['metadata_bytes'] += after['metadata_bytes_read']

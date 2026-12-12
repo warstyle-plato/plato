@@ -377,6 +377,48 @@ def _groups(entries: list[dict], project: str) -> list[tuple[str, list[dict]]]:
     return result
 
 
+DOCUMENT_SCOPE_VERSION = 1
+
+
+def document_families(owners: list[dict], pdf_sources: list[dict]) -> list[dict]:
+    """Pure ordered raw/PDF document families, without a financial source choice.
+
+    `pdf_sources` must already have passed the registry metadata validation.
+    Raw owner precedes PDF source folders, preserving _all_records SHA precedence.
+    PDF-only owners are added sequentially just as native attach has always done.
+    """
+    result=[]
+    for owner in owners:
+        identifier=owner.get('id')
+        if not isinstance(identifier,str) or not re.fullmatch(r'[0-9a-f]{64}',identifier):
+            raise ContractProblem('Исходная карточка документов не подтверждена.')
+        if any(family['owner_id']==identifier for family in result):
+            raise ContractProblem('Исходная карточка документов повторяется.')
+        result.append({'owner_id':identifier,'identity':_identity(owner),
+            'document_source_ids':[],'folder_ids':[identifier],'source_sha256s':[]})
+    for source in pdf_sources:
+        identity=_identity(source['evidence']['identity'])
+        if identity is None:
+            raise ContractProblem('Реквизиты PDF-источника не подтверждены.')
+        matches=[family for family in result if family['identity']==identity]
+        if len(matches)>1:
+            raise ContractProblem('PDF подходит нескольким исходным карточкам; принадлежность требует уточнения.')
+        if matches:
+            family=matches[0]
+        else:
+            identifier=source['contract_id']
+            if any(family['owner_id']==identifier for family in result):
+                raise ContractProblem('Идентичность карточки PDF-источника изменилась.')
+            family={'owner_id':identifier,'identity':identity,'document_source_ids':[],
+                'folder_ids':[identifier],'source_sha256s':[]}
+            result.append(family)
+        identifier=source['contract_id']
+        if identifier not in family['document_source_ids']:family['document_source_ids'].append(identifier)
+        if identifier not in family['folder_ids']:family['folder_ids'].append(identifier)
+        family['source_sha256s'].append(source['source_sha256'])
+    return result
+
+
 def _rss_money(items: list[dict], warnings: list[str]) -> tuple[float | None, float | None, str, str]:
     rows = [x for x in items if x.get("kind") == "rss"]
     # Exact duplicates, including the article, do not multiply a contract.
@@ -1049,6 +1091,8 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
     extras = [*rss, *summary_sources]
     terms, rows = (_read_terms(project) if primary else {}), []
     groups = _groups(primary, project)
+    families = {family['owner_id']: family for family in document_families(
+        [{**items[0], 'id': identifier} for identifier, items in groups], pdf_sources)}
     claims: dict[int, int] = {}
     for _, ledger_items in groups:
         identity = _identity(ledger_items[0])
@@ -1065,8 +1109,7 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
         # retains its own archive; a summary never replaces detailed KS.
         row_snapshot = by_snapshot.get(first.get("archive_snapshot_id")) or snapshot or {}
         identity = _identity(first)
-        pdf_source_ids = [source['contract_id'] for source in pdf_sources
-                          if _identity(source['evidence']['identity']) == identity]
+        pdf_source_ids = families[identifier]['document_source_ids']
         matched = [entry for entry in extras if entry not in ledger_items and identity and not _reference_differences(identity, entry)
                    and claims.get(id(entry), 0) == 1]
         items = ledger_items + matched

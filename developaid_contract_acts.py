@@ -175,14 +175,18 @@ def accumulated(records: list[dict], cut: str) -> dict:
                 "number": key[0], "name": p.get("name") or "", "unit": key[2], "basis": key[3],
                 "section": p.get("section"), "group": p.get("group"), "parts": []})
             found["parts"].append({"act": act.get("number"), "name": p.get("name") or "", "day": day,
+                                   "start": act.get("start"),
                                    "preliminary": bool(preliminary),
                                    "quantity": p["quantity"], "amount": p["amount"]["total"],
                                    "basis": p.get("quantity_basis") or "work",
                                    "quantity_material": p.get("quantity_material"),
                                    "unit_price": dict(p.get("unit_price") or {}),
                                    "amount_components": dict(p.get("amount") or {}),
-                                   "source": {"sha256": record.get("sha256"), "page": p.get("page"),
-                                              "row": p.get("row")}})
+                                   "source": {**dict(p.get('source') or {}),
+                                              **({'period_source': {key: act['source'][key] for key in ('start', 'finish')
+                                                  if key in act['source']}} if act.get('source') else {}),
+                                              "sha256": record.get("sha256"), "page": p.get("page"),
+                                              "row": (p.get('source') or {}).get('row', p.get("row"))}})
     warnings = []
     for key in [k for k in positions if k[0] and not k[4]]:
         # A position read without its section joins the one section of the card with the same position.
