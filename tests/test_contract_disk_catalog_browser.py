@@ -1,5 +1,6 @@
 """The native page selects a bounded batch independently of catalog filters."""
 import copy
+import re
 from urllib.parse import urlparse
 
 import pytest
@@ -129,6 +130,45 @@ def test_all_review_catalog_has_explicit_empty_default_and_never_enables_apply(w
         expect(page.locator('.contract-disk-row')).to_have_count(191)
         expect(page.locator('#contractDiskList')).to_contain_text('Сверьте реквизиты')
         assert len(calls) == 1 and not errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+@pytest.mark.parametrize('mixed', [False, True])
+def test_completed_stage_reports_no_ready_files_and_preserves_mixed_batch_eligibility(width, mixed):
+    from playwright.sync_api import expect
+    with browser_page(width) as (page, _, errors):
+        calls, data = install(page)
+        reason = 'Реквизиты договора изменились. Проверьте каталог заново.'
+        entries = [{**data['entries'][i], 'status': 'review', 'reason': reason} for i in (0, 3)]
+        if mixed:
+            entries[1].update(status='ready', reason='')
+        notice = ('Готово к применению: 1. Требуют сверки: 1. '
+                  'Применение обновит Монитор только по проверенным файлам.' if mixed else
+                  'Ни один файл не готов к применению. Требуют сверки: 2. '
+                  'Причины указаны под каждым файлом.')
+
+        def stage(route):
+            body = route.request.post_data_json
+            assert body['key'] == KEY and body['item_ids'] == [data['entries'][i]['id'] for i in (0, 3)]
+            calls.append(('/monitor/contracts/disk/stage', body))
+            route.fulfill(json=dict(ok=True, pending=False, disk_source=dict(
+                stage_token='d' * 64, entries=entries, counts={'ready': int(mixed), 'review': 2-int(mixed)},
+                notice=notice)))
+
+        page.route('**/monitor/contracts/disk/stage', stage)
+        for i in (0, 3):
+            page.locator(f'.contract-disk-choice[value="{i:064x}"]').check()
+        page.locator('#contractDiskStage').click()
+
+        expect(page.locator('#contractDiskMsg')).to_have_text(notice)
+        expect(page.locator('#contractDiskMsg')).to_have_class(re.compile(r'\b'+('ok' if mixed else 'warn')+r'\b'))
+        expect(page.locator('#contractDiskList')).to_contain_text(reason)
+        expect(page.locator('.contract-disk-choice')).to_have_count(0)
+        if mixed:
+            expect(page.locator('#contractDiskApply')).to_be_enabled()
+        else:
+            expect(page.locator('#contractDiskApply')).to_be_disabled()
+        assert len(calls) == 2 and not errors
 
 
 @pytest.mark.parametrize('width', [390, 1440])

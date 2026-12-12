@@ -131,6 +131,35 @@
 .reports-budget #reportBox .executive-table-scroll > table.budget-table[data-budget-view="full"] { width: max-content; }
 .executive-content :is(th, td) { padding: 10px 8px; border-bottom-color: #e4e4e4; }
 .executive-content th { background: #f5f5f5; color: var(--executive-muted); font-size: 11px; font-weight: 500; }
+.executive-funding-label { display: none; }
+@media screen and (max-width: 640px) {
+  #reportsContent-report .executive-table-scroll:has(> table[data-executive-funding-table]) { overflow: visible; }
+  #reportsContent-report .executive-table-scroll > table[data-executive-funding-table],
+  #reportsContent-report [data-executive-funding-table] > tbody { display: block; width: 100%; }
+  #reportsContent-report [data-executive-funding-table] > thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  #reportsContent-report [data-executive-funding-table] tbody > tr {
+    display: block; margin: 0 0 12px; padding: 4px 12px; border: 1px solid var(--executive-line);
+  }
+  #reportsContent-report [data-executive-funding-table] td {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 8px; align-items: start; width: auto; min-width: 0;
+    padding: 6px 0; text-align: left; vertical-align: top; white-space: normal;
+    font-size: 12px; line-height: 1.4; overflow-wrap: anywhere;
+  }
+  #reportsContent-report [data-executive-funding-table] td:first-child {
+    color: var(--executive-ink); font-weight: 600;
+  }
+  #reportsContent-report [data-executive-funding-table] td:last-child {
+    border-bottom: 0; color: var(--executive-ink);
+  }
+  #reportsContent-report .executive-funding-label {
+    display: block; color: var(--executive-muted); font-size: 11px; font-weight: 400;
+  }
+  #reportsContent-report .executive-funding-value { min-width: 0; }
+}
+
 .executive-content :is(.dependency-timeline, .corpus-gpr-source, .work-contract-scroll, .credit-table-scroll, .contract-performance-scroll) { max-width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .executive-content figure.chart { margin: 28px 0; padding: 24px 0 0; border-top: 1px solid var(--executive-line); }
 .executive-content figure.chart figcaption { margin-bottom: 18px; color: var(--executive-ink); font-size: 14px; line-height: 1.6; font-weight: 500; }

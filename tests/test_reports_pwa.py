@@ -443,3 +443,37 @@ def test_telegram_account_waits_for_admin_checkbox_and_revocation_clears_open_ap
         expect(page.locator('#reportsCommentaryItems')).to_be_empty()
         assert not page.evaluate('localStorage.length || sessionStorage.length')
         browser.close()
+
+
+def test_mobile_pending_snapshot_can_be_cancelled_and_times_out(snapshot_app):
+    from playwright.sync_api import sync_playwright, expect
+    import browser_launch
+    from tests.browser import serve
+
+    app, _, _, _ = snapshot_app
+    with serve(app, 18764) as base, sync_playwright() as p:
+        browser = browser_launch.launch(p, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        _sign_in(page, base, expect)
+        page.get_by_role('button', name='Сменить параметры', exact=True).click()
+        page.route('**/reports/api/snapshot', lambda route: route.fulfill(
+            status=202, json={'pending': True, 'ticket': 'test-ticket'}))
+        page.route('**/reports/api/result', lambda route: route.fulfill(
+            status=202, json={'pending': True, 'ticket': 'test-ticket'}))
+
+        page.get_by_role('button', name='Загрузить', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('25%')
+        page.get_by_role('button', name='Вернуться к параметрам', exact=True).click()
+        expect(page.locator('#reportsContext')).to_be_visible()
+        expect(page.locator('#reportsLoading')).to_be_hidden()
+        expect(page.locator('#reportsNavigation')).to_be_hidden()
+
+        page.clock.install()
+        page.get_by_role('button', name='Загрузить', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('25%')
+        page.clock.fast_forward(120001)
+        expect(page.locator('#reportsFailureMessage')).to_contain_text('за две минуты')
+        expect(page.locator('#reportsContext')).to_be_visible()
+        expect(page.locator('#reportsLoading')).to_be_hidden()
+        expect(page.locator('#reportsNavigation')).to_be_hidden()
+        browser.close()
