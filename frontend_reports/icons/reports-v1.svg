@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>DevelopAid Reports</title>
+  <rect width="512" height="512" fill="#171a20"/>
+  <g fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M168 122h108l82 80v172a17 17 0 0 1-17 17H168a17 17 0 0 1-17-17V139a17 17 0 0 1 17-17Z"/>
+    <path d="M276 124v60a18 18 0 0 0 18 18h61"/>
+    <path d="M203 329v-31m52 31v-55m52 55v-80"/>
+  </g>
+</svg>
