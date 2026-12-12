@@ -50,7 +50,8 @@ def open_review(page, mixed, cut=CUT):
 
 
 @pytest.mark.parametrize('width', [390, 1440])
-def test_native_book_choice_is_explicit_and_visible_after_readback(mixed, monkeypatch, width):
+@pytest.mark.parametrize('note', ['', '  Проверена накопительная с начала строительства.  '])
+def test_native_book_choice_is_explicit_and_visible_after_readback(mixed, monkeypatch, width, note, tmp_path):
     with browser_page(width) as (page, responses, errors):
         calls = native_routes(page, monkeypatch)
         open_review(page, mixed)
@@ -63,14 +64,26 @@ def test_native_book_choice_is_explicit_and_visible_after_readback(mixed, monkey
         page.locator('#executionBooksPreview').click()
         expect(page.locator('#executionBooksSave')).to_be_disabled()
         assert books.load(PROJECT)['revision'] == 0
-        page.locator('#executionBooksNote').fill('Проверена накопительная с начала строительства.')
+        page.locator('#executionBooksNote').fill(note)
+        page.screenshot(path=str(tmp_path / ('execution-comment-'+str(width)+('-manual' if note else '-empty')+'.png')), full_page=True)
         page.locator('#executionBooksChecked').check()
+        expect(page.locator('#executionBooksSave')).to_be_enabled()
+        expect(page.get_by_text('Комментарий (необязательно)', exact=True)).to_be_visible()
         page.locator('#executionBooksSave').click()
         expect(page.locator('#contractsMsg')).to_have_attribute('data-source-review-saved', 'true', timeout=15000)
         expect(page.locator('#contractsMsg')).to_be_visible()
         expect(page.locator('#contractsMsg')).to_contain_text('Выбор накопительной сохранён')
         assert books.load(PROJECT)['revision'] == 1
         assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 1
+        sent = next(body['note'] for path, body in calls if path.endswith('/execution-book-confirm'))
+        saved = books.load(PROJECT)['events'][0]['payload']['note']
+        assert saved == sent
+        if note.strip():
+            assert saved == note.strip()
+        else:
+            assert saved.startswith('Автоматическая запись. Выбран источник выполнения с '+CUT+': ')
+            assert 0 < len(saved) <= 500
+            assert 'Проверена' not in saved and 'проверил' not in saved
         assert sum(path.endswith('/execution-books') for path, _ in calls) == 2
         row = page.evaluate('id=>contractRegister.rows.find(x=>x.id===id)', mixed['id'])
         assert row['completed'] == 500 and row['execution_book_choice']['state'] == 'selected'
@@ -128,6 +141,20 @@ def prepare_choice(page):
     page.locator('#executionBooksPreview').click()
     page.locator('#executionBooksNote').fill('Накопительная и область выполнения проверены.')
     page.locator('#executionBooksChecked').check()
+
+
+def test_default_audit_note_describes_cancellation_and_bounds_unicode_labels():
+    with browser_page() as (page, responses, errors):
+        value = page.evaluate('''() => ({
+          cleared: executionBooksDefaultNote({action:'clear', applies_from:'2026-02-01'}),
+          chosen: executionBooksDefaultNote({action:'choose', applies_from:'2026-02-01',
+            book:{source:{filename:'🧱'.repeat(500)+'.xlsx',sheet:'Ведомость',source_date:'2026-02-01'},
+              period_scope:'construction_lifetime'}})
+        })''')
+        assert value['cleared'] == 'Автоматическая запись. Ручной выбор источника выполнения отменён с 2026-02-01.'
+        assert len(value['chosen']) == 500
+        assert not any(0xD800 <= ord(char) <= 0xDFFF for char in value['chosen'])
+        assert not errors
 
 
 def test_native_double_click_writes_only_once(mixed, monkeypatch):

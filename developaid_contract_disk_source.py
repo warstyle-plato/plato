@@ -593,7 +593,10 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
         entry = dict(entries[item_id])
         row = native.get(entry.get('contract_id'))
         if COMMON not in entry['kinds']:
-            need(row and row_guard(row) == entry['row_guard'], 'Реквизиты договора изменились. Проверьте каталог заново.')
+            if not (row and row_guard(row) == entry['row_guard']):
+                entry.update(status='review',reason='Реквизиты договора изменились. Проверьте каталог заново.')
+                checked.append(entry)
+                continue
         path = root/'bytes'/(entry['sha256']+'.bin')
         raw = ns.read_bytes(path,MAX_FILE) if path.exists() else None
         if raw is None:
@@ -617,12 +620,13 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
     token = ns.digest(body)
     with ns.locked(project):
         save(root/'stages'/(token+'.json'),body)
-    ready = sum(entry['status']=='ready' for entry in checked)
-    review = sum(entry['status']=='review' for entry in checked)
-    return dict(stage_token=token,scope=view['scope'],scope_notice=scope_notice(view['scope']),entries=checked,
-                notice=f'Проверка завершена. Готовы к применению: {ready}. Требуют сверки: {review}. '+
-                       ('Применятся только готовые файлы.' if ready else
-                        'Применение недоступно: готовых файлов нет. Причина указана у каждого файла.'))
+    counts = {status: sum(entry['status'] == status for entry in checked) for status in ('ready', 'review')}
+    notice = (f"Готово к применению: {counts['ready']}. Требуют сверки: {counts['review']}. "
+              'Применение обновит Монитор только по проверенным файлам.' if counts['ready'] else
+              f"Ни один файл не готов к применению. Требуют сверки: {counts['review']}. "
+              'Причины указаны под каждым файлом.')
+    return dict(stage_token=token,scope=view['scope'],scope_notice=scope_notice(view['scope']),
+                entries=checked,counts=counts,notice=notice)
 
 def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=None,book_commit=None):
     need(isinstance(stage_token,str) and HASH.fullmatch(stage_token), 'Номер проверки файлов неверен.')

@@ -135,6 +135,10 @@ def test_reader18_failed_weekly_cache_refreshes_only_schedule(monkeypatch,tmp_pa
         'warnings':['Сроки старого разбора неизвестны'],'pages':[1]}
     old['terms']={'preserve':'legal-terms'};old['price']={'preserve':'approved-price'}
     old['price_reader_provenance']={'preserve':'exact-witness'}
+    # This failed historical weekly producer did not emit the independent
+    # V2 native-text component. Do not retain a newer seal on this old setup.
+    import developaid_contract_relative_start as relative_start
+    old.pop(relative_start.FIELD,None);old.pop(relative_start.WITNESS_FIELD,None)
     files._json(path,old)
     assert files._requires_refresh(old)
     calls=[];native=documents.read
@@ -191,12 +195,20 @@ def test_epoch1_cache_refresh_does_not_depend_on_the_old_display_text(monkeypatc
     raw=pdf();stored=files.store('Учебный',row,'Учебный.pdf',raw)
     folder=files._directory('Учебный',row['id']);path=folder/(stored['sha256']+'.json')
     old=files._stored(path)
+    import developaid_contract_relative_start as relative_start
+    native_start_witness=relative_start.captured_native_witness(old)
     old['schedule']['assumption']=('В исходном ГПР указаны интервалы календарных дней от начала работ. '
         'Границы прочитаны из шапки и закрашенных ячеек; календарные даты появляются только после указания '
         'подтверждающего документа для соответствующего начала. Условия договора и переносы сроков проверяются отдельно.')
     old['schedule']['relative_interval_reader_version']=1
     old['schedule'].pop('relative_origin_required',None)
     old['schedule'].pop('relative_origin_note',None)
+    # Only the interval cache is intentionally old here. Keep the separately
+    # completed OWNED native-text component bound to that exact retained setup.
+    with pytest.raises(files.ContractFilesProblem):
+        files._requires_refresh(old)
+    old.pop(relative_start.FIELD);old.pop(relative_start.WITNESS_FIELD)
+    old.update(relative_start.build(old,native_start_witness['page_texts'],native_start_witness['coverage']))
     files._json(path,old)
     assert files._requires_refresh(old)
     calls=[];native=documents.read
@@ -278,7 +290,7 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
         anchored['gpr_export']=export.bind_snapshot(PROJECT,CUT,ROW['id'],anchored,ROW)
         before=copy.deepcopy(anchored)
         large_book=load_workbook(io.BytesIO(export.workbook(anchored['gpr_export'],anchored)))
-        assert large_book.sheetnames==['ГПР','Выполнение','Численность подрядчика']
+        assert large_book.sheetnames==['ГПР','Выполнение','ГПР — условия начала','Численность подрядчика']
         comment=large_book['ГПР']['A1'].comment.text
         assert stored['sha256'] in comment and gpr.digest(evidence) in comment and 'наблюдений: 71' in comment
         assert len(comment)<=32767 and anchored==before

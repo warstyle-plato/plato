@@ -13,6 +13,7 @@ from developaid_v2 import install as install_v2
 from developaid_v2_account_projects import install as install_v2_account_projects
 from developaid_v2_upgrade import install as install_v2_upgrade
 from developaid_reports_pwa import install as install_reports_pwa
+from developaid_demo_project_view import install as install_demo_project_view
 from guide import install as install_guide
 from ia_preview import install as install_ia_preview
 from market_search import install as install_market_search
@@ -27,6 +28,7 @@ from tep_progress_ui import install as install_tep_progress_ui
 app = _base.app
 core = _base.core
 install_reports_pwa(app, core)
+install_demo_project_view(app, core)
 install_pdf_first_page(core)
 install_tep_progress_ui(core)
 install_mpt(_base)
