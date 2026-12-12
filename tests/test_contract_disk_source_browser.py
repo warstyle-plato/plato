@@ -37,10 +37,14 @@ def test_native_page_manual_preview_apply_and_literal_source_text(width):
         assert calls[0][1]['source']=='https://disk.360.yandex.ru/d/fixture-source'
         page.locator('#contractDiskSelectVisible').click()
         page.locator('#contractDiskStage').click()
-        expect(page.locator('#contractDiskMsg')).to_contain_text('исходники готовы')
+        expect(page.locator('#contractDiskMsg')).to_have_text('Проверенные исходники готовы')
+        expect(page.locator('#contractDiskApplyReason')).to_contain_text('Можно применить проверенные файлы')
         page.locator('#contractDiskDate').fill('2026-11-25')
         page.locator('#contractDiskApply').click()
         expect(page.locator('#contractDiskMsg')).to_contain_text('Прежние версии сохранены')
+        expect(page.locator('#contractDiskApply')).to_be_disabled()
+        expect(page.locator('#contractDiskApplyReason')).to_have_text(
+            'Обработка этой партии завершена. Для следующей партии проверьте каталог заново.')
         assert len(calls)==3
         assert page.evaluate('window.diskInjected') is None
         assert page.locator('#contractDiskList img').count()==0
@@ -48,6 +52,7 @@ def test_native_page_manual_preview_apply_and_literal_source_text(width):
         expect(page.locator('#contractDiskScope')).to_contain_text('Служебные')
         page.locator('#contractDiskUrl').fill('https://disk.yandex.ru/d/another-source')
         expect(page.locator('#contractDiskScope')).to_be_empty()
+        expect(page.locator('#contractDiskApplyReason')).to_be_empty()
         assert not errors
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
 
