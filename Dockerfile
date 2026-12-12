@@ -75,6 +75,18 @@ print('браузер поднимается:', p.chromium.executable_path); b.c
 
 COPY . .
 
+# A separate pinned Russian model serves only explicit contracts BODY captures.
+# Keep Debian's languages and legacy OCR environment unchanged. This build-only
+# transport uses the exact official commit URL and verifies bytes/SHA/license.
+COPY reference_data/ocr/contracts_body_model.json /usr/share/developaid/ocr/contracts-body/model.json
+COPY third_party/licenses/tesseract-tessdata-Apache-2.0.txt /usr/share/developaid/ocr/contracts-body/LICENSE
+RUN python scripts/install_contracts_body_ocr_model.py \
+      --manifest /usr/share/developaid/ocr/contracts-body/model.json \
+      --license /usr/share/developaid/ocr/contracts-body/LICENSE \
+ && chmod 444 /usr/share/developaid/ocr/contracts-body/model.json /usr/share/developaid/ocr/contracts-body/LICENSE \
+ && chmod 555 /usr/share/developaid/ocr/contracts-body
+ENV DEVELOPAID_CONTRACTS_BODY_TESSDATA_DIR=/opt/developaid/ocr/contracts-body/681be2c2bead1bc7bd235df88c44e8e60ae73ae866840c0ad4e3b4c247bd37c2
+
 # Единственный исходный реестр упаковывается вне /app/data: этот каталог
 # штатный deploy закрывает постоянным томом с прежним состоянием.
 COPY data/normatives/registry.json reference_data/normatives_registry.json
