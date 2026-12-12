@@ -58,7 +58,7 @@ def test_an_act_scan_gives_its_number_date_and_period_and_no_table(ocr):
     assert got["act"] == {"number": "2", "date": "2026-02-03", "start": "2026-02-01", "finish": "2026-02-03",
                           "total": None, "positions": [], "table_total": None}
     assert got["contract"] == {"number": "12-ТСТ", "date": "2025-09-01"} and got["agreement"] is None
-    assert got["estimates"] == [] and got["schedule"] is None and got["warnings"] == [scan.TABLES_NOT_READ]
+    assert got["estimates"] == [] and got["schedule"] is None and got["warnings"] == [scan.TABLES_UNAPPLIED]
     assert got["scan"]["page"] == 1 and got["scan"]["confirmed_at"] is None
     assert ocr["asked"] == [(0, scan.DPI, True)]
 
@@ -67,7 +67,8 @@ def test_an_unnumbered_agreement_is_found_past_a_cover_letter(ocr):
     ocr["pages"] = [LETTER, AGREEMENT, ACT]
     got = documents.read(scan_pdf(3))
     assert got["agreement"] == {"number": "б/н", "date": "2026-02-01"} and got["act"] is None
-    assert got["scan"]["page"] == 2 and [index for index, *_ in ocr["asked"]] == [0, 1]
+    # The first header stays fixed while the optional body reads up to the same 3-page cap.
+    assert got["scan"]["page"] == 2 and [index for index, *_ in ocr["asked"]] == [0, 1, 2]
 
 
 def test_a_scan_naming_no_document_says_so_and_a_missed_period_asks_for_it(ocr):
@@ -93,7 +94,7 @@ def test_an_unconfirmed_act_scan_dates_nothing_until_it_is_confirmed(card, ocr):
     sha = files.store("Учебный", ROW, "КС-2 2 скан.pdf", scan_pdf())["sha256"]
     listed = files.listing("Учебный", CONTRACT, "2026-02-04", fact.acts(row))
     document = next(d for d in listed["documents"] if d["sha256"] == sha)
-    assert document["warnings"][:2] == [scan.CHECK, scan.TABLES_NOT_READ] and "text" not in document["scan"]
+    assert document["warnings"][:2] == [scan.CHECK, scan.TABLES_UNAPPLIED] and "text" not in document["scan"]
     second = listed["fact"]["act_dates"][1]
     assert second["basis"].startswith("Дата подписания акта № 2 из сводной"), "непроверенный скан не датирует"
     values = {"contract_number": "12-ТСТ", "contract_date": "2025-09-01", "act_number": "2",

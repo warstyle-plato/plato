@@ -1,0 +1,21 @@
+{
+  "schema": "contracts-body-ocr-model-v1",
+  "scope": "contracts_body",
+  "environment_selector": "DEVELOPAID_CONTRACTS_BODY_TESSDATA_DIR",
+  "directory": "/opt/developaid/ocr/contracts-body/681be2c2bead1bc7bd235df88c44e8e60ae73ae866840c0ad4e3b4c247bd37c2",
+  "model": {
+    "repository": "tesseract-ocr/tessdata",
+    "commit": "ced78752cc61322fb554c280d13360b35b8684e4",
+    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata/ced78752cc61322fb554c280d13360b35b8684e4/rus.traineddata",
+    "sha256": "681be2c2bead1bc7bd235df88c44e8e60ae73ae866840c0ad4e3b4c247bd37c2",
+    "bytes": 19920885,
+    "git_blob_sha1": "8b71c2d3814369d85f8ca75e7a265aaa3d3ab9ae"
+  },
+  "license": {
+    "identifier": "Apache-2.0",
+    "commit": "ced78752cc61322fb554c280d13360b35b8684e4",
+    "upstream_url": "https://github.com/tesseract-ocr/tessdata/blob/ced78752cc61322fb554c280d13360b35b8684e4/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "qualification": "Pinned official tessdata Russian model only; engine/renderer profile, image identity and OCR accuracy need actual-image verification."
+}

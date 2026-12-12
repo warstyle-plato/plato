@@ -26,7 +26,7 @@ def test_only_an_explicit_saved_warning_establishes_the_table_limitation(extra):
     source['warnings'] = [scan.TABLES_NOT_READ]
     before = copy.deepcopy(source)
     assert files._scan_table_limitation([source]) == {
-        'code': 'TABLES_NOT_READ', 'count': 1, 'reason': scan.TABLES_NOT_READ,
+        'code': 'TABLES_NOT_READ', 'count': 1, 'reason': scan.TABLES_UNAPPLIED,
         'sources': [{'sha256': source['sha256'], 'filename': source['filename']}]}
     assert source == before
 
@@ -121,8 +121,9 @@ def test_default_native_card_explains_scan_tables_and_keeps_money_and_grouping(w
         notice = page.locator('[data-scan-table-limitation]')
         expect(notice).to_be_visible()
         expect(notice.locator('p.contract-note')).to_be_in_viewport()
-        expect(notice).to_contain_text('Таблицы не прочитаны в файлах со сканами: 27.')
-        expect(notice).to_contain_text('Подтверждение номера и даты документа не заполнит расчёт стоимости и график работ.')
+        expect(notice).to_contain_text('Таблицы сканов не включены в действующий расчёт: 27.')
+        expect(notice).to_contain_text('Подтверждение номера и даты документа не принимает таблицы автоматически.')
+        expect(notice).to_contain_text('Доступные текст и предложения полей показаны в документах отдельно для проверки источника.')
         expect(notice).to_contain_text('Прочитанные данные из других файлов продолжают использоваться.')
         assert not page.locator('#contractDocumentList').evaluate('(e)=>e.open')
         assert not notice.locator('details').evaluate('(e)=>e.open')

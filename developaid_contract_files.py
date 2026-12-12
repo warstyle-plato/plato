@@ -426,6 +426,18 @@ def _requires_refresh(record: dict) -> bool:
     return reader != documents.READER_VERSION or bool(fields)
 
 
+def _requires_selected_refresh(record: dict, selected: bool, retry_scan_body: bool = False) -> bool:
+    if record.get('scan') is not None:
+        if not selected or record.get('removed_at'):
+            return False
+        try:
+            current = scan.body_current(record)
+            return not current or retry_scan_body and bool((record.get('scan_body') or {}).get('errors'))
+        except ValueError as exc:
+            raise ContractFilesProblem(str(exc)) from None
+    return _requires_refresh(record)
+
+
 def _current(folder: Path, sha: str) -> dict:
     """The stored read, read again from the PDF when the reader has changed since.
 
@@ -452,6 +464,34 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
     path, pdf = folder / f"{sha}.json", folder / f"{sha}.pdf"
     if record.get('reader') == documents.READER_VERSION and type(record.get('reader')) is not int:
         raise ContractFilesProblem('Тип версии сохранённого разбора не подтверждён.')
+    if record.get('scan') is not None:
+        import developaid_contract_gpr as gpr
+        import developaid_contract_identity_store as namespace
+        protected = (gpr._read_bytes(gpr.retained_source(record)),
+                     gpr._read_bytes(gpr.retained_schedule(record)))
+        raw = verified_bytes if verified_bytes is not None else namespace.read_bytes(pdf, MAX_BYTES)
+        if raw is None or hashlib.sha256(raw).hexdigest() != sha:
+            raise ContractFilesProblem('Исходный PDF скана изменился. Текст не обновлён.')
+        if type(record.get('pages')) is not int or not 0 < record['pages'] <= documents.MAX_PAGES:
+            raise ContractFilesProblem('Число страниц сохранённого скана не подтверждено.')
+        body = scan.read_body(raw, record['pages'])
+        if set(body) != scan.BODY_COMPONENT_FIELDS:
+            raise ContractFilesProblem('Разбор скана изменил поля вне компонента текста и предложений.')
+        fresh = copy.deepcopy(record)
+        fresh.update(body)
+        if protected != (gpr._read_bytes(gpr.retained_source(fresh)),
+                         gpr._read_bytes(gpr.retained_schedule(fresh))):
+            raise ContractFilesProblem('Разбор текста скана изменил действующий источник; прежний разбор сохранён.')
+        try:
+            fresh_bytes = json.dumps(fresh, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as exc:
+            raise ContractFilesProblem('Метаданные текста скана не сериализуются; прежний разбор сохранён.') from exc
+        if len(fresh_bytes) > 4*1024*1024:
+            raise ContractFilesProblem('Метаданные документа превышают 4 МиБ; прежний разбор сохранён.')
+        if _stage:
+            return fresh
+        _publish_reread(path, fresh, expected_metadata_sha256, _metadata_read)
+        return fresh
     cache_only = record.get('reader') == documents.READER_VERSION
     protected_before = None
     if cache_only:
@@ -566,6 +606,8 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
 def _publish_reread(path, fresh, expected_metadata_sha256, metadata_read=None):
     import developaid_contract_ownership as ownership
     ownership.require_unpinned_refresh(path.parent.name)
+    import document_processing
+    document_processing.check()
     if expected_metadata_sha256:
         import developaid_contract_identity_store as namespace
         current = (metadata_read.read(path) if metadata_read is not None else namespace.read_bytes(path, 4*1024*1024))
@@ -586,7 +628,7 @@ def _verify_refresh_pdf(folder, sha, verified):
 
 def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]], budget: dict | None = None,
                         approvals: dict | None = None, *, selected_documents: frozenset | None = None,
-                        _proof_budget=None, _future_price_passes=None) -> dict | None:
+                        _proof_budget=None, _future_price_passes=None, retry_scan_body: bool = False) -> dict | None:
     """Refresh bounded derived caches BEFORE the first ownership binding pin.
 
     The caller passes only already relevant native identity groups. Existing
@@ -598,6 +640,8 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
     import developaid_contract_identity_store as namespace
     budget = budget if budget is not None else {'files': 0, 'bytes': 0, 'metadata_files': 0, 'metadata_bytes': 0}
     approvals = approvals or {}
+    if type(retry_scan_body) is not bool or retry_scan_body and selected_documents is None:
+        raise ContractFilesProblem('Повторное чтение возможно только для одного выбранного скана.')
     before_read, after_read = None, None
     scan_read = _proof_budget.phase() if _proof_budget is not None else None
     groups = [(tuple(identity.correction_ids(list(members)) if correction else identity._ids(list(members))), correction)
@@ -633,7 +677,7 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
                 if selected_documents is not None and (folder.name, path.stem) not in selected_documents:
                     continue
                 value, _ = cached(path, scan_read)
-                if _requires_refresh(value):
+                if _requires_selected_refresh(value, selected_documents is not None, retry_scan_body):
                     stale.add(folder.name)
     groups = [(members, correction) for members, correction in groups if stale.intersection(members)]
     if not groups:
@@ -682,7 +726,7 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
                 if selected_documents is not None and (folder.name, path.stem) not in selected_documents:
                     continue
                 record, metadata = cached(path, before_read)
-                if not _requires_refresh(record):
+                if not _requires_selected_refresh(record, selected_documents is not None, retry_scan_body):
                     continue
                 pdf = folder/(path.stem+'.pdf')
                 if not pdf.exists():
@@ -1031,6 +1075,15 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         'reason': 'скан, значения не подтверждены'}
         for r in records if awaits_confirmation(r) and r.get('act'))
     for record in records:
+        if record.get('scan') is not None:
+            try:
+                needed = _requires_selected_refresh(record, True)
+            except ContractFilesProblem:
+                needed = False
+            record['scan_body_refresh'] = {'raw_id': _document_folder(project, contract_id, record['sha256'], acts).name,
+                'document_sha256': record['sha256'], 'needed': needed,
+                'can_retry': not needed and (record.get('scan_body') or {}).get('reader_version') == scan.BODY_VERSION
+                    and bool((record.get('scan_body') or {}).get('errors'))}
         notes = _scan_notes(record) if record.get("scan") else []
         if not record.get("contract"):
             notes.append("Номер договора в документе не прочитан: документ привязан к договору по выбору "
@@ -1073,6 +1126,25 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
+    import developaid_contract_scan_quotes as scan_quotes
+    try:
+        result['scan_source_quotes'] = scan_quotes.previews(records)
+    except scan_quotes.QuoteProblem as exc:
+        # A broken optional text observation cannot suppress the financial card.
+        result['scan_source_quotes'] = []
+        result['scan_source_quote_error'] = str(exc)
+    import developaid_contract_scan_table_observations as scan_tables
+    try:
+        result['scan_table_observations'] = scan_tables.previews(records)
+    except scan_tables.TableLimit:
+        result['scan_table_observations'] = []
+        result['scan_table_observation_error'] = ('Объём сохранённых таблиц скана превышает предел одного просмотра. '
+            'Исходные данные сохранены; расчёт не изменён.')
+    except scan_tables.TableProblem:
+        result['scan_table_observations'] = []
+        result['scan_table_observation_error'] = 'Предложение разбора таблицы скана не подтверждено. Расчёт не изменён.'
+    import developaid_contract_scan_rds_review as scan_rds_review
+    result[scan_rds_review.KEY] = scan_rds_review.prepare(records)
     return result
 
 
@@ -1081,13 +1153,13 @@ def _scan_table_limitation(records: list[dict]) -> dict | None:
     sources = [{"sha256": record["sha256"], "filename": record.get("filename", "")}
                for record in records if not record.get("removed_at")
                and isinstance(record.get("warnings"), list)
-               and scan.TABLES_NOT_READ in record["warnings"]
+               and any(warning in record["warnings"] for warning in (scan.TABLES_NOT_READ, scan.TABLES_UNAPPLIED))
                and isinstance(record.get("sha256"), str)
                and re.fullmatch(r"[0-9a-f]{64}", record["sha256"])]
     if not sources:
         return None
     return {"code": "TABLES_NOT_READ", "count": len(sources),
-            "reason": scan.TABLES_NOT_READ, "sources": sources}
+            "reason": scan.TABLES_UNAPPLIED, "sources": sources}
 
 
 _SCAN_FIELDS = (("contract", "number", "номер договора"), ("contract", "date", "дата договора"),
