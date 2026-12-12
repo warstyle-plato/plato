@@ -27,6 +27,7 @@
   let challengeActive = false;
   let challengeExpiresAt = 0;
   let resumeAfterAuth = false;
+  let backgrounded = false;
   let manualSignedOut = false;
   let logoutPending = false;
   let bundle = null;
@@ -281,6 +282,22 @@
       throw error;
     }
     return data;
+  }
+  async function loginApi(path, {signal, ...options} = {}) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, {once: true});
+    let timedOut = false;
+    const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
+    try { return await api(path, {...options, signal: controller.signal}); }
+    catch (error) {
+      if (timedOut) throw new Error('Не удалось вовремя проверить вход. Повторите вход или проверку подтверждения.');
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+      signal?.removeEventListener('abort', cancel);
+    }
   }
   function renderCommentary(model) {
     const list = $('reportsCommentaryItems');
@@ -540,7 +557,7 @@
     const controller = new AbortController(); authRequest = controller;
     $('reportsTelegramStart').disabled = true;
     try {
-      const data = await api('auth/pending', {signal: controller.signal});
+      const data = await loginApi('auth/pending', {signal: controller.signal});
       if (current !== authEpoch) return;
       adoptChallenge(data);
     } catch (error) {
@@ -560,7 +577,7 @@
     $('reportsTelegramStart').disabled = true;
     $('reportsTelegramStartLabel').textContent = 'Готовим вход…';
     try {
-      const data = await api('auth/start', {body: {}, signal: controller.signal});
+      const data = await loginApi('auth/start', {body: {}, signal: controller.signal});
       if (current !== authEpoch) return;
       adoptChallenge(data);
     } catch (error) {
@@ -578,7 +595,7 @@
     $('reportsAuthClaim').disabled = true;
     let delay = 2000;
     try {
-      const data = await api('auth/claim', {body: {}, signal: controller.signal});
+      const data = await loginApi('auth/claim', {body: {}, signal: controller.signal});
       if (current !== authEpoch) return;
       if (data.ready === true) { clearChallenge(); if (!document.hidden) checkSession({block: true}); return; }
       if (data.ready !== false) throw new Error('Не удалось подтвердить вход. Повторите проверку.');
@@ -601,7 +618,7 @@
     const current = authEpoch;
     const controller = new AbortController(); authRequest = controller;
     $('reportsTelegramStart').disabled = true;
-    try { await api('auth/cancel', {body: {}, signal: controller.signal}); }
+    try { await loginApi('auth/cancel', {body: {}, signal: controller.signal}); }
     catch (error) { if (current === authEpoch && error.name !== 'AbortError') setLoginMessage(errorMessage(error), true); }
     finally { if (current === authEpoch) { authRequest = undefined; $('reportsTelegramStart').disabled = false; } }
   }
@@ -612,7 +629,7 @@
     showLogin('Вы вышли из просмотра отчётов.');
     const current = authEpoch;
     $('reportsTelegramStart').disabled = true;
-    try { await api('logout', {body: {}}); }
+    try { await loginApi('logout', {body: {}}); }
     catch (error) { if (current === authEpoch) setLoginMessage('Отчёты закрыты на этом экране. Не удалось завершить сеанс на сервере: ' + errorMessage(error), true); }
     finally { logoutPending = false; if (current === authEpoch) $('reportsTelegramStart').disabled = false; }
   }
@@ -875,13 +892,42 @@
     if (message.height >= 160 && message.height <= 50000) frame.style.height = message.height + 'px';
   });
   window.addEventListener('popstate', () => { const key = readSection(); selectSection(key, {finance: readFinanceView(key), scroll: true}); });
-  window.addEventListener('pageshow', (event) => { if (event.persisted) { clearPrivateView(); checkSession({block: true}); } });
-  window.addEventListener('focus', () => { if (!document.hidden) checkSession({block: true}); });
+  function suspendSession() {
+    backgrounded = true;
+    clearTimeout(heartbeatTimer);
+    clearTimeout(authPollTimer);
+    cancelSessionCheck();
+    // iOS can leave an in-flight fetch unresolved while another app is open.
+    // Its old callbacks must not block or replace the next live session check.
+    authEpoch += 1;
+    authRequest?.abort();
+    authRequest = undefined;
+    resumeAfterAuth = false;
+    $('reportsTelegramStart').disabled = false;
+    $('reportsTelegramStartLabel').textContent = 'Войти через Telegram';
+    $('reportsAuthClaim').disabled = false;
+    if (authenticated) {
+      $('reportsWorkspace').hidden = true;
+      $('reportsNavigation').hidden = true;
+      if (authorized) $('reportsBoot').hidden = false;
+    }
+  }
+  function resumeSession() {
+    if (document.hidden) return;
+    if (backgrounded) {
+      backgrounded = false;
+      cancelSessionCheck();
+    }
+    checkSession({block: true});
+  }
+  window.addEventListener('pagehide', suspendSession);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted || backgrounded) { clearPrivateView(); resumeSession(); }
+  });
+  window.addEventListener('focus', resumeSession);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      clearTimeout(heartbeatTimer); clearTimeout(authPollTimer); cancelSessionCheck();
-      if (authenticated) { $('reportsWorkspace').hidden = true; $('reportsNavigation').hidden = true; }
-    } else checkSession({block: true});
+    if (document.hidden) suspendSession();
+    else resumeSession();
   });
   window.history.replaceState(null, '', '/reports/?section=' + section + (financeView ? '&detail=finance' : ''));
   selectSection(section, {finance: financeView});
