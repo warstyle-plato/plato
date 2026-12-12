@@ -8,7 +8,9 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
+import os
 import re
+import stat
 
 import developaid_contract_documents as documents
 import developaid_contract_relative_start as relative_start
@@ -72,13 +74,104 @@ def _corpus(project, cut):
     return {'source_context': ledgers.snapshot_job_context(project), 'archives': witnesses}
 
 
+def _folder_roster(project, identifiers):
+    """Identity/absence only; never create a document directory for planning."""
+    paths=[store.project_root(project),identity._safe_path(project,'contract_documents')]
+    paths.extend(identity._safe_path(project,'contract_documents',value) for value in sorted(identifiers))
+    result=[]
+    for path in paths:
+        try:
+            info=path.lstat()
+        except FileNotFoundError:
+            result.append(None)
+            continue
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            raise PreparationChanged('Происхождение каталога документов не подтверждено. Обновите договоры.')
+        result.append((info.st_dev,info.st_ino,stat.S_IMODE(info.st_mode),info.st_uid,info.st_gid))
+    return result
+
+
+@contextlib.contextmanager
+def _locked_existing(folder, expected):
+    """Lock one already-present directory through its pinned no-follow dirfd."""
+    import fcntl
+    descriptor=os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        def same_directory():
+            opened=os.fstat(descriptor)
+            named=folder.lstat()
+            return (stat.S_ISDIR(named.st_mode) and not stat.S_ISLNK(named.st_mode)
+                and (opened.st_dev,opened.st_ino,stat.S_IMODE(opened.st_mode),opened.st_uid,opened.st_gid)==expected
+                and (named.st_dev,named.st_ino,stat.S_IMODE(named.st_mode),named.st_uid,named.st_gid)==expected)
+        if not same_directory():
+            raise PreparationChanged('Каталог документов изменился. Обновите договоры.')
+        key=str(folder)
+        outer_held=files._held.__dict__.get('folders',set())
+        if key in outer_held or str(folder/'.lock') in store._HELD_NATIVE_LOCKS.get():
+            # Genuine outer native ownership is reentrant; never release its key.
+            try:
+                yield
+            finally:
+                if not same_directory():
+                    raise PreparationChanged('Каталог документов изменился. Обновите договоры.')
+            return
+        lock=os.open('.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600,dir_fd=descriptor)
+        with os.fdopen(lock,'a+b') as handle:
+            info=os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+                raise PreparationChanged('Блокировка карточки документов не подтверждена.')
+            fcntl.flock(handle,fcntl.LOCK_EX)
+            named=os.stat('.lock',dir_fd=descriptor,follow_symlinks=False)
+            if (named.st_dev,named.st_ino)!=(info.st_dev,info.st_ino) or not same_directory():
+                raise PreparationChanged('Блокировка карточки документов изменилась. Обновите договоры.')
+            held=files._held.__dict__.setdefault('folders',set())
+            key=str(folder)
+            held.add(key)
+            try:
+                yield
+                if not same_directory():
+                    raise PreparationChanged('Каталог документов изменился. Обновите договоры.')
+            finally:
+                held.discard(key)
+    finally:
+        os.close(descriptor)
+
+
+def _document_scope(project, cut, context, read):
+    """Fresh native composition and validated PDF descriptors, without PDF acquisition."""
+    import developaid_contract_pdf_intake as pdf_intake
+    pdf_metadata=pdf_intake.metadata_sources(project,cut,_read=read.read)
+    composed=contracts._composition(project,cut)
+    raw_groups=contracts._groups(composed['primary'],project)
+    families=contracts.document_families([{**items[0],'id':identifier} for identifier,items in raw_groups],
+                                        pdf_metadata['sources'])
+    identifiers={identifier for family in families for identifier in family['folder_ids']}
+    relevant={context.pairs[identifier] for identifier in identifiers if identifier in context.pairs}
+    if len(relevant)>ownership.MAX_RELEVANT_PAIRS:
+        raise files.ContractFilesProblem('Слишком много уточнений для ограниченного обновления документов.')
+    groups=[(pair,pair in context.corrections,'correction' if pair in context.corrections else 'pair')
+            for pair in sorted(relevant)]
+    covered={identifier for pair,_,_ in groups for identifier in pair}
+    groups.extend(((identifier,),False,'raw') for identifier in sorted(identifiers-covered))
+    identifiers.update(covered)
+    if len(identifiers)>identity.MAX_FILES:
+        raise files.ContractFilesProblem('Число исходных карточек превышает предел подготовки документов.')
+    # The full native composition has one set-valued output; canonicalize only that set.
+    composition_pin=store.digest({**composed,'newest_ids':sorted(composed['newest_ids'])})
+    scope={'pdf_registry':pdf_metadata['registry'],'composition_sha256':composition_pin,
+           'raw_groups_sha256':store.digest(raw_groups),'ordered_families':families}
+    store.assert_namespace(project)
+    return scope,groups,identifiers
+
+
 def _plan(project, cut, context, groups, read, source_context):
     inventories, stale_by_key, descriptors = [], {}, {}
     import developaid_contract_gpr as gpr
     import developaid_contract_price_provenance as provenance
-    for members, correction in groups:
-        inventory = identity.metadata_inventory(project, list(members), correction=correction, _read=read.inventory())
-        inventories.append({'members': members, 'correction': correction, 'bindings': inventory})
+    for members, correction, scope_kind in groups:
+        inventory = (identity.raw_document_metadata_inventory(project,members[0],_read=read.inventory())
+            if scope_kind=='raw' else identity.metadata_inventory(project,list(members),correction=correction,_read=read.inventory()))
+        inventories.append({'members':members,'correction':correction,'scope_kind':scope_kind,'bindings':inventory})
         event = context.active_events.get(members) or {}
         price = event.get('payload', {}).get('price_document_evidence') or {}
         price_key = ((event.get('payload', {}).get('roles') or {}).get('price_raw_id'),
@@ -123,7 +216,7 @@ def _plan(project, cut, context, groups, read, source_context):
                     'approved_price_priority': key == price_key or descriptors.get(key, {}).get('approved_price_priority') is True}
                 # Preserve the full human-approved preimage before upgrading
                 # any unrelated document in the same source-selection group.
-                target = (0 if key == price_key else 1, key, members, correction)
+                target = (0 if key == price_key else 1, key, members, correction, scope_kind)
                 if key not in stale_by_key or target < stale_by_key[key]:
                     stale_by_key[key] = target
     # Historical groups can overlap after a revocation. A PDF is still read
@@ -134,6 +227,7 @@ def _plan(project, cut, context, groups, read, source_context):
     import developaid_contract_spreadsheet_acts as spreadsheet_acts
     guard = store.digest({'project_scope': store.project_scope(project), 'cut': cut,
         'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
+        'document_scope_version':contracts.DOCUMENT_SCOPE_VERSION,
         'spreadsheet_act_reader': spreadsheet_acts.READER_VERSION,
         'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
         'gpr_read_observation_schema': gpr.READ_SCHEMA, 'gpr_read_observation_reader': gpr.READ_VERSION,
@@ -186,36 +280,49 @@ def prepare(project: str, cut: str, expected_guard: str = '') -> dict:
     proof = MetadataBudget(budget)
     with store.locked(project):
         context = ownership.ReadContext(project, cut)
-        source_context = _corpus(project, cut)
-        composition = contracts._composition(project, cut)
-        identifiers = {identifier for identifier, _ in contracts._groups(composition['primary'], project)}
-        relevant = {context.pairs[identifier] for identifier in identifiers if identifier in context.pairs}
-        if len(relevant) > ownership.MAX_RELEVANT_PAIRS:
-            raise files.ContractFilesProblem('Слишком много уточнений для ограниченного обновления документов.')
-        groups = [(pair, pair in context.corrections) for pair in sorted(relevant)]
+        corpus=_corpus(project,cut)
+        before_read=proof.phase()
+        scope,groups,identifiers=_document_scope(project,cut,context,before_read)
+        roster=_folder_roster(project,identifiers)
+        source_context={'corpus':corpus,'document_scope':scope,'document_folders':roster}
+        if ledgers.snapshot_job_context(project)!=corpus['source_context']:
+            raise PreparationChanged('Источники изменились во время подготовки документов. Обновите договоры.')
         with contextlib.ExitStack() as locks:
-            for identifier in sorted({identifier for pair, _ in groups for identifier in pair}):
-                locks.enter_context(files._locked(identity._safe_path(project, 'contract_documents', identifier)))
-            before_read = proof.phase()
+            for index,identifier in enumerate(sorted(identifiers),2):
+                if roster[index] is not None:
+                    locks.enter_context(_locked_existing(identity._safe_path(project,'contract_documents',identifier),roster[index]))
+            if _folder_roster(project,identifiers)!=roster:
+                raise PreparationChanged('Каталоги документов изменились. Обновите договоры.')
+            store.assert_namespace(project)
             guard, stale, before, details = _plan(project, cut, context, groups, before_read, source_context)
             if expected_guard and expected_guard != guard:
                 raise PreparationChanged('Источники или документы изменились после начала обновления. '
                                          'Обновите договоры; уже прочитанные документы сохранены.')
             processed = 0
             if expected_guard and stale:
-                after_read = proof.phase()
-                _, key, members, correction = stale[0]
+                fresh_scope,fresh_groups,fresh_identifiers=_document_scope(project,cut,context,proof.phase())
+                if ((fresh_scope,fresh_groups,fresh_identifiers)!=(scope,groups,identifiers)
+                        or _folder_roster(project,identifiers)!=roster
+                        or ledgers.snapshot_job_context(project)!=corpus['source_context']
+                        or store.load(project)['head']!=context.head):
+                    raise PreparationChanged('Источники изменились до обновления документов. Обновите договоры.')
+                _, key, members, correction, scope_kind = stale[0]
                 event = context.active_events.get(members) or {}
                 approvals = ({members: event} if event.get('action') == 'correct_sources' else {})
-                own_writes = files.refresh_parse_cache(project, [(members, correction)], budget, approvals,
-                    selected_documents=frozenset({key}), _proof_budget=proof, _future_price_passes=1) or {}
+                own_writes = files.refresh_parse_cache(project, [] if scope_kind=='raw' else [(members,correction)],
+                    budget, {} if scope_kind=='raw' else approvals, selected_documents=frozenset({key}),
+                    _proof_budget=proof,_future_price_passes=1,raw_document_id=members[0] if scope_kind=='raw' else None,
+                    _preserve_missing_folders=True) or {}
                 processed = 1
                 previous_count = len(stale)
-                guard, stale, after, details = _plan(project, cut, context, groups, after_read, source_context)
+                guard, stale, after, details = _plan(project,cut,context,groups,proof.phase(),source_context)
                 if (len(stale) != previous_count-1 or set(own_writes) != {key}
                         or _sealed(before, own_writes) != _sealed(after, own_writes, after=True)):
                     raise PreparationChanged('Состав обновляемых документов изменился. Обновите договоры.')
-            if store.load(project)['head'] != context.head or _corpus(project, cut) != source_context:
+            final_scope,final_groups,final_identifiers=_document_scope(project,cut,context,proof.phase())
+            if (store.load(project)['head']!=context.head or _corpus(project,cut)!=corpus
+                    or (final_scope,final_groups,final_identifiers)!=(scope,groups,identifiers)
+                    or _folder_roster(project,identifiers)!=roster):
                 raise PreparationChanged('Источники изменились во время обновления документов. Обновите договоры.')
             store.assert_namespace(project)
             result = {'guard': guard, 'remaining': len(stale), 'processed': processed,

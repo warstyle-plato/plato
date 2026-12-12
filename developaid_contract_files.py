@@ -615,7 +615,8 @@ def _verify_refresh_pdf(folder, sha, verified, record=None):
 
 def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]], budget: dict | None = None,
                         approvals: dict | None = None, *, selected_documents: frozenset | None = None,
-                        _proof_budget=None, _future_price_passes=None) -> dict | None:
+                        _proof_budget=None, _future_price_passes=None, raw_document_id: str | None = None,
+                        _preserve_missing_folders=False) -> dict | None:
     """Refresh bounded derived caches BEFORE the first ownership binding pin.
 
     The caller passes only already relevant native identity groups. Existing
@@ -629,8 +630,18 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
     approvals = approvals or {}
     before_read, after_read = None, None
     scan_read = _proof_budget.phase() if _proof_budget is not None else None
-    groups = [(tuple(identity.correction_ids(list(members)) if correction else identity._ids(list(members))), correction)
-              for members, correction in groups]
+    if raw_document_id is not None:
+        raw_ids=identity._ids([raw_document_id],pair=False)
+        if (groups or approvals or len(raw_ids)!=1 or not isinstance(selected_documents,frozenset)
+                or len(selected_documents)!=1 or any(not isinstance(key,tuple) or len(key)!=2
+                    or key[0]!=raw_document_id or not isinstance(key[1],str)
+                    or not re.fullmatch(r'[0-9a-f]{64}',key[1]) for key in selected_documents)):
+            raise ContractFilesProblem('Состав отдельного обновления исходной карточки не подтверждён.')
+        # Internal iterator only: inventory dispatch below retains explicit raw semantics.
+        groups=[((raw_document_id,),False)]
+    else:
+        groups = [(tuple(identity.correction_ids(list(members)) if correction else identity._ids(list(members))), correction)
+                  for members, correction in groups]
     if selected_documents is not None and (len(selected_documents) != 1 or any(
             not isinstance(item, tuple) or len(item) != 2
             or not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) for value in item)
@@ -669,16 +680,23 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         return
     identifiers = sorted({identifier for members, _ in groups for identifier in members})
     folders = [identity._safe_path(project, 'contract_documents', identifier) for identifier in identifiers]
+    if _preserve_missing_folders:
+        # Preparation owns the project lock and pins absence before/after its job.
+        if _proof_budget is None or namespace._HELD_IDENTITY_LOCK.get() is None:
+            raise ContractFilesProblem('Блокировка подготовки документов не подтверждена.')
+        lock_folders=[folder for folder in folders if folder.exists()]
+    else:
+        lock_folders=folders
     held = {str(Path(value).absolute()) for value in _held.__dict__.get('folders', set())}
     for value in namespace._HELD_NATIVE_LOCKS.get():
         path = Path(value)
         if path.name == '.lock' and path.parent.parent.name == 'contract_documents':
             held.add(str(path.parent.absolute()))
-    if held and not {str(folder.absolute()) for folder in folders} <= held:
+    if held and not {str(folder.absolute()) for folder in lock_folders} <= held:
         raise ContractFilesProblem('Для обновления разборов нужна полная блокировка исходных карточек. '
                                    'Обновите реестр перед повторной операцией.')
     with contextlib.ExitStack() as locks:
-        for folder in sorted(folders):
+        for folder in sorted(lock_folders):
             locks.enter_context(_locked(folder))
         if _proof_budget is not None:
             # All are reserved before any own write. None shares cached
@@ -691,8 +709,10 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         # Validate under native locks, before reading or writing derived data.
         before_by_group = {}
         for members, correction in groups:
-            inventory = identity.metadata_inventory(project, list(members), correction=correction,
-                _read=before_read.inventory() if before_read is not None else None)
+            inventory_read=before_read.inventory() if before_read is not None else None
+            inventory = (identity.raw_document_metadata_inventory(project,raw_document_id,_read=inventory_read)
+                if raw_document_id is not None else identity.metadata_inventory(project,list(members),
+                    correction=correction,_read=inventory_read))
             before_by_group[members] = inventory
             if before_read is None:
                 budget['metadata_files'] += inventory['metadata_files_read']
@@ -802,8 +822,10 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         # An owner deadline/links/header or any other metadata edit during
         # parsing cannot be absorbed into the first ownership binding pin.
         for members, correction in groups:
-            after = identity.metadata_inventory(project, list(members), correction=correction,
-                _read=after_read.inventory() if after_read is not None else None)
+            inventory_read=after_read.inventory() if after_read is not None else None
+            after = (identity.raw_document_metadata_inventory(project,raw_document_id,_read=inventory_read)
+                if raw_document_id is not None else identity.metadata_inventory(project,list(members),
+                    correction=correction,_read=inventory_read))
             if after_read is None:
                 budget['metadata_files'] += after['metadata_files_read']
                 budget['metadata_bytes'] += after['metadata_bytes_read']

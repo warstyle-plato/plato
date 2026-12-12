@@ -206,7 +206,20 @@ def document_evidence(record, sha):
 
 
 def metadata_inventory(project, raw_ids, *, correction=False, _read=None):
+    # Existing human confirmation/correction validation is unchanged.
     ids = correction_ids(raw_ids) if correction else _ids(raw_ids)
+    return _document_metadata_inventory(project,ids,_read=_read)
+
+
+def raw_document_metadata_inventory(project, raw_id, *, _read=None):
+    """Technical ONE raw owner inventory, never a pair/correction decision."""
+    ids=_ids([raw_id],pair=False)
+    if len(ids)!=1:
+        raise IdentityProblem('Исходная карточка документов не подтверждена.',400)
+    return _document_metadata_inventory(project,ids,_read=_read)
+
+
+def _document_metadata_inventory(project, ids, *, _read=None):
     read = _read if _read is not None else _Metadata()
     terms, terms_pin = read.entry(_safe_path(project, 'cumulative_terms.json'))
     if terms is not None and not isinstance(terms, dict):
