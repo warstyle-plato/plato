@@ -65,7 +65,8 @@ def check() -> None:
     remaining()
 
 
-def post_bytes(request, timeout: float, max_bytes: int = 5*1024*1024) -> bytes:
+def post_bytes(request, timeout: float, max_bytes: int = 5*1024*1024,
+               *, response_headers: dict[str, str] | None = None) -> bytes:
     """POST to a configured service within the active document's deadline.
 
     Reuse the source reader's bounded DNS pool, pinned sockets and total header
@@ -154,6 +155,11 @@ def post_bytes(request, timeout: float, max_bytes: int = 5*1024*1024) -> bytes:
         if not 200 <= response.status < 300:
             raise urllib.error.HTTPError(request.full_url,response.status,response.reason,
                                          response.headers,io.BytesIO(raw))
+        if response_headers is not None:
+            # The caller names the few public delivery headers it needs.
+            # Cookies and unrelated authentication headers never enter the sink.
+            for key in tuple(response_headers):
+                response_headers[key] = response.getheader(key, '')
         return raw
     except document_source.DocumentSourceError as exc:
         check()

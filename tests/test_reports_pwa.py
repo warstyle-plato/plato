@@ -94,7 +94,7 @@ def snapshot_app(client,monkeypatch,tmp_path):
             'file_name': 'Учебная финмодель.xlsx', 'taken_at': '2026-10-01',
             'uploaded_at': '2026-10-02T12:00:00+03:00', 'source_sha256': hashlib.sha256(model).hexdigest()}))
     calls=[]
-    def build(project,period,date):
+    def build(project, period, date, *, executive_photos=False):
         calls.append((project,period,date))
         value=copy.deepcopy(built)
         value.update(project=project,kind=period,end=date)
@@ -121,6 +121,25 @@ def snapshot_app(client,monkeypatch,tmp_path):
     return client.app,calls,built,PROJECT
 
 
+def _load_reports(page, expect, date, *, project=None, blank=True):
+    expect(page.locator('#reportsContext')).to_be_visible()
+    expect(page.locator('#reportsResults')).to_be_hidden()
+    expect(page.locator('#reportsNavigation')).to_be_hidden()
+    if blank:
+        expect(page.locator('#reportsDate')).to_have_value('')
+    chooser = page.locator('#reportsProject')
+    if project:
+        chooser.select_option(project)
+    elif not chooser.input_value():
+        chooser.select_option(index=1)
+    page.locator('#reportsDate').fill(date)
+    page.get_by_role('button',name='Загрузить',exact=True).click()
+    expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+    expect(page.locator('#reportsContext')).to_be_hidden()
+    expect(page.locator('#reportsProgressText')).to_have_text('100%')
+    expect(page.locator('#reportsNavigation')).to_be_visible()
+
+
 def _sign_in(page,base,expect):
     import main_registry
     page.goto(base+'/reports/')
@@ -133,7 +152,7 @@ def _sign_in(page,base,expect):
         'sign':main_registry.core._web_login_sign(code,USER)})
     assert response.status==200
     page.get_by_role('button',name='Я подтвердил',exact=True).click()
-    expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+    _load_reports(page, expect, '2026-10-18')
     expect(page.locator('#reportsPassword')).to_have_count(0)
     assert not page.evaluate('localStorage.length || sessionStorage.length')
 
@@ -184,22 +203,30 @@ def test_mobile_viewer_preloads_all_sections_once_and_keeps_budget_source(snapsh
         page.get_by_role('button',name='Все столбцы',exact=True).click()
         assert page.locator('#reportBox table.articles td').all_text_contents()==native_cells
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.locator('#reportsDate').fill('2026-10-17');page.locator('#reportsDate').dispatch_event('change')
+        page.get_by_role('button',name='Сменить параметры',exact=True).click()
+        _load_reports(page, expect, '2026-10-17', blank=False)
+        page.get_by_role('link',name='Бюджет',exact=True).click()
         expect(page.locator('#reportBox .budget-filter-status')).to_have_text('У этой таблицы другой состав столбцов. Показан полный вид исходного отчёта.',timeout=20000)
         page.get_by_role('tab',name='Статьи',exact=True).click()
         expect(page.get_by_text('У этой таблицы другой состав столбцов. Показан полный вид исходного отчёта.')).to_be_visible(timeout=20000)
         assert page.locator('#reportBox table.articles td').all_text_contents()==native_cells
-        page.get_by_role('button',name='Сменить проект',exact=True).click()
-        expect(page.locator('#reportsSectionTitle')).to_have_text('Обзор проекта')
-        page.locator('#reportsProject').select_option('Второй учебный')
-        expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+        page.get_by_role('button',name='Сменить параметры',exact=True).click()
+        expect(page.locator('#reportsSectionHeading')).to_be_hidden()
+        _load_reports(page, expect, '2026-10-17', project='Второй учебный', blank=False)
         expect(page.locator('#reportsProject')).to_have_value('Второй учебный')
         assert len(calls)==3
         page.get_by_role('link',name='Рынок',exact=True).click()
+        frame=page.frame_locator('iframe[data-market-snapshot]')
+        expect(frame.locator('#out')).to_contain_text('Второй учебный')
+        expect(frame.locator('#out')).to_contain_text('Сроки ввода и стадии конкурентов')
+        expect(page.locator('iframe[data-market-snapshot]')).to_have_attribute('sandbox','allow-scripts')
+        expect(page.locator('#reportsDate')).to_be_hidden()
+        expect(page.locator('#reportsPeriod')).to_be_hidden()
         expect(page.locator('#reportsProjectSelection')).to_be_hidden()
         expect(page.locator('#reportsProjectName')).to_have_text('Второй учебный')
         page.reload()
-        expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+        expect(page.locator('#reportsProject')).to_have_value('Второй учебный')
+        _load_reports(page, expect, '2026-10-18')
         expect(page.locator('#reportsProjectName')).to_have_text('Второй учебный')
         expect(page.locator('#reportsDate')).to_have_value('2026-10-18')
         assert len(calls)==4 and calls[-1][0]=='Второй учебный'
@@ -367,7 +394,8 @@ def test_platon_button_uses_ready_snapshot_once_and_clears_with_context(snapshot
         assert len(model_calls)==1
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not page.evaluate('localStorage.length || sessionStorage.length')
-        page.locator('#reportsDate').fill('2026-10-17');page.locator('#reportsDate').dispatch_event('change')
+        page.get_by_role('button',name='Сменить параметры',exact=True).click()
+        _load_reports(page, expect, '2026-10-17', blank=False)
         expect(page.locator('#reportsCommentary')).to_be_hidden()
         expect(page.locator('#reportsCommentaryItems')).to_be_empty()
         expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
@@ -403,7 +431,7 @@ def test_telegram_account_waits_for_admin_checkbox_and_revocation_clears_open_ap
             'key':'pwa-admin-test-password','chat':USER,'allowed':True})
         assert granted.status==200
         page.get_by_role('button',name='Проверить доступ',exact=True).click()
-        expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
+        _load_reports(page, expect, '2026-10-18')
         assert len(calls)==1
         assert page.request.post(base+'/access/admin/reports',data={
             'key':'pwa-admin-test-password','chat':USER,'allowed':False}).status==200
@@ -414,4 +442,38 @@ def test_telegram_account_waits_for_admin_checkbox_and_revocation_clears_open_ap
         expect(page.locator('#reportsFinanceContent')).to_be_empty()
         expect(page.locator('#reportsCommentaryItems')).to_be_empty()
         assert not page.evaluate('localStorage.length || sessionStorage.length')
+        browser.close()
+
+
+def test_mobile_pending_snapshot_can_be_cancelled_and_times_out(snapshot_app):
+    from playwright.sync_api import sync_playwright, expect
+    import browser_launch
+    from tests.browser import serve
+
+    app, _, _, _ = snapshot_app
+    with serve(app, 18764) as base, sync_playwright() as p:
+        browser = browser_launch.launch(p, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        _sign_in(page, base, expect)
+        page.get_by_role('button', name='Сменить параметры', exact=True).click()
+        page.route('**/reports/api/snapshot', lambda route: route.fulfill(
+            status=202, json={'pending': True, 'ticket': 'test-ticket'}))
+        page.route('**/reports/api/result', lambda route: route.fulfill(
+            status=202, json={'pending': True, 'ticket': 'test-ticket'}))
+
+        page.get_by_role('button', name='Загрузить', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('25%')
+        page.get_by_role('button', name='Вернуться к параметрам', exact=True).click()
+        expect(page.locator('#reportsContext')).to_be_visible()
+        expect(page.locator('#reportsLoading')).to_be_hidden()
+        expect(page.locator('#reportsNavigation')).to_be_hidden()
+
+        page.clock.install()
+        page.get_by_role('button', name='Загрузить', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('25%')
+        page.clock.fast_forward(120001)
+        expect(page.locator('#reportsFailureMessage')).to_contain_text('за две минуты')
+        expect(page.locator('#reportsContext')).to_be_visible()
+        expect(page.locator('#reportsLoading')).to_be_hidden()
+        expect(page.locator('#reportsNavigation')).to_be_hidden()
         browser.close()

@@ -337,10 +337,22 @@ def preview(project, photo_id):
             'preview_version':PREVIEW_VERSION,'cache_hit':cached}
 
 
-def for_report(project: str, start: datetime.date, end: datetime.date) -> dict[str, Any]:
+def for_report(project: str, start: datetime.date, end: datetime.date, *, executive: bool = False) -> dict[str, Any]:
     """Выбранные фото периода — встраиваются в документ строкой data URI."""
     found = photos(project, start, end)
     chosen = [item for item in found if item["chosen"]]
+    if executive:
+        grouped = {}
+        for item in found:
+            grouped.setdefault(item['day'], []).append(item['id'])
+        scope = monitor._project_dir(project).name
+        ids = {
+            day: set(sorted(day_ids, key=lambda photo_id: (
+                hashlib.sha256(json.dumps(['executive-v1', scope, day, photo_id],
+                                           ensure_ascii=False).encode()).hexdigest(), photo_id))[:6])
+            for day, day_ids in grouped.items()
+        }
+        chosen = [item for item in found if item['id'] in ids[item['day']]]
     items, skipped = [], []
     for item in chosen:
         try:
@@ -355,9 +367,10 @@ def for_report(project: str, start: datetime.date, end: datetime.date) -> dict[s
         items.append({**item, **{key:result[key] for key in ('width','height','source_sha256','sha256','preview_version')},
                       'preview_bytes':len(result['bytes']), 'src':'data:image/jpeg;base64,'
                       +base64.b64encode(result['bytes']).decode('ascii')})
-    manual = sum(item['day_manual'] for item in chosen)
+    manual = 0 if executive else sum(item['day_manual'] for item in chosen)
     manual_notice = (' Ручной набор: '+str(manual)+' фото. Сохранены все ручные отметки.' if manual else '')
     return {"total": len(found), "selected":len(chosen), "items": items,'skipped':skipped,
             'manual_selected':manual,'automatic_selected':len(chosen)-manual,
-            'selection_policy':SELECTION_POLICY,
-            'notice':'Автоматически до 5 фото за день. Ручной выбор можно изменить. В сводке уменьшенные копии; оригиналы сохранены.'+manual_notice}
+            'selection_policy':'executive-daily-six-v1' if executive else SELECTION_POLICY,
+            'notice':('До 6 случайных фото на каждый день. В сводке уменьшенные копии; оригиналы сохранены.'
+                      if executive else 'Автоматически до 5 фото за день. Ручной выбор можно изменить. В сводке уменьшенные копии; оригиналы сохранены.'+manual_notice)}

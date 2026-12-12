@@ -517,8 +517,9 @@ def _left_out(fact):
 
 
 def _data_gaps(fact):
-    gaps = ([f'Позиций КС с неподтверждённым разделением работ и материалов: {len(fact["component_gaps"])}.']
-            if fact.get('component_gaps') else [])
+    # One native message may summarize many positions or a different cause,
+    # such as historical edition conflicts. Its list length is not a row count.
+    gaps = list(dict.fromkeys(fact.get('component_gaps') or []))
     if fact.get('source_incomplete'):
         gaps.append('Выполнение рассчитано по загруженным КС-2; полнота комплекта актов не подтверждена.')
         unread = (fact.get('act_evidence') or {}).get('unread_count', 0)

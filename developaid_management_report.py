@@ -1911,7 +1911,7 @@ def link_sales(project: str, sales_project: str, author: str,
 
 
 def build(project: str, kind: str, end: Any, sales_project: str | None = None,
-          sales_dir: Path | None = None) -> dict[str, Any]:
+          sales_dir: Path | None = None, *, executive_photos: bool = False) -> dict[str, Any]:
     """Сводка за неделю или месяц по проекту мониторинга ``project``.
 
     ``sales_project`` не передан — берётся сохранённая связь проекта.
@@ -1961,7 +1961,7 @@ def build(project: str, kind: str, end: Any, sales_project: str | None = None,
             ("notes", lambda: dict(project_notes.for_period(
                 project, bounds["start"], bounds["end"]), state="ok")),
             ("photos", lambda: dict(site_photos.for_report(
-                project, bounds["start"], bounds["end"]), state="ok"))):
+                project, bounds["start"], bounds["end"], **({'executive': True} if executive_photos else {})), state="ok"))):
         try:
             blocks[name] = collect()
         except Exception as exc:  # noqa: BLE001
@@ -4997,14 +4997,32 @@ def _budget_depth_html(block: dict[str, Any], end: datetime.date) -> str:
         out.append(_table(["Статья РСС", "Оплачено"], body))
     if block.get("recipients"):
         out.append("<h3>Крупнейшие получатели оплат с начала месяца</h3>")
-        body = [[esc(row["name"]), _rub(row["amount"])] for row in block["recipients"]]
+        def recipient_cell(row: dict[str, Any]) -> str:
+            name = esc(row["name"])
+            allocations = row.get("allocation") or []
+            if not allocations:
+                return name + " <small class='note'>Расшифровки по субподрядчикам в РСС нет.</small>"
+            items = [
+                f"<li>{esc(part['name'])} · "
+                f"{'договор ' + esc(part['contract']) if part['contract'] else 'договор не указан'}"
+                f" · {_rub(part['amount'])}</li>"
+                for part in allocations
+            ]
+            if row.get("unallocated_count"):
+                items.append(f"<li>Без расшифровки в РСС · {_rub(row['unallocated_amount'])}</li>")
+            return (name + "<details><summary>Субподрядчики по РСС</summary><ul>"
+                    + "".join(items) + "</ul></details>")
+        body = [[recipient_cell(row), _rub(row["amount"])] for row in block["recipients"]]
         top = sum(row["amount"] for row in block["recipients"])
         body.append([f"<b>Итого по {len(block['recipients'])} крупнейшим</b>",
                      f"<b>{_rub(top)}</b>"])
         paid = sum(row["amount"] for row in block.get("by_article") or [])
         if paid > top + 0.5:
             body.append(["Все остальные получатели", _rub(paid - top)])
-        out.append(_table(["Контрагент", "Оплачено"], body))
+        out.append(_table(["Получатель по реестру платежей РСС", "Оплачено"], body))
+        if any(row.get("allocation") for row in block["recipients"]):
+            out.append("<p class='note'>Суммы по субподрядчикам — расшифровка тех же платежей "
+                       "по данным РСС. Они не прибавляются к итогу и не подтверждают отдельные переводы.</p>")
     out.append('</section>')
     return "\n".join(out)
 

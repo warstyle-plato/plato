@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime as dt
+import logging
+import threading
+import time
 from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
@@ -24,7 +27,36 @@ from request_body import json_object
 
 PRIVATE = {'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
            'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}
-PROFILE = 'executive-results-v1'
+PROFILE = 'executive-results-v3'
+MARKET_WAIT_SECONDS = 40
+_MARKET_SLOTS = threading.BoundedSemaphore(2)
+_MARKET_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='reports-market')
+_LOG = logging.getLogger(__name__)
+
+
+def _start_market(builder, project):
+    # A slow upstream market request may outlive the snapshot. Do not queue
+    # more requests or hold an executive snapshot slot for it.
+    if not _MARKET_SLOTS.acquire(blocking=False):
+        return None
+    try:
+        future = _MARKET_POOL.submit(builder, project)
+    except BaseException:
+        _MARKET_SLOTS.release()
+        raise
+    future.add_done_callback(lambda _: _MARKET_SLOTS.release())
+    return future
+
+
+def _market_section(future, deadline):
+    if future is not None:
+        try:
+            return future.result(timeout=max(0, deadline - time.monotonic()))
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+    _LOG.warning('Executive snapshot: market deadline or capacity reached')
+    return {'state': 'error', 'html': '<p class="missing">Источник рынка не ответил вовремя. '
+            'Остальные отчёты готовы. Чтобы повторить запрос рынка, обновите сводку позже.</p>'}
 
 
 def today() -> str:
@@ -170,7 +202,10 @@ def install(app, core) -> None:
         if service is None:
             return {'state': 'missing', 'html': '<p class="missing">Источник рыночных данных сейчас недоступен.</p>'}
         try:
-            data = service.build_report(project, match_nearby_project=False)
+            from market_search.cabinet import SECTIONS
+            data = service.build_report(project, match_nearby_project=False,
+                                        include_timing=True, peers_limit=20,
+                                        codes=[code for code, _, _ in SECTIONS])
             own = data.get('subject') or {}
             # A similarly named address or a nearby house is not an explicit
             # association with the selected Monitor project.
@@ -185,11 +220,12 @@ def install(app, core) -> None:
     def build_snapshot(project, date, period, context):
         ledgers.validate_snapshot_job_context(context)
         finance_pin = finance.source_pin(project)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            market_future = pool.submit(market_result, project)
-            report = management.build(project, period, date)
-            sections = presentation.sections(report)
-            sections['market'] = market_future.result()
+        started = time.monotonic()
+        market_future = _start_market(market_result, project)
+        report = management.build(project, period, date, executive_photos=True)
+        sections = presentation.sections(report)
+        _LOG.info('Executive snapshot: project sections ready in %.1fs', time.monotonic() - started)
+        sections['market'] = _market_section(market_future, started + MARKET_WAIT_SECONDS)
         try:
             finance_model = finance.snapshot(project, date, report, expected_pin=finance_pin)
         except jobs.JobProblem:
@@ -201,6 +237,7 @@ def install(app, core) -> None:
         if finance.source_pin(project) != finance_pin:
             raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
         ledgers.validate_snapshot_job_context(context)
+        _LOG.info('Executive snapshot: all sections ready in %.1fs', time.monotonic() - started)
         return jsonable_encoder({'project': project, 'date': date, 'period': period,
                                  'built_at': report['built']['at'], 'sections': sections,
                                  'finance_model': finance_model, 'finance_pin': finance_pin,

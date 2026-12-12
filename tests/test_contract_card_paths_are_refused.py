@@ -88,17 +88,27 @@ def test_the_route_refuses_a_file_id_before_the_job(api, untouched, route, bad):
     assert api.post("/monitor/contracts/" + route, json=body).status_code == 422 and untouched == []
 
 
-def test_a_reread_by_one_worker_keeps_the_removal_written_by_the_other(store, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('native_only',[False,True],ids=['global-reader','same-reader-component'])
+def test_a_reread_by_one_worker_keeps_the_removal_written_by_the_other(store, monkeypatch, native_only):  # noqa: F811
     sha = files.store("Учебный", ROW, "ДС4.pdf", estimate_pdf())["sha256"]
-    monkeypatch.setattr(documents, "READER_VERSION", documents.READER_VERSION + 1)
+    if native_only:
+        path = files._directory("Учебный", CONTRACT)/(sha+'.json')
+        old = files._stored(path)
+        old.pop('estimate_layout')
+        files._json(path, old)
+    else:
+        monkeypatch.setattr(documents, "READER_VERSION", documents.READER_VERSION + 1)
     record, removal = files._record, threading.Thread(target=lambda: files.remove("Учебный", CONTRACT, sha))
+    calls = []
 
-    def slow_read(*args):
+    def slow_read(*args, **kwargs):
+        assert kwargs == {'native_only': native_only}
+        calls.append(kwargs['native_only'])
         # While this worker reads the PDF again, the other one takes the file out of the card.
         if removal.ident is None:
             removal.start()
             removal.join(timeout=1)
-        return record(*args)
+        return record(*args, **kwargs)
 
     monkeypatch.setattr(files, "_record", slow_read)
     files.listing("Учебный", CONTRACT)
@@ -108,6 +118,7 @@ def test_a_reread_by_one_worker_keeps_the_removal_written_by_the_other(store, mo
     assert kept["removed_at"] and kept["reader"] == documents.READER_VERSION
     listed = files.listing("Учебный", CONTRACT)
     assert listed["documents"] == [] and [r["sha256"] for r in listed["removed"]] == [sha]
+    assert calls == [native_only]
 
 
 @pytest.fixture

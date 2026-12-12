@@ -60,7 +60,47 @@ def _fragment(nodes) -> str:
     return ''.join(html.tostring(n, encoding='unicode') for n in container)
 
 
-def sections(report: dict) -> dict:
+def _label_funding_tables(root) -> None:
+    """Keep the original cells; add visible labels for the narrow PWA layout."""
+    for table in root.xpath('.//section[@data-executive-block="funding"]'
+                            '//table[contains(concat(" ", normalize-space(@class), " "), " schedule ")]'):
+        rows = table.xpath('./tr')
+        if len(rows) < 2:
+            continue
+        headers = rows[0].xpath('./th')
+        labels = [' '.join(cell.text_content().split()) for cell in headers]
+        cells = [row.xpath('./td') for row in rows[1:]]
+        if not labels or not all(labels) or any(
+            len(row) != len(labels) or any(cell.get('colspan') or cell.get('rowspan') for cell in row)
+            for row in cells
+        ):
+            continue
+        table.set('data-executive-funding-table', '')
+        table.set('role', 'table')
+        head = etree.SubElement(table, 'thead', role='rowgroup')
+        body = etree.SubElement(table, 'tbody', role='rowgroup')
+        head.append(rows[0])
+        rows[0].set('role', 'row')
+        for header in headers:
+            header.set('scope', 'col')
+            header.set('role', 'columnheader')
+        for row, row_cells in zip(rows[1:], cells):
+            body.append(row)
+            row.set('role', 'row')
+            for index, (cell, text) in enumerate(zip(row_cells, labels)):
+                cell.set('role', 'rowheader' if index == 0 else 'cell')
+                value = html.Element('span', {'class': 'executive-funding-value'})
+                value.text, cell.text = cell.text, None
+                for child in list(cell):
+                    value.append(child)
+                label = etree.SubElement(cell, 'span', {
+                    'class': 'executive-funding-label', 'aria-hidden': 'true',
+                })
+                label.text = text
+                cell.append(value)
+
+
+def sections(report: dict, *, finance_link: bool = True) -> dict:
     """Split the one native renderer by explicit presentation boundaries."""
     source = html.fragment_fromstring(report_renderer.render_html(report), create_parent='div')
     blocks = {node.get('data-executive-block'): node
@@ -96,19 +136,22 @@ def sections(report: dict) -> dict:
         else:
             cover = ''
         content = _fragment(html.fragments_fromstring(cover) + chosen) if cover else _fragment(chosen)
-        if key in {'report', 'budget'}:
+        if key == 'report' or (finance_link and key == 'budget'):
             # This one fixed in-app destination is added after source HTML has
             # been sanitized; uploaded links never acquire this capability.
             node = html.fragment_fromstring(content, create_parent='div')
-            for tile in node.xpath('.//div[contains(concat(" ",normalize-space(@class)," ")," tile ")]'):
-                label = tile.xpath('./div[@class="k"]')
-                values = tile.xpath('./div[@class="v"]')
-                if label and label[0].text_content().strip().startswith('Утверждённый бюджет') and values:
-                    link = etree.SubElement(values[0], 'a', {
-                        'data-executive-finance-open': '',
-                        'href': '/reports/?section=budget&detail=finance',
-                        'aria-label': 'Открыть утверждённую финмодель'})
-                    link.text, values[0].text = values[0].text, None
+            if finance_link:
+                for tile in node.xpath('.//div[contains(concat(" ",normalize-space(@class)," ")," tile ")]'):
+                    label = tile.xpath('./div[@class="k"]')
+                    values = tile.xpath('./div[@class="v"]')
+                    if label and label[0].text_content().strip().startswith('Утверждённый бюджет') and values:
+                        link = etree.SubElement(values[0], 'a', {
+                            'data-executive-finance-open': '',
+                            'href': '/reports/?section=budget&detail=finance',
+                            'aria-label': 'Открыть утверждённую финмодель'})
+                        link.text, values[0].text = values[0].text, None
+            if key == 'report':
+                _label_funding_tables(node)
             content = ''.join(html.tostring(n, encoding='unicode') for n in node)
         if key == 'report':
             content = content.replace(escape(report_renderer.LEGAL_EMPTY), 'Споры в реестр пока не внесены.')
@@ -185,30 +228,6 @@ def _market_values(value: dict, prefix: str = '', *, names: bool = False) -> lis
 
 
 def market(data: dict) -> str:
-    """Display ready native market metrics; never derive a comparison here."""
-    subject = data.get('subject') or {}
-    analysis = data.get('analysis') or {}
-    out = ['<h2>Рынок проекта</h2>', '<p>' + escape(str(subject.get('project_name') or subject.get('query') or '')) + '</p>',
-           '<p class="source">Актуальный срез рыночного источника: ' + escape(str(data.get('retrieved_at') or 'дата не указана')) +
-           '. При выборе прошлой даты проекта рынок показывает свою фактическую дату, а не исторический срез.</p>']
-    for key in ('headline', 'text'):
-        if analysis.get(key): out.append('<p>' + escape(str(analysis[key])) + '</p>')
-    rows = [('Наш проект', subject.get('metrics') or {})] + [
-        (str(p.get('name') or 'Проект сравнения'), p) for p in data.get('peers') or []]
-    for field, title, unit in (('price_per_sqm', 'Цена метра: проект и окружение', '₽/м²'),
-                               ('units_per_month', 'Темп продаж: проект и окружение', 'лотов/мес')):
-        out.append(report_renderer.charts.bar_chart(title, [name for name, _ in rows],
-            [{'name': unit, 'values': [row.get(field) for _, row in rows]}], unit, digits=1))
-    for block in data.get('blocks') or []:
-        out.append('<section class="market-result"><h3>' + escape(str(block.get('title') or 'Результат')) + '</h3>')
-        finding = (analysis.get('blocks') or {}).get(block.get('code')) or {}
-        if finding.get('text'): out.append('<p>' + escape(str(finding['text'])) + '</p>')
-        for key, title in (('subject', 'Наш проект'), ('peers', 'Сопоставимые проекты'), ('city', 'Город и класс')):
-            rows = _market_values(block.get(key) or {})
-            if rows:
-                out.append('<h4>' + title + '</h4><table><tbody>' + ''.join(
-                    '<tr><th>' + escape(label) + '</th><td>' + escape(value) + '</td></tr>' for label, value in rows) + '</tbody></table>')
-        for note in block.get('notes') or []:
-            out.append('<p class="source">' + escape(str(note)) + '</p>')
-        out.append('</section>')
-    return ''.join(out)
+    """A read-only snapshot rendered by the exact native Cabinet report."""
+    from market_search.market_snapshot import frame
+    return frame(data)

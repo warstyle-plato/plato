@@ -135,21 +135,40 @@ def test_reader18_failed_weekly_cache_refreshes_only_schedule(monkeypatch,tmp_pa
         'warnings':['Сроки старого разбора неизвестны'],'pages':[1]}
     old['terms']={'preserve':'legal-terms'};old['price']={'preserve':'approved-price'}
     old['price_reader_provenance']={'preserve':'exact-witness'}
+    # This failed historical weekly producer did not emit the independent
+    # V2 native-text component. Do not retain a newer seal on this old setup.
+    import developaid_contract_relative_start as relative_start
+    old.pop(relative_start.FIELD,None);old.pop(relative_start.WITNESS_FIELD,None)
     files._json(path,old)
     assert files._requires_refresh(old)
+    calls=[];native=documents.read
+    def observed(data,**kwargs):
+        assert kwargs=={'native_only':True}
+        calls.append(data);return native(data,**kwargs)
+    monkeypatch.setattr(documents,'read',observed)
     fresh=files._current(folder,stored['sha256'])
     assert fresh['reader']==documents.READER_VERSION==18
-    assert fresh['schedule']['relative_interval_reader_version']==documents.RELATIVE_GPR_READER_VERSION
-    assert fresh['schedule']['columns'][-1]['finish_day']==25
-    assert {k:v for k,v in fresh.items()if k!='schedule'}=={k:v for k,v in old.items()if k!='schedule'}
-    assert not files._requires_refresh(fresh)
+    assert gpr._read_bytes({k:v for k,v in fresh.items()if k!=gpr.READ_OBSERVATION})==gpr._read_bytes(old)
+    observation=fresh[gpr.READ_OBSERVATION];candidate=observation['candidate']['schedule']
+    assert candidate['relative_interval_reader_version']==documents.RELATIVE_GPR_READER_VERSION
+    assert candidate['columns'][-1]['finish_day']==25 and candidate['relative_origin_required']is True
+    assert all(line['start']is None and line['finish']is None for line in candidate['lines'])
+    assert observation['state']=='pending_source_review'and observation['financial_adoption']is False
+    assert observation['excluded_from_active_calculation']is True
+    assert observation['active_schedule_sha256']==gpr._read_hash(gpr.retained_schedule(old))
+    assert gpr.read_observation_current(fresh)and not files._requires_refresh(fresh)
+    files._current(folder,stored['sha256'])
+    assert calls==[raw]and (folder/(stored['sha256']+'.pdf')).read_bytes()==raw
 
 
-def test_future_relative_reader_refuses_instead_of_downgrading():
+def test_future_relative_reader_refuses_instead_of_downgrading(monkeypatch):
     record={'reader':18,'schedule':schedule()}
     record['schedule']['relative_interval_reader_version']=documents.RELATIVE_GPR_READER_VERSION+1
-    with pytest.raises(files.ContractFilesProblem,match='новее установленной'):
+    before=gpr._read_bytes(record)
+    monkeypatch.setattr(documents,'read',lambda *a,**k:pytest.fail('A future cache cannot be reparsed or downgraded.'))
+    with pytest.raises(files.ContractFilesProblem,match=r'^Версия сохранённого компонента ГПР не поддерживается\.$'):
         files._requires_refresh(record)
+    assert gpr._read_bytes(record)==before
 
 
 def test_large_signature_comment_is_bounded_and_keeps_a_digest_of_the_full_evidence():
@@ -173,22 +192,42 @@ def test_large_signature_comment_is_bounded_and_keeps_a_digest_of_the_full_evide
 def test_epoch1_cache_refresh_does_not_depend_on_the_old_display_text(monkeypatch,tmp_path):
     monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
     row={'id':'b'*64,'contract':'12-ТСТ','contract_date':'2026-02-01'}
-    stored=files.store('Учебный',row,'Учебный.pdf',pdf())
+    raw=pdf();stored=files.store('Учебный',row,'Учебный.pdf',raw)
     folder=files._directory('Учебный',row['id']);path=folder/(stored['sha256']+'.json')
     old=files._stored(path)
+    import developaid_contract_relative_start as relative_start
+    native_start_witness=relative_start.captured_native_witness(old)
     old['schedule']['assumption']=('В исходном ГПР указаны интервалы календарных дней от начала работ. '
         'Границы прочитаны из шапки и закрашенных ячеек; календарные даты появляются только после указания '
         'подтверждающего документа для соответствующего начала. Условия договора и переносы сроков проверяются отдельно.')
     old['schedule']['relative_interval_reader_version']=1
     old['schedule'].pop('relative_origin_required',None)
     old['schedule'].pop('relative_origin_note',None)
+    # Only the interval cache is intentionally old here. Keep the separately
+    # completed OWNED native-text component bound to that exact retained setup.
+    with pytest.raises(files.ContractFilesProblem):
+        files._requires_refresh(old)
+    old.pop(relative_start.FIELD);old.pop(relative_start.WITNESS_FIELD)
+    old.update(relative_start.build(old,native_start_witness['page_texts'],native_start_witness['coverage']))
     files._json(path,old)
     assert files._requires_refresh(old)
+    calls=[];native=documents.read
+    def observed(data,**kwargs):
+        assert kwargs=={'native_only':True}
+        calls.append(data);return native(data,**kwargs)
+    monkeypatch.setattr(documents,'read',observed)
     fresh=files._current(folder,stored['sha256'])
-    assert fresh['schedule']['relative_interval_reader_version']==documents.RELATIVE_GPR_READER_VERSION
-    assert fresh['schedule']['relative_origin_required'] is True
-    assert {k:v for k,v in fresh.items()if k!='schedule'}=={k:v for k,v in old.items()if k!='schedule'}
-    assert not files._requires_refresh(fresh)
+    assert gpr._read_bytes({k:v for k,v in fresh.items()if k!=gpr.READ_OBSERVATION})==gpr._read_bytes(old)
+    observation=fresh[gpr.READ_OBSERVATION];candidate=observation['candidate']['schedule']
+    assert candidate['relative_interval_reader_version']==documents.RELATIVE_GPR_READER_VERSION
+    assert candidate['relative_origin_required'] is True
+    assert all(line['start']is None and line['finish']is None for line in candidate['lines'])
+    assert observation['state']=='pending_source_review'and observation['financial_adoption']is False
+    assert observation['excluded_from_active_calculation']is True
+    assert observation['active_schedule_sha256']==gpr._read_hash(gpr.retained_schedule(old))
+    assert gpr.read_observation_current(fresh)and not files._requires_refresh(fresh)
+    files._current(folder,stored['sha256'])
+    assert calls==[raw]and (folder/(stored['sha256']+'.pdf')).read_bytes()==raw
 
 
 @pytest.mark.parametrize('width',[390,1440])
@@ -251,7 +290,7 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
         anchored['gpr_export']=export.bind_snapshot(PROJECT,CUT,ROW['id'],anchored,ROW)
         before=copy.deepcopy(anchored)
         large_book=load_workbook(io.BytesIO(export.workbook(anchored['gpr_export'],anchored)))
-        assert large_book.sheetnames==['ГПР','Выполнение','Численность подрядчика']
+        assert large_book.sheetnames==['ГПР','Выполнение','ГПР — условия начала','Численность подрядчика']
         comment=large_book['ГПР']['A1'].comment.text
         assert stored['sha256'] in comment and gpr.digest(evidence) in comment and 'наблюдений: 71' in comment
         assert len(comment)<=32767 and anchored==before

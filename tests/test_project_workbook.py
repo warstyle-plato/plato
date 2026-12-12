@@ -844,11 +844,71 @@ def test_the_page_offers_one_model_download():
     assert "exportPlatoTemplate" not in core.PAGE
 
 
-def test_the_bot_attachment_is_the_same_workbook():
-    """Бот и сайт отдают одну книгу, а не каждый свою."""
-    import inspect
-    source = inspect.getsource(core._telegram_send_attachments)
-    assert "build_project_workbook" in source
+def test_the_bot_attachment_is_the_same_workbook(monkeypatch):
+    """Кнопка пересылает реальную книгу эндпоинта, а не второй вариант модели."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    chat_id = 4242
+    context = {
+        "inputs": dict(core.DEFAULT_INPUTS),
+        "tep": {key: dict(row) for key, row in core.TEP_DEFAULT.items()},
+        "rates": [], "phasing": {}, "project_name": "Проверка выдачи Excel",
+    }
+    received, replies, sent, messages, acknowledged = [], [], [], [], []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:synthetic-test")
+    monkeypatch.setattr(core, "calc_access_for_chat", lambda *a, **k: {"allowed": True})
+    monkeypatch.setattr(core, "usage_track", lambda *a, **k: None)
+    monkeypatch.setattr(wrapper, "_user_to_core", lambda *a, **k: None)
+    monkeypatch.setattr(wrapper, "_answer_callback", lambda query: acknowledged.append(query["id"]))
+    monkeypatch.setattr(wrapper, "_resolve_context", lambda _: ("", context))
+    monkeypatch.setattr(wrapper, "_bot_calc_allowed", lambda *a: True)
+    monkeypatch.setattr(wrapper, "_send_message", lambda _chat, text: messages.append(text))
+    monkeypatch.setattr(core, "_telegram_send_document_bytes",
+                        lambda *a, **k: sent.append((a, k)))
+
+    class CoreHTTP(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append((self.path, body))
+            response = client.post(self.path, content=body,
+                                   headers={"content-type": "application/json"})
+            replies.append(response)
+            self.send_response(response.status_code)
+            for name in ("content-type", "content-length", "content-disposition", "x-developaid-workbook"):
+                if name in response.headers:
+                    self.send_header(name, response.headers[name])
+            self.end_headers()
+            self.wfile.write(response.content)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), CoreHTTP) as http:
+        server = threading.Thread(target=http.serve_forever, daemon=True)
+        server.start()
+        monkeypatch.setattr(core, "_core_api_url", lambda path: f"http://127.0.0.1:{http.server_port}{path}")
+        try:
+            wrapper._handle_update({"callback_query": {
+                "id": "test-excel", "data": "send_model", "from": {"id": chat_id},
+                "message": {"chat": {"id": chat_id}},
+            }})
+        finally:
+            http.shutdown()
+            server.join(timeout=3)
+
+    assert acknowledged == ["test-excel"]
+    assert messages == ["<i>Собираю Excel-модель…</i>"]
+    assert len(received) == len(replies) == len(sent) == 1
+    assert received[0][0] == "/report/workbook"
+    assert replies[0].status_code == 200
+    (recipient, content, filename), options = sent[0]
+    assert recipient == chat_id and filename.endswith(".xlsx")
+    assert options["content_type"] == core._XLSX_MEDIA_TYPE
+    assert content == replies[0].content
+    with io.BytesIO(content) as stream:
+        book = openpyxl.load_workbook(stream, read_only=True)
+        try:
+            assert v4_inputs.inputs(book).title in book.sheetnames
+        finally:
+            book.close()
     # Прежняя выгрузка снята целиком (владелец, 30.08.2026): архив очередей с
     # консолидатором остался от времени, когда очереди были отдельными файлами.
     assert not hasattr(core, "build_model_archive")
