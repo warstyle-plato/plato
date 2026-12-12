@@ -1,5 +1,6 @@
 """Funding rows keep native report values and fit a narrow PWA viewport."""
 from lxml import html
+import pytest
 
 from developaid_management_report import _schedule_html
 from developaid_reports_results import _label_funding_tables
@@ -38,6 +39,29 @@ def test_overview_labels_preserve_native_funding_cells():
         assert headers == [label.text_content() for label in table.xpath(
             './tbody/tr[1]/td/span[@class="executive-funding-label" and @aria-hidden="true"]')]
     assert 'Примечание' in root.text_content()
+
+
+@pytest.mark.parametrize('finance_link', [False, True])
+def test_funding_layout_preserves_the_finance_link_gate(monkeypatch, finance_link):
+    import developaid_reports_results as results
+
+    names = {'cover'} | {name for group in results.GROUPS.values() for name in group}
+    content = {
+        'cover': '<div class="tile"><div class="k">Утверждённый бюджет</div>'
+                 '<div class="v">Учебный бюджет</div></div>',
+        'funding': _schedule_html(_schedule()),
+    }
+    source = ''.join(f'<section data-executive-block="{name}">{content.get(name, "")}</section>'
+                     for name in sorted(names))
+    monkeypatch.setattr(results.report_renderer, 'render_html', lambda report: source)
+    monkeypatch.setattr(results.report_renderer, 'tiles', lambda report: [])
+    overview = html.fragment_fromstring(
+        results.sections({}, finance_link=finance_link)['report']['html'], create_parent='div')
+    assert len(overview.xpath('.//table[@data-executive-funding-table]')) == 2
+    links = overview.xpath('.//a[@data-executive-finance-open]')
+    assert len(links) == int(finance_link)
+    if links:
+        assert links[0].get('href') == '/reports/?section=budget&detail=finance'
 
 
 def test_mobile_overview_funding_rows_fit_without_horizontal_scroll(snapshot_app):

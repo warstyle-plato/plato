@@ -201,9 +201,9 @@ def test_composition_only_refresh_keeps_native_price_approval_and_reader_witness
     files._json(path,old)
     before=copy.deepcopy(journal.load(PROJECT));evidence=identity.document_evidence(old,sha)
     calls=[];native=documents.read
-    def observed(data):
+    def observed(data, **kwargs):
         calls.append(data)
-        return native(data)
+        return native(data, **kwargs)
     monkeypatch.setattr(documents,'read',observed)
     for _ in range(2):
         current_row,=contracts.build(PROJECT,CUT,include_history=False)['rows']

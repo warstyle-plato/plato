@@ -61,13 +61,14 @@ def env(monkeypatch):
     monkeypatch.delenv("DEVELOPAID_TEAM_IDS", raising=False)
     monkeypatch.setattr(core, "_MO_CALC_API_URL", "")
     core._DEMO_ALIVE_CACHE.clear()
+    monkeypatch.setattr(core.developaid_monitor, 'projects', lambda: [{'project': 'проверка'}])
     yield
 
 
 def invite(blocks: list[str], days: int = 5) -> str:
     answer = client.post("/access/admin/demo/create",
                          json={"key": "kluch", "note": "проверка", "days": days,
-                               "blocks": blocks})
+                               "blocks": blocks, "monitor_project": "проверка"})
     assert answer.status_code == 200, answer.text
     return answer.json()["code"]
 
@@ -511,6 +512,7 @@ def test_the_admin_issues_a_link_with_chosen_sections_in_a_browser():
             page.uncheck("#demoInviteBlocks .demo-block[value='calc']")
             page.uncheck("#demoInviteBlocks .demo-block[value='cabinet']")
             page.uncheck("#demoInviteBlocks .demo-block[value='auctions']")
+            page.select_option('#demoInviteProject', 'проверка')
             page.click("#demoInviteDays button:has-text('30 дней')")
             page.wait_for_function(
                 "document.getElementById('demoInviteStatus').textContent.includes('Ссылка создана')")

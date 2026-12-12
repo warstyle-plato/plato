@@ -2117,7 +2117,7 @@ def _act(document, text):
 MAX_PAGES = 300
 
 
-def read(data: bytes) -> dict:
+def read(data: bytes, *, native_only: bool = False) -> dict:
     """Read a contract or agreement PDF. Unreadable documents raise ValueError."""
     import pymupdf
     try:
@@ -2129,12 +2129,14 @@ def read(data: bytes) -> dict:
         if document.page_count > MAX_PAGES:
             raise ValueError(f'В документе страниц: {document.page_count}, а читается не больше {MAX_PAGES}. '
                              'Загрузите договор, соглашения и акты отдельными файлами.')
-        return _read(document, data)
+        return _read(document, data, native_only=True) if native_only else _read(document, data)
 
 
-def _read(document, data: bytes = b'') -> dict:
+def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
     texts = [page.get_text() for page in document]
     if not any(_space(text) for text in texts):
+        if native_only:
+            raise ValueError('В исходном PDF нет нативного текста. Прежний разбор сохранён; автоматическое OCR не запускалось.')
         import developaid_contract_scan as scan
         return scan.read(data, len(texts))
     accepted = _act(document, texts[0])
@@ -2270,4 +2272,7 @@ def _read(document, data: bytes = b'') -> dict:
         [i for i, text in enumerate(texts, 1) if _ESTIMATE_TITLE.search(text)],
         [page for estimate in out['estimates'] for page in estimate['pages']],
         ESTIMATE_READER_VERSION, composition.READER_VERSION)
+    if (out.get('schedule') or {}).get('calendar_basis') == 'relative':
+        import developaid_contract_relative_start as relative_start
+        out[relative_start.PARSED_FIELD] = relative_start.native_text_operand(texts)
     return out

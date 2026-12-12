@@ -380,6 +380,8 @@ def _hotel_project_workbook(inputs: dict[str, Any], tep: dict[str, Any],
 # с очередями обещала «очереди на листе «Вводные»», хотя считает проект одной
 # очередью, а её расхождения подписывались «Книга v4».
 def workbook_label(meta: dict[str, Any]) -> str:
+    if meta.get("_delivery"):
+        return meta["_delivery"]["label"]
     if meta.get("hotel_book"):
         return "Книга гостиницы"
     if meta.get("office_book"):
@@ -390,12 +392,46 @@ def workbook_label(meta: dict[str, Any]) -> str:
 
 
 def workbook_caption(meta: dict[str, Any]) -> str:
+    if meta.get("_delivery"):
+        delivery = meta["_delivery"]
+        caption = delivery["caption"]
+        if delivery["preliminary"]:
+            caption += " · предварительная модель"
+        if delivery["missing_count"]:
+            caption += f" · замечаний при сборке: {delivery['missing_count']}"
+        return caption
     queues = ""
     if meta.get("phased"):
         queues = (" · проект одной очередью, сверка со сводом очередей" if meta.get("nonres_book")
                   else " · очереди на листе «Вводные»")
     return ("<b>Полная модель DevelopAid</b> · Excel считает формулами "
             "из текущих вводных" + queues)
+
+
+def workbook_warning(meta: dict[str, Any]) -> str:
+    delivery = meta.get("_delivery") or {}
+    if delivery.get("missing_count"):
+        return workbook_label(meta) + f", без соответствия: {delivery['missing_count']} замечаний на ядре"
+    if meta.get("missing"):
+        return workbook_label(meta) + ", без соответствия: " + "; ".join(
+            str(item) for item in meta["missing"][:6])
+    return ""
+
+
+def telegram_project_workbook(chat_id: int, inputs: dict[str, Any], tep: dict[str, Any],
+                              rates=None, phasing=None, *, cadastral_numbers=None,
+                              **kwargs) -> tuple[bytes, str, dict[str, Any]]:
+    """Render only transports the book; standalone calculation remains native."""
+    remote = _core_api_url("/report/workbook")
+    if not remote:
+        return build_project_workbook(inputs, tep, rates, phasing, **kwargs)
+    import workbook_delivery
+    numbers = _project_cadastral_numbers(inputs) or list(cadastral_numbers or [])
+    payload = {"inputs": inputs, "tep": tep, "rates": rates or [], "phasing": phasing or {},
+               "project_name": str(kwargs.get("project_name") or ""),
+               "scenario": str(kwargs.get("scenario") or "base"),
+               "session": _telegram_session(chat_id, numbers)}
+    return workbook_delivery.from_core(remote, payload, _MO_CALC_TIMEOUT_SECONDS)
 
 
 def _intake_qualified_workbook(built, inputs):
@@ -2687,7 +2723,22 @@ _XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.
 @app.post("/report/workbook")
 def report_workbook(req: WorkbookExportRequest) -> Response:
     _partial_tep_preflight(req.inputs, req.tep)
-    require_calc_access(req.session, req.access_key, "Excel-модель", inputs=req.inputs)
+    access_inputs = req.inputs
+    if req.project_name and not req.inputs.get("_manual_tep_import"):
+        access_inputs = {**req.inputs, "_manual_tep_import": {"project_name": req.project_name}}
+    cadastral = None
+    # Match the bot's context fallback, using only signed session numbers.
+    # Canonical input numbers always win; a paid session for A cannot open B.
+    if req.session and _telegram_token() and not _project_cadastral_numbers(req.inputs):
+        try:
+            signed = _telegram_verify_session(req.session)
+            cadastral = signed.get("cad") or None
+        except HTTPException:
+            # The existing gate remains authoritative for invalid sessions,
+            # including its current administrator-key and standalone paths.
+            pass
+    require_calc_access(req.session, req.access_key, "Excel-модель", inputs=access_inputs,
+                        cadastral=cadastral)
     try:
         content, filename, meta = build_project_workbook(
             req.inputs, req.tep, req.rates, req.phasing,
@@ -2701,10 +2752,9 @@ def report_workbook(req: WorkbookExportRequest) -> Response:
     if rent_export.get("workbook_supported") is False:
         raise HTTPException(422, "Книга не выдана: " + str(rent_export.get("workbook_reason") or
                             "исторические данные аренды пока не поддержаны этой книгой"))
-    if meta.get("missing"):
+    if warning := workbook_warning(meta):
         # Молча пропущенное поле — потерянные данные: доносим в журнал.
-        _TELEGRAM_RUNTIME["last_error"] = workbook_label(meta) + ", без соответствия: " + "; ".join(
-            str(item) for item in meta["missing"][:6])
+        _TELEGRAM_RUNTIME["last_error"] = warning
     if req.export_name:
         # Filename metadata belongs to this request, never to workbook inputs/titles.
         kind = ("гостиница" if meta.get("hotel_book") else
@@ -2712,11 +2762,13 @@ def report_workbook(req: WorkbookExportRequest) -> Response:
                 "нежилой" if meta.get("nonres_book") else "модель")
         filename = _project_export_filename(kind, req.export_name, "xlsx")
     encoded_name = urllib.parse.quote(filename)
+    import workbook_delivery
     return Response(
         content=content,
         media_type=_XLSX_MEDIA_TYPE,
         headers={
             "Content-Disposition":
                 f"attachment; filename=DevelopAid_model.xlsx; filename*=UTF-8''{encoded_name}",
+            "X-DevelopAid-Workbook": workbook_delivery.metadata(meta, workbook_label(meta), workbook_caption(meta)),
         },
     )

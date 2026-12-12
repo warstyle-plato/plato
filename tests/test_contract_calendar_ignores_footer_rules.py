@@ -5,6 +5,7 @@ import json
 import pytest
 
 import developaid_contract_documents as documents
+import developaid_contract_gpr as gpr
 from tests.test_contract_chart_with_dated_columns import pdf, minimal_pdf
 from tests.test_contract_chart_with_month_intervals import pdf as month_pdf
 from tests.test_contract_documents_are_read_from_their_tables import _text, pymupdf
@@ -87,18 +88,44 @@ def test_reader18_zero_dated_cache_refresh_keeps_the_exact_source_and_active_sta
     path.write_text(json.dumps(old, ensure_ascii=False))
     assert files._requires_refresh(old) and documents.READER_VERSION == 18
     old_links = files._choices(folder)
-    fresh, = files.listing('Учебный', row['id'], '2026-05-21')['documents']
+    old_events = gpr.events(folder)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(files, '_current', lambda folder, sha: files._stored(folder/(sha+'.json')))
+        baseline = files.listing('Учебный', row['id'], '2026-05-21')
+    calls = []
+    native = documents.read
+    def observed(data, **kwargs):
+        assert kwargs == {'native_only': True}
+        calls.append(data)
+        return native(data, **kwargs)
+    monkeypatch.setattr(documents, 'read', observed)
+    result = files.listing('Учебный', row['id'], '2026-05-21')
+    fresh, = result['documents']
     assert fresh['reader'] == documents.READER_VERSION
-    assert fresh['schedule']['reader_version'] == documents.GPR_READER_VERSION
-    assert [(line['start'], line['finish']) for line in fresh['schedule']['lines']] == [
+    assert gpr._read_bytes(fresh['schedule']) == gpr._read_bytes(baseline['documents'][0]['schedule'])
+    observation = fresh[gpr.READ_OBSERVATION]
+    candidate = observation['candidate']['schedule']
+    assert candidate['reader_version'] == documents.GPR_READER_VERSION
+    assert [(line['start'], line['finish']) for line in candidate['lines']] == [
         ('2026-05-10', '2026-06-10'), ('2026-05-20', '2026-06-10')]
+    assert observation['state'] == 'pending_source_review'
+    assert observation['financial_adoption'] is False and observation['excluded_from_active_calculation'] is True
+    assert observation['active_schedule_sha256'] == gpr._read_hash(gpr.retained_schedule(old))
     assert fresh['sha256'] == old['sha256'] and (folder/(fresh['sha256']+'.pdf')).read_bytes() == raw
     assert fresh.get('gpr_pending') == old.get('gpr_pending')
     assert fresh['signature_evidence'] == old['signature_evidence']
     assert fresh['contract'] == old['contract']
     assert files._choices(folder) == old_links
+    assert gpr.events(folder) == old_events
+    for key in ('plan', 'fact', 'control', 'comparison', 'price', 'terms'):
+        assert gpr._read_bytes(result.get(key)) == gpr._read_bytes(baseline.get(key))
+    for key in ('source', 'schedule', 'signature_evidence', 'pending', 'activation_candidate_set'):
+        assert gpr._read_bytes(result['gpr'].get(key)) == gpr._read_bytes(baseline['gpr'].get(key))
     persisted = files._stored(path)
-    assert {k:v for k,v in persisted.items() if k != 'schedule'} == {k:v for k,v in old.items() if k != 'schedule'}
+    assert gpr._read_bytes({k:v for k,v in persisted.items() if k != gpr.READ_OBSERVATION}) == gpr._read_bytes(old)
+    assert gpr.read_observation_current(persisted) and files._requires_refresh(persisted) is False
+    files.listing('Учебный', row['id'], '2026-05-21')
+    assert calls == [raw]
 
 
 @pytest.mark.parametrize('fixture,bottom', [(pdf,135), (minimal_pdf,120), (month_pdf,100)])
@@ -154,9 +181,10 @@ def test_schedule_only_refresh_preserves_native_price_approval_and_existing_witn
     evidence=identity.document_evidence(old,sha)
     calls=[]
     native=documents.read
-    def observed(data):
+    def observed(data, **kwargs):
+        assert kwargs == {'native_only': True}
         calls.append(data)
-        return native(data)
+        return native(data, **kwargs)
     monkeypatch.setattr(documents,'read',observed)
     for _ in range(2):
         current,=contracts.build(PROJECT,CUT,include_history=False)['rows']
@@ -164,6 +192,13 @@ def test_schedule_only_refresh_preserves_native_price_approval_and_existing_witn
     fresh=files._stored(path)
     assert len(calls)==1 and calls[0]==raw
     assert identity.document_evidence(fresh,sha)==evidence
-    assert {k:v for k,v in fresh.items()if k!='schedule'}=={k:v for k,v in old.items()if k!='schedule'}
-    assert all(line['start'] and line['finish'] for line in fresh['schedule']['lines'])
+    assert gpr._read_bytes({k:v for k,v in fresh.items()if k!=gpr.READ_OBSERVATION})==gpr._read_bytes(old)
+    assert gpr._read_bytes(fresh['schedule'])==gpr._read_bytes(old['schedule'])
+    observation=fresh[gpr.READ_OBSERVATION]
+    assert observation['state']=='pending_source_review'and observation['financial_adoption']is False
+    assert observation['excluded_from_active_calculation']is True and gpr.read_observation_current(fresh)
+    assert observation['active_schedule_sha256']==gpr._read_hash(gpr.retained_schedule(old))
+    assert observation['candidate']['schedule']['reader_version']==documents.GPR_READER_VERSION
+    assert all(line['start']and line['finish']for line in observation['candidate']['schedule']['lines'])
+    assert files._requires_refresh(fresh)is False
     assert journal.load(PROJECT)==before

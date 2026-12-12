@@ -1051,6 +1051,9 @@ PAGE += r"""</head>
         <div id="demoInviteBlocks" class="cab-row">
           <label style="font-weight:600"><input type="checkbox" id="demoBlockAll" onchange="demoBlocksAll(this.checked)"> Полный доступ</label>
         </div>
+        <div class="cab-row"><label>Проект Монитора и сводки
+          <select id="demoInviteProject"><option value="">Выберите проект</option></select>
+        </label><span class="cab-muted">Для этих разделов ссылка открывает только выбранный проект, без редактирования.</span></div>
         <div class="cab-row">
           <input id="demoInviteNote" placeholder="Для кого, например «ЮKassa» или «ООО Ромашка»">
           <span class="cab-muted">Создать ссылку на:</span>

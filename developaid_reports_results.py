@@ -100,7 +100,7 @@ def _label_funding_tables(root) -> None:
                 cell.append(value)
 
 
-def sections(report: dict) -> dict:
+def sections(report: dict, *, finance_link: bool = True) -> dict:
     """Split the one native renderer by explicit presentation boundaries."""
     source = html.fragment_fromstring(report_renderer.render_html(report), create_parent='div')
     blocks = {node.get('data-executive-block'): node
@@ -136,19 +136,20 @@ def sections(report: dict) -> dict:
         else:
             cover = ''
         content = _fragment(html.fragments_fromstring(cover) + chosen) if cover else _fragment(chosen)
-        if key in {'report', 'budget'}:
+        if key == 'report' or (finance_link and key == 'budget'):
             # This one fixed in-app destination is added after source HTML has
             # been sanitized; uploaded links never acquire this capability.
             node = html.fragment_fromstring(content, create_parent='div')
-            for tile in node.xpath('.//div[contains(concat(" ",normalize-space(@class)," ")," tile ")]'):
-                label = tile.xpath('./div[@class="k"]')
-                values = tile.xpath('./div[@class="v"]')
-                if label and label[0].text_content().strip().startswith('Утверждённый бюджет') and values:
-                    link = etree.SubElement(values[0], 'a', {
-                        'data-executive-finance-open': '',
-                        'href': '/reports/?section=budget&detail=finance',
-                        'aria-label': 'Открыть утверждённую финмодель'})
-                    link.text, values[0].text = values[0].text, None
+            if finance_link:
+                for tile in node.xpath('.//div[contains(concat(" ",normalize-space(@class)," ")," tile ")]'):
+                    label = tile.xpath('./div[@class="k"]')
+                    values = tile.xpath('./div[@class="v"]')
+                    if label and label[0].text_content().strip().startswith('Утверждённый бюджет') and values:
+                        link = etree.SubElement(values[0], 'a', {
+                            'data-executive-finance-open': '',
+                            'href': '/reports/?section=budget&detail=finance',
+                            'aria-label': 'Открыть утверждённую финмодель'})
+                        link.text, values[0].text = values[0].text, None
             if key == 'report':
                 _label_funding_tables(node)
             content = ''.join(html.tostring(n, encoding='unicode') for n in node)

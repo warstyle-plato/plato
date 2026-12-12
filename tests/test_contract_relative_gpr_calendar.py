@@ -86,10 +86,43 @@ def record(folder, marker='base', agreement=None, pending=False, schedule=True):
     # waiting to be parsed. Its stub source contains a GPR and no RDS.
     value['estimate_layout'] = discovery.bound_layout(value, discovery.native_coverage(
         raw, value['pages'], [], [], documents.ESTIMATE_READER_VERSION, composition.READER_VERSION))
+    if schedule:
+        import developaid_contract_relative_start as relative_start
+        coverage = {k:value['estimate_layout'][k] for k in
+            ('source_pdf_sha256','page_count','pages_inspected','coverage','method')}
+        value.update(relative_start.build(value,
+            relative_start.native_text_operand(['OWNED completed parser fixture without a printed start condition']),coverage))
     folder.mkdir(parents=True, exist_ok=True)
     files._write(folder/(sha+'.pdf'), raw)
     files._json(folder/(sha+'.json'), value)
     return sha, value
+
+
+def _completed_native_result(value):
+    """The OWNED parser stub emits new native text, never an old derived seal."""
+    import developaid_contract_relative_start as relative_start
+    result=copy.deepcopy({key:item for key,item in value.items() if key not in
+        {'sha256','reader','filename','uploaded_at',relative_start.FIELD,relative_start.WITNESS_FIELD}})
+    if relative_start.eligible(result):
+        result[relative_start.PARSED_FIELD]=relative_start.native_text_operand(
+            ['OWNED completed parser fixture without a printed start condition'])
+    return result
+
+
+def complete_source_setup(value):
+    """Finish deliberate OWNED source setup before exercising runtime guards.
+
+    Never use this to repair a native-text seal counterexample. Tests of a
+    separate source-choice/export guard may complete their honest source
+    producer first and must still assert that the previously bound guard fails.
+    Calendar/scan/older-producer fixtures cannot retain native-relative seals.
+    """
+    import developaid_contract_relative_start as relative_start
+    witness=value.pop(relative_start.WITNESS_FIELD,None)
+    value.pop(relative_start.FIELD,None)
+    if witness is not None and relative_start.eligible(value) and value.get('reader')==documents.READER_VERSION:
+        value.update(relative_start.build(value,witness['page_texts'],witness['coverage']))
+    return value
 
 
 @pytest.fixture
@@ -164,10 +197,11 @@ def test_passive_discovery_of_newer_unsigned_ds_cannot_replace_legacy_graph(card
     new_sha, recognised = record(folder, 'discovered-ds', {'number': '1', 'date': '2026-02-05'})
     cached = copy.deepcopy(recognised)
     cached.update(reader=14, schedule=old_schedule)
+    import developaid_contract_relative_start as relative_start
+    cached.pop(relative_start.FIELD,None);cached.pop(relative_start.WITNESS_FIELD,None)
     cached.pop('gpr_pending', None)
     files._json(folder/(new_sha+'.json'), cached)
-    monkeypatch.setattr(documents, 'read', lambda raw: copy.deepcopy({key: value for key, value in recognised.items()
-        if key not in {'sha256', 'reader', 'filename', 'uploaded_at'}}))
+    monkeypatch.setattr(documents, 'read', lambda raw, **kwargs: _completed_native_result(recognised))
     current = files.listing(PROJECT, ROW['id'], CUT)
     assert current['gpr']['source']['sha256'] == original_sha
     assert current['gpr']['pending'][0]['source']['sha256'] == new_sha
@@ -188,10 +222,11 @@ def test_sole_discovered_graph_has_readonly_preview_until_explicit_activation(ca
     folder, sha, recognised = card
     cached = copy.deepcopy(recognised)
     cached.update(reader=13, schedule=None)
+    import developaid_contract_relative_start as relative_start
+    cached.pop(relative_start.FIELD,None);cached.pop(relative_start.WITNESS_FIELD,None)
     cached.pop('gpr_pending', None)
     files._json(folder/(sha+'.json'), cached)
-    monkeypatch.setattr(documents, 'read', lambda raw: copy.deepcopy({key: value for key, value in recognised.items()
-        if key not in {'sha256', 'reader', 'filename', 'uploaded_at'}}))
+    monkeypatch.setattr(documents, 'read', lambda raw, **kwargs: _completed_native_result(recognised))
     listed = files.listing(PROJECT, ROW['id'], CUT)
     state = listed['gpr']
     assert state['source'] is None and state['schedule'] is None
@@ -222,21 +257,27 @@ def test_pending_graph_does_not_accept_incomplete_or_other_source_activation(car
 def test_previously_recognised_legacy_graph_and_exact_activation_survive_reread(card, monkeypatch):
     folder, sha, recognised = card
     recognised['reader'] = 14
+    import developaid_contract_relative_start as relative_start
+    recognised.pop(relative_start.FIELD,None);recognised.pop(relative_start.WITNESS_FIELD,None)
     files._json(folder/(sha+'.json'), recognised)
-    monkeypatch.setattr(documents, 'read', lambda raw: copy.deepcopy({key: value for key, value in recognised.items()
-        if key not in {'sha256', 'reader', 'filename', 'uploaded_at'}}))
+    monkeypatch.setattr(documents, 'read', lambda raw, **kwargs: _completed_native_result(recognised))
     assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['source']['sha256'] == sha
     assert not files._stored(folder/(sha+'.json')).get('gpr_pending')
     # A genuine exact-source activation remains authoritative if an old cache
     # later lacks a graph; neither the price nor scan decision grants it.
     fresh = files._stored(folder/(sha+'.json'))
     fresh['gpr_pending'] = True
+    import developaid_contract_relative_start as relative_start
+    prior=fresh.pop(relative_start.FIELD)
+    witness=fresh.pop(relative_start.WITNESS_FIELD)
+    fresh.update(relative_start.build(fresh,witness['page_texts'],prior['coverage']))
     files._json(folder/(sha+'.json'), fresh)
     listed = files.listing(PROJECT, ROW['id'], CUT)
     gpr.save(PROJECT, ROW, CUT, sha, listed['gpr']['guard'], 'activate',
              'Учебная подпись контрагента, страница 1', 'synthetic-owner', counterparty_signed=True)
     history = copy.deepcopy(gpr.events(folder))
     fresh.update(reader=14, schedule=None)
+    fresh.pop(relative_start.FIELD,None);fresh.pop(relative_start.WITNESS_FIELD,None)
     fresh.pop('gpr_pending')
     files._json(folder/(sha+'.json'), fresh)
     assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['source']['sha256'] == sha
@@ -248,6 +289,13 @@ def test_advance_and_handover_are_separate_conditions(card):
     from developaid_contract_terms import read
     source['terms'] = read(['Срок начала Работ-с даты оплаты аванса и подписания Сторонами Акта передачи '
                             'Строительной площадки. Срок окончания Работ -не позднее 45 (сорока пяти) дней с даты Начала Работ.'])
+    import developaid_contract_relative_start as relative_start
+    # Deliberately changed OWNED source setup: the old witness must reject it.
+    with pytest.raises(files.ContractFilesProblem):
+        files._requires_refresh(source)
+    prior=source.pop(relative_start.FIELD)
+    witness=source.pop(relative_start.WITNESS_FIELD)
+    source.update(relative_start.build(source,witness['page_texts'],prior['coverage']))
     files._json(folder/(sha+'.json'), source)
     handover = change(files.listing(PROJECT, ROW['id'], CUT))
     condition = handover['gpr']['conditions'][0]
@@ -313,7 +361,7 @@ def test_two_sheet_export_preserves_current_source_and_disjoint_bars(card):
     result['gpr_export'] = meta
     selected = export.select_snapshot(result, PROJECT, CUT, ROW['id'], meta['revision'])
     book = load_workbook(io.BytesIO(export.workbook(selected, result)))
-    assert book.sheetnames == ['ГПР', 'Выполнение', 'Численность подрядчика']
+    assert book.sheetnames == ['ГПР', 'Выполнение', 'ГПР — условия начала', 'Численность подрядчика']
     text = '\n'.join(str(cell.value) for row in book['ГПР'] for cell in row if cell.value is not None)
     provenance = book['ГПР']['A1'].comment.text
     assert listed['gpr']['source']['sha256'] in provenance and listed['gpr']['schedule']['anchor']['event_id'] in provenance
@@ -506,7 +554,7 @@ def test_native_admin_route_current_export_and_stale_ticket(card, monkeypatch):
     old = client.post('/monitor/contracts/gpr.xlsx', json={**base, 'ticket': opened['ticket'], 'revision': opened['gpr_export']['revision']})
     assert old.status_code == 409
     fresh = client.post('/monitor/contracts/gpr.xlsx', json={**base, 'ticket': updated['ticket'], 'revision': updated['gpr_export']['revision']})
-    assert fresh.status_code == 200 and load_workbook(io.BytesIO(fresh.content)).sheetnames == ['ГПР', 'Выполнение', 'Численность подрядчика']
+    assert fresh.status_code == 200 and load_workbook(io.BytesIO(fresh.content)).sheetnames == ['ГПР', 'Выполнение', 'ГПР — условия начала', 'Численность подрядчика']
     assert "filename*=UTF-8''" in fresh.headers['content-disposition']
     assert ROW['contract'] in updated['gpr_export']['filename'] and PROJECT in updated['gpr_export']['filename']
 
@@ -569,7 +617,7 @@ def test_native_popup_gantt_anchor_reload_and_two_sheet_download(card, width, tm
         target = tmp_path/f'gpr-performance-{width}.xlsx'
         assert ROW['contract'] in transfer.value.suggested_filename and PROJECT in transfer.value.suggested_filename
         transfer.value.save_as(target)
-        assert load_workbook(target).sheetnames == ['ГПР', 'Выполнение', 'Численность подрядчика']
+        assert load_workbook(target).sheetnames == ['ГПР', 'Выполнение', 'ГПР — условия начала', 'Численность подрядчика']
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert page.locator('#contractGpr').evaluate('(element)=>element.getBoundingClientRect().right<=innerWidth')
         page.screenshot(path=str(tmp_path/f'gpr-popup-{width}.png'), full_page=True)

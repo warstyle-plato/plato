@@ -4,6 +4,7 @@ import copy
 from tests.contract_card_transport_fixture import partial_display_card
 import datetime as dt
 import io
+import json
 
 import pytest
 from openpyxl import load_workbook
@@ -87,7 +88,7 @@ def test_excel_quantity_scale_and_dynamic_today_are_outside_calendar_cells(card)
     meta = export.bind_snapshot(PROJECT,'2026-11-24',ROW['id'],listed,ROW)
     raw = export.workbook(meta,listed)
     book = load_workbook(io.BytesIO(raw))
-    assert book.sheetnames == ['ГПР','Выполнение','Численность подрядчика']
+    assert book.sheetnames == ['ГПР','Выполнение','ГПР — условия начала','Численность подрядчика']
     sheet = book['ГПР'];row = next(row for row in sheet if row[1].value == line['name'])
     assert row[4].value == overlay['fact_fraction'] and row[4].number_format == '0.0%'
     assert not any(cell.fill.fgColor.rgb in {'0070AD47','00E06666'} for cell in row[6:])
@@ -105,6 +106,17 @@ def test_excel_quantity_scale_and_dynamic_today_are_outside_calendar_cells(card)
     assert any(cell.border.left and cell.border.left.color and cell.border.left.color.rgb == '00111111' for cell in row[6:])
     assert all(cell.border.bottom.style == 'thin' for cell in row[6:])
     assert all(page.freeze_panes is None for page in book)
+    # The retained relative source still has a separate, text-only review
+    # sheet. Its unknown start condition cannot create a calendar date.
+    conditions = book['ГПР — условия начала']
+    observation, = listed['gpr']['start_condition_observations']
+    assert conditions['B3'].value == observation['source']['sha256']
+    assert conditions['C3'].value is None and conditions['D3'].value is None
+    assert conditions['F3'].value == observation['proposal']['reason']
+    note = json.loads(conditions['D3'].comment.text)
+    assert note['source_pdf_sha256'] == observation['source']['sha256']
+    assert note['calendar_date'] is None and note['financial_adoption'] is False
+    assert not any(cell.data_type == 'f' for cells in conditions for cell in cells)
 
 
 @pytest.mark.parametrize('zone,instant,today', [
