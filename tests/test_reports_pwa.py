@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import developaid_reports_access as access
-from developaid_reports_pwa import SECTIONS, app_url
+from developaid_reports_pwa import FRONTEND, SECTIONS, app_url
 
 VIEW = 'pwa-viewer-test-password'
 USER = 610001
@@ -34,6 +34,8 @@ def test_installation_metadata_points_to_the_viewer(client):
     assert response.status_code == 200
     manifest = response.json()
     assert manifest['display'] == 'standalone'
+    assert manifest['short_name'] == 'Отчёты'
+    assert all('/reports/icons/reports-v1-' in item['src'] for item in manifest['icons'])
     assert manifest['scope'] == '/'
     assert manifest['id'] == manifest['start_url'] == '/reports/'
     assert [item['url'] for item in manifest['shortcuts']] == ['/reports/?section=' + key for key in ('report','gpr','budget','sales','market')]
@@ -45,6 +47,14 @@ def test_installation_metadata_points_to_the_viewer(client):
     page = client.get('/reports/')
     assert page.status_code == 200 and 'Войти через Telegram' in page.text
     assert 'id="reportsPassword"' not in page.text
+    assert 'name="apple-mobile-web-app-title" content="Отчёты"' in page.text
+    touch = '/reports/icons/reports-v1-180.png'
+    assert f'rel="apple-touch-icon" sizes="180x180" href="{touch}"' in page.text
+    assert Image.open(BytesIO(client.get(touch).content)).size == (180, 180)
+    new = client.get('/reports/icons/reports-v1-192.png')
+    legacy = client.get('/reports/icons/icon-192.png')
+    assert new.content == legacy.content
+    assert touch in client.get('/reports/sw.js').text
     for secret in ('pwa-admin-test-password','pwa-market-test-password',VIEW):
         assert secret not in page.text
 
@@ -69,6 +79,32 @@ def test_public_assets_are_strict_and_worker_is_revalidated(client):
     assert worker.status_code == 200 and '__REPORTS_BUILD__' not in worker.text
     assert worker.headers['service-worker-allowed'] == '/'
     assert worker.headers['cache-control'] == 'no-cache'
+
+
+@pytest.mark.parametrize(('name', 'filename'), [
+    ('reports-v1-180.png', 'reports-v1-180.png'),
+    ('reports-v1-192.png', 'reports-v1-192.png'),
+    ('reports-v1-512.png', 'reports-v1-512.png'),
+    ('icon-192.png', 'reports-v1-192.png'),
+    ('icon-512.png', 'reports-v1-512.png'),
+    ('maskable-512.png', 'reports-v1-512.png'),
+])
+def test_report_icons_serve_the_fixed_file_for_each_supported_name(client, name, filename):
+    response = client.get('/reports/icons/' + name)
+    assert response.status_code == 200
+    assert response.content == (FRONTEND / 'icons' / filename).read_bytes()
+    assert response.headers['content-type'] == 'image/png'
+    assert response.headers['cache-control'] == 'no-cache'
+    assert response.headers['x-content-type-options'] == 'nosniff'
+
+
+@pytest.mark.parametrize('name', [
+    'reports-v1-181.png', 'reports-v1.svg', 'main.py',
+    '%2e%2e%2fmain.py', '%2fetc%2fpasswd', '..%5cmain.py',
+    '%252e%252e%252fmain.py', 'reports-v1-192.png%00',
+])
+def test_report_icons_reject_unknown_and_path_like_names(client, name):
+    assert client.get('/reports/icons/' + name).status_code == 404
 
 
 @pytest.fixture
