@@ -332,10 +332,32 @@ def test_stale_first_entry_does_not_read_it_or_starve_independent_second(setup, 
     assert held['reason'] == 'Реквизиты договора изменились. Проверьте каталог заново.'
     assert 'proof' not in held and 'source_policy' not in held
     assert ready['status'] == 'ready' and ready['proof']['fixture'] == 'independent-second'
+    assert staged['counts'] == {'ready': 1, 'review': 1}
+    assert 'Готово к применению: 1. Требуют сверки: 1.' in staged['notice']
     assert guard_calls == ([ROW['id'], second_row['id']] if stale_kind == 'changed' else [second_row['id']])
     assert cache_reads == [] and client.downloads == [second_path] and parsed == [second['id']]
     saved = disk.load(disk.folder('Fixture')/'stages'/(staged['stage_token']+'.json'))
     assert saved['entries'] == staged['entries'] and saved['catalog_revision'] == view['revision']
     assert saved['scope'] == staged['scope'] == view['scope']
     assert not list((monitor._project_dir('Fixture')/'contract_documents').glob('**/*.pdf'))
+    assert not ledgers.list_snapshots('Fixture')
+
+
+def test_stage_with_only_stale_entry_explains_why_nothing_can_be_applied(setup, monkeypatch):
+    client = Client(source())
+    view = disk.scan('Fixture', URL, '2026-11-25', client=client)
+    entry = view['entries'][0]
+    monkeypatch.setattr(disk, 'rows', lambda *a: [{**ROW, 'contract_date': '2026-02-02'}])
+    monkeypatch.setattr(disk, 'check_pdf', lambda *a: pytest.fail('stale source reached parser'))
+    monkeypatch.setattr(ledgers, 'store_archive', lambda *a, **k: pytest.fail('stage imported a book'))
+
+    staged = disk.stage('Fixture', view['revision'], [entry['id']], client=client)
+
+    assert client.downloads == []
+    assert staged['counts'] == {'ready': 0, 'review': 1}
+    assert staged['notice'] == ('Ни один файл не готов к применению. Требуют сверки: 1. '
+                                'Причины указаны под каждым файлом.')
+    assert staged['entries'][0]['status'] == 'review'
+    assert staged['entries'][0]['reason'] == 'Реквизиты договора изменились. Проверьте каталог заново.'
+    assert 'proof' not in staged['entries'][0] and 'source_policy' not in staged['entries'][0]
     assert not ledgers.list_snapshots('Fixture')
