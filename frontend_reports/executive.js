@@ -714,9 +714,17 @@
       const update = () => {
         const available = viewport?.clientWidth || Math.max(260, document.documentElement.clientWidth - 24);
         const numeric = Math.min(52, Math.max(40, Math.floor((available - 130) / 3)));
-        const label = Math.min(165, Math.max(100, available - numeric * 3));
-        table.style.setProperty('--finance-compact-width', String(label + numeric * (visible.length - 1)) + 'px');
-        columns.forEach((column, index) => column.style.setProperty('--finance-column-width', String(index === visible[0] ? label : numeric) + 'px'));
+        const label = Math.max(100, available - numeric * 3);
+        const widths = new Map(visible.map((index, position) => {
+          if (position === 0) return [index, label];
+          if (position < 4) return [index, numeric];
+          const sourceWidth = Number.parseFloat(columns[index].style.width);
+          const responsive = Number.isFinite(sourceWidth)
+            ? Math.min(165, Math.max(sourceWidth >= 18 ? 130 : numeric, sourceWidth * 6)) : numeric;
+          return [index, responsive];
+        }));
+        table.style.setProperty('--finance-compact-width', String([...widths.values()].reduce((total, width) => total + width, 0)) + 'px');
+        columns.forEach((column, index) => column.style.setProperty('--finance-column-width', String(widths.get(index) || numeric) + 'px'));
         for (const entry of entries) entry.cell.colSpan = mobile.matches ? Math.max(1, entry.remaining) : entry.span;
       };
       updates.push(update); mobile.addEventListener('change', update);

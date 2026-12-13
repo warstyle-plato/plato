@@ -46,6 +46,12 @@ def test_mobile_columns_keep_values_and_primary_fields_and_restore_source_widths
             for coordinate in ('B3', 'E3', 'F3', 'G3'):
                 box = page.locator('[data-source-cell="' + coordinate + '"]').bounding_box()
                 assert box['x'] >= 0 and box['x'] + box['width'] <= width, (coordinate, box)
+            bounds = page.locator('.executive-table-scroll').bounding_box()
+            last_primary = page.locator('[data-source-cell="G3"]').bounding_box()
+            first_extra = page.locator('[data-source-cell="J3"]').bounding_box()
+            assert abs(last_primary['x'] + last_primary['width'] - bounds['x'] - bounds['width']) <= 1
+            assert first_extra['x'] >= bounds['x'] + bounds['width'] - 1
+            assert page.locator('tr[data-source-row="2"]').bounding_box()['height'] <= 50
         viewport = page.locator('.executive-table-scroll')
         viewport.focus(); page.keyboard.press('ArrowRight')
         assert viewport.evaluate('v => v.scrollWidth > v.clientWidth')
