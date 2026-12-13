@@ -20,7 +20,6 @@
   let sessionExpiresAt;
   let sessionRequest;
   let sessionEpoch = 0;
-  let sessionDeadline;
   let heartbeatTimer;
   let authRequest;
   let authEpoch = 0;
@@ -189,7 +188,6 @@
     sessionEpoch += 1;
     sessionRequest?.abort();
     sessionRequest = undefined;
-    clearTimeout(sessionDeadline);
   }
   function clearPrivateView() {
     invalidate();
@@ -285,16 +283,20 @@
     }
     return data;
   }
-  async function loginApi(path, {signal, ...options} = {}) {
+  async function loginApi(path, {signal, timeoutMessage = 'Не удалось вовремя проверить вход. Повторите вход или проверку подтверждения.', ...options} = {}) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const controller = new AbortController();
-    const cancel = () => controller.abort();
-    if (signal?.aborted) cancel();
-    else signal?.addEventListener('abort', cancel, {once: true});
+    let rejectStopped;
+    const stopped = new Promise((_, reject) => { rejectStopped = reject; });
+    const cancel = () => { controller.abort(); rejectStopped(new DOMException('Aborted', 'AbortError')); };
+    signal?.addEventListener('abort', cancel, {once: true});
     let timedOut = false;
-    const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
-    try { return await api(path, {...options, signal: controller.signal}); }
+    const deadline = setTimeout(() => {
+      timedOut = true; controller.abort(); rejectStopped(new Error(timeoutMessage));
+    }, 10000);
+    try { return await Promise.race([api(path, {...options, signal: controller.signal}), stopped]); }
     catch (error) {
-      if (timedOut) throw new Error('Не удалось вовремя проверить вход. Повторите вход или проверку подтверждения.');
+      if (timedOut) throw new Error(timeoutMessage);
       throw error;
     } finally {
       clearTimeout(deadline);
@@ -508,21 +510,20 @@
     clearTimeout(authPollTimer);
     const current = ++sessionEpoch;
     const controller = new AbortController(); sessionRequest = controller;
-    let timedOut = false;
     $('reportsAccessCheck').disabled = true;
-    sessionDeadline = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
     try {
-      const data = await api('session', {signal: controller.signal});
+      const data = await loginApi('session', {signal: controller.signal,
+        timeoutMessage: 'Не удалось вовремя проверить доступ. Проверьте подключение и повторите проверку.'});
       if (current !== sessionEpoch) return;
       adoptSession(data);
     } catch (error) {
-      if (current !== sessionEpoch || (error.name === 'AbortError' && !timedOut)) return;
+      if (current !== sessionEpoch || error.name === 'AbortError') return;
       if (error.status === 401 || error.code === 'access_revoked') {
         showLogin(error.code === 'access_revoked' ? error.message : '', error.code === 'access_revoked');
         if (error.code !== 'access_revoked') restorePendingAuth();
-      } else blockPrivateSession(timedOut ? 'Не удалось вовремя проверить доступ. Проверьте подключение и повторите проверку.' : errorMessage(error));
+      } else blockPrivateSession(errorMessage(error));
     } finally {
-      if (current === sessionEpoch) { sessionRequest = undefined; clearTimeout(sessionDeadline); $('reportsAccessCheck').disabled = false; scheduleHeartbeat(); }
+      if (current === sessionEpoch) { sessionRequest = undefined; $('reportsAccessCheck').disabled = false; scheduleHeartbeat(); }
     }
   }
   function scheduleClaim(delay = 2000) {
