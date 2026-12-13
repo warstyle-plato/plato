@@ -324,13 +324,14 @@ def _observed_component(component, result, items, views, snapshot, cut, observat
     return result
 
 
-def evaluate(source, snapshot, configuration, cut, *, observation_index=()):
+def evaluate(source, snapshot, configuration, cut, *, observation_index=(), _prepared_views=None):
     """Own natural pace only; there are no network edges or inherited delays."""
     day = quantities._day(cut)
     if day is None:
         raise PhysicalProblem("Укажите существующую дату среза.")
     items = quantities._items(snapshot)
-    views = cumulative_progress.quantity_views(snapshot, cut)
+    views = (_prepared_views if _prepared_views is not None else
+             cumulative_progress.quantity_views(snapshot, cut))
     configs = {row["task_id"]: row for row in configuration["tasks"]}
     duplicates = (ledgers.verified_duplicate_sources(list(items.values()))
                   if configuration['components'] else {})
@@ -425,14 +426,16 @@ def evaluate(source, snapshot, configuration, cut, *, observation_index=()):
             "reasons": reasons, "binding_state": "bound" if configuration["tasks"] else "unbound"}
 
 
-def _view_model(project, cut, source, snapshot, configuration, *, automatic=None):
-    views = cumulative_progress.quantity_views(snapshot, cut)
+def _view_model(project, cut, source, snapshot, configuration, *, automatic=None, _prepared_views=None):
+    views = (_prepared_views if _prepared_views is not None else
+             cumulative_progress.quantity_views(snapshot, cut))
     keys = {views[key].get("position_key") for component in configuration["components"]
             for key in component["item_ids"] if key in views}
     observation_index = cumulative_progress.observation_index(project, cut, snapshot, keys)
     gpr_history = gpr_forecast.history(project, quantities._day(cut))
     model = gpr_forecast.qualify_quantities(
-        evaluate(source, snapshot, configuration, cut, observation_index=observation_index),
+        evaluate(source, snapshot, configuration, cut, observation_index=observation_index,
+                 _prepared_views=views),
         gpr_history, quantities._day(cut))
     if automatic is not None:
         cohorts = automatic.get("cohorts") or []
@@ -446,7 +449,7 @@ def _view_model(project, cut, source, snapshot, configuration, *, automatic=None
                        for key in component["item_ids"] if key in views}
         cohort_index = cumulative_progress.observation_index(project, cut, snapshot, cohort_keys)
         cohort_model = evaluate({"tasks": cohort_tasks}, snapshot, cohort_configuration, cut,
-                                observation_index=cohort_index)
+                                observation_index=cohort_index, _prepared_views=views)
         by_id = {task["task_id"]: task for task in cohort_model["tasks"]}
         model["source_cohorts"] = [dict(cohort, model=by_id.get(cohort["cohort_id"])) for cohort in cohorts]
         model["mapping_candidates"] = automatic.get("candidates") or []
@@ -521,7 +524,8 @@ def _view_model(project, cut, source, snapshot, configuration, *, automatic=None
             "components": [component for group in covered for component in group['components']], 'note': ''}
         covered_keys = {views[key].get('position_key') for group in covered for key in group['item_ids'] if key in views}
         covered_index = cumulative_progress.observation_index(project, cut, snapshot, covered_keys)
-        covered_model = evaluate(covered_source, snapshot, covered_configuration, cut, observation_index=covered_index)
+        covered_model = evaluate(covered_source, snapshot, covered_configuration, cut,
+                                 observation_index=covered_index, _prepared_views=views)
         by_id = {task['task_id']: task for task in covered_model['tasks']}
         # Source-only measures deliberately do not join seeds/actual_finishes
         # and never set progress on any candidate GPR task.
@@ -723,10 +727,15 @@ def build(project, cut):
     """Fail closed for corrupt/missing source evidence without exposing it."""
     try:
         source, snapshot = _source(project, cut), _snapshot(project, cut)
-        state = _revoke_scope(project, cut, source, snapshot, _state(project, cut, source, snapshot))
+        state = _state(project, cut, source, snapshot)
+        # These projections consume one captured snapshot and cut. Reuse only
+        # within this build; historical snapshots keep their own dated views.
+        views = cumulative_progress.quantity_views(snapshot, cut)
+        state = _revoke_scope(project, cut, source, snapshot, state, views=views)
         result = _explain_revoked(_view_model(project, cut, source, snapshot, state["configuration"],
-                                              automatic=state["automatic_mapping"]), state)
-        return dict(result, evidence_status=evidence_status(project, cut, source, snapshot, state, result),
+                                              automatic=state["automatic_mapping"], _prepared_views=views), state)
+        return dict(result, evidence_status=evidence_status(project, cut, source, snapshot, state, result,
+                                                           _prepared_views=views),
                     source_kind=SOURCE_KIND, source_sha256=state["source_sha256"],
                     snapshot_id=state["snapshot_id"], recorded_at=state["recorded_at"],
                     source_changed=state["source_changed"], source_state=source["state"],
@@ -748,7 +757,7 @@ def build(project, cut):
                 "reasons": ["Привязки ГПР и накопительных сейчас не читаются. Перечитайте исходные данные."]}
 
 
-def evidence_status(project, cut, source, snapshot, state, model):
+def evidence_status(project, cut, source, snapshot, state, model, *, _prepared_views=None):
     """Explain actual source availability; absence of a forecast is not absence of work.
 
     This status never authorizes a binding or changes quantity/pace calculations.
@@ -756,7 +765,8 @@ def evidence_status(project, cut, source, snapshot, state, model):
     by evaluate(). Counts describe rows, not an aggregate physical percentage.
     """
     items = quantities._items(snapshot)
-    quantity_views = cumulative_progress.quantity_views(snapshot, cut)
+    quantity_views = (_prepared_views if _prepared_views is not None else
+                      cumulative_progress.quantity_views(snapshot, cut))
     reported = sum(view.get("future_periods_excluded") is False
                    and view.get("reported_completed_quantity") is not None for view in quantity_views.values())
     dated = sum(any(quantities._day(p.get("date_start")) and quantities._day(p.get("date_end"))

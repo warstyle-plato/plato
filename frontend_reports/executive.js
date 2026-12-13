@@ -67,7 +67,7 @@
     window.closeReportsBudgetDetail?.();
     document.documentElement.classList.toggle('reports-budget', key === 'budget');
     $('reportsSectionTitle').textContent = financeView ? 'Утверждённая финмодель' : sections.get(key)[0];
-    $('reportsSectionDescription').textContent = financeView ? 'Короткий свод утверждённой модели и её исходный файл.' : sections.get(key)[1];
+    $('reportsSectionDescription').textContent = financeView ? 'Полная сводная таблица утверждённой модели и её исходный файл.' : sections.get(key)[1];
     $('reportsSectionNumber').textContent = String(Array.from(sections.keys()).indexOf(key) + 1).padStart(2, '0') + ' / 05';
     document.title = 'DevelopAid · ' + $('reportsSectionTitle').textContent;
     for (const id of sections.keys()) $('reportsPanel-' + id).hidden = id !== key;
