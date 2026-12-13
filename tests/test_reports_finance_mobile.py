@@ -1,0 +1,113 @@
+"""Generated DOM checks executing the real responsive presentation functions."""
+import json
+from pathlib import Path
+import sys
+
+from lxml import html
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import developaid_reports_finance_table as report_table
+from reports_report_fixture import representative_report_book, report_book
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _function(name, next_marker):
+    source = (ROOT / 'frontend_reports/executive.js').read_text()
+    start = source.index('  function ' + name + '(')
+    return source[start:source.index(next_marker, start)]
+
+
+def _browser():
+    api = pytest.importorskip('playwright.sync_api')
+    import browser_launch
+    return api, browser_launch
+
+
+@pytest.mark.parametrize('width', [320, 390, 1200])
+def test_mobile_columns_keep_values_and_primary_fields_and_restore_source_widths(width):
+    api, launcher = _browser()
+    model = report_table.saved_report(representative_report_book())
+    rendered = report_table.render_report(model)
+    css = (ROOT / 'frontend_reports/executive.css').read_text()
+    with api.sync_playwright() as p:
+        browser = launcher.launch(p, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': width, 'height': 844})
+        page.set_content('<html class="reports-mode reports-finance"><style>body{margin:0}main{padding:0 12px;box-sizing:border-box}' + css
+                         + '</style><body><main class="executive-content">' + rendered + '</main></body></html>')
+        page.add_script_tag(content=_function('prepareFinanceTables', '\n  function renderFinanceModel('))
+        before = page.locator('[data-source-cell]').evaluate_all('(cells) => cells.map(c => [c.dataset.sourceCell,c.textContent])')
+        original_widths = page.locator('col').evaluate_all('(cols) => cols.map(c => c.style.width)')
+        page.evaluate('window.view = prepareFinanceTables(document.querySelector("main"))')
+        assert page.locator('[data-source-cell]').evaluate_all('(cells) => cells.map(c => [c.dataset.sourceCell,c.textContent])') == before
+        assert page.locator('col').evaluate_all('(cols) => cols.map(c => c.style.width)') == original_widths
+        if width < 700:
+            for coordinate in ('B3', 'E3', 'F3', 'G3'):
+                box = page.locator('[data-source-cell="' + coordinate + '"]').bounding_box()
+                assert box['x'] >= 0 and box['x'] + box['width'] <= width, (coordinate, box)
+        viewport = page.locator('.executive-table-scroll')
+        viewport.focus(); page.keyboard.press('ArrowRight')
+        assert viewport.evaluate('v => v.scrollWidth > v.clientWidth')
+        viewport.evaluate('v => v.scrollLeft = v.scrollWidth')
+        last = page.locator('[data-source-cell="AA5"]').bounding_box()
+        bounds = viewport.bounding_box()
+        assert last['x'] >= bounds['x'] and last['x'] + last['width'] <= bounds['x'] + bounds['width'] + 1
+        page.set_viewport_size({'width': 1200, 'height': 844})
+        page.evaluate('view.refresh()')
+        assert page.locator('.executive-finance-empty-cell:visible').count() > 0
+        assert page.locator('[data-finance-original-colspan]').evaluate_all('(cells) => cells.every(c => c.colSpan === Number(c.dataset.financeOriginalColspan))')
+        browser.close()
+
+
+def test_formatted_hidden_zero_and_nonempty_merged_spans_are_never_empty_columns():
+    api, launcher = _browser()
+    def mutate(wb, ws):
+        ws['C8'] = 0; ws['C8'].number_format = '0.0;0.0;""'
+        ws.merge_cells('D28:F28'); ws['D28'] = 'Объединённое примечание'
+    model = report_table.saved_report(report_book(mutate=mutate))
+    with api.sync_playwright() as p:
+        browser = launcher.launch(p, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.set_content('<main>' + report_table.render_report(model) + '</main>')
+        page.add_script_tag(content=_function('prepareFinanceTables', '\n  function renderFinanceModel('))
+        page.evaluate('prepareFinanceTables(document.querySelector("main"))')
+        for column in ('C', 'D', 'E', 'F'):
+            assert not page.locator('col[data-source-column="' + column + '"]').evaluate('c => c.classList.contains("executive-finance-empty-column")')
+        assert page.locator('[data-source-cell="D28"]').get_attribute('colspan') == '3'
+        browser.close()
+
+
+@pytest.mark.parametrize('width', [320, 390])
+def test_compact_full_shell_reaches_table_and_keeps_source_back_excel_controls(width):
+    api, launcher = _browser()
+    document = html.fromstring((ROOT / 'frontend_reports/executive.html').read_text())
+    for node in document.xpath('//script|//link'): node.getparent().remove(node)
+    style = html.Element('style'); style.text = (ROOT / 'frontend_reports/executive.css').read_text()
+    document.find('head').append(style)
+    for identifier in ('reportsWorkspace', 'reportsResults', 'reportsSectionHeading', 'reportsNavigation'):
+        document.get_element_by_id(identifier).attrib.pop('hidden', None)
+    document.get_element_by_id('reportsBoot').set('hidden', '')
+    html_source = html.tostring(document, encoding='unicode')
+    model = {'state': 'ok', 'html': report_table.render_report(report_table.saved_report(representative_report_book())),
+             'source': {'file': 'Учебная финмодель.xlsx', 'data_date': '2026-12-01'}, 'download_available': True}
+    code = ('const $ = id => document.getElementById(id); const sections = new Map(["report","gpr","budget","sales","market"].map(k => [k,[k,k]]));'
+            'let section="budget",financeView=true,bundle={},activeRequest;let financePresentation={refresh(){},cleanup(){}};'
+            + _function('selectSection', '\n  function cancelFinanceDownload(')
+            + _function('sourceDate', '\n  function prepareFinanceTables(')
+            + _function('prepareFinanceTables', '\n  function renderFinanceModel(')
+            + _function('renderFinanceModel', "\n  $('reportsFinanceBack').addEventListener")
+            + '$("reportsProject").append(new Option("Учебный проект","Учебный проект"));'
+            + 'renderFinanceModel(' + json.dumps(model, ensure_ascii=False) + ');selectSection("budget",{finance:true});')
+    with api.sync_playwright() as p:
+        browser = launcher.launch(p, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': width, 'height': 844})
+        page.set_content(html_source); page.add_script_tag(content=code)
+        table = page.locator('.executive-finance-primary .executive-table-scroll')
+        assert table.bounding_box()['y'] <= 300
+        for selector in ('#reportsFinanceBack', '#reportsFinanceDownload', '.executive-finance-source-details > summary'):
+            api.expect(page.locator(selector)).to_be_visible()
+            assert page.locator(selector).bounding_box()['y'] < table.bounding_box()['y']
+        page.locator('.executive-finance-source-details > summary').focus(); page.keyboard.press('Enter')
+        api.expect(page.locator('#reportsFinanceSource')).to_be_visible()
+        browser.close()

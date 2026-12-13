@@ -40,6 +40,7 @@
   let financeRequestEpoch = 0;
   let financeBlobUrl;
   let financeRevokeTimer;
+  let financePresentation = {refresh() {}, cleanup() {}};
   let commentaryRequest;
   let commentaryEpoch = 0;
   let commentaryResult;
@@ -66,8 +67,17 @@
     financeView = key === 'budget' && finance;
     window.closeReportsBudgetDetail?.();
     document.documentElement.classList.toggle('reports-budget', key === 'budget');
+    document.documentElement.classList.toggle('reports-finance', financeView);
+    const actions = document.querySelector('.executive-section-actions');
+    let disclosure = document.querySelector('.executive-finance-context-details');
+    if (financeView && actions && !disclosure) {
+      disclosure = document.createElement('details');
+      disclosure.className = 'executive-finance-context-details';
+      const summary = document.createElement('summary'); summary.textContent = 'Другие действия';
+      actions.before(disclosure); disclosure.append(summary, actions);
+    } else if (!financeView && disclosure && actions) disclosure.replaceWith(actions);
     $('reportsSectionTitle').textContent = financeView ? 'Утверждённая финмодель' : sections.get(key)[0];
-    $('reportsSectionDescription').textContent = financeView ? 'Полная сводная таблица утверждённой модели и её исходный файл.' : sections.get(key)[1];
+    $('reportsSectionDescription').textContent = financeView ? 'ФЭП и расшифровка статей из утверждённой модели.' : sections.get(key)[1];
     $('reportsSectionNumber').textContent = String(Array.from(sections.keys()).indexOf(key) + 1).padStart(2, '0') + ' / 05';
     document.title = 'DevelopAid · ' + $('reportsSectionTitle').textContent;
     for (const id of sections.keys()) $('reportsPanel-' + id).hidden = id !== key;
@@ -76,6 +86,7 @@
     $('reportsProjectName').textContent = $('reportsProject').value;
     $('reportsBudgetContent').hidden = financeView;
     $('reportsFinanceModel').hidden = !financeView;
+    financePresentation.refresh();
     for (const link of $('reportsNavigation').querySelectorAll('a')) {
       if (link.dataset.section === key) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
@@ -136,6 +147,8 @@
     $('reportsProgressText').textContent = String(value) + '%';
   }
   function clearResults() {
+    financePresentation.cleanup();
+    financePresentation = {refresh() {}, cleanup() {}};
     cancelFinanceDownload();
     clearCommentary();
     bundle = null;
@@ -651,7 +664,71 @@
     return new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric',
       ...(withTime ? {hour: '2-digit', minute: '2-digit'} : {}), timeZone: 'Europe/Moscow'}).format(date);
   }
+  function prepareFinanceTables(root) {
+    const updates = [], cleanups = [];
+    const mobile = window.matchMedia('(max-width: 700px)');
+    // A formatted zero or other value may intentionally display no text. Such
+    // a format is never evidence that its source column is empty.
+    function mayHideValue(format) {
+      const sections = ['']; let quoted = false;
+      for (let i = 0; i < format.length; i += 1) {
+        const char = format[i];
+        if (char === '\\') { if (i + 1 >= format.length) return true; sections[sections.length - 1] += format[++i]; }
+        else if (char === '"') quoted = !quoted;
+        else if (quoted) sections[sections.length - 1] += char;
+        else if (char === '[') {
+          const end = format.indexOf(']', i + 1); if (end < 0) return true;
+          const token = format.slice(i + 1, end);
+          if (/^[<>=]/.test(token)) return true;
+          if (token.startsWith('$')) sections[sections.length - 1] += token.slice(1).split('-')[0];
+          i = end;
+        } else if (char === '_' || char === '*') { if (++i >= format.length) return true; }
+        else if (char === ';') sections.push('');
+        else sections[sections.length - 1] += char;
+      }
+      return quoted || sections.slice(0, 3).some(section => !section.trim());
+    }
+    for (const table of root.querySelectorAll('table.executive-approved-report')) {
+      const columns = [...table.querySelectorAll(':scope > colgroup > col[data-source-column]')];
+      const indices = new Map(columns.map((column, index) => [column.dataset.sourceColumn, index]));
+      const entries = [...table.querySelectorAll('[data-source-cell]')].map(cell => ({
+        cell, start: indices.get(cell.dataset.sourceCell.match(/^([A-Z]+)\d+$/)?.[1]), span: cell.colSpan || 1,
+      }));
+      if (!columns.length || entries.some(entry => entry.start === undefined || entry.start + entry.span > columns.length)) continue;
+      const used = new Set();
+      for (const entry of entries) {
+        if (entry.cell.textContent.trim() || mayHideValue(entry.cell.dataset.sourceNumberFormat || 'General')) {
+          for (let index = entry.start; index < entry.start + entry.span; index += 1) used.add(index);
+        }
+      }
+      const visible = columns.map((_, index) => index).filter(index => used.has(index));
+      if (!visible.length) continue;
+      for (const [index, column] of columns.entries()) column.classList.toggle('executive-finance-empty-column', !used.has(index));
+      for (const entry of entries) {
+        entry.remaining = Array.from({length: entry.span}, (_, index) => entry.start + index).filter(index => used.has(index)).length;
+        entry.cell.classList.toggle('executive-finance-empty-cell', !entry.remaining);
+        entry.cell.classList.toggle('executive-finance-label-cell', entry.start === visible[0]);
+        entry.cell.dataset.financeOriginalColspan = String(entry.span);
+      }
+      const viewport = table.closest('.executive-table-scroll');
+      const update = () => {
+        const available = viewport?.clientWidth || Math.max(260, document.documentElement.clientWidth - 24);
+        const numeric = Math.min(52, Math.max(40, Math.floor((available - 130) / 3)));
+        const label = Math.min(165, Math.max(100, available - numeric * 3));
+        table.style.setProperty('--finance-compact-width', String(label + numeric * (visible.length - 1)) + 'px');
+        columns.forEach((column, index) => column.style.setProperty('--finance-column-width', String(index === visible[0] ? label : numeric) + 'px'));
+        for (const entry of entries) entry.cell.colSpan = mobile.matches ? Math.max(1, entry.remaining) : entry.span;
+      };
+      updates.push(update); mobile.addEventListener('change', update);
+      let observer;
+      if (viewport && typeof ResizeObserver !== 'undefined') { observer = new ResizeObserver(update); observer.observe(viewport); }
+      cleanups.push(() => { mobile.removeEventListener('change', update); observer?.disconnect(); });
+      update();
+    }
+    return {refresh() { updates.forEach(update => update()); }, cleanup() { cleanups.forEach(cleanup => cleanup()); }};
+  }
   function renderFinanceModel(model) {
+    financePresentation.cleanup();
     const node = $('reportsFinanceContent');
     if (typeof model?.html === 'string' && model.html.trim()) node.innerHTML = model.html;
     else {
@@ -676,7 +753,17 @@
       $('reportsFinanceSource').append(row);
     }
     $('reportsFinanceSource').hidden = !$('reportsFinanceSource').children.length;
+    let sourceDetails = document.querySelector('.executive-finance-source-details');
+    if (!sourceDetails) {
+      sourceDetails = document.createElement('details'); sourceDetails.className = 'executive-finance-source-details';
+      const summary = document.createElement('summary'); summary.textContent = 'Источник'; summary.setAttribute('aria-label', 'Источник финмодели');
+      sourceDetails.append(summary, $('reportsFinanceSource'));
+      $('reportsFinanceModel').querySelector('.executive-finance-actions').append(sourceDetails);
+    }
+    sourceDetails.hidden = !$('reportsFinanceSource').children.length;
+    financePresentation = prepareFinanceTables(node);
     $('reportsFinanceDownload').hidden = model?.download_available !== true;
+    $('reportsFinanceDownload').setAttribute('aria-label', 'Открыть исходный файл Excel');
     $('reportsFinanceOpen').hidden = !!$('reportBox').querySelector('[data-executive-finance-open]');
     for (const trigger of $('reportsResults').querySelectorAll('[data-executive-finance-open]')) {
       trigger.setAttribute('aria-controls', 'reportsFinanceModel');

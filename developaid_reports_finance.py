@@ -17,6 +17,7 @@ import developaid_management_report as report_renderer
 import developaid_management_report_jobs as jobs
 import developaid_monitor as monitor
 import developaid_monitor_dashboard as dashboard
+import developaid_reports_finance_table as report_table
 
 SHEET = dashboard.FINANCE_MODEL_SHEET
 MAX_SOURCE_BYTES = 32 * 1024 * 1024
@@ -56,21 +57,25 @@ def source_pin(project):
         return {'source_sha256': digest, 'metadata_sha256': _metadata_digest(monitor.finance_baseline_meta(project))}
 
 
-def saved_model(raw: bytes, baseline: dict) -> dict:
-    """Read saved values once, plus one bounded formula-presence source view.
+def saved_model(raw: bytes, baseline: dict, *, include_cashflow=False) -> dict:
+    """Read the source REPORT and saved KPI without a hidden full-cashflow DOM.
 
-    Monetary units come from the native baseline's proven unit evidence. Rows
-    in ОТЧЕТ are deliberately not used: its scenario columns have no unique
-    approved scenario identity. Missing cached formulas remain missing.
+    REPORT keeps every source column without choosing a scenario or applying
+    the cashflow's monetary scale. KPI units still require the native baseline.
+    The optional full cashflow is for explicit source inspection only.
     """
     comp = baseline.get('budget_composition') or {}
     units = comp.get('unit_evidence') or {}
     scale = comp.get('unit_scale') if units.get('state') == 'observed' else None
-    empty = {'metrics': [], 'summary': None}
-    if scale not in (1., 1000., 1000000.) or len(raw) > MAX_SOURCE_BYTES:
+    empty = {'metrics': [], 'summary': None, 'report': report_table._missing('Исходная финмодель недоступна.')}
+    if len(raw) > MAX_SOURCE_BYTES:
         return empty
     book = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     try:
+        primary = report_table.saved_report(raw, book=book)
+        empty['report'] = primary
+        if scale not in (1., 1000., 1000000.):
+            return empty
         if SHEET not in book.sheetnames:
             return empty
         sheet = book[SHEET]
@@ -106,10 +111,13 @@ def saved_model(raw: bytes, baseline: dict) -> dict:
                             'reason': ('В модели несколько строк с таким итогом.' if len(rows) > 1 else
                                        'Процентная единица показателя в модели не подтверждена.' if percentage_unconfirmed else
                                        'Значение не сохранено в загруженной модели.') if value is None else ''})
-        formulas = _formula_presence(raw)
-        if formulas is None:
-            return empty
-        return {'metrics': metrics, 'summary': _saved_summary(grid, header, scale, formulas)}
+        summary = None
+        if include_cashflow:
+            formulas = _formula_presence(raw)
+            if formulas is None:
+                return empty
+            summary = _saved_summary(grid, header, scale, formulas)
+        return {'metrics': metrics, 'summary': summary, 'report': primary}
     finally:
         book.close()
 
@@ -295,7 +303,7 @@ def _card(label, value, note='', key=''):
             + escape(value) + '</p><p class="executive-finance-note">' + escape(note) + '</p></div>')
 
 
-def render(metrics, budget, summary=None):
+def render(metrics, budget, summary=None, primary=None):
     cards = _card(budget['label'], budget['value'], budget.get('note', ''), 'budget')
     details = ''
     for metric in metrics:
@@ -309,9 +317,9 @@ def render(metrics, budget, summary=None):
         card = _card(metric['label'], text, note, metric['key'])
         if metric['key'] in {'receipts', 'profit'}: cards += card
         else: details += card
-    return ('<p class="executive-finance-intro">Экономика проекта по загруженной финмодели. '
-            'Это плановые итоги модели; фактическое исполнение — в бюджете и продажах.</p>'
-            + _summary_html(summary)
+    return (report_table.render_report(primary or report_table._missing('Основной свод финмодели недоступен.'))
+            + ('<details class="executive-topic executive-finance-cashflow"><summary>Денежный поток · '
+               + escape(SHEET) + '</summary>' + _summary_html(summary) + '</details>' if summary else '')
             + '<details class="executive-topic executive-finance-highlights"><summary>Ключевые итоги модели</summary>'
             '<div class="executive-finance-grid">' + cards + '</div>'
             + ('<details class="executive-topic executive-finance-efficiency"><summary>Эффективность модели</summary>'
@@ -371,7 +379,7 @@ def snapshot(project, cut, report, *, expected_pin=None):
         raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
     budget = next(c for c in report_renderer.tiles(report) if c['label'] == 'Утверждённый бюджет')
     model = saved_model(raw, baseline)
-    return {'state': 'ok', 'html': render(model['metrics'], budget, model['summary']),
+    return {'state': 'ok', 'html': render(model['metrics'], budget, primary=model['report']),
             'source': source, 'download_available': True}
 
 

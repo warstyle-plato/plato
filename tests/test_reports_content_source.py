@@ -62,6 +62,10 @@ def _book(*, ambiguous=False):
     out = io.BytesIO(); wb.save(out); wb.close(); return out.getvalue()
 
 
+def _cashflow(finance, raw, baseline):
+    return finance.saved_model(raw, baseline, include_cashflow=True)
+
+
 def _baseline(scale=1000.):
     return {'known': True, 'kind': 'finmodel', 'budget_composition': {
         'unit_scale': scale, 'unit_evidence': {'state': 'observed'}}}
@@ -72,7 +76,7 @@ def test_full_saved_table_keeps_rows_all_periods_source_units_and_missing_cache(
     def load(*args, **kwargs):
         calls.append(kwargs); return original(*args, **kwargs)
     monkeypatch.setattr(finance, 'load_workbook', load)
-    model = finance.saved_model(_book(), _baseline())
+    model = _cashflow(finance, _book(), _baseline())
     assert calls == [{'read_only': True, 'data_only': True}, {'read_only': True, 'data_only': False}]
     summary = model['summary']
     assert summary['unit'] == 'тыс. руб.'
@@ -101,7 +105,8 @@ def test_full_table_refuses_ambiguous_or_unproven_sources(finance, monkeypatch, 
     if change == 'scale': baseline['budget_composition']['unit_scale'] = 17
     if change == 'sheet': monkeypatch.setattr(finance, 'SHEET', 'ОТЧЕТ')
     if change == 'bounds': monkeypatch.setattr(finance, 'MAX_ROWS', 90)
-    assert finance.saved_model(raw, baseline) == {'metrics': [], 'summary': None}
+    assert _cashflow(finance, raw, baseline)['metrics'] == []
+    assert _cashflow(finance, raw, baseline)['summary'] is None
 
 
 def test_uncached_formula_only_rows_columns_and_preamble_are_preserved(finance):
@@ -111,7 +116,7 @@ def test_uncached_formula_only_rows_columns_and_preamble_are_preserved(finance):
         ws[cell] = '=1/0'
     out = io.BytesIO(); wb.save(out); wb.close(); raw = out.getvalue()
     digest = hashlib.sha256(raw).hexdigest()
-    summary = finance.saved_model(raw, _baseline())['summary']
+    summary = _cashflow(finance, raw, _baseline())['summary']
     assert 20 in [row['row'] for row in summary['rows']]
     assert 'Z' in [col['column'] for col in summary['columns']]
     cells = {cell['cell']: cell for row in summary['rows'] for cell in row['cells']}
@@ -139,7 +144,7 @@ def test_formula_presence_never_replaces_a_saved_result_with_evaluation(finance)
                 assert before in data
                 data = data.replace(before, b'<c r="I20"><f>1/0</f><v>42</v></c>')
             changed.writestr(item, data)
-    summary = finance.saved_model(cached.getvalue(), _baseline())['summary']
+    summary = _cashflow(finance, cached.getvalue(), _baseline())['summary']
     cell = next(cell for row in summary['rows'] for cell in row['cells'] if cell['cell'] == 'I20')
     assert cell['text'] == '42' and not cell['missing_formula']
 
@@ -169,7 +174,7 @@ def test_unproven_percent_formats_do_not_admit_kpi_units(finance, fmt):
     wb = openpyxl.load_workbook(io.BytesIO(_book())); ws = wb['cf_1_new']
     ws['D11'] = 'IRR (проекта)'; ws['I11'] = 17.25; ws['I11'].number_format = fmt
     out = io.BytesIO(); wb.save(out); wb.close()
-    model = finance.saved_model(out.getvalue(), _baseline())
+    model = _cashflow(finance, out.getvalue(), _baseline())
     metric = next(item for item in model['metrics'] if item['key'] == 'irr_project')
     assert metric['value'] is None and 'единица' in metric['reason']
     cell = next(cell for row in model['summary']['rows'] for cell in row['cells'] if cell['cell'] == 'I11')
@@ -192,7 +197,7 @@ def test_snapshot_table_keeps_source_pin_and_never_uses_changed_version(finance,
     monkeypatch.setattr(finance.monitor, 'finance_baseline_meta', lambda project: meta, raising=False)
     pin = finance.source_pin('generated')
     result = finance.snapshot('generated', '2026-12-13', {}, expected_pin=pin)
-    assert result['source']['source_sha256'] == digest and 'data-source-row="100"' in result['html']
+    assert result['source']['source_sha256'] == digest and 'data-source-sheet="ОТЧЕТ"' in result['html']
     meta['money_unit'] = {'unit': 'млн руб.'}
     with pytest.raises(finance.jobs.JobProblem):
         finance.snapshot('generated', '2026-12-13', {}, expected_pin=pin)
@@ -261,9 +266,10 @@ def test_funding_leads_with_native_summary_and_preserves_every_ahr_detail(presen
 def test_generated_mobile_render_keeps_table_scroll_and_collapsed_content(finance, presentation, monkeypatch, width):
     browser_api = pytest.importorskip('playwright.sync_api')
     import browser_launch
-    model = finance.saved_model(_book(), _baseline())
+    from reports_report_fixture import report_book
+    model = finance.saved_model(report_book(), _baseline())
     _, overview = _overview(presentation, monkeypatch)
-    content = finance.render(model['metrics'], {'label': 'Бюджет', 'value': 'NATIVE'}, model['summary'])
+    content = finance.render(model['metrics'], {'label': 'Бюджет', 'value': 'NATIVE'}, primary=model['report'])
     css = (ROOT / 'frontend_reports/executive.css').read_text()
     document = ('<!doctype html><html class="reports-mode"><meta name="viewport" '
                 'content="width=device-width, initial-scale=1"><style>body{margin:0}main{min-width:0;width:100%}'
@@ -281,14 +287,15 @@ def test_generated_mobile_render_keeps_table_scroll_and_collapsed_content(financ
         browser_api.expect(photos.locator('figure').first).to_be_hidden()
         browser_api.expect(admin.locator('section')).to_be_hidden()
         assert page.locator('[data-executive-block="photos"] > .photos > figure:visible').count() == 3
-        result = page.locator('.executive-finance-summary .executive-table-scroll').evaluate(
+        result = page.locator('.executive-finance-primary .executive-table-scroll').evaluate(
             """region => {
               region.focus(); region.scrollLeft = 100;
               return {screenFits: document.documentElement.scrollWidth <= innerWidth,
                 tableContained: region.clientWidth <= innerWidth, tableWide: region.scrollWidth > region.clientWidth,
                 tableFocusable: document.activeElement === region, tableScrolls: region.scrollLeft > 0};
             }""")
-        assert all(result.values()), result
+        assert all(result[key] for key in ('screenFits', 'tableContained', 'tableFocusable')), result
+        if width <= 390: assert result['tableWide'] and result['tableScrolls'], result
         photos.locator('summary').focus(); page.keyboard.press('Enter')
         assert photos.locator('figure:visible').count() == 9
         admin.locator('summary').first.focus(); page.keyboard.press('Enter')
