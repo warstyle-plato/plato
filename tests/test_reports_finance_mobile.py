@@ -67,20 +67,30 @@ def test_mobile_columns_keep_values_and_primary_fields_and_restore_source_widths
 
 
 def test_formatted_hidden_zero_and_nonempty_merged_spans_are_never_empty_columns():
-    api, launcher = _browser()
     def mutate(wb, ws):
-        ws['C8'] = 0; ws['C8'].number_format = '0.0;0.0;""'
-        ws.merge_cells('D28:F28'); ws['D28'] = 'Объединённое примечание'
+        ws['A28'] = 0; ws['A28'].number_format = '0.0;0.0;""'
+        ws.merge_cells('J28:L28'); ws['J28'] = 'Объединённое примечание'
     model = report_table.saved_report(report_book(mutate=mutate))
+    assert model['state'] == 'ok'
+    cells = {cell['cell']: cell for row in model['rows'] for cell in row['cells']}
+    assert type(cells['A28']['value']) is int and cells['A28']['value'] == 0 and cells['A28']['text'] == ''
+    assert all(cell['value'] is None for coordinate, cell in cells.items()
+               if coordinate.rstrip('0123456789') == 'A' and coordinate != 'A28')
+    assert cells['J28']['colspan'] == 3
+    assert cells['K28']['covered_by'] == cells['L28']['covered_by'] == 'J28'
+    assert all(cell['value'] is None and not cell.get('text') and not cell.get('formula')
+               for coordinate, cell in cells.items() if coordinate.rstrip('0123456789') == 'I')
+    api, launcher = _browser()
     with api.sync_playwright() as p:
         browser = launcher.launch(p, args=['--no-sandbox'])
         page = browser.new_page(viewport={'width': 390, 'height': 844})
         page.set_content('<main>' + report_table.render_report(model) + '</main>')
         page.add_script_tag(content=_function('prepareFinanceTables', '\n  function renderFinanceModel('))
         page.evaluate('prepareFinanceTables(document.querySelector("main"))')
-        for column in ('C', 'D', 'E', 'F'):
+        for column in ('A', 'J', 'K', 'L'):
             assert not page.locator('col[data-source-column="' + column + '"]').evaluate('c => c.classList.contains("executive-finance-empty-column")')
-        assert page.locator('[data-source-cell="D28"]').get_attribute('colspan') == '3'
+        assert page.locator('col[data-source-column="I"]').evaluate('c => c.classList.contains("executive-finance-empty-column")')
+        assert page.locator('[data-source-cell="J28"]').get_attribute('colspan') == '3'
         browser.close()
 
 

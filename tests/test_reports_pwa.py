@@ -383,7 +383,12 @@ def test_finance_tile_opens_preloaded_native_model_and_owned_excel(snapshot_app)
         expect(page.locator('#reportsFinanceContent [data-finance-metric=profit]')).to_contain_text('−15 250 ₽')
         expect(page.locator('#reportsFinanceSource')).to_contain_text('01.10.2026')
         expect(page.locator('#reportsNavigation a')).to_have_count(5)
-        page.get_by_text('Эффективность модели',exact=True).click()
+        efficiency=page.get_by_text('Эффективность модели',exact=True)
+        expect(efficiency).to_be_hidden()
+        page.locator('#reportsFinanceContent .executive-finance-highlights > summary').focus()
+        page.keyboard.press('Enter')
+        expect(efficiency).to_be_visible()
+        efficiency.click()
         expect(page.locator('[data-finance-metric=irr_equity]')).to_contain_text('17,2%')
         assert not requests and len(calls)==1
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -393,7 +398,7 @@ def test_finance_tile_opens_preloaded_native_model_and_owned_excel(snapshot_app)
         expect(page.locator('#reportsFinanceModel')).to_be_visible()
         assert not requests
         with page.expect_download() as downloaded:
-            page.get_by_role('button',name='Открыть файл Excel',exact=True).click()
+            page.get_by_role('button',name='Открыть исходный файл Excel',exact=True).click()
         download=downloaded.value
         assert download.suggested_filename=='Учебная финмодель.xlsx'
         assert hashlib.sha256(Path(download.path()).read_bytes()).digest()==hashlib.sha256(original).digest()
