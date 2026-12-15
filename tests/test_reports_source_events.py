@@ -54,6 +54,21 @@ def event_decorator(node):
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'after_source_write'
 
 
+def canonical_ast(node):
+    """Keep every AST field, including empties, independent of dump defaults."""
+    if isinstance(node, ast.AST):
+        return [type(node).__name__, [[name, canonical_ast(value)]
+                                     for name, value in ast.iter_fields(node)]]
+    if isinstance(node, list):
+        return ['list', [canonical_ast(value) for value in node]]
+    return [type(node).__name__, repr(node)]
+
+
+def ast_digest(node):
+    serialized = json.dumps(canonical_ast(node), ensure_ascii=False, separators=(',', ':'))
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
 def function(path, name):
     return next(node for node in ast.parse((ROOT / path).read_text()).body
                 if isinstance(node, ast.FunctionDef) and node.name == name)
@@ -110,7 +125,18 @@ def test_domain_semantics_locks_permissions_and_errors_stay_unchanged(path, name
                 call.args = call.args[1:]
             return call
     node = RestoreCommit().visit(node)
-    assert hashlib.sha256(ast.dump(node, include_attributes=False).encode()).hexdigest() == expected
+    assert ast_digest(node) == expected
+
+
+def test_canonical_ast_keeps_empty_fields_types_and_semantic_changes():
+    original = ast.parse('def generated(value=None):\n    return value\n').body[0]
+    fields = dict(canonical_ast(original)[1])
+    assert fields['decorator_list'] == ['list', []]
+    assert fields['returns'] == ['NoneType', 'None']
+    assert canonical_ast(False) != canonical_ast(0)
+    assert canonical_ast(b'generated') != canonical_ast('generated')
+    changed = ast.parse('def generated(value=False):\n    return value\n').body[0]
+    assert ast_digest(original) != ast_digest(changed)
 
 
 @pytest.mark.parametrize(('path', 'name', 'result', 'expected'), [
