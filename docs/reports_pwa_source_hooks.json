@@ -1,0 +1,700 @@
+{
+  "schema": 1,
+  "base": "241753f5388656a79b8e459c04a9ce869e6a3585",
+  "helper_contract": "stdlib-only after_source_write; explicit argument bindings; outermost ContextVar bounded event set; notify only after successful domain commit and complete outer lock unwinding; None invalidates globally; notification/predicate failures preserve original result/error",
+  "hooks": [
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_retention",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_estimate",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_schedule",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "approve_schedule_version",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "not result.get('unchanged', False)",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_schedule_fact",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "withdraw_schedule_fact",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "replace_finance_baseline",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_work_fact",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_sales",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_programme",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monitor.py",
+      "function": "store_proposal",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator returns after any allocations.source_lock, schedule version lock and delegated approve/store call; composite domain callers defer nested events."
+    },
+    {
+      "path": "developaid_monthly_budget.py",
+      "function": "store_budget",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "No Source/data lock extends beyond the complete synchronous writer call."
+    },
+    {
+      "path": "developaid_monthly_budget.py",
+      "function": "remove_budget",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "No Source/data lock extends beyond the complete synchronous writer call."
+    },
+    {
+      "path": "developaid_monthly_budget.py",
+      "function": "restore_budget",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "No Source/data lock extends beyond the complete synchronous writer call."
+    },
+    {
+      "path": "developaid_funding_schedule.py",
+      "function": "store",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "No Source/data lock extends beyond the complete synchronous writer call."
+    },
+    {
+      "path": "developaid_credit_repayment.py",
+      "function": "save",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "No Source/data lock extends beyond the complete synchronous writer call."
+    },
+    {
+      "path": "developaid_management_report.py",
+      "function": "link_sales",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "No Source/data lock extends beyond the complete synchronous writer call."
+    },
+    {
+      "path": "market_search/sales_store.py",
+      "function": "save",
+      "project_position": null,
+      "project_keyword": null,
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "_project_lock closes after atomic replacement and before decorated return; global event covers explicit Monitor inverse links without guessing."
+    },
+    {
+      "path": "developaid_monitor_ledgers.py",
+      "function": "store_archive",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "not result.get('duplicate', False)",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator follows cumulative _lock and namespace context exit; any caller-held locks are enclosed by the explicit engine/disk event scope."
+    },
+    {
+      "path": "developaid_monitor_ledgers.py",
+      "function": "change_snapshot_activity",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Outer decorator follows cumulative _lock and namespace context exit; any caller-held locks are enclosed by the explicit engine/disk event scope."
+    },
+    {
+      "path": "developaid_contract_identity.py",
+      "function": "confirm",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Event decorator is above store.in_namespace; both namespace and nested identity/binding locks exit first."
+    },
+    {
+      "path": "developaid_contract_identity.py",
+      "function": "revoke",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Event decorator is above store.in_namespace; both namespace and nested identity/binding locks exit first."
+    },
+    {
+      "path": "developaid_contract_correction.py",
+      "function": "confirm",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Event decorator is above store.in_namespace; namespace and identity/binding locks exit before flush."
+    },
+    {
+      "path": "developaid_contract_execution_books.py",
+      "function": "confirm",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Event decorator is above store.in_namespace; namespace/identity/native-path locks exit before flush."
+    },
+    {
+      "path": "developaid_contract_files.py",
+      "function": "store",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "not result.get('already', False) or bool(result.get('restored', False))",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned document locks exit first; operational caller identity/binding/read seals are inside engine source-write scope; PDF/disk composites also defer."
+    },
+    {
+      "path": "developaid_contract_files.py",
+      "function": "confirm_scan",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned document locks exit first; operational caller identity/binding/read seals are inside engine source-write scope; PDF/disk composites also defer."
+    },
+    {
+      "path": "developaid_contract_files.py",
+      "function": "save_links",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned document locks exit first; operational caller identity/binding/read seals are inside engine source-write scope; PDF/disk composites also defer."
+    },
+    {
+      "path": "developaid_contract_files.py",
+      "function": "remove",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned document locks exit first; operational caller identity/binding/read seals are inside engine source-write scope; PDF/disk composites also defer."
+    },
+    {
+      "path": "developaid_contract_gpr.py",
+      "function": "save",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned ExitStack document locks exit first; caller identity/binding/read seals are inside engine source-write scope."
+    },
+    {
+      "path": "developaid_contract_disk_source.py",
+      "function": "apply",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "Deferral-only scope encloses native preflight and per-document/book caller locks; actual decorated accepted domain commits determine events."
+    },
+    {
+      "path": "developaid_contract_pdf_intake.py",
+      "function": "commit",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "not result.get('already', False)",
+      "role": "source_commit",
+      "post_lock_proof": "Outer scope encloses PDF namespace/native and document locks; registry result already=True suppresses no-op; inner source commits are deferred."
+    },
+    {
+      "path": "developaid_monitor_contracts.py",
+      "function": "set_term",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned terms lock exits first; caller-held operational binding/read seals are inside engine source-write scope."
+    },
+    {
+      "path": "developaid_monitor_contract_links.py",
+      "function": "set_link",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned contract-link lock exits before flush; engine mutation scope encloses any caller read seal."
+    },
+    {
+      "path": "developaid_legal_cases.py",
+      "function": "store_document",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "save/remove journal flock exits first; import_cards/split are deferral-only composites, including import batch flock."
+    },
+    {
+      "path": "developaid_legal_cases.py",
+      "function": "save",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "save/remove journal flock exits first; import_cards/split are deferral-only composites, including import batch flock."
+    },
+    {
+      "path": "developaid_legal_cases.py",
+      "function": "remove",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "save/remove journal flock exits first; import_cards/split are deferral-only composites, including import batch flock."
+    },
+    {
+      "path": "developaid_legal_cases.py",
+      "function": "acknowledge",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "save/remove journal flock exits first; import_cards/split are deferral-only composites, including import batch flock."
+    },
+    {
+      "path": "developaid_legal_cases.py",
+      "function": "import_cards",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "save/remove journal flock exits first; import_cards/split are deferral-only composites, including import batch flock."
+    },
+    {
+      "path": "developaid_legal_cases.py",
+      "function": "split",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "save/remove journal flock exits first; import_cards/split are deferral-only composites, including import batch flock."
+    },
+    {
+      "path": "developaid_project_notes.py",
+      "function": "add",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "_append journal flock unlocks and closes before add/update/remove returns."
+    },
+    {
+      "path": "developaid_project_notes.py",
+      "function": "update",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "_append journal flock unlocks and closes before add/update/remove returns."
+    },
+    {
+      "path": "developaid_project_notes.py",
+      "function": "remove",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "_append journal flock unlocks and closes before add/update/remove returns."
+    },
+    {
+      "path": "developaid_site_photos.py",
+      "function": "store",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "not result.get('duplicate', False)",
+      "role": "source_commit",
+      "post_lock_proof": "_append journal flock closes after complete original/selection journal write; duplicate original returns without event."
+    },
+    {
+      "path": "developaid_site_photos.py",
+      "function": "select",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "_append journal flock closes after complete original/selection journal write; duplicate original returns without event."
+    },
+    {
+      "path": "developaid_monitor_daily.py",
+      "function": "store_daily_report",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Per-day source write completes before return; declare_party process flock exits; export scope defers accepted per-day writes."
+    },
+    {
+      "path": "developaid_monitor_daily.py",
+      "function": "store_telegram_export",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "Per-day source write completes before return; declare_party process flock exits; export scope defers accepted per-day writes."
+    },
+    {
+      "path": "developaid_monitor_daily.py",
+      "function": "declare_party",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Per-day source write completes before return; declare_party process flock exits; export scope defers accepted per-day writes."
+    },
+    {
+      "path": "developaid_finance_units.py",
+      "function": "configure",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "configure is deferral-only; _commit_unit_declaration queues only the actual atomic write while its enclosing configure scope defers until source_lock exits."
+    },
+    {
+      "path": "developaid_finance_allocations.py",
+      "function": "apply",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "source_lock exits before function returns view; no event on thrown error."
+    },
+    {
+      "path": "developaid_finance_management.py",
+      "function": "apply",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "bank allocation source_lock exits before function returns view; no event on thrown error."
+    },
+    {
+      "path": "developaid_schedule_confirmation.py",
+      "function": "save",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Process-shared schedule decision flock closes before return view."
+    },
+    {
+      "path": "developaid_schedule_physical.py",
+      "function": "save",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Process-shared physical links flock closes before return catalog."
+    },
+    {
+      "path": "developaid_schedule_gpr_physical.py",
+      "function": "save",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Process-shared physical links flock closes before return catalog."
+    },
+    {
+      "path": "developaid_schedule_readiness.py",
+      "function": "save",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "All source/version/readiness decision locks exit before applied result returns."
+    },
+    {
+      "path": "developaid_monitor_header_confirmations.py",
+      "function": "confirm",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "confirm is deferral-only; _commit_header_confirmation queues only an actual atomic replace, flushed after confirmation flock finally unlocks."
+    },
+    {
+      "path": "developaid_monitor_merge.py",
+      "function": "merge",
+      "project_position": null,
+      "project_keyword": null,
+      "success": "bool(result.get('applied', False))",
+      "role": "source_commit",
+      "post_lock_proof": "Alias EX flock explicitly unlocks in finally, handle closes, mailing rename returns, and applied=True is set before global event."
+    },
+    {
+      "path": "developaid_finance_units.py",
+      "function": "_commit_unit_declaration",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "nested_commit",
+      "post_lock_proof": "configure is deferral-only; _commit_unit_declaration queues only the actual atomic write while its enclosing configure scope defers until source_lock exits."
+    },
+    {
+      "path": "developaid_monitor_header_confirmations.py",
+      "function": "_commit_header_confirmation",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "nested_commit",
+      "post_lock_proof": "confirm is deferral-only; _commit_header_confirmation queues only an actual atomic replace, flushed after confirmation flock finally unlocks."
+    },
+    {
+      "path": "engine/monitor_cumulative.py",
+      "function": "_monitor_cumulative_source_write",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "Explicit-project adapter is outside the complete unchanged scoped engine execution. It records no own event. Only accepted inner domain commits flush after all identity/binding/ownership locks unwind, including outer false result or exception."
+    }
+  ],
+  "excluded": [
+    "Read/getter/build/preview functions and HTTP 202/job admission are not event sources.",
+    "Locked append/source primitives are not independently decorated.",
+    "Derived archive/parse/preview/report caches, credit.remember and legal extraction/job files are not input source events.",
+    "No automatic importing, adoption, unit choice, GPR approval, pricing or signature confirmation is introduced.",
+    "Existing lazy legal seed writes pass through the same decorated legal.save; no new seed/import call is introduced."
+  ],
+  "limits": [
+    "Best-effort events are hints; full current Source manifest remains the cache correctness authority.",
+    "No actual user data, native/Reader/OCR runtime or production report case is covered by generated tests."
+  ],
+  "source_paths": [
+    "developaid_monitor.py",
+    "developaid_monthly_budget.py",
+    "developaid_funding_schedule.py",
+    "developaid_credit_repayment.py",
+    "developaid_management_report.py",
+    "market_search/sales_store.py",
+    "developaid_monitor_ledgers.py",
+    "developaid_contract_identity.py",
+    "developaid_contract_correction.py",
+    "developaid_contract_execution_books.py",
+    "developaid_contract_files.py",
+    "developaid_contract_gpr.py",
+    "developaid_contract_disk_source.py",
+    "developaid_contract_pdf_intake.py",
+    "developaid_monitor_contracts.py",
+    "developaid_monitor_contract_links.py",
+    "developaid_legal_cases.py",
+    "developaid_project_notes.py",
+    "developaid_site_photos.py",
+    "developaid_monitor_daily.py",
+    "developaid_finance_units.py",
+    "developaid_finance_allocations.py",
+    "developaid_finance_management.py",
+    "developaid_schedule_confirmation.py",
+    "developaid_schedule_physical.py",
+    "developaid_schedule_gpr_physical.py",
+    "developaid_schedule_readiness.py",
+    "developaid_monitor_header_confirmations.py",
+    "developaid_monitor_merge.py",
+    "engine/monitor_cumulative.py"
+  ],
+  "baseline_function_ast_sha256": {
+    "developaid_monitor.py": {
+      "store_retention": "7b89d8f0842dd32704850954dd19b0acd937f9abaa60515f6dfe6ec20d0ed4e1",
+      "store_estimate": "448a2ad626fe4c4c94de79dc2248283b75dc919f64ab13d17f40e93665d2fe2a",
+      "store_schedule": "5bc38cfc23b47da353e753d8bd8cb543f0e101867a09dc2e2721f4fb3c54b24e",
+      "approve_schedule_version": "1487dc922c16afeba792e8300f528233590f0c4919e116bb7a3888531aba0af2",
+      "store_schedule_fact": "cec8318903a641726a125ecdd4f9673f0e4a875cdb67cf1a259405ff983f1698",
+      "withdraw_schedule_fact": "1ad73e2f8747d6402381e964dc90275986079bc865f953728ce9d323180fb7cf",
+      "replace_finance_baseline": "f21dc6ab12e241e7cec34b99e196c5f8a9addffa19a1770706af1601b65d791b",
+      "store_work_fact": "c7ff0fbef0b7345cd302d3b3bf68fd47f74a7c3722d7a0fdcb8077fe225d05b7",
+      "store_sales": "b26253e13f54f31d1b276602cbb7f53fdd7f18f37e2b975b332a4d50ab083174",
+      "store_programme": "975aa445c8cf2195558991110d6da6cdba2f0e56fb6746d30fc0b3253181a60e",
+      "store_proposal": "f9d982ac935a325cedf105cf412c8083cae221456eb1c2494f09f4672df29195"
+    },
+    "developaid_monthly_budget.py": {
+      "store_budget": "5df9ebca254cf8b1e4ae51abdc86a68b4fd88f920d9589d86408cfd9f563361a",
+      "remove_budget": "73ac4dc56f5ffdd46edc09e8c3a399314bcbebebfe4a17167947c259cceb3cb3",
+      "restore_budget": "335f29d4df764d6a76f8be99d504c94daa7509ca0c6fff3bb5b3d4180c0bc423"
+    },
+    "developaid_funding_schedule.py": {
+      "store": "da402c702f096895c104dcf5b745fa9a224137d06e17287d858b1bc5d56cbc59"
+    },
+    "developaid_credit_repayment.py": {
+      "save": "3c6be5f7fb13a90c3c2d733fc0e25c6605e3b7f8df470972f868d3d54552758e"
+    },
+    "developaid_management_report.py": {
+      "link_sales": "1c104db9c0f6871ca40d72c88c5f3a3d2b77f3b18b322bc75a85618f5848ce5f"
+    },
+    "market_search/sales_store.py": {
+      "save": "a541e805f5dbf7de5b37e94514194319b87addcc740c0d626218cf6fdd7fb07f"
+    },
+    "developaid_monitor_ledgers.py": {
+      "store_archive": "03ed51f8d6a80a9d787120909e56fde62048ddedef6fa9d59b5117d5b0b68a9c",
+      "change_snapshot_activity": "38d0a926e71fa2609d488da962aeef11740f9a58c20c531aafa021b6723d9f11"
+    },
+    "developaid_contract_identity.py": {
+      "confirm": "23206ab522cf3e53bb4c102cef4df9c8e34c81ebf754eaa4c360ba8361b37a7c",
+      "revoke": "3de7f96447a1c2f6e5ad92fe5916acc065eb8dd8116b2cc28210af06519a8bc0"
+    },
+    "developaid_contract_correction.py": {
+      "confirm": "06595b39602b0368d7bdeee217e6612a1ecc21c40cf77564aa646445eea18b42"
+    },
+    "developaid_contract_execution_books.py": {
+      "confirm": "8e9dc1bdd928ed89fc8e503a4a8d1dc1850d02f96cf578b8e5b0689584442b75"
+    },
+    "developaid_contract_files.py": {
+      "store": "c7b823379c3d14be2d30912d28682b99351c078954b6b54e7061ca2a77039b01",
+      "confirm_scan": "91ca8b0d9d8071cad24ecf96e3d3bcb709db3ea442e74be423385528a0141293",
+      "save_links": "364fa6e5b6844928d5b6ded06774d0b998bde8edd2f4ae35c0568358bb570803",
+      "remove": "fb0de9a17a4a2f209b089e9e7d8482422eb5dacd3bfac85dd7bb969a0f6907c8"
+    },
+    "developaid_contract_gpr.py": {
+      "save": "5fa20c1d8da1dc0fdfd7b84105e0e884de55d8a9e59f8d2218d60c036c96f0cf"
+    },
+    "developaid_contract_disk_source.py": {
+      "apply": "81a805e491fad4c8ff2d7aac26ddd3220b228f7293605cc8541c019bd5cb52b8"
+    },
+    "developaid_contract_pdf_intake.py": {
+      "commit": "c699e32ca07339751ec27b1e7fbf2aba46addb5a994debe1fbd90c1c06a05e80"
+    },
+    "developaid_monitor_contracts.py": {
+      "set_term": "a6384c82a44eee2e400a1a46c431c217a9c7b26a68a1c18fd7264bc628f7a8a3"
+    },
+    "developaid_monitor_contract_links.py": {
+      "set_link": "b8e27a971c16ee2eb227d27a9282a3b17a0ff55beb97947260bbf881e95749c7"
+    },
+    "developaid_legal_cases.py": {
+      "store_document": "00c9975d3f79251f2dc1046a0734c83c0c3346a8e09c0c85d7f79f3311236569",
+      "save": "99b12be16b3b6f1d9ef85bbe65943c5d4e1415ecaa1be3fcffb8386de5e4f02b",
+      "remove": "5bbf8e7cf5637e400f6f7f249f490fa594d2959cbb77f884682fc3cff3c0e50d",
+      "acknowledge": "d587165b6f0a2e531e561803dc0f8a72d033f55b6539eeab5ee8dadf90021d6a",
+      "import_cards": "df825c50df544fb19edacee6b19a5be4a092df7bf1442162e61bec4f911cfd36",
+      "split": "6fd66937c9f38adb726cb5f65910814cf3e90635e15999ae6f52e85387dcf646"
+    },
+    "developaid_project_notes.py": {
+      "add": "a8f5c2a67313f2d00d98317d9c146664a94bc35ae8e75f9383373cdd3b212d83",
+      "update": "740e5265de337e5eb0634f88e02d0a9caf1b5e5fba8cdc18de615552ad795d99",
+      "remove": "efe4cac1b90e7150ce03983761a00eda4c19211e1916fb902d196e2d354e1df9"
+    },
+    "developaid_site_photos.py": {
+      "store": "830e43a61c1c14177b4bf1bd38c57478b2916bef41c248a002a54dd12b2d93f9",
+      "select": "5ef670e7bbd74e9d19cdc131f6a7f276ea1459231aebe160235d502a2effddf7"
+    },
+    "developaid_monitor_daily.py": {
+      "store_daily_report": "6643ca8ae8948fecab0953dd5673720ed23100af13748d427c0e69880ceef807",
+      "store_telegram_export": "a95c8b0b7ccead5ebd0a9ecdbc7ad67792c9879e09ba935a2a1c8cae9b70be43",
+      "declare_party": "57a32a64cf4ca34c3d975c9e6a89b9e9e0dfba58b8eb0b42332810da155655d8"
+    },
+    "developaid_finance_units.py": {
+      "configure": "02bd4b659a82a0488aae15996c9b405ca45fd749f4e437269d8cb4e7c09b6f60"
+    },
+    "developaid_finance_allocations.py": {
+      "apply": "260ec9d645e3b780901ddbf87aad97759e07c2d7e9d34e85df08b2ffc6ae6514"
+    },
+    "developaid_finance_management.py": {
+      "apply": "1e2b9e07a11903aa0f2758a33a1d6859030ce82206904a46577e844dcf12d452"
+    },
+    "developaid_schedule_confirmation.py": {
+      "save": "59251f15297c59dbf806d98ac64bd8de04d4a3ece8ead8e49404cad872a09bb6"
+    },
+    "developaid_schedule_physical.py": {
+      "save": "6bfd5c71ad5c710bb6c9ed1d21c5a9eda9b76f6c79bf2318e73e984a649c3315"
+    },
+    "developaid_schedule_gpr_physical.py": {
+      "save": "6fe48eae2e3e5eba0c0e79039af1be87896417ec69c5fe979ba28bb5afa8f27a"
+    },
+    "developaid_schedule_readiness.py": {
+      "save": "3b95282b412fba441cf49c50f5c02505edc6f3f83950ab487d0663cb3bbf3fbc"
+    },
+    "developaid_monitor_header_confirmations.py": {
+      "confirm": "ce8c355f380a2396b32ad4424480c0f52aa565731cd0e0d55348e2b8c40f75f9"
+    },
+    "developaid_monitor_merge.py": {
+      "merge": "5d02ea9dd8642b68f5950c650326ec397c5d2da8d21f1aaccb2b8a4f3198a5b8"
+    },
+    "engine/monitor_cumulative.py": {
+      "_monitor_cumulative_execute": "d62f09e5002fe7ef90772ebbaf4a96fdd977f60237b66b22e4996aa9ff63e83e"
+    }
+  }
+}

@@ -6,6 +6,8 @@ ledger amounts are explicitly distinct from whole-contract amounts.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import calendar
 import contextlib
 from collections import OrderedDict
@@ -1941,6 +1943,7 @@ def snapshot_inventory(project: str) -> dict:
                               for s in snapshots], 'revision': token,
                 'active_snapshot_id': next((s['snapshot_id'] for s in snapshots if s['snapshot_id'] not in removed), None)}
 
+@after_source_write(project_position=0, project_keyword='project')
 def change_snapshot_activity(project: str, snapshot_id: str, expected_revision: str, *, restore: bool = False) -> dict:
     """Remove/restore one exact import under namespace and project locks, never its bytes."""
     if not isinstance(expected_revision, str) or not re.fullmatch('[0-9a-f]{64}', expected_revision) or type(restore) is not bool:
@@ -2077,6 +2080,7 @@ def _history_file_hashes(project: str, root: Path, incoming: bytes) -> set[str]:
     return seen
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('duplicate', False))
 def store_archive(project: str, data: bytes, taken_at: Any, filename: str = '', *, source_policy: dict | None = None) -> dict:
     day = _iso(taken_at)
     digest = hashlib.sha256(data).hexdigest()

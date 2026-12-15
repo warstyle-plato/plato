@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import fcntl
 import json
@@ -71,6 +73,7 @@ def _append(path: Path, entry: dict[str, Any], check=None) -> dict[str, Any]:
     return entry
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def add(project: str, topic: str, text: str, author: str,
         status: str = "open", at: str = "") -> dict[str, Any]:
     """Новая запись. Тема и текст обязательны: пустая запись — не новость."""
@@ -86,6 +89,7 @@ def add(project: str, topic: str, text: str, author: str,
     return _append(_log(project), entry)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def update(project: str, note_id: str, author: str, text: str | None = None,
            status: str | None = None, at: str = "") -> dict[str, Any]:
     """Новая версия записи: новый текст и/или статус. Прежняя остаётся в журнале."""
@@ -116,6 +120,7 @@ def update(project: str, note_id: str, author: str, text: str | None = None,
     return _append(path, entry, build)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def remove(project: str, note_id: str, author: str, at: str = "") -> dict[str, Any]:
     """Удалить запись (владелец, 22.10.2026: «это был тест, как его удалить»).
 

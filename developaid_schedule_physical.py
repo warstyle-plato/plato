@@ -7,6 +7,8 @@ provide calendar-day pace; stale or incomplete evidence cannot certify RNV.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import html
 import json
@@ -156,6 +158,7 @@ def catalog(project, cut, query='', offset=0):
                 model=evaluate(pm, snapshot, state['configuration'], cut))
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project, pm_sha256, snapshot_id, revision, configuration):
     configuration = _validate(configuration)
     folder = monitor._project_dir(project) / 'physical_schedule_links'

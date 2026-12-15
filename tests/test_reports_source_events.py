@@ -1,0 +1,306 @@
+"""Generated Source event tests; no application, native reader or real files."""
+from __future__ import annotations
+
+import ast
+import contextlib
+import datetime
+import fcntl
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import types
+
+import pytest
+
+import developaid_reports_cache_events as events
+
+ROOT = Path(__file__).resolve().parents[1]
+INVENTORY = json.loads((ROOT / 'docs/reports_pwa_source_hooks.json').read_text())
+
+
+@pytest.fixture(autouse=True)
+def reset_notifier():
+    events.install(None)
+    yield
+    events.install(None)
+
+
+def load_source(name, path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def engine_text(tmp_path, monkeypatch):
+    # Engine parts are expanded through the repository's supported text helper;
+    # they are never imported or executed as standalone engine modules.
+    helper = load_source('generated_engine_source', ROOT / 'tests/engine_source.py', monkeypatch)
+    expansion = tmp_path / 'engine-text'
+    (expansion / 'engine').mkdir(parents=True)
+    (expansion / 'main_legacy.py').write_text('_engine_part("monitor_cumulative")\n')
+    (expansion / 'engine/monitor_cumulative.py').write_text(
+        (ROOT / 'engine/monitor_cumulative.py').read_text())
+    monkeypatch.setattr(helper, 'ROOT', expansion)
+    return helper.engine_source()
+
+
+def event_decorator(node):
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'after_source_write'
+
+
+def function(path, name):
+    return next(node for node in ast.parse((ROOT / path).read_text()).body
+                if isinstance(node, ast.FunctionDef) and node.name == name)
+
+
+def assert_available(*paths):
+    for path in paths:
+        with path.open('a+b') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def test_complete_inventory_explicit_bindings_and_outer_decorator_order():
+    expected = {(row['path'], row['function']): row for row in INVENTORY['hooks']}
+    actual = set()
+    for path in INVENTORY['source_paths']:
+        for node in ast.parse((ROOT / path).read_text()).body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            decorators = [d for d in node.decorator_list if event_decorator(d)]
+            if not decorators:
+                continue
+            assert len(decorators) == 1 and node.decorator_list[0] is decorators[0]
+            row = expected[(path, node.name)]
+            args = {kw.arg: kw.value for kw in decorators[0].keywords}
+            assert ast.literal_eval(args['project_position']) == row['project_position']
+            assert ast.literal_eval(args['project_keyword']) == row['project_keyword']
+            assert row['post_lock_proof']
+            actual.add((path, node.name))
+    assert actual == set(expected)
+
+
+@pytest.mark.parametrize(('path', 'name', 'expected'), [
+    (path, name, digest)
+    for path, functions in INVENTORY['baseline_function_ast_sha256'].items()
+    for name, digest in functions.items()
+])
+def test_domain_semantics_locks_permissions_and_errors_stay_unchanged(path, name, expected):
+    # Pin only affected writers, so the separately owned report collector can
+    # evolve without changing this Source-write semantics contract.
+    current_name = '_monitor_cumulative_execute_scoped' if path == 'engine/monitor_cumulative.py' else name
+    node = function(path, current_name)
+    node.name = name
+    node.decorator_list = [d for d in node.decorator_list if not event_decorator(d)]
+    class RestoreCommit(ast.NodeTransformer):
+        def visit_Call(self, call):
+            self.generic_visit(call)
+            if isinstance(call.func, ast.Name) and call.func.id in {'_commit_unit_declaration', '_commit_header_confirmation'}:
+                helper = call.func.id
+                call.func = ast.Attribute(value=ast.Name(id='versions' if helper == '_commit_unit_declaration' else 'os', ctx=ast.Load()), attr='_atomic' if helper == '_commit_unit_declaration' else 'replace', ctx=ast.Load())
+                call.args = call.args[1:]
+            return call
+    node = RestoreCommit().visit(node)
+    assert hashlib.sha256(ast.dump(node, include_attributes=False).encode()).hexdigest() == expected
+
+
+@pytest.mark.parametrize(('path', 'name', 'result', 'expected'), [
+    ('developaid_monitor.py', 'approve_schedule_version', {'unchanged': True}, False),
+    ('developaid_monitor.py', 'approve_schedule_version', {'unchanged': False}, True),
+    ('developaid_monitor_ledgers.py', 'store_archive', {'duplicate': True}, False),
+    ('developaid_monitor_ledgers.py', 'store_archive', {'duplicate': False}, True),
+    ('developaid_site_photos.py', 'store', {'duplicate': True}, False),
+    ('developaid_site_photos.py', 'store', {}, True),
+    ('developaid_contract_files.py', 'store', {'already': True, 'restored': False}, False),
+    ('developaid_contract_files.py', 'store', {'already': True, 'restored': True}, True),
+    ('developaid_contract_files.py', 'store', {'already': False}, True),
+    ('developaid_contract_pdf_intake.py', 'commit', {'already': True}, False),
+    ('developaid_contract_pdf_intake.py', 'commit', {'already': False}, True),
+    ('developaid_monitor_merge.py', 'merge', {'applied': False}, False),
+    ('developaid_monitor_merge.py', 'merge', {'applied': True}, True),
+])
+def test_exact_source_success_predicates_suppress_noop_and_keep_result(path, name, result, expected):
+    decorator = next(d for d in function(path, name).decorator_list if event_decorator(d))
+    wrap = eval(compile(ast.Expression(decorator), '<Source event decorator>', 'eval'), {'after_source_write': events.after_source_write})
+    got = []
+    events.install(got.append)
+    wrapped = wrap(lambda project: result)
+    assert wrapped('generated-project') is result
+    assert got == ([None if path.endswith('merge.py') else 'generated-project'] if expected else [])
+    got.clear()
+    def rejected(project):
+        raise ValueError('generated rejection')
+    with pytest.raises(ValueError, match='generated rejection'):
+        wrap(rejected)('generated-project')
+    assert got == []
+
+
+@pytest.fixture
+def notes(tmp_path, monkeypatch):
+    monitor = types.ModuleType('developaid_monitor')
+    def folder(project):
+        root = tmp_path / project
+        root.mkdir(exist_ok=True)
+        return root
+    monitor._project_dir = folder
+    monitor._inside = lambda root, name: root / name
+    monkeypatch.setitem(sys.modules, monitor.__name__, monitor)
+    return load_source('developaid_project_notes', ROOT / 'developaid_project_notes.py', monkeypatch)
+
+
+def test_real_note_journal_commit_read_noop_failure_and_notifier_failure(notes, tmp_path):
+    got = []
+    journal = tmp_path / 'generated' / 'notes/log.jsonl'
+    def notify(project):
+        assert_available(journal)
+        got.append(project)
+    events.install(notify)
+    row = notes.add('generated', 'Generated topic', 'Generated text', 'fixture')
+    assert got == ['generated']
+    got.clear()
+    assert notes.notes('generated')[0]['id'] == row['id']
+    with pytest.raises(ValueError, match='ничего не изменилось'):
+        notes.update('generated', row['id'], 'fixture')
+    with pytest.raises(ValueError):
+        notes.add('generated', '', '', 'fixture')
+    assert got == []
+    events.install(lambda project: (_ for _ in ()).throw(RuntimeError('generated notifier failure')))
+    updated = notes.update('generated', row['id'], 'fixture', text='Changed generated text')
+    assert updated['version'] == 2 and notes.notes('generated')[0]['text'] == 'Changed generated text'
+
+
+def test_real_photo_duplicate_and_reads_do_not_refresh(notes, tmp_path, monkeypatch):
+    photos = load_source('generated_site_photos', ROOT / 'developaid_site_photos.py', monkeypatch)
+    got = []
+    events.install(got.append)
+    original = b'\x89PNG\r\n\x1a\nGenerated fixture bytes'
+    row = photos.store('generated', original, 'generated_photo', '2026-01-02')
+    assert got == ['generated'] and row['id'] == 'generated_photo'
+    got.clear()
+    assert photos.store('generated', original, 'generated_photo', '2026-01-02')['duplicate']
+    assert photos.photos('generated') and photos.read('generated', 'generated_photo') == original
+    assert got == []
+    photos.select('generated', 'generated_photo', False, 'fixture')
+    assert got == ['generated']
+
+
+def test_real_sales_save_global_event_after_lock_and_failed_replace_does_not_notify(tmp_path, monkeypatch):
+    sales = load_source('generated_sales_store', ROOT / 'market_search/sales_store.py', monkeypatch)
+    got = []
+    lock = sales._path(tmp_path, 'Generated sales').with_suffix('.sources.lock')
+    def notify(project):
+        assert_available(lock)
+        got.append(project)
+    events.install(notify)
+    result = sales.save(tmp_path, 'Generated sales', {'plan': {'generated': 1}}, 'generated.json')
+    assert got == [None] and result['sources']['plan']['data'] == {'generated': 1}
+    got.clear()
+    assert sales.load(tmp_path, 'Generated sales') == result and got == []
+    def fail(*args):
+        raise OSError('generated replace failure')
+    monkeypatch.setattr(sales, '_replace', fail)
+    with pytest.raises(OSError, match='generated replace failure'):
+        sales.save(tmp_path, 'Generated sales', {'plan': {'generated': 2}}, 'generated.json')
+    assert got == [] and sales.load(tmp_path, 'Generated sales') == result
+
+
+@pytest.mark.parametrize('outcome', ['ok', 'presentation-false', 'after-commit-error'])
+def test_exact_engine_adapter_defers_inner_commits_until_identity_binding_and_read_seal_close(notes, tmp_path, monkeypatch, outcome):
+    text = engine_text(tmp_path, monkeypatch)
+    tree = ast.parse(text)
+    selected = [node for node in tree.body if (isinstance(node, ast.FunctionDef) and node.name in {'_monitor_cumulative_execute', '_monitor_cumulative_source_write'}) or (isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_CUMULATIVE_SOURCE_WRITES' for t in node.targets))]
+    lock_paths = [tmp_path / name for name in ['identity.lock', 'binding.lock', 'read-seal.lock']]
+    got = []
+    def notify(project):
+        assert_available(*lock_paths)
+        got.append(project)
+    events.install(notify)
+    def scoped(operation, payload, archive):
+        with contextlib.ExitStack() as stack:
+            for path in lock_paths:
+                handle = stack.enter_context(path.open('a+b'))
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            if operation == 'documents':
+                return {'ok': True, 'read_only': True}
+            if operation == 'document-upload':
+                notes.add(payload['project'], 'Generated commit', 'Generated Source', 'fixture')
+                assert got == []
+                if outcome == 'after-commit-error':
+                    raise ValueError('generated presentation failure')
+                return {'ok': outcome != 'presentation-false'}
+            return {'ok': False}
+    namespace = {'after_source_write': events.after_source_write, '_monitor_cumulative_execute_scoped': scoped}
+    exec(compile(ast.fix_missing_locations(ast.Module(body=selected, type_ignores=[])), '<expanded engine adapter>', 'exec'), namespace)
+    execute = namespace['_monitor_cumulative_execute']
+    assert execute('documents', {'project': 'generated'})['read_only'] and got == []
+    if outcome == 'after-commit-error':
+        with pytest.raises(ValueError, match='generated presentation failure'):
+            execute('document-upload', {'project': 'generated'})
+    else:
+        assert execute('document-upload', {'project': 'generated'}) == {'ok': outcome == 'ok'}
+    assert got == ['generated'] and notes.notes('generated')
+
+
+def test_unit_read_is_noop_and_declaration_notifies_only_after_source_lock(tmp_path, monkeypatch):
+    baseline = tmp_path / 'baseline'
+    baseline.mkdir()
+    raw = b'Generated source bytes, not a financial workbook'
+    (baseline / 'finance.xlsx').write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    meta = baseline / 'finance_meta.json'
+    meta.write_text(json.dumps({'source_sha256': digest}))
+    monitor = types.ModuleType('developaid_monitor')
+    monitor._project_dir = lambda project: tmp_path
+    monitor.FINANCE_META = 'finance_meta.json'
+    monitor.finance_baseline_meta = lambda project: json.loads(meta.read_text())
+    allocations = types.ModuleType('developaid_finance_allocations')
+    lock_path = tmp_path / 'finance.lock'
+    @contextlib.contextmanager
+    def locked(project):
+        with lock_path.open('a+b') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+    allocations.source_lock = locked
+    versions = types.ModuleType('developaid_schedule_versions')
+    versions._atomic = lambda path, data: path.write_bytes(data)
+    for module in [monitor, allocations, versions]:
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    units = load_source('generated_finance_units', ROOT / 'developaid_finance_units.py', monkeypatch)
+    got = []
+    def notify(project):
+        assert_available(lock_path)
+        got.append(project)
+    events.install(notify)
+    assert units.configure('generated')['money_unit'] is None and got == []
+    result = units.configure('generated', 'руб.', expected_source_sha256=digest)
+    assert result['money_unit']['unit'] == 'руб.' and got == ['generated']
+    got.clear()
+    assert units.configure('generated')['money_unit']['unit'] == 'руб.' and got == []
+    with pytest.raises(ValueError):
+        units.configure('generated', 'руб.', expected_source_sha256='0' * 64)
+    assert got == []
+
+
+def test_identical_header_confirmation_does_not_notify_and_changed_commit_unlocks(notes, tmp_path, monkeypatch):
+    header = load_source('generated_header_confirmation', ROOT / 'developaid_monitor_header_confirmations.py', monkeypatch)
+    snapshot = {'snapshot_id': '2026-01-01-' + 'a' * 64, 'ledgers': [
+        {'file_sha256': 'b' * 64, 'source': {'filename': 'generated.xlsx', 'sheet': 'Generated'},
+         'contract_date_evidence': [{'source': {'cell': 'B2'}, 'raw': 'Generated date text'}]}]}
+    fields = {'filename': 'generated.xlsx', 'file_sha256': 'b' * 64, 'sheet': 'Generated', 'cell': 'B2', 'raw': 'Generated date text', 'contract_date': datetime.date.today().isoformat()}
+    lock = tmp_path / 'generated' / 'cumulative_header_dates.lock'
+    got = []
+    def notify(project):
+        assert_available(lock)
+        got.append(project)
+    events.install(notify)
+    first = header.confirm('generated', snapshot, **fields)
+    assert got == ['generated']
+    got.clear()
+    assert header.confirm('generated', snapshot, **fields) == first and got == []
+    with pytest.raises(header.ConfirmationProblem):
+        header.confirm('generated', snapshot, **dict(fields, cell='C9'))
+    assert got == []

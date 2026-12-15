@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import datetime
 import fcntl
@@ -112,6 +114,7 @@ def _replace(place: Path, kept: dict[str, Any]) -> None:
             os.unlink(temporary)
 
 
+@after_source_write(project_position=None, project_keyword=None)
 def save(data_dir: Path, project: str, parts: dict[str, Any], filename: str) -> dict[str, Any]:
     """Положить разобранные части рядом с уже лежащими.
 

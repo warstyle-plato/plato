@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import fcntl
 import hashlib
@@ -147,6 +149,7 @@ def extract(data: bytes, filename: str) -> dict[str, Any]:
     return {"text": "", "how": "", "reason": "Этот формат не читается: нужен docx, xlsx или PDF."}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_document(project: str, data: bytes, filename: str, author: str) -> dict[str, Any]:
     """Положить документ как есть. Текст читается потом, в фоне (`ensure_text`):
     распознавание скана — минуты, и запрос загрузки его не ждёт."""
@@ -428,6 +431,7 @@ def _versions(project: str) -> list[dict[str, Any]]:
     return out
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project: str, card: dict[str, Any], doc_ids: list[str], author: str,
          case_id: str = "", at: str = "", drop_doc_ids: list[str] | None = None,
          split_from: str = "") -> dict[str, Any]:
@@ -555,6 +559,7 @@ def _name_core(name: str) -> str:
     return _norm(core)
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def import_cards(project: str, data: bytes | str, author: str,
                  decisions: dict[str, str] | None = None) -> dict[str, Any]:
     """Занести готовые карточки из файла (формат `legal_seed.json`) в реестр проекта.
@@ -664,6 +669,7 @@ def _reviewed(project: str) -> dict[str, list[str]]:
     return _read(_root(project) / "reviewed.json", {}) or {}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def acknowledge(project: str, case_id: str, codes: list[str]) -> None:
     """«Это один спор»: снять перечисленные признаки с карточки (стадию так не снять)."""
     case(project, case_id)
@@ -733,6 +739,7 @@ def suspicions(project: str) -> list[dict[str, Any]]:
     return out
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def split(project: str, case_id: str, part: dict[str, Any], author: str) -> dict[str, Any]:
     """Разнести карточку на две: выбранные требования, события и документы уходят
     в новую карточку другого спора, в прежней остаётся остальное. Обе — новыми
@@ -797,6 +804,7 @@ def seeded_ids(project: str) -> set[str]:
         return set()
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def remove(project: str, case_id: str, author: str, at: str = "") -> dict[str, Any]:
     """Удалить карточку спора: последняя версия с пометкой `deleted`, журнал цел."""
     case_id = _safe_id(case_id)

@@ -6,6 +6,8 @@ deficit. Append-only events have a global revision and historical cut fence.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import io
@@ -160,6 +162,7 @@ def view(project, cut=''):
             'basis': 'owner_instruction'}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def apply(project, source_sha256, revision, assignments, note, cut=''):
     if cut and cut != _now().date().isoformat():
         raise AllocationProblem('Решение сохраняется на текущую дату; исторический срез не изменяется.', 409)

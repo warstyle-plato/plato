@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import io
 import json
@@ -285,6 +287,7 @@ def read_budget(data: bytes) -> dict[str, Any]:
                                  if article["key"] not in article_rows]}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_budget(project: str, data: bytes, taken_at: Any,
                  filename: str = "") -> dict[str, Any]:
     """Положить план-факт БДДС снимком на дату загрузки."""
@@ -390,6 +393,7 @@ def list_budgets(project: str) -> dict[str, Any]:
     return {"files": files, "removed": removed}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def remove_budget(project: str, name: str) -> dict[str, Any]:
     """Убрать ошибочно загруженный бюджет из расчёта: файл уходит в `.removed/`, не стирается."""
     folder = monitor._project_dir(project) / "budget"
@@ -408,6 +412,7 @@ def remove_budget(project: str, name: str) -> dict[str, Any]:
     return list_budgets(project)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def restore_budget(project: str, name: str) -> dict[str, Any]:
     """Вернуть убранный бюджет; его время загрузки — прежнее, из журнала."""
     folder = monitor._project_dir(project) / "budget"

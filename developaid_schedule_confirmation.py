@@ -6,6 +6,8 @@ historical cuts never see a confirmation recorded after their date.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import json
@@ -69,6 +71,7 @@ def view(project: str, cut: str = '', *, source_sha256: str | None = None) -> di
             'cut': day.isoformat(), 'can_edit': bool(sha) and day == _today()}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project: str, source_sha256: str, revision: int, calendar_basis: str,
          rnv_chain_complete: bool, note: str) -> dict:
     try:
