@@ -1563,10 +1563,13 @@ def _weekly_page(page, page_number, schedule, layout=None):
                     middle = sum(grid.band(index)) / 2
                     divided = any(grid.columns[1]+1 < x < grid.columns[-1]-1 and y0 < middle < y1
                                   for x, y0, y1 in grid.rules[1])
-                    if not divided:
+                    if divided:
+                        layout.pop('section_prefix', None)
+                        schedule['section'] = None
+                    else:
                         layout['section_prefix'] = heading[1] + '.'
                         schedule['section'] = title
-                        continue
+                    continue
             if not name:
                 continue
             layout.pop('section_prefix', None)

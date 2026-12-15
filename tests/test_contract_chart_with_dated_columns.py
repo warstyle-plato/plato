@@ -212,3 +212,9 @@ def test_annex_section_spanning_name_and_calendar_keeps_its_full_title():
     title = 'Прил 3.4 Раздел 1. Монтаж в корпусе 4'
     lines = documents.read(pdf(heading=title, heading_x=245))['schedule']['lines']
     assert [line['section'] for line in lines] == [title, title]
+
+
+def test_divided_title_does_not_fall_back_to_truncated_name():
+    data = pdf(heading='Раздел 2. Монтаж в корпусе 4', heading_x=245, divided=True)
+    lines = documents.read(data)['schedule']['lines']
+    assert [(line['code'], line['section']) for line in lines] == [('1.1', None), ('1.2', None)]
