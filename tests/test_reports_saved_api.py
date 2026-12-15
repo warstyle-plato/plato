@@ -18,28 +18,14 @@ import threading
 import time
 import types
 import unittest
-import asyncio
-import httpx
 from unittest.mock import patch
 
 from fastapi import FastAPI, APIRouter, Request
+from fastapi.testclient import TestClient
 
 import developaid_management_report_jobs as jobs
 import developaid_reports_access as access
 import developaid_reports_cache_events as events
-
-
-class Client:
-    def __init__(self, app, runner):
-        self.runner = runner
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://testserver')
-        self.cookies = self.client.cookies
-
-    def post(self, *args, **kwargs):
-        return self.runner.run(self.client.post(*args, **kwargs))
-
-    def close(self):
-        self.runner.run(self.client.aclose())
 
 
 class ApiTests(unittest.TestCase):
@@ -136,7 +122,6 @@ class ApiTests(unittest.TestCase):
             _monitor_report_projects=lambda: {'projects': [{'project': name} for name in self.roots]},
             profile_read=lambda chat: {'name': 'Generated viewer'})
         self.app = FastAPI()
-        self.runner = asyncio.Runner()
         self.app.state.market_discovery_service = types.SimpleNamespace(build_report=provider)
         self.executive.install(self.app, self.core)
         self.client = self.viewer(101)
@@ -144,7 +129,7 @@ class ApiTests(unittest.TestCase):
     def viewer(self, chat):
         access.set_account_permission(chat, True, by=999)
         cookie, _ = access.issue_session(chat)
-        client = Client(self.app, self.runner)
+        client = TestClient(self.app, base_url='https://testserver')
         client.cookies.set(access.COOKIE, cookie, path='/reports')
         return client
 
@@ -152,7 +137,6 @@ class ApiTests(unittest.TestCase):
         self.provider_release.set()
         self.executive._MARKET_POOL.shutdown(wait=True)
         self.client.close()
-        self.runner.close()
         events.install(None)
         self.modules.stop()
         self.env.stop()

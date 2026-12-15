@@ -57,8 +57,15 @@ def event_decorator(node):
 def canonical_ast(node):
     """Keep every AST field, including empties, independent of dump defaults."""
     if isinstance(node, ast.AST):
+        fields = list(ast.iter_fields(node))
+        # Python 3.12 introduced this final field. A 3.11 AST has no field at
+        # all; its equivalent meaning is the same empty type-parameter list.
+        # Preserve explicitly present values, including nonempty and None.
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and not any(name == 'type_params' for name, _ in fields)):
+            fields.append(('type_params', getattr(node, 'type_params', [])))
         return [type(node).__name__, [[name, canonical_ast(value)]
-                                     for name, value in ast.iter_fields(node)]]
+                                     for name, value in fields]]
     if isinstance(node, list):
         return ['list', [canonical_ast(value) for value in node]]
     return [type(node).__name__, repr(node)]
@@ -126,6 +133,26 @@ def test_domain_semantics_locks_permissions_and_errors_stay_unchanged(path, name
             return call
     node = RestoreCommit().visit(node)
     assert ast_digest(node) == expected
+
+
+@pytest.mark.parametrize('definition', [
+    'def generated():\n    pass\n',
+    'async def generated():\n    pass\n',
+    'class Generated:\n    pass\n',
+])
+def test_canonical_ast_preserves_legacy_absence_and_explicit_type_parameters(definition):
+    node = ast.parse(definition).body[0]
+    present = canonical_ast(node)
+    if hasattr(node, 'type_params'):
+        del node.type_params
+    assert canonical_ast(node) == present
+    assert dict(present[1])['type_params'] == ['list', []]
+    node.type_params = [ast.Name(id='GeneratedType', ctx=ast.Load())]
+    assert canonical_ast(node) != present
+    assert dict(canonical_ast(node)[1])['type_params'] == canonical_ast(node.type_params)
+    node.type_params = None
+    assert dict(canonical_ast(node)[1])['type_params'] == ['NoneType', 'None']
+    assert canonical_ast(node) != present
 
 
 def test_canonical_ast_keeps_empty_fields_types_and_semantic_changes():
