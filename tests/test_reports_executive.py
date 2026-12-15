@@ -149,7 +149,7 @@ def test_cookie_is_readonly_private_and_logout_revokes_it(client, monkeypatch):
     assert all(flag in claimed.headers['set-cookie'] for flag in ('HttpOnly', 'Secure', 'SameSite=strict', 'Path=/reports'))
     cookie = client.cookies.get(access.COOKIE)
     assert client.post('/reports/api/logout', json={}).status_code == 204
-    client.cookies.set(access.COOKIE, cookie, path='/reports')
+    client.cookies.set(access.COOKIE, cookie, domain='testserver.local', path='/reports')
     assert client.get('/reports/api/session').status_code == 401
     login(client)
     now = time.time()

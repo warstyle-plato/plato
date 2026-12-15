@@ -64,7 +64,22 @@ class Sources:
     def normalize(self, params):
         # This is the same idempotent initialization performed by legal's old
         # report read. Its authoritative hidden markers are pinned AFTER it.
-        self.legal.ensure_seed(params['project'])
+        from developaid_reports_cache_events import after_source_write
+        @after_source_write(project_position=None, project_keyword=None, success=lambda value: False)
+        def normalize_seed():
+            if params['producer'] != self.producer():
+                raise Ineligible('producer revision changed')
+            with self.identity.namespace(params['project']):
+                root = self.identity.project_root(params['project']).absolute()
+                if not root.is_dir():
+                    raise Ineligible('source project removed')
+                namespace = json.dumps(self._identity(root), separators=(',', ':'))
+                if params['namespace'] != namespace:
+                    raise Ineligible('namespace changed')
+                self.identity.assert_namespace(params['project'])
+                self.legal.ensure_seed(params['project'])
+                self.identity.assert_namespace(params['project'])
+        normalize_seed()
 
     def finance_absent(self, params):
         """Prove the exact baseline absence, rather than inferring it from errors.
@@ -93,18 +108,27 @@ class Sources:
         project = params['project']
         if params['producer'] != self.producer():
             raise Ineligible('producer revision changed')
-        with self.identity.namespace(project):
-            root = self.identity.project_root(project).absolute()
+        # Resolve without creating Source directories, then use ONE canonical
+        # name throughout the held native scope. The validator re-enters that
+        # slug and deliberately rejects a different display label when nested.
+        # A removed/retargeted old ticket must fail before native _root mkdir.
+        existing = self.identity.project_root(project).absolute()
+        if not existing.is_dir() or json.dumps(self._identity(existing), separators=(',', ':')) != params['namespace']:
+            raise Ineligible('namespace changed')
+        canonical = existing.name
+        with self.identity.namespace(canonical):
+            root = self.identity.project_root(canonical).absolute()
             namespace = json.dumps(self._identity(root), separators=(',', ':'))
-            if params['namespace'] != namespace:
+            if (params['namespace'] != namespace or root != existing
+                    or self.monitor._resolved_slug(project) != canonical):
                 raise Ineligible('namespace changed')
-            native = self.ledgers.snapshot_job_context(project)
+            native = self.ledgers.snapshot_job_context(canonical)
             self.ledgers.validate_snapshot_job_context(native)
-            finance_pin = self.finance.source_pin(project)
+            finance_pin = self.finance.source_pin(canonical)
             global_root = Path(self.monitor._SNAPSHOT_DIR).absolute()
             sales_root = Path(self.sales_store.default_dir()).absolute()
             sales_identity = self._identity(sales_root)
-            link = self.management.sales_link(project)
+            link = self.management.sales_link(canonical)
             selected = (link or {}).get('sales_project') or ''
             if type(selected) is not str:
                 raise Ineligible('unbound linked sales source')
@@ -126,8 +150,8 @@ class Sources:
                       # Live ACL/ticket expiry and MARKET age are checked apart.
                       'date': params['date'], 'period': params['period'], 'valid_until': None}
             result = self.manifest.capture(roots, policy)
-            if self.finance.source_pin(project) != finance_pin:
+            if self.finance.source_pin(canonical) != finance_pin:
                 raise Ineligible('finance source changed')
             self.ledgers.validate_snapshot_job_context(native)
-            self.identity.assert_namespace(project)
-            return result
+            self.identity.assert_namespace(canonical)
+        return result

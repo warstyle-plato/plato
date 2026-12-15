@@ -86,6 +86,23 @@ class TransportTests(unittest.TestCase):
             self.store.start('owner-A', 'generated-executive', {'project': 'Generated', 'date': '2026-12-15',
                 'period': 'week', 'namespace': '/client-selected'})
 
+    def test_failed_job_context_is_source_checked_before_failure_is_reported(self):
+        ticket = 'f' * 32
+        with self.native._locked():
+            self.native._save({'ticket': ticket, 'owner': 'owner-A', 'profile': 'generated-executive',
+                'request': 'generated', 'created': time.time(), 'state': 'error',
+                'context': {'generated': 'old-source'}, 'failure_code': 'source_changed'})
+        def changed(context):
+            self.assertEqual(context, {'generated': 'old-source'})
+            raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+        self.store.context_validator = changed
+        with self.assertRaises(jobs.JobProblem) as error:
+            self.store.poll(ticket, 'owner-A', 'generated-executive')
+        self.assertEqual((error.exception.status, error.exception.code), (409, 'source_changed'))
+        with self.assertRaises(jobs.JobProblem) as error:
+            self.native.context(ticket, 'owner-B', 'generated-executive')
+        self.assertEqual(error.exception.status, 404)
+
     def test_source_read_and_decode_are_outside_native_jobs_lock(self):
         self.request()
         local = threading.local()

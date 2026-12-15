@@ -324,7 +324,7 @@ def install(app, core) -> None:
             section = _market_section(future, started + MARKET_WAIT_SECONDS)
             if market_core(ticket, identity['owner']) != binding:
                 raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
-            return {'core_ticket': ticket, '_core_binding': binding, 'market': section}
+            return jsonable_encoder({'core_ticket': ticket, '_core_binding': binding, 'market': section})
         result = await run_in_threadpool(lambda: market_store().start(
             identity['owner'], market_profile, {'core_ticket': ticket, 'binding': binding},
             build_market, result_limit_bytes=market_jobs.MAX_RESULT_BYTES))

@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import re
 import tempfile
 import copy
@@ -63,10 +64,12 @@ def source_lock(project):
         raise AllocationProblem('Сохранение банковского отнесения недоступно в этой среде.', 503) from None
     folder = _folder(project)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(folder, 0o700)
+    if stat.S_IMODE(folder.stat().st_mode) != 0o700:
+        os.chmod(folder, 0o700)
     _sync_directory(folder.parent)
     with (folder / '.lock').open('a') as lock:
-        os.chmod(folder / '.lock', 0o600)
+        if stat.S_IMODE((folder / '.lock').stat().st_mode) != 0o600:
+            os.chmod(folder / '.lock', 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield folder
 

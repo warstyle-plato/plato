@@ -5,9 +5,11 @@ are imported. Source collaborators return declared generated DTOs.
 """
 import concurrent.futures
 import contextlib
+import contextvars
 import hashlib
 import importlib.util
 import json
+import datetime as dt
 import os
 from pathlib import Path
 import sys
@@ -62,16 +64,30 @@ class ApiTests(unittest.TestCase):
         self.calls = 0
         self.finance_failure = False
         self.provider_calls = 0
+        self.provider_source_date = '2026-11-30'
         self.provider_release = threading.Event()
         self.provider_release.set()
+        pinned_project = contextvars.ContextVar('generated_native_namespace', default=None)
+        @contextlib.contextmanager
+        def namespace(project):
+            current = pinned_project.get()
+            if current is not None and current != project:
+                raise ValueError('generated native display/slug scope mismatch')
+            token = pinned_project.set(project)
+            try:
+                yield
+            finally:
+                pinned_project.reset(token)
         def context(project):
-            return {'namespace': self.roots[project].name,
-                    'generation': hashlib.sha256(self.aliases.read_bytes()).hexdigest()}
+            with namespace(project):
+                return {'namespace': self.resolve_root(project).name,
+                        'generation': hashlib.sha256(self.aliases.read_bytes()).hexdigest()}
         def validate(value):
-            if value['generation'] != hashlib.sha256(self.aliases.read_bytes()).hexdigest():
-                raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+            with namespace(value['namespace']):
+                if value['generation'] != hashlib.sha256(self.aliases.read_bytes()).hexdigest():
+                    raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
         def source_pin(project):
-            return {'source_sha256': hashlib.sha256((self.roots[project] / 'baseline' / 'finance.xlsx').read_bytes()).hexdigest(),
+            return {'source_sha256': hashlib.sha256((self.resolve_root(project) / 'baseline' / 'finance.xlsx').read_bytes()).hexdigest(),
                     'metadata_sha256': hashlib.sha256(self.aliases.read_bytes()).hexdigest()}
         def build(project, period, date, **kwargs):
             self.calls += 1
@@ -85,12 +101,13 @@ class ApiTests(unittest.TestCase):
             if not self.provider_release.wait(5):
                 raise RuntimeError('generated provider rendezvous')
             return {'subject': {'project_id': 1, 'project_name': project},
-                    'city': {'observed_at': '2026-11-30'}}
+                    'city': {'observed_at': self.provider_source_date}}
         self.provider = provider
         self.stubs = {
             'developaid_management_report': types.SimpleNamespace(build=build, sales_link=lambda project: None),
-            'developaid_monitor': types.SimpleNamespace(_SNAPSHOT_DIR=self.monitor_root),
-            'developaid_contract_identity_store': types.SimpleNamespace(namespace=lambda project: contextlib.nullcontext(),
+            'developaid_monitor': types.SimpleNamespace(_SNAPSHOT_DIR=self.monitor_root,
+                _resolved_slug=lambda project: self.resolve_root(project).name),
+            'developaid_contract_identity_store': types.SimpleNamespace(namespace=namespace,
                 project_root=self.resolve_root, assert_namespace=lambda project: None),
             'developaid_monitor_ledgers': types.SimpleNamespace(snapshot_job_context=context, validate_snapshot_job_context=validate),
             'developaid_legal_cases': types.SimpleNamespace(ensure_seed=lambda project: None,
@@ -192,6 +209,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.calls, 2)
 
     def test_lazy_market_is_owner_core_bound_and_does_not_rebuild_finance(self):
+        self.provider_source_date = dt.date(2026, 11, 30)
         core = self.ready()
         response = self.client.post('/reports/api/market', json={'core_ticket': core['ticket']})
         self.assertIn(response.status_code, (200, 202), response.text)

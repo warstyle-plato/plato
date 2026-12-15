@@ -274,7 +274,11 @@ class Store:
             meta = self._meta(ticket)
             if meta is None or not hmac.compare_digest(meta['owner'], owner) or meta['profile'] != profile:
                 raise JobProblem(404, MISSING)
-            self._state(meta, include_result=False)
+            # Capture even a failed job's small context: the outer caller must
+            # validate Source BEFORE choosing source_changed vs builder failure.
+            # No live Source validator or whole result work runs under this lock.
+            if time.time() - meta['created'] > TTL_SECONDS:
+                raise JobProblem(404, MISSING)
             return meta.get('context')
 
     def poll_part(self, ticket: str, owner: str, profile: str, offset: int = 0, *,
