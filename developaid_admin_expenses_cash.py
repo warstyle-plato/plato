@@ -361,6 +361,8 @@ def for_project(project,cut):
         except Exception:result['classification_audit'] = {'state':'diagnostic_unavailable','financial_acceptance':False}
         return result
     except Exception:
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('admin_cash_source')
         return {'state':'missing','budget':None,'paid_observed_net':None,'balance_after_observed_payments':None,
             'observed_overspend':None,'remaining_need':None,'financial_acceptance':False,
             'warning':'Расчёт АХР по сохранённым источникам не получен. Обновите просмотр; повторная загрузка файлов не требуется.'}

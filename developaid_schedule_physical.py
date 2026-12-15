@@ -405,6 +405,8 @@ def build(project, cut, pm):
                     recorded_at=state['recorded_at'], source_changed=state['source_changed'],
                     confirmation_note=state['configuration']['note'])
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('schedule_physical_sources')
         return {'state': 'unknown', 'tasks': [], 'seeds': {}, 'physical_evidence': False,
                 'reasons': ['Привязки натуральных объёмов сейчас не читаются; физический прогноз не подтверждён.']}
 

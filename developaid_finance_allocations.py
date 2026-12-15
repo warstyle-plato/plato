@@ -219,6 +219,8 @@ def qualify(project, model, cut=''):
             return model
         raw = _source(project)
         if hashlib.sha256(raw).hexdigest() != sha:
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('finance_allocation_source')
             return dict(model, allocation_problem='Версия ФМ изменилась; решение владельца не применено.')
         fingerprint = hashlib.sha256(json.dumps(state['assignments'], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         unit = json.dumps(monitor.finance_baseline_meta(project).get('money_unit'), sort_keys=True)
@@ -232,4 +234,6 @@ def qualify(project, model, cut=''):
         result['owner_allocation_revision'] = state['revision']
         return result
     except (OSError, ValueError, KeyError, TypeError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_allocation_history')
         return dict(model, allocation_problem='Решение владельца не применено: ФМ или история решений недоступны.')

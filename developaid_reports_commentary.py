@@ -141,7 +141,10 @@ def checked_output(value):
 
 
 def validate_context(context):
-    if (not isinstance(context, dict) or set(context) != {'project', 'native', 'finance'}
+    keys = {'project', 'native', 'finance'}
+    if (not isinstance(context, dict) or set(context) not in (keys, keys | {'snapshot_ticket'})
+            or 'snapshot_ticket' in context and (type(context['snapshot_ticket']) is not str
+                or not jobs.TICKET.fullmatch(context['snapshot_ticket']))
             or type(context['project']) is not str
             or not isinstance(context['native'], dict)
             or monitor._resolved_slug(context['project']) != (context.get('native') or {}).get('namespace')):
@@ -173,7 +176,7 @@ def build(core, snapshot, context):
 
 def install(router, core, actor, snapshot_store, payload, same_origin, snapshot_profile):
     def store():
-        return jobs.Store(access.directory() / 'commentary-jobs', context_validator=validate_context)
+        return jobs.Store(access.directory() / 'commentary-jobs')
 
     @router.post('/api/commentary', include_in_schema=False)
     async def commentary(request: Request):
@@ -186,15 +189,20 @@ def install(router, core, actor, snapshot_store, payload, same_origin, snapshot_
         if source.get('pending'):
             raise HTTPException(409, 'Дождитесь загрузки отчётов перед комментарием Платона.')
         context = {'project': source['project'], 'native': await run_in_threadpool(ledgers.snapshot_job_context, source['project']),
-                   'finance': source.get('finance_pin')}
+                   'finance': source.get('finance_pin'), 'snapshot_ticket': value['ticket']}
         # Verify again after pinning: a source update between poll/admission
         # must not bind an old snapshot to a new source generation.
         await run_in_threadpool(snapshot_store().poll, value['ticket'], identity['owner'], snapshot_profile)
         await run_in_threadpool(validate_context, context)
         await run_in_threadpool(access.rate_limit, 'commentary:' + identity['owner'])
+        def prepare_commentary():
+            snapshot_store().poll(value['ticket'], identity['owner'], snapshot_profile)
+            prepared = build(core, source, context)
+            snapshot_store().poll(value['ticket'], identity['owner'], snapshot_profile)
+            return prepared
         result = await run_in_threadpool(lambda: store().start(
             identity['owner'], PROFILE, {'snapshot_ticket': value['ticket']},
-            lambda: build(core, source, context), context=context, result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES))
+            prepare_commentary, context=context, result_limit_bytes=jobs.MAX_EXTENDED_RESULT_BYTES))
         actor(request)
         return JSONResponse({**result, 'snapshot_ticket': value['ticket']}, status_code=202 if result['pending'] else 200)
 
@@ -205,6 +213,14 @@ def install(router, core, actor, snapshot_store, payload, same_origin, snapshot_
         value = await payload(request, {'ticket'})
         if type(value['ticket']) is not str:
             raise HTTPException(422, 'Запросите комментарий Платона снова.')
+        context = await run_in_threadpool(store().context, value['ticket'], identity['owner'], PROFILE)
+        await run_in_threadpool(validate_context, context)
+        source_ticket = (context or {}).get('snapshot_ticket')
+        if not source_ticket:
+            raise jobs.JobProblem(409, 'Запросите комментарий по обновлённой сводке.', code='source_changed')
+        await run_in_threadpool(snapshot_store().poll, source_ticket, identity['owner'], snapshot_profile)
         result = await run_in_threadpool(store().poll, value['ticket'], identity['owner'], PROFILE)
+        await run_in_threadpool(validate_context, context)
+        await run_in_threadpool(snapshot_store().poll, source_ticket, identity['owner'], snapshot_profile)
         actor(request)
         return JSONResponse(result, status_code=202 if result['pending'] else 200)

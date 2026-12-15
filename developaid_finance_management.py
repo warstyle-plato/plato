@@ -192,5 +192,7 @@ def qualify(project, model, cut=''):
                                 management_policy_revision=event['revision'])
         return result
     except (OSError, ValueError, KeyError, TypeError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_management_history')
         return dict(model, management_allocation_problem=
                     'Управленческая статья АХР не применена: источник или история решений недоступны.')

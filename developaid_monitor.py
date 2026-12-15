@@ -782,8 +782,15 @@ def finance_baseline_meta(project: str) -> dict[str, Any]:
         return {}
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_metadata')
+        return {}
+    if not isinstance(stored, dict):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_metadata')
     return stored if isinstance(stored, dict) else {}
 
 

@@ -749,6 +749,8 @@ def build(project, cut):
                     source_reason=source["reason"], source_calendar_missing=source.get("calendar_missing") or [],
                     available_corpus=source.get("available_corpus"))
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('gpr_physical_sources')
         return {"state": "unknown", "basis": "gpr", "tasks": [], "seeds": {}, "actual_finishes": {},
                 "physical_evidence": False, "binding_state": "unavailable",
                 "evidence_status": {"state": "unavailable", "archive": "unknown", "mapping": "unavailable",

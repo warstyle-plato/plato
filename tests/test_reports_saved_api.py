@@ -1,0 +1,246 @@
+"""Actual executive routes and private ACL/jobs; only generated Source stubs.
+
+No engine/main, business calculations, provider, Original/Reader or real inputs
+are imported. Source collaborators return declared generated DTOs.
+"""
+import concurrent.futures
+import contextlib
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+import asyncio
+import httpx
+from unittest.mock import patch
+
+from fastapi import FastAPI
+
+import developaid_management_report_jobs as jobs
+import developaid_reports_access as access
+import developaid_reports_cache_events as events
+
+
+class Client:
+    def __init__(self, app, runner):
+        self.runner = runner
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://testserver')
+        self.cookies = self.client.cookies
+
+    def post(self, *args, **kwargs):
+        return self.runner.run(self.client.post(*args, **kwargs))
+
+    def close(self):
+        self.runner.run(self.client.aclose())
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.monitor_root = self.root / 'monitor'
+        self.monitor_root.mkdir()
+        self.aliases = self.monitor_root / '.aliases.json'
+        self.aliases.write_text('{}')
+        self.roots = {}
+        for name in ('Generated', 'Other'):
+            root = self.monitor_root / name.lower()
+            (root / 'baseline').mkdir(parents=True)
+            (root / 'baseline' / 'finance.xlsx').write_bytes(b'generated workbook ' + name.encode())
+            self.roots[name] = root
+        self.resolve_root = lambda project: self.roots[next(name for name in self.roots if name.casefold() == project.casefold())]
+        self.market_root = self.root / 'market'
+        self.market_root.mkdir()
+        self.env = patch.dict(os.environ, {'DEVELOPAID_REPORTS_DIR': str(self.root / 'reports')})
+        self.env.start()
+        self.calls = 0
+        self.finance_failure = False
+        self.provider_calls = 0
+        self.provider_release = threading.Event()
+        self.provider_release.set()
+        def context(project):
+            return {'namespace': self.roots[project].name,
+                    'generation': hashlib.sha256(self.aliases.read_bytes()).hexdigest()}
+        def validate(value):
+            if value['generation'] != hashlib.sha256(self.aliases.read_bytes()).hexdigest():
+                raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+        def source_pin(project):
+            return {'source_sha256': hashlib.sha256((self.roots[project] / 'baseline' / 'finance.xlsx').read_bytes()).hexdigest(),
+                    'metadata_sha256': hashlib.sha256(self.aliases.read_bytes()).hexdigest()}
+        def build(project, period, date, **kwargs):
+            self.calls += 1
+            return {'project': project, 'kind': period, 'end': date, 'built': {'at': '2026-12-15T10:00:00+03:00'}}
+        def finance_snapshot(*args, **kwargs):
+            if self.finance_failure:
+                raise RuntimeError('generated transient workbook failure')
+            return {'state': 'ok', 'html': '<p>Generated finance</p>'}
+        def provider(project, **kwargs):
+            self.provider_calls += 1
+            if not self.provider_release.wait(5):
+                raise RuntimeError('generated provider rendezvous')
+            return {'subject': {'project_id': 1, 'project_name': project},
+                    'city': {'observed_at': '2026-11-30'}}
+        self.provider = provider
+        self.stubs = {
+            'developaid_management_report': types.SimpleNamespace(build=build, sales_link=lambda project: None),
+            'developaid_monitor': types.SimpleNamespace(_SNAPSHOT_DIR=self.monitor_root),
+            'developaid_contract_identity_store': types.SimpleNamespace(namespace=lambda project: contextlib.nullcontext(),
+                project_root=self.resolve_root, assert_namespace=lambda project: None),
+            'developaid_monitor_ledgers': types.SimpleNamespace(snapshot_job_context=context, validate_snapshot_job_context=validate),
+            'developaid_legal_cases': types.SimpleNamespace(ensure_seed=lambda project: None,
+                _seed_file=lambda: self.root / 'absent-legal-seed.json'),
+            'developaid_reports_finance': types.SimpleNamespace(source_pin=source_pin, snapshot=finance_snapshot,
+                missing=lambda reason: {'state': 'missing', 'html': '<p>Generated finance unavailable</p>'},
+                file_for_result=lambda result: b'generated owned workbook bytes'),
+            'developaid_reports_results': types.SimpleNamespace(sections=lambda report: {
+                key: {'state': 'ok', 'html': '<p>Generated ' + key + '</p>'} for key in ('report', 'gpr', 'budget', 'sales')},
+                market=lambda report: '<p>Generated market</p>'),
+            'developaid_reports_commentary': types.SimpleNamespace(native_findings=lambda report: [], install=lambda *args: None),
+            'market_search': types.SimpleNamespace(sales_store=types.SimpleNamespace(default_dir=lambda: self.market_root),
+                                                  cabinet=types.SimpleNamespace(SECTIONS=[('generated', '', '')])),
+            'market_search.cabinet': types.SimpleNamespace(SECTIONS=[('generated', '', '')]),
+            'developaid_contract_document_delivery': types.SimpleNamespace(PROFILE='generated-other-document'),
+            'developaid_contract_wire': types.SimpleNamespace(PROFILE='generated-other-wire', FORMAT='generated-wire'),
+        }
+        self.modules = patch.dict(sys.modules, self.stubs)
+        self.modules.start()
+        path = Path(__file__).resolve().parents[1] / 'developaid_reports_executive.py'
+        spec = importlib.util.spec_from_file_location('generated_saved_executive', path)
+        self.executive = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.executive)
+        self.executive.today = lambda: '2026-12-15'
+        self.core = types.SimpleNamespace(VERSION='generated', COMMIT='a' * 40,
+            _monitor_report_projects=lambda: {'projects': [{'project': name} for name in self.roots]},
+            profile_read=lambda chat: {'name': 'Generated viewer'})
+        self.app = FastAPI()
+        self.runner = asyncio.Runner()
+        self.app.state.market_discovery_service = types.SimpleNamespace(build_report=provider)
+        self.executive.install(self.app, self.core)
+        self.client = self.viewer(101)
+
+    def viewer(self, chat):
+        access.set_account_permission(chat, True, by=999)
+        cookie, _ = access.issue_session(chat)
+        client = Client(self.app, self.runner)
+        client.cookies.set(access.COOKIE, cookie, path='/reports')
+        return client
+
+    def tearDown(self):
+        self.provider_release.set()
+        self.executive._MARKET_POOL.shutdown(wait=True)
+        self.client.close()
+        self.runner.close()
+        events.install(None)
+        self.modules.stop()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def ready(self, client=None, **value):
+        client = client or self.client
+        request = {'project': 'Generated', 'date': '2026-12-15', 'period': 'week', **value}
+        response = client.post('/reports/api/snapshot', json=request)
+        self.assertIn(response.status_code, (200, 202), response.text)
+        data = response.json()
+        deadline = time.monotonic() + 5
+        while data['pending'] and time.monotonic() < deadline:
+            threading.Event().wait(.01)
+            response = client.post('/reports/api/result', json={'ticket': data['ticket']})
+            self.assertIn(response.status_code, (200, 202), response.text)
+            data = response.json()
+        self.assertFalse(data['pending'])
+        return data
+
+    def test_cold_ready_hit_second_owner_and_finance_keep_normal_gates(self):
+        first = self.ready()
+        self.assertEqual(first['sections']['market']['state'], 'loading')
+        self.assertEqual(self.provider_calls, 0)
+        other = self.viewer(102)
+        second = self.ready(other)
+        self.assertEqual(self.calls, 1)
+        self.assertNotEqual(first['ticket'], second['ticket'])
+        self.assertEqual(other.post('/reports/api/result', json={'ticket': first['ticket']}).status_code, 404)
+        self.assertEqual(self.client.post('/reports/api/finance/file', json={'ticket': first['ticket']}).status_code, 200)
+        access.set_account_permission(101, False, by=999)
+        self.assertEqual(self.client.post('/reports/api/result', json={'ticket': first['ticket']}).status_code, 401)
+        self.assertEqual(self.client.post('/reports/api/finance/file', json={'ticket': first['ticket']}).status_code, 401)
+        other.close()
+
+    def test_missed_direct_write_invalidates_old_source_and_download(self):
+        first = self.ready()
+        (self.roots['Generated'] / 'baseline' / 'finance.xlsx').write_bytes(b'changed generated workbook')
+        self.assertEqual(self.client.post('/reports/api/result', json={'ticket': first['ticket']}).status_code, 409)
+        self.assertEqual(self.client.post('/reports/api/finance/file', json={'ticket': first['ticket']}).status_code, 409)
+        self.ready()
+        self.assertEqual(self.calls, 2)
+
+    def test_transient_finance_failure_preserves_sections_but_retries_next_request(self):
+        self.finance_failure = True
+        first = self.ready()
+        self.assertEqual(first['finance_model']['state'], 'missing')
+        self.assertEqual(first['sections']['report']['state'], 'ok')
+        self.finance_failure = False
+        second = self.ready()
+        self.assertEqual(second['finance_model']['state'], 'ok')
+        self.assertEqual(self.calls, 2)
+        self.ready()
+        self.assertEqual(self.calls, 2)
+
+    def test_lazy_market_is_owner_core_bound_and_does_not_rebuild_finance(self):
+        core = self.ready()
+        response = self.client.post('/reports/api/market', json={'core_ticket': core['ticket']})
+        self.assertIn(response.status_code, (200, 202), response.text)
+        value = response.json()
+        deadline = time.monotonic() + 5
+        while value['pending'] and time.monotonic() < deadline:
+            threading.Event().wait(.01)
+            response = self.client.post('/reports/api/market/result', json={'ticket': value['ticket'], 'core_ticket': core['ticket']})
+            self.assertIn(response.status_code, (200, 202), response.text)
+            value = response.json()
+        self.assertFalse(value['pending'])
+        self.assertEqual(value['market']['source_as_of']['city'], '2026-11-30')
+        self.assertNotIn('_core_binding', value)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(self.provider_calls, 1)
+        other = self.viewer(102)
+        self.assertEqual(other.post('/reports/api/market/result', json={'ticket': value['ticket'], 'core_ticket': core['ticket']}).status_code, 404)
+        other_core = self.ready(project='Other')
+        self.assertEqual(self.client.post('/reports/api/market/result', json={'ticket': value['ticket'], 'core_ticket': other_core['ticket']}).status_code, 409)
+        other.close()
+
+    def test_private_api_rejects_origin_and_client_paths(self):
+        self.assertEqual(self.client.post('/reports/api/snapshot', json={'project': 'Generated', 'date': '2026-12-15',
+            'period': 'week', 'artifact': '/private/path'}).status_code, 422)
+        self.assertEqual(self.client.post('/reports/api/snapshot', headers={'Origin': 'https://foreign.invalid'},
+            json={'project': 'Generated', 'date': '2026-12-15', 'period': 'week'}).status_code, 403)
+
+    def test_cold_slug_source_event_warms_the_listed_canonical_project(self):
+        events.notify_source_changed('generated')
+        deadline = time.monotonic() + 5
+        index = self.root / 'reports' / 'saved-core' / 'index.json'
+        while time.monotonic() < deadline:
+            data = json.loads(index.read_text()) if index.exists() else {}
+            if any(entry['state'] == 'ready' for entry in data.get('hot', {}).values()):
+                break
+            threading.Event().wait(.01)
+        self.assertEqual(self.calls, 1)
+        self.ready()
+        self.assertEqual(self.calls, 1)
+
+    def test_corrupt_derived_index_does_not_prevent_app_install(self):
+        directory = self.root / 'broken-reports' / 'saved-core'
+        directory.mkdir(parents=True)
+        (directory / 'index.json').write_text('generated corrupted derivative')
+        with patch.dict(os.environ, {'DEVELOPAID_REPORTS_DIR': str(directory.parent)}):
+            app = FastAPI()
+            self.executive.install(app, self.core)
+            self.assertTrue(app.state._reports_executive_installed)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -20,8 +20,15 @@ def metadata(path):
         return {}
     try:
         value = json.loads(path.with_name('finance_meta.json').read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_unit_metadata')
+        return {}
+    if not isinstance(value, dict):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_unit_metadata')
     return value if isinstance(value, dict) else {}
 
 

@@ -1911,7 +1911,8 @@ def link_sales(project: str, sales_project: str, author: str,
 
 
 def build(project: str, kind: str, end: Any, sales_project: str | None = None,
-          sales_dir: Path | None = None, *, executive_photos: bool = False) -> dict[str, Any]:
+          sales_dir: Path | None = None, *, executive_photos: bool = False,
+          cache_failures: list[str] | None = None) -> dict[str, Any]:
     """Сводка за неделю или месяц по проекту мониторинга ``project``.
 
     ``sales_project`` не передан — берётся сохранённая связь проекта.
@@ -1929,6 +1930,8 @@ def build(project: str, kind: str, end: Any, sales_project: str | None = None,
         view = _monitor_view(project, bounds["end"])
         dashboard = view.get("dashboard") or {}
     except Exception as exc:  # noqa: BLE001 — причина уходит в сводку
+        if cache_failures is not None:
+            cache_failures.append('monitor_view')
         view = {}
         dashboard = {"error": f"{type(exc).__name__}: {exc}"}
     for name, collect in (
@@ -1965,10 +1968,21 @@ def build(project: str, kind: str, end: Any, sales_project: str | None = None,
         try:
             blocks[name] = collect()
         except Exception as exc:  # noqa: BLE001
+            if cache_failures is not None:
+                cache_failures.append(name)
             # Сломанный файл одного блока не должен гасить всю сводку, но
             # причина должна дойти до читателя, а не остаться в логе.
             blocks[name] = _missing(
                 f"Блок не собран: {type(exc).__name__}: {exc}")
+    if cache_failures is not None:
+        # Explicit technical Source states must not become an indefinitely
+        # reusable healthy snapshot. Missing economic inputs remain missing.
+        cash = blocks.get('admin_expenses_cash') or {}
+        if (cash.get('coverage') or {}).get('source_errors'):
+            cache_failures.append('admin_cash_sources')
+        for item in (dashboard, (blocks.get('funding') or {}).get('limit') or {}):
+            if item.get('management_allocation_problem') or item.get('allocation_problem'):
+                cache_failures.append('finance_qualification')
     if declined:
         blocks["sales"] = _missing("Продажи в сводку не входят: так выбрано на "
                                    "странице «Сводка руководству».")

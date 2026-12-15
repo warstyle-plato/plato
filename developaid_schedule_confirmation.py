@@ -116,6 +116,8 @@ def qualify(project: str, pm: dict, cut: str) -> dict:
     try:
         state = view(project, cut, source_sha256=pm.get('source_sha256', ''))
     except (OSError, ValueError, KeyError, TypeError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('schedule_confirmation_history')
         return dict(pm, calendar_confirmed=False, rnv_chain_complete=False, confirmation={},
                     validation_issues=list(pm.get('validation_issues') or []) + [
                         'Историю проверок исходного графика не удалось прочитать. '
