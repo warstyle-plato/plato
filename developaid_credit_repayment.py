@@ -30,6 +30,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import calendar
 import copy
 import datetime
@@ -499,6 +501,7 @@ def load(project: str) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project: str, items: list[dict[str, Any]], author: str,
          preset: str = "kutuzov_city") -> dict[str, Any]:
     """Положить наборы (каждый проверен целиком до записи) и журнал правки."""

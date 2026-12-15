@@ -6,6 +6,8 @@ and the complete explicit work scope; a name or contractor alone is not enough.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import json
@@ -677,6 +679,7 @@ def catalog(project, cut, query="", offset=0):
                                                    automatic=state["automatic_mapping"]), state))
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project, source_kind, source_sha256, snapshot_id, revision, configuration):
     if source_kind != SOURCE_KIND:
         raise PhysicalProblem("Выберите работу утверждённого ГПР; привязки MS Project не применяются.")

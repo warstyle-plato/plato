@@ -29,6 +29,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import io
 import json
@@ -254,6 +256,7 @@ def _month_words(month: str) -> str:
 # Версии графика в Мониторе
 # --------------------------------------------------------------------------
 
+@after_source_write(project_position=0, project_keyword='project')
 def store(project: str, data: bytes, taken_at: Any, filename: str = "") -> dict[str, Any]:
     """Положить версию графика на её дату. Та же дата — прежняя уходит в архив."""
     day = monitor._iso(taken_at)

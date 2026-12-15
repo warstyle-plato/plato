@@ -6,6 +6,8 @@ document uploads. Every reader uses this projection before plan/fact linking.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import copy
 import datetime as dt
@@ -659,6 +661,7 @@ def require_current(binding, *, verify_pdf=False):
         raise ContractFilesProblem('Источники ГПР недоступны. Откройте карточку заново.') from None
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project, row, cut, source_sha256, expected_guard, action, note, actor,
          handover_date='', advance_date='', counterparty_signed=False, acts=None):
     from developaid_contract_files import (_folders, _all_records, _locked, _json, _now, _same_contract,

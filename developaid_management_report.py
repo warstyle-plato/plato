@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import copy
 import sys
@@ -1892,6 +1894,7 @@ def sales_link(project: str) -> dict[str, Any] | None:
     return got
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def link_sales(project: str, sales_project: str, author: str,
                data_dir: Path | None = None) -> dict[str, Any]:
     """Запомнить, какой проект отчёта о продажах у проекта Монитора."""

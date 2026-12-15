@@ -12,6 +12,8 @@ disk with the time of removal and can be returned. Authenticate first.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import copy
 import datetime as dt
@@ -212,6 +214,7 @@ def _relative_start_native_patch(record, texts, coverage):
         raise _EstimateDiscoveryProblem(str(exc)) from None
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('already', False) or bool(result.get('restored', False)))
 def store(project: str, row: dict, filename: str, content: bytes, *, source_policy: dict | None = None) -> dict:
     """Keep a PDF; optional automatic intake preserves existing source lifecycles."""
     if source_policy is not None:
@@ -1111,6 +1114,7 @@ def _scan_notes(record: dict) -> list[str]:
             + (f"; исправлено вручную: {', '.join(changed)}." if changed else "; исправлений не было.")]
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def confirm_scan(project: str, row: dict, sha256: str, kind: str, values: dict, cut: str = "",
                  acts: dict | None = None) -> dict:
     """Take the checked header of a scan into the card: from now on it counts like a read document.
@@ -1330,6 +1334,7 @@ def register_control(project: str, register: dict, cut: str) -> dict:
         return attach(result, cut)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save_links(project: str, contract_id: str, sha256: str, estimate: int, picked: list[dict],
                clear: bool = False, cut: str = "", acts: dict | None = None) -> dict:
     """Confirm, choose or clear links of positions of one estimate; all positions or none are saved."""
@@ -1366,6 +1371,7 @@ def save_links(project: str, contract_id: str, sha256: str, estimate: int, picke
     return listing(project, contract_id, cut, acts)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def remove(project: str, contract_id: str, sha256: str, *, restore: bool = False, cut: str = "",
            acts: dict | None = None) -> dict:
     """Take a file out of the card, or return it; the file itself is kept."""

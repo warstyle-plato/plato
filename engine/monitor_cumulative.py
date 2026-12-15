@@ -8,6 +8,8 @@ closures never retain the request's authentication credentials.
 
 import contextlib
 
+from developaid_reports_cache_events import after_source_write
+
 from pydantic import Field as _CumulativeField, field_validator as _CumulativeValidator
 
 
@@ -1068,7 +1070,31 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 **({'parse_refresh_required': True} if isinstance(exc, contract_files.ParseRefreshRequired) else {})}
 
 
+_CUMULATIVE_SOURCE_WRITES = frozenset({
+    'upload', 'term', 'header-date', 'link',
+    'identity-confirm', 'identity-revoke', 'identity-correct-sources',
+    'identity-execution-book-confirm',
+    'document-upload', 'document-links', 'document-confirm', 'document-remove', 'document-gpr',
+    'disk-source-apply', 'pdf-initial-commit',
+    'finance-allocation-apply', 'finance-management-apply',
+})
+
+
 def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = b"") -> dict:
+    if operation in _CUMULATIVE_SOURCE_WRITES:
+        return _monitor_cumulative_source_write(payload['project'], operation, payload, archive)
+    return _monitor_cumulative_execute_scoped(operation, payload, archive)
+
+
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
+def _monitor_cumulative_source_write(project, operation, payload, archive):
+    # Only accepted inner domain commits enqueue changes. This outermost scope
+    # flushes them after every identity/binding/ownership lock has unwound,
+    # including a later presentation failure or exception after a saved write.
+    return _monitor_cumulative_execute_scoped(operation, payload, archive)
+
+
+def _monitor_cumulative_execute_scoped(operation: str, payload: dict, archive: bytes = b"") -> dict:
     import contextlib
     import developaid_contract_ownership as ownership
     import developaid_contract_identity as identity
