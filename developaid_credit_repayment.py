@@ -2224,6 +2224,32 @@ def text_line(result: dict[str, Any]) -> str:
     return "; ".join(parts) + "."
 
 
+def _plan_interest_for_project(project: str, sales_project: str = "", sales_dir: Path | None = None,
+                               end: Any = None, commissioning: dict[str, str] | None = None,
+                               shift: dict[str, Any] | None = None,
+                               escrow_plan: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Private FM-plan base-interest projection, not a full scenario verdict.
+
+    Source collection, historical reconstruction and base failures propagate.
+    Confirmed/stress scenarios are deliberately outside this fixed purpose.
+    """
+    inputs = inputs_for(project, sales_project, sales_dir, end, commissioning, shift, escrow_plan)
+    if not inputs.get("preset"):
+        return {"state": "missing",
+                "reason": f"Условия кредитов проекта «{project}» в системе не заведены: "
+                          "разобранных кредитных договоров для него нет, поэтому платежи "
+                          "банку не посчитать."}
+    base = forecast(inputs)
+    base["gaps"] = [f"Не нашлось: {m}." for m in inputs["missing"]] + base["gaps"]
+    base["assumptions"] = list(inputs["notes"])
+    opening = {
+        key.split(".", 1)[1]: _sum(item["data"].get("deferred"),
+                                   item["data"].get("interest_on_deferred"))
+        for key, item in (inputs.get("datasets") or {}).items() if key.startswith("deferred.")}
+    return {"state": "ok", "base": base, "opening_deferred": opening,
+            "preset_id": inputs.get("preset") or "kutuzov_city"}
+
+
 def for_project(project: str, sales_project: str = "", sales_dir: Path | None = None,
                 stress: dict[str, Any] | None = None, end: Any = None,
                 commissioning: dict[str, str] | None = None,

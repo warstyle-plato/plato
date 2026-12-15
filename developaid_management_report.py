@@ -1992,7 +1992,7 @@ def _credit_on_plan(project: str, sales_project: str, sales_dir: Path | None,
     if (blocks.get("credit") or {}).get("state") != "ok" or not plan:
         return None
     commissioning = _commissioning(dashboard)
-    return credit_repayment.for_project(project, sales_project, sales_dir, end=end,
+    return credit_repayment._plan_interest_for_project(project, sales_project, sales_dir, end=end,
                                         commissioning=commissioning,
                                         shift=_forecast_shift(dashboard, commissioning),
                                         escrow_plan=plan)

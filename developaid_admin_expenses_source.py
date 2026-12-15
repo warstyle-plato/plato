@@ -253,7 +253,22 @@ def _unit_evidence(rows, column_count):
     return collector.result()
 
 
-def _cells(data, *, observe_units=False):
+def _parent_tax_code(cells):
+    if len(cells) < 3:
+        return None
+    code = str(cells[2].value or "").strip().rstrip(".")
+    return code if code == "2.4" or code == "2.4.5" or code.startswith("2.4.5.") else None
+
+
+def _parent_tax_row(row, cells, columns, code):
+    from openpyxl.utils import get_column_letter
+
+    return {"code": code, "row": row,
+            "cells": {key: {"cell": f"{get_column_letter(column+1)}{row}", **_raw(cells[column])}
+                      for key, column in columns.items()}}
+
+
+def _cells(data, *, observe_units=False, include_parent_tax=False):
     from openpyxl import load_workbook
     from openpyxl.utils import get_column_letter
 
@@ -268,9 +283,14 @@ def _cells(data, *, observe_units=False):
         if sheet.max_row > MAX_ROWS or sheet.max_column > MAX_COLUMNS:
             raise SourceProblem("worksheet_size_limit")
         header, columns, header_cells = None, None, None
+        preheader_parent_tax = []
         evidence = _HeaderEvidence(sheet.max_column)
         for index, cells in enumerate(sheet.iter_rows(max_row=min(sheet.max_row, MAX_HEADER_ROWS)), 1):
             evidence.add(index, cells)  # Bound strings before normalising header labels.
+            if include_parent_tax:
+                code = _parent_tax_code(cells)
+                if code is not None:
+                    preheader_parent_tax.append((index, cells, code))
             labels = [str(c.value or "").strip().lower().replace("ё", "е") for c in cells]
             if all(name in labels for _, name in FIELDS):
                 if any(labels.count(name) != 1 for _, name in FIELDS):
@@ -282,10 +302,16 @@ def _cells(data, *, observe_units=False):
         if columns is None:
             raise SourceProblem("columns_missing")
         units = evidence.result()
+        parent_tax = [_parent_tax_row(row, cells, columns, code)
+                      for row, cells, code in preheader_parent_tax]
         items, all_codes, observed_cells = [], [], {}
         for row, cells in enumerate(sheet.iter_rows(min_row=header+1, max_col=max(2, *columns.values())+1),
                                     header+1):
             code = str(cells[2].value or "").strip().rstrip(".")
+            if include_parent_tax:
+                auxiliary_code = _parent_tax_code(cells)
+                if auxiliary_code is not None:
+                    parent_tax.append(_parent_tax_row(row, cells, columns, auxiliary_code))
             if not re.fullmatch(r"2\.4(?:\.\d+)*", code):
                 continue
             if len(code) > 96:
@@ -322,7 +348,11 @@ def _cells(data, *, observe_units=False):
                     if sample['row'] == row:
                         column = ord(sample['cell'][0]) - ord('A')
                         sample['formula'] = cells[column].data_type == 'f'
-    return leaves, {key: f"{get_column_letter(column+1)}{header}" for key, column in columns.items()}, units
+    result = (leaves, {key: f"{get_column_letter(column+1)}{header}" for key, column in columns.items()}, units)
+    # Default projections retain their three-item contract and observability.
+    # The cash reader alone requests cached auxiliary rows. Validation and
+    # arithmetic remain in that consumer, after the original source checks.
+    return (*result, parent_tax) if include_parent_tax else result
 
 
 def capture(project, cut, *, runtime):
