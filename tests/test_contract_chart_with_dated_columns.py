@@ -28,7 +28,7 @@ def _body(page, top, rows):
 
 
 def pdf(marks=('10.05.26', '20.05.26', '30.05.26', '10.06.26'),segmented=False,
-        contract_number='8-ТСТ', contract_date='01.05.2026'):
+        contract_number='8-ТСТ', contract_date='01.05.2026', heading=None, divided=False, heading_x=392):
     document = pymupdf.open()
     page = _page(document)
     _text(page, 30, 25, f'Приложение № 2 к Договору подряда № {contract_number} от {contract_date}')
@@ -55,6 +55,13 @@ def pdf(marks=('10.05.26', '20.05.26', '30.05.26', '10.06.26'),segmented=False,
         _text(page, BOUNDS[i]+2, bottom+11, str(i+1))
         page.draw_line((BOUNDS[i], bottom), (BOUNDS[i], numbers_bottom), width=.5)
     page.draw_line((BOUNDS[0], numbers_bottom), (BOUNDS[-1], numbers_bottom), width=.5)
+    if heading:
+        for x in (BOUNDS[0], BOUNDS[1], BOUNDS[-1]):
+            page.draw_line((x, numbers_bottom), (x, numbers_bottom+20), width=.5)
+        if divided:
+            page.draw_line((430, numbers_bottom), (430, numbers_bottom+20), width=.5)
+        _text(page, heading_x, numbers_bottom+12, heading)
+        numbers_bottom += 20
     _body(page, numbers_bottom, [('1.1', 'Кладка тестовая А', ((0,0),(2,3)))])
     # The following page has no title, calendar or column header.
     _body(_page(document), 40, [('1.2', 'Кладка тестовая Б', ((1,3),))])
@@ -184,3 +191,24 @@ def test_invalid_or_non_monotonic_labels_keep_rows_but_never_fabricate_dates(mar
     assert [line['code'] for line in schedule['lines']] == ['1.1','1.2']
     assert all(line['start'] is None and line['finish'] is None for line in schedule['lines'])
     assert any(reason in warning for warning in schedule['warnings'])
+
+@pytest.mark.parametrize('heading,divided,expected', [
+    ('Раздел 1. Корпус 4', False, 'Раздел 1. Корпус 4'),
+    ('Раздел 2. Корпус 4', False, None),
+    ('Раздел 1. Корпус 4', True, None),
+    ('1. Монтаж в корпусе 4:', False, '1. Монтаж в корпусе 4:'),
+    ('2. Монтаж в корпусе 4:', False, None),
+    ('1. Монтаж в корпусе 4:', True, None),
+    ('1. Монтаж в корпусе 4', False, None),
+])
+def test_merged_chart_heading_requires_matching_child_and_unbroken_cell(heading, divided, expected):
+    lines = documents.read(pdf(heading=heading, divided=divided))['schedule']['lines']
+    assert [line['section'] for line in lines] == [expected, expected]
+    assert [line['code'] for line in lines] == ['1.1', '1.2']
+    assert [line['start'] for line in lines] == ['2026-05-10', '2026-05-20']
+
+
+def test_annex_section_spanning_name_and_calendar_keeps_its_full_title():
+    title = 'Прил 3.4 Раздел 1. Монтаж в корпусе 4'
+    lines = documents.read(pdf(heading=title, heading_x=245))['schedule']['lines']
+    assert [line['section'] for line in lines] == [title, title]

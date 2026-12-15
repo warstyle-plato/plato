@@ -74,7 +74,8 @@ def append_gpr_review_sheet(book, observations, *, text, number, problem):
     if count > MAX_ROWS:
         raise problem('Новый разбор ГПР превышает предел листа проверки.')
     labels = ('Источник PDF', 'Страница PDF', '№', 'Работа из нового разбора', 'Ед. изм.',
-              'Количество', 'Граница начала по разбору', 'Граница окончания по разбору', 'Исходные интервалы', 'Основание')
+              'Количество', 'Граница начала по разбору', 'Граница окончания по разбору', 'Исходные интервалы', 'Основание',
+              'Раздел ГПР')
     notice = ('Новый разбор ожидает проверки. Действующий ГПР и расчёт сохранены. '
               'Эти строки не включены в план, факт и прогноз. Пропуск означает неизвестное значение.')
     used = len(notice)+sum(map(len, labels))
@@ -96,7 +97,7 @@ def append_gpr_review_sheet(book, observations, *, text, number, problem):
                 (line or {}).get('unit'), number((line or {}).get('quantity')),
                 (line or {}).get('start'), (line or {}).get('finish'),
                 json.dumps({k: line[k] for k in ('segments', 'relative_segments', 'duration_printed', 'date_precision', 'dates_from')
-                    if k in line}, ensure_ascii=False) if line is not None else None, note]
+                    if k in line}, ensure_ascii=False) if line is not None else None, note, (line or {}).get("section")]
             comment = json.dumps({'source_pdf_sha256': source['sha256'],
                 'active_schedule_sha256': observation['active_schedule_sha256'],
                 'candidate_sha256': observation['candidate_sha256'], 'financial_adoption': False}, ensure_ascii=False)
@@ -110,7 +111,7 @@ def append_gpr_review_sheet(book, observations, *, text, number, problem):
                 cell.alignment = Alignment(vertical='top', wrap_text=True)
             sheet.cell(sheet.max_row, 1).comment = Comment(comment, 'DevelopAid')
     for col in range(1, len(labels)+1):
-        sheet.column_dimensions[get_column_letter(col)].width = 48 if col in (1, 4, 9, 10) else 18
+        sheet.column_dimensions[get_column_letter(col)].width = 48 if col in (1, 4, 9, 10, 11) else 18
     sheet.freeze_panes = 'A3'
     sheet.print_title_rows = '1:2'
 
