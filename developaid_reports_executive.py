@@ -102,7 +102,11 @@ class PrivateRoute(APIRoute):
             except jobs.JobProblem as exc:
                 detail = (jobs.SOURCE_CHANGED_DETAIL if exc.code == 'source_changed' else
                           'Подготовка результатов прервалась. Обновите данные проекта.')
-                response = JSONResponse({'detail': detail, 'code': exc.code}, status_code=exc.status)
+                # A worker can record Source invalidation before this poll.
+                # Its generic stored-job status remains 500, but the public
+                # Source result consistently asks the viewer to refresh.
+                status = 409 if exc.code == 'source_changed' else exc.status
+                response = JSONResponse({'detail': detail, 'code': exc.code}, status_code=status)
             except HTTPException as exc:
                 response = JSONResponse({'detail': exc.detail}, status_code=exc.status_code)
             except OSError:

@@ -22,7 +22,7 @@ import asyncio
 import httpx
 from unittest.mock import patch
 
-from fastapi import FastAPI
+from fastapi import FastAPI, APIRouter, Request
 
 import developaid_management_report_jobs as jobs
 import developaid_reports_access as access
@@ -172,6 +172,39 @@ class ApiTests(unittest.TestCase):
             data = response.json()
         self.assertFalse(data['pending'])
         return data
+
+    def test_recorded_source_failure_is_conflict_but_builder_and_owner_errors_keep_status(self):
+        native = jobs.Store(self.root / 'recorded-failures')
+        ticket, profile = 'c' * 32, 'generated-recorded-failure'
+        owner = access.require(self.client.cookies.get(access.COOKIE))['owner']
+        router = APIRouter(route_class=self.executive.PrivateRoute)
+        @router.post('/reports/api/generated-recorded-failure')
+        def result(request: Request):
+            viewer = access.require(request.cookies.get(access.COOKIE, ''))
+            return native.poll(ticket, viewer['owner'], profile)
+        self.app.include_router(router)
+        # A completed worker can persist its failure before the first consumer
+        # poll. This deterministically covers that race without changing files
+        # during the assertion or weakening the ordinary Source checks.
+        for code, expected in (('source_changed', 409), ('builder_failed', 500)):
+            with self.subTest(code=code):
+                with native._locked():
+                    native._save({'ticket': ticket, 'owner': owner, 'profile': profile,
+                        'request': 'generated', 'created': time.time(), 'state': 'error',
+                        'result_limit_bytes': jobs.MAX_EXTENDED_RESULT_BYTES,
+                        'failure_code': code})
+                    native._write(native._path(ticket, 'result'), b'{"html":"GENERATED_REJECTED_OUTPUT"}')
+                response = self.client.post('/reports/api/generated-recorded-failure', json={})
+                self.assertEqual(response.status_code, expected, response.text)
+                self.assertEqual(response.json()['code'], code)
+                self.assertNotIn('GENERATED_REJECTED_OUTPUT', response.text)
+        other = self.viewer(102)
+        try:
+            response = other.post('/reports/api/generated-recorded-failure', json={})
+            self.assertEqual(response.status_code, 404)
+            self.assertNotIn('GENERATED_REJECTED_OUTPUT', response.text)
+        finally:
+            other.close()
 
     def test_cold_ready_hit_second_owner_and_finance_keep_normal_gates(self):
         first = self.ready()
