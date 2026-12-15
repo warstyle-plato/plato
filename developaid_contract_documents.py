@@ -41,7 +41,7 @@ import developaid_contract_estimate_discovery as estimate_discovery
 READER_VERSION = 18
 # Schedule geometry has its own cache epoch; it cannot change the approved
 # contract/price/terms reader or its historical provenance witness.
-GPR_READER_VERSION = 2
+GPR_READER_VERSION = 3
 RELATIVE_GPR_READER_VERSION = 2
 ESTIMATE_READER_VERSION = 3
 ESTIMATE_LAYOUT_READER_VERSION = estimate_discovery.READER_VERSION
@@ -1551,15 +1551,37 @@ def _weekly_page(page, page_number, schedule, layout=None):
         code, name = re.sub(r'\s+', '', row[0]).rstrip('.'), _space(row[1])
         if code.startswith('№') and name.lower().startswith('наименован'):
             continue  # A continuation can repeat the same labelled header.
-        if not code and not name:
-            continue
         if not code:
+            # A merged heading can start in the name or in the calendar.
+            # Its number must agree with the following work (checked below).
+            if layout.get('metadata') and any(row[2:]):
+                title = _space(' '.join(row[1:]))
+                heading = re.fullmatch(r'(?:Прил\s+\d+(?:\.\d+)*\s+)?Раздел\s+(\d+)\.\s+.+', title)
+                if not heading and not name:
+                    heading = re.fullmatch(r'(\d+)\.\s+.+:', title)
+                if heading:
+                    middle = sum(grid.band(index)) / 2
+                    divided = any(grid.columns[1]+1 < x < grid.columns[-1]-1 and y0 < middle < y1
+                                  for x, y0, y1 in grid.rules[1])
+                    if divided:
+                        layout.pop('section_prefix', None)
+                        schedule['section'] = None
+                    else:
+                        layout['section_prefix'] = heading[1] + '.'
+                        schedule['section'] = title
+                    continue
+            if not name:
+                continue
+            layout.pop('section_prefix', None)
             # A total closes its building: lines after it are not of that building until the next title.
             schedule['section'] = None if name.lower().startswith(_TOTALS) else name
             continue
         if not _CODE.match(code):
             warnings.append(f'Стр. {page_number}: у строки графика «{name[:80]}» нет номера.')
             continue
+        if 'section_prefix' in layout and not code.startswith(layout['section_prefix']):
+            layout.pop('section_prefix')
+            schedule['section'] = None
         bar = _bar(grid, index, fills, grid.columns, layout['dates'], first, body)
         if first == 2 and not bar and any(
                 re.sub(r'\s+', '', later[0]).startswith(code+'.') for later in grid.cells[index+1:]):

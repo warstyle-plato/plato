@@ -126,7 +126,7 @@ def _preflight_read_payload(candidate, coverage, record):
             page = line.get('page')
             if page is not None and (type(page) is not int or not 1 <= page <= count):
                 raise ReadObservationProblem('Страница строки нового ГПР не подтверждена.')
-            if (any(line.get(k) is not None and type(line[k]) is not str for k in ('code', 'name', 'unit'))
+            if (any(line.get(k) is not None and type(line[k]) is not str for k in ('code', 'name', 'unit', 'section'))
                     or line.get('quantity') is not None and type(line['quantity']) not in (int, float)
                     or any(line.get(k) is not None and (type(line[k]) is not str or day(line[k]) is None)
                            for k in ('start', 'finish'))):
