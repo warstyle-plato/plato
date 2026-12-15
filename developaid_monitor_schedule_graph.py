@@ -8,6 +8,8 @@ not mislabeled as forecast.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import hashlib
 import io
@@ -114,6 +116,7 @@ def _parse_predecessors(value: Any) -> list[dict[str, Any]]:
     return out
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_reference(
     project: str, data: bytes, sheet: str, start: Any, code: str, taken_at: Any
 ) -> dict[str, Any]:

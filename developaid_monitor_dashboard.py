@@ -7,6 +7,8 @@ after the reserve is exhausted does the model report uncovered financing.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import io
 import json
@@ -2961,6 +2963,7 @@ def _dashboard(project: str, rss: Path, cut: datetime.date, view: dict[str, Any]
     }
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def _store_sales_file(project: str, data: bytes, taken_at: Any) -> dict[str, Any]:
     day = monitor._iso(taken_at)
     from openpyxl import load_workbook

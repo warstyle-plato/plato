@@ -305,9 +305,9 @@
       "function": "store_document",
       "project_position": 0,
       "project_keyword": "project",
-      "success": "successful return",
-      "role": "source_commit",
-      "post_lock_proof": "save/remove journal flock exits first; import_cards/split are deferral-only composites, including import batch flock."
+      "success": "False",
+      "role": "deferral_scope",
+      "post_lock_proof": "Deferral-only scope; an existing SHA returns preserved metadata without a commit or event. Only the nested _commit_document_metadata after _write succeeds queues a change, flushed after the complete outer scope and any decorated caller locks unwind."
     },
     {
       "path": "developaid_legal_cases.py",
@@ -533,6 +533,33 @@
       "success": "False",
       "role": "deferral_scope",
       "post_lock_proof": "Explicit-project adapter is outside the complete unchanged scoped engine execution. It records no own event. Only accepted inner domain commits flush after all identity/binding/ownership locks unwind, including outer false result or exception."
+    },
+    {
+      "path": "developaid_legal_cases.py",
+      "function": "_commit_document_metadata",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "nested_commit",
+      "post_lock_proof": "Deferral-only scope; an existing SHA returns preserved metadata without a commit or event. Only the nested _commit_document_metadata after _write succeeds queues a change, flushed after the complete outer scope and any decorated caller locks unwind."
+    },
+    {
+      "path": "developaid_monitor_dashboard.py",
+      "function": "_store_sales_file",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Active dashboard.install replaces monitor.store_sales_file with this writer. Workbook validation closes before complete sales XLSX write and return; no Source lock extends beyond the writer."
+    },
+    {
+      "path": "developaid_monitor_schedule_graph.py",
+      "function": "store_reference",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Active dashboard._store_proposal delegates here after installation; complete PM or rebaseline XLSX plus source metadata writes finish before event. No Source lock extends beyond writer."
     }
   ],
   "excluded": [
@@ -576,7 +603,9 @@
     "developaid_schedule_readiness.py",
     "developaid_monitor_header_confirmations.py",
     "developaid_monitor_merge.py",
-    "engine/monitor_cumulative.py"
+    "engine/monitor_cumulative.py",
+    "developaid_monitor_dashboard.py",
+    "developaid_monitor_schedule_graph.py"
   ],
   "baseline_function_ast_sha256": {
     "developaid_monitor.py": {
@@ -695,6 +724,12 @@
     },
     "engine/monitor_cumulative.py": {
       "_monitor_cumulative_execute": "d62f09e5002fe7ef90772ebbaf4a96fdd977f60237b66b22e4996aa9ff63e83e"
+    },
+    "developaid_monitor_dashboard.py": {
+      "_store_sales_file": "dd5b28ab3d6d23eb42c697cd1dde03f0869078b33dce662ae761f086a7288701"
+    },
+    "developaid_monitor_schedule_graph.py": {
+      "store_reference": "29fda6f121e27794fa8b66859b4b3262851a3519e2e13d10dbc2c341518cae79"
     }
   }
 }

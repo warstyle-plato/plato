@@ -149,7 +149,7 @@ def extract(data: bytes, filename: str) -> dict[str, Any]:
     return {"text": "", "how": "", "reason": "Этот формат не читается: нужен docx, xlsx или PDF."}
 
 
-@after_source_write(project_position=0, project_keyword='project')
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def store_document(project: str, data: bytes, filename: str, author: str) -> dict[str, Any]:
     """Положить документ как есть. Текст читается потом, в фоне (`ensure_text`):
     распознавание скана — минуты, и запрос загрузки его не ждёт."""
@@ -173,8 +173,14 @@ def store_document(project: str, data: bytes, filename: str, author: str) -> dic
     meta = {"id": doc_id, "filename": name, "ext": ext, "sha256": digest, "size": len(data),
             "uploaded_at": _now(), "by": author, "read": False, "how": "", "reason": "",
             "chars": 0}
-    _write(monitor._inside(folder, f"{doc_id}.json"), meta)
+    _commit_document_metadata(project, monitor._inside(folder, f"{doc_id}.json"), meta)
     return meta
+
+
+@after_source_write(project_position=0, project_keyword='project')
+def _commit_document_metadata(project, path, metadata):
+    """Record an actual new document commit; duplicate metadata is read-only."""
+    return _write(path, metadata)
 
 
 def ensure_text(project: str, doc_id: str) -> tuple[dict[str, Any], str]:

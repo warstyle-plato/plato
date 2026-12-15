@@ -7,10 +7,12 @@ import datetime
 import fcntl
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sys
 import types
+import re
 
 import pytest
 
@@ -99,9 +101,12 @@ def test_domain_semantics_locks_permissions_and_errors_stay_unchanged(path, name
     class RestoreCommit(ast.NodeTransformer):
         def visit_Call(self, call):
             self.generic_visit(call)
-            if isinstance(call.func, ast.Name) and call.func.id in {'_commit_unit_declaration', '_commit_header_confirmation'}:
+            if isinstance(call.func, ast.Name) and call.func.id in {'_commit_unit_declaration', '_commit_header_confirmation', '_commit_document_metadata'}:
                 helper = call.func.id
-                call.func = ast.Attribute(value=ast.Name(id='versions' if helper == '_commit_unit_declaration' else 'os', ctx=ast.Load()), attr='_atomic' if helper == '_commit_unit_declaration' else 'replace', ctx=ast.Load())
+                if helper == '_commit_document_metadata':
+                    call.func = ast.Name(id='_write', ctx=ast.Load())
+                else:
+                    call.func = ast.Attribute(value=ast.Name(id='versions' if helper == '_commit_unit_declaration' else 'os', ctx=ast.Load()), attr='_atomic' if helper == '_commit_unit_declaration' else 'replace', ctx=ast.Load())
                 call.args = call.args[1:]
             return call
     node = RestoreCommit().visit(node)
@@ -206,6 +211,106 @@ def test_real_sales_save_global_event_after_lock_and_failed_replace_does_not_not
     with pytest.raises(OSError, match='generated replace failure'):
         sales.save(tmp_path, 'Generated sales', {'plan': {'generated': 2}}, 'generated.json')
     assert got == [] and sales.load(tmp_path, 'Generated sales') == result
+
+
+def test_legal_document_actual_commit_duplicate_noop_and_postlock_notification(notes, tmp_path, monkeypatch):
+    legal = load_source('generated_legal_cases', ROOT / 'developaid_legal_cases.py', monkeypatch)
+    lock_path = tmp_path / 'generated-source.lock'
+    got = []
+    def notify(project):
+        assert_available(lock_path)
+        metadata = list((tmp_path / 'generated/legal/docs').glob('*.json'))
+        assert len(metadata) == 1 and json.loads(metadata[0].read_text())['sha256']
+        got.append(project)
+    events.install(notify)
+    @events.after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
+    def source_scope(project, data, filename):
+        with lock_path.open('a+b') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            result = legal.store_document(project, data, filename, 'fixture')
+            assert got == []
+            return result
+    original = b'Generated legal document bytes; no parser is called'
+    first = source_scope('generated', original, 'generated.docx')
+    assert got == ['generated']
+    got.clear()
+    folder = tmp_path / 'generated/legal/docs'
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    duplicate = source_scope('generated', original, 'renamed.docx')
+    assert duplicate == first and got == []
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+    with pytest.raises(ValueError):
+        legal.store_document('generated', original, 'generated.txt', 'fixture')
+    assert got == []
+    def fail(*args):
+        raise OSError('generated metadata commit failure')
+    monkeypatch.setattr(legal, '_write', fail)
+    with pytest.raises(OSError, match='generated metadata commit failure'):
+        legal.store_document('generated', b'Different generated document bytes', 'second.docx', 'fixture')
+    assert got == []
+
+
+def test_installed_dashboard_upload_writers_refresh_sales_and_proposal_sources(notes, tmp_path):
+    from openpyxl import Workbook
+    monitor = sys.modules['developaid_monitor']
+    monitor._iso = lambda value: str(value)
+    def selected(path, names, namespace):
+        tree = ast.parse((ROOT / path).read_text())
+        defs = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+        unit = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), *defs], type_ignores=[])
+        namespace['after_source_write'] = events.after_source_write
+        exec(compile(ast.fix_missing_locations(unit), str(ROOT / path), 'exec'), namespace)
+        return namespace
+    graph = selected('developaid_monitor_schedule_graph.py', {'store_reference'},
+                     {'monitor': monitor, 're': re, 'json': json})
+    def sales_dir(project):
+        folder = monitor._project_dir(project) / 'sales'
+        folder.mkdir(exist_ok=True)
+        return folder
+    legacy = lambda *args: (_ for _ in ()).throw(AssertionError('installed path must replace legacy writer'))
+    monitor.store_sales_file = monitor.store_proposal = monitor.build = legacy
+    dashboard = selected('developaid_monitor_dashboard.py', {'_store_sales_file', '_store_proposal', 'install'},
+                         {'monitor': monitor, 'io': io, '_sales_dir': sales_dir,
+                          'schedule_graph': types.SimpleNamespace(**graph), '_INSTALLED': False, '_build': legacy})
+    dashboard['install']()
+    assert monitor.store_sales_file is dashboard['_store_sales_file']
+    assert monitor.store_proposal is dashboard['_store_proposal']
+    assert dashboard['_ORIGINAL_STORE_SALES_FILE'] is legacy
+    wb = Workbook()
+    wb.active.title = 'Продажи'
+    wb.active['A1'] = 'Generated sales fixture'
+    stream = io.BytesIO()
+    wb.save(stream)
+    wb.close()
+    raw = stream.getvalue()
+    got = []
+    expected_files = []
+    def notify(project):
+        assert all(path.is_file() for path in expected_files)
+        got.append(project)
+    events.install(notify)
+    expected_files[:] = [tmp_path / 'generated/sales/2026-01-02.xlsx']
+    result = monitor.store_sales_file('generated', raw, '2026-01-02')
+    assert result['stored'] is True and got == ['generated']
+    assert expected_files[0].read_bytes() == raw
+    got.clear()
+    with pytest.raises(FileExistsError):
+        monitor.store_sales_file('generated', raw, '2026-01-02')
+    bad = Workbook()
+    stream = io.BytesIO()
+    bad.save(stream)
+    bad.close()
+    with pytest.raises(ValueError, match='не найден лист продаж'):
+        monitor.store_sales_file('generated', stream.getvalue(), '2026-01-03')
+    assert got == []
+    expected_files[:] = [tmp_path / 'generated/baseline/pm.xlsx']
+    assert monitor.store_proposal('generated', raw, 'Generated', '2026-01-01', '__PM__', '2026-01-02')['stored'] == 'pm'
+    assert got == ['generated'] and expected_files[0].read_bytes() == raw
+    got.clear()
+    expected_files[:] = [tmp_path / 'generated/baseline/rebaseline/2026-01-02.Generated.xlsx',
+                         tmp_path / 'generated/baseline/rebaseline/2026-01-02.Generated.json']
+    assert monitor.store_proposal('generated', raw, 'Generated', '2026-01-01', 'Generated', '2026-01-02')['stored'] == 'rebaseline'
+    assert got == ['generated'] and json.loads(expected_files[1].read_text())['sheet'] == 'Generated'
 
 
 @pytest.mark.parametrize('outcome', ['ok', 'presentation-false', 'after-commit-error'])
