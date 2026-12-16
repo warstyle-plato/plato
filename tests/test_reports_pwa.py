@@ -26,7 +26,9 @@ def client(monkeypatch, tmp_path):
     import main_registry
     monkeypatch.setattr(main_registry.core,'_PROJECTS_DIR',tmp_path/'projects')
     monkeypatch.setattr(main_registry.core,'_MO_CALC_API_URL','')
-    return TestClient(main_registry.app, base_url='https://testserver')
+    from tests.reports_app_fixture import installed_reports_client
+    with installed_reports_client(main_registry.app, main_registry.core, monkeypatch) as viewer:
+        yield viewer
 
 
 def test_installation_metadata_points_to_the_viewer(client):

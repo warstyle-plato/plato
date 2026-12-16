@@ -39,7 +39,9 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(main_registry.core, '_MO_CALC_API_URL', '')
     monkeypatch.setattr(main_registry.core, '_monitor_report_projects', lambda: {
         'projects': [{'project': 'Учебный проект'}], 'sales_projects': []})
-    return TestClient(main_registry.app, base_url='https://testserver')
+    from tests.reports_app_fixture import installed_reports_client
+    with installed_reports_client(main_registry.app, main_registry.core, monkeypatch) as viewer:
+        yield viewer
 
 
 def begin_and_confirm(client, chat=USER):
@@ -158,7 +160,7 @@ def test_cookie_is_readonly_private_and_logout_revokes_it(client, monkeypatch):
 
 
 def test_password_paths_cannot_bypass_personal_permissions(client):
-    root = access.directory(); root.mkdir(parents=True)
+    root = access.directory(); root.mkdir(parents=True, exist_ok=True)
     root.joinpath('access.json').write_text(json.dumps({'password_hash': '0'*64, 'salt':'1'*64,
         'generation':'2'*32,'iterations':600000,'version':1}))
     old_cookie='A'*43
