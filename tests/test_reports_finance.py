@@ -139,19 +139,37 @@ def test_viewer_download_needs_owned_ready_ticket_and_live_session(client, monke
     _,provenance=finance._capture('Учебный проект',digest,'2026-12-05')
     login(client)
     monkeypatch.setattr(executive.ledgers,'validate_snapshot_job_context',lambda c:None)
-    identity=executive.access.require(client.cookies.get(executive.access.COOKIE))
-    store=jobs.Store(executive.access.directory()/'jobs')
-    started=store.start(identity['owner'],executive.PROFILE,{},lambda:{
-        'project':'Учебный проект','date':'2026-12-05',
-        'finance_model':{'download_available':True,'source':provenance}})
-    ticket=started['ticket']
-    deadline=time.monotonic()+3
-    while store.poll(ticket,identity['owner'],executive.PROFILE)['pending'] and time.monotonic()<deadline:
+    # Use the ordinary CORE admission and owner-bound saved reference. A
+    # manually injected legacy jobs.Store payload is deliberately rejected.
+    monkeypatch.setattr(executive.management,'build',lambda project,period,date,**kwargs:{
+        'project':project,'end':date,'kind':period,'built':{'at':'2026-12-05T12:00+03:00'}})
+    monkeypatch.setattr(executive.presentation,'sections',lambda report:{
+        key:{'state':'ok','html':'<p>Generated '+key+'</p>'} for key in ('report','gpr','budget','sales')})
+    started=client.post('/reports/api/snapshot',json={
+        'project':'Учебный проект','date':'2026-12-05','period':'week'})
+    assert started.status_code==202,started.text
+    ticket=started.json()['ticket']
+    deadline=time.monotonic()+5
+    ready=client.post('/reports/api/result',json={'ticket':ticket})
+    while ready.status_code==202 and time.monotonic()<deadline:
         time.sleep(.01)
+        ready=client.post('/reports/api/result',json={'ticket':ticket})
+    assert ready.status_code==200,ready.text
+    assert ready.json()['finance_model']['source']==provenance
+    assert ready.json()['finance_model']['download_available'] is True
     response=client.post('/reports/api/finance/file',json={'ticket':ticket})
     assert response.status_code==200 and response.content==raw
     assert 'no-store' in response.headers['cache-control']
     assert response.headers['content-disposition']=='attachment; filename="Finmodel.xlsx"'
+    identity=executive.access.require(client.cookies.get(executive.access.COOKIE))
+    legacy_store=jobs.Store(executive.access.directory()/'jobs')
+    legacy=legacy_store.start(identity['owner'],executive.PROFILE,{},lambda:{
+        'project':'Учебный проект','date':'2026-12-05',
+        'finance_model':{'download_available':True,'source':provenance}})
+    deadline=time.monotonic()+3
+    while legacy_store.poll(legacy['ticket'],identity['owner'],executive.PROFILE)['pending'] and time.monotonic()<deadline:
+        time.sleep(.01)
+    assert client.post('/reports/api/finance/file',json={'ticket':legacy['ticket']}).status_code==409
     assert client.post('/reports/api/finance/file',json={'ticket':ticket,'path':'/etc/passwd'}).status_code==422
     assert client.post('/reports/api/finance/file',json={'ticket':ticket},headers={'Origin':'https://other.invalid'}).status_code==403
     other=TestClient(client.app,base_url='https://testserver')

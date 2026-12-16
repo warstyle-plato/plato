@@ -110,6 +110,7 @@
   function renderMarket(item) {
     const node = content('market');
     node.innerHTML = typeof item?.html === 'string' ? item.html : '';
+    containReportTables(node);
     node.dataset.state = item?.state || 'missing';
     const note = document.createElement('p');
     note.className = 'missing';

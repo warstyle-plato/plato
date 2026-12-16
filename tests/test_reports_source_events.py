@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import multiprocessing
 from pathlib import Path
 import sys
 import types
@@ -29,6 +30,42 @@ def reset_notifier():
     events.install(None)
 
 
+def _forked_fresh_native_writer(output, inherited_seen):
+    events.notify_source_changed('inherited')
+    before_install = list(inherited_seen)
+    fresh = []
+    events.install(fresh.append)
+    @events.after_source_write(project_position=0, project_keyword='project')
+    def write(project):
+        return 'accepted'
+    assert write('child') == 'accepted'
+    output.send({'inherited': before_install, 'fresh': fresh})
+    output.close()
+
+
+def test_fork_drops_parent_callback_and_pending_scope_but_accepts_fresh_child_install():
+    ctx = multiprocessing.get_context('fork')
+    receive, output = ctx.Pipe(duplex=False)
+    parent_seen = []
+    events.install(parent_seen.append)
+    worker = ctx.Process(target=_forked_fresh_native_writer, args=(output, parent_seen))
+    try:
+        with events._scope() as pending:
+            pending.add('parent-accepted')
+            worker.start()
+            output.close()
+            worker.join(3)
+            assert worker.exitcode == 0
+            assert receive.poll(1)
+            assert receive.recv() == {'inherited': [], 'fresh': ['child']}
+            assert parent_seen == []
+        assert parent_seen == ['parent-accepted']
+    finally:
+        if worker.pid is not None and worker.is_alive():
+            worker.terminate()
+            worker.join(3)
+        receive.close()
+        output.close()
 def load_source(name, path, monkeypatch):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)

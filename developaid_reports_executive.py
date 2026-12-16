@@ -412,17 +412,11 @@ def install(app, core) -> None:
 
     commentary.install(router, core, actor, store, payload, same_origin, PROFILE)
     def source_changed(project):
-        default = None
-        if project:
-            # Writers may supply a native slug or alias while the UI lists a
-            # display label. Match their canonical namespace, not spelling.
-            wanted = sources.params({'project': project, 'date': today(), 'period': 'week'}, existing_only=True)
-            for item in project_list():
-                candidate = sources.params({'project': item['project'], 'date': today(), 'period': 'week'}, existing_only=True)
-                if candidate['namespace'] == wanted['namespace']:
-                    default = candidate
-                    break
-        saved_core.changed(project, default=default)
+        # A Source write refreshes already requested reports, never admits an
+        # unrelated cold project. Building an unsolicited report can initialize
+        # authoritative read-side folders while another native consumer holds
+        # a strict Source pin. First viewer/startup retain their own admission.
+        saved_core.changed(project)
     cache_events.install(source_changed)
     # Resume persisted dirty hot contexts after a worker restart. No periodic
     # scan, external timer or unbounded historical prebuilding is installed.

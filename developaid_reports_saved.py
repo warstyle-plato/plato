@@ -274,22 +274,20 @@ class Cache:
             self._kick_locked()
             return key
 
-    def changed(self, project=None, *, default=None):
+    def changed(self, project=None):
         """Post-success event, never an upload/admission acknowledgement.
 
         All hot aliases are conservatively invalidated: the selected namespace
         can have been merged/retargeted. At most16 bounded contexts are touched.
-        No Source locks or recursive manifests are acquired by this callback.
+        This path never admits a cold context. No Source locks or recursive
+        manifests are acquired by this callback.
         """
+        if not (self.root / 'index.json').is_file():
+            return
         with self._locked():
             data = self._load()
-            if default is not None:
-                try:
-                    self._retire_obsolete(data, default['producer'])
-                    self._admit_locked(data, default, self.clock())
-                except SavedProblem as exc:
-                    if exc.code != 'capacity':
-                        raise
+            if not data['hot']:
+                return
             for entry in data['hot'].values():
                 entry['epoch'] += 1
                 if entry['state'] != 'building':

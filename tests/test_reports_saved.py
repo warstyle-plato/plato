@@ -196,6 +196,23 @@ class SavedTests(unittest.TestCase):
         path = self.root / 'builds'
         return len(path.read_text().splitlines()) if path.exists() else 0
 
+    def test_cold_source_event_never_creates_cache_or_starts_worker(self):
+        store = fixture_cache(self.root)
+        for project in ('Unknown', None):
+            store.changed(project)
+            self.assertFalse(store.root.exists())
+        with store._locked():
+            store._save(store._load())
+        index = store.root / 'index.json'
+        before = index.read_bytes() if index.exists() else None
+        def unexpected_worker():
+            self.fail('empty hot index started a worker')
+        store._kick_locked = unexpected_worker
+        for project in ('Unknown', None):
+            store.changed(project)
+        self.assertEqual(index.read_bytes() if index.exists() else None, before)
+        self.assertEqual(self.builds(), 0)
+
     def test_saved_hit_and_restart_do_not_recalculate_or_relabel_time(self):
         first = fixture_cache(self.root)
         ref = first.wait(params())['_saved_core']

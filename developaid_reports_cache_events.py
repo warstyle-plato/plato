@@ -11,20 +11,36 @@ import logging
 import contextvars
 import contextlib
 import inspect
+import os
 
 _handler = None
+_handler_pid = None
 _LOG = logging.getLogger(__name__)
 _pending = contextvars.ContextVar('executive_source_events', default=None)
 MAX_EVENT_PROJECTS = 16
 
 
 def install(handler):
-    global _handler
+    global _handler, _handler_pid
     _handler = handler
+    _handler_pid = os.getpid()
+
+
+def _after_fork_child():
+    # A parent app's closure can own live threads/file leases. A child must
+    # register its own native app callback before using it, and must not inherit
+    # a parent's partly collected notification scope.
+    global _handler, _handler_pid
+    _handler = _handler_pid = None
+    _pending.set(None)
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_after_fork_child)
 
 
 def notify_source_changed(project: str | None):
-    if _handler is not None:
+    if _handler is not None and _handler_pid == os.getpid():
         try:
             _handler(project if type(project) is str else None)
         except Exception:
@@ -35,6 +51,7 @@ def notify_source_changed(project: str | None):
 
 @contextlib.contextmanager
 def _scope():
+    owner_pid = os.getpid()
     queue = _pending.get()
     outermost = queue is None
     if outermost:
@@ -47,8 +64,9 @@ def _scope():
             _pending.reset(token)
             # Accepted inner writes can commit before outer presentation fails.
             # Flush only after all of that outer call's locks have unwound.
-            for project in ([None] if None in queue else sorted(queue)):
-                notify_source_changed(project)
+            if owner_pid == os.getpid():
+                for project in ([None] if None in queue else sorted(queue)):
+                    notify_source_changed(project)
 
 
 def after_source_write(*, project_position: int | None, project_keyword: str | None,
