@@ -72,11 +72,21 @@ class Store:
                  max_active: int | None = None, max_retained: int | None = None):
         self.root = root
         self.context_validator = context_validator
-        self.max_active = MAX_ACTIVE if max_active is None else max_active
-        self.max_retained = MAX_RETAINED if max_retained is None else max_retained
+        self._max_active = max_active
+        self._max_retained = max_retained
         if (type(self.max_active) is not int or not 1 <= self.max_active <= MAX_ACTIVE
                 or type(self.max_retained) is not int or not 1 <= self.max_retained <= MAX_RETAINED):
             raise ValueError('invalid server job capacity')
+
+    @property
+    def max_active(self) -> int:
+        # Legacy stores keep reading the current server policy at admission.
+        # Only an explicitly supplied per-store policy freezes this limit.
+        return MAX_ACTIVE if self._max_active is None else self._max_active
+
+    @property
+    def max_retained(self) -> int:
+        return MAX_RETAINED if self._max_retained is None else self._max_retained
 
     def _path(self, ticket: str, suffix: str) -> Path:
         if not TICKET.fullmatch(ticket):
