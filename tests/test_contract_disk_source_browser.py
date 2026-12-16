@@ -105,3 +105,96 @@ def test_economist_bulk_date_error_and_native_review_are_visible(width):
         expect(page.locator('#contractDiskList')).to_contain_text(native_reason)
         assert len(calls)==3 and not errors
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+
+
+@pytest.mark.parametrize('changed', [False, True])
+@pytest.mark.parametrize('mixed', [False, True, 'legal', 'legal_pair'])
+def test_selected_operational_acts_require_fresh_review_per_file(changed, mixed):
+    from playwright.sync_api import expect
+    with browser_page(390) as (page, responses, errors):
+        calls = []
+        entries = [dict(id=str(i)*64, sha256=str(i)*64, filename=f'КС-2 №{i}.pdf', family='pdf',
+                        locations=[dict(role='Экономист', kind='КС-2', path=f'/Test/{i}.pdf')],
+                        contract_id='a'*64, native_context=dict(correction_id='c'*64), status='new')
+                   for i in (1, 2)]
+        if mixed in ('legal', 'legal_pair'):
+            for i in range(2 if mixed == 'legal_pair' else 1):
+                entries[i].update(filename=f'Приложение {i}.pdf', locations=[
+                    dict(role='Юрист', kind='Документы договора', path=f'/Юрист/А/Б/{i}.pdf')])
+        if mixed != 'legal_pair' and mixed:
+            entries[1].update(filename='КС-2 №2.xlsx', family='act_book')
+            entries[1]['locations'][0]['path'] = '/Test/2.xlsx'
+
+        def handle(route):
+            body = route.request.post_data_json
+            name = urlparse(route.request.url).path.split('/')[-1]
+            calls.append(name)
+            n = calls.count('scan')
+            if name == 'scan':
+                current = entries if n == 1 else [dict(entries[0], status='already'),
+                          dict(entries[1], sha256='b'*64 if changed else entries[1]['sha256'])]
+                result = dict(revision=str(n)*64, entries=current, issues=[], missing_previous_files=[])
+            elif name == 'stage':
+                assert body['revision'] == str(n)*64 and body['item_ids'] == [str(n)*64]
+                result = dict(stage_token=str(n)*64, entries=[dict(entries[n-1], status='ready')])
+            else:
+                assert name == 'apply' and body['stage_token'] == str(n)*64
+                result = dict(entries=[dict(entries[n-1], status='imported')], review=[])
+            route.fulfill(json=dict(pending=False, ok=True, disk_source=dict(result, notice='Готово')))
+
+        page.route('**/monitor/contracts/disk/**', handle)
+        page.locator('#dataTab').click()
+        page.locator('#contractDiskUrl').fill('https://disk.yandex.ru/d/fixture-source')
+        page.locator('#contractDiskScan').click()
+        expect(page.locator('.contract-disk-choice')).to_have_count(2)
+        page.locator('#contractDiskSelectVisible').click()
+        page.locator('#contractDiskStage').click()
+        expect(page.locator('#contractDiskMsg')).to_contain_text('по одному')
+        page.locator('#contractDiskApply').click()
+        page.locator('#contractDiskNext').click(timeout=5000)
+        if changed:
+            expect(page.locator('#contractDiskMsg')).to_contain_text('изменились')
+            expect(page.locator('#contractDiskApply')).to_be_disabled()
+            assert calls == ['scan','stage','apply','scan']
+        else:
+            expect(page.locator('#contractDiskApply')).to_be_enabled()
+            assert calls == ['scan','stage','apply','scan','stage']
+            page.locator('#contractDiskApply').click()
+            expect(page.locator('#contractDiskApply')).to_be_disabled()
+            expect(page.locator('#contractDiskNext')).to_be_hidden()
+            assert calls == ['scan','stage','apply']*2
+        assert not errors
+
+
+def test_matching_act_advances_to_new_act_without_writing():
+    from playwright.sync_api import expect
+    with browser_page(390) as (page, responses, errors):
+        calls = []
+        entries = [dict(id=str(i)*64,sha256=str(i)*64,filename=f'КС-2 №{i}.pdf',family='pdf',
+                        locations=[dict(role='Экономист',kind='КС-2',path=f'/Test/{i}.pdf')],
+                        contract_id='a'*64,native_context=dict(correction_id='c'*64),status='new')
+                   for i in (1,2)]
+
+        def handle(route):
+            op = urlparse(route.request.url).path.split('/')[-1]
+            calls.append(op)
+            if op == 'scan':
+                result = dict(revision='a'*64,entries=entries,issues=[],missing_previous_files=[])
+            else:
+                assert op == 'stage'
+                n = calls.count('stage')
+                assert route.request.post_data_json['item_ids'] == [str(n)*64]
+                status = 'matching_act' if n == 1 else 'ready'
+                result = dict(stage_token=str(n)*64,entries=[dict(entries[n-1],status=status)])
+            route.fulfill(json=dict(pending=False,ok=True,disk_source=dict(result,notice='Проверено')))
+
+        page.route('**/monitor/contracts/disk/**',handle)
+        page.locator('#dataTab').click()
+        page.locator('#contractDiskUrl').fill('https://disk.yandex.ru/d/fixture-source')
+        page.locator('#contractDiskScan').click()
+        expect(page.locator('.contract-disk-choice')).to_have_count(2)
+        page.locator('#contractDiskSelectVisible').click()
+        page.locator('#contractDiskStage').click()
+        expect(page.locator('#contractDiskApply')).to_be_enabled()
+        expect(page.locator('#contractDiskSummary')).to_contain_text('Данные акта уже есть')
+        assert calls == ['scan','stage','stage'] and not errors
