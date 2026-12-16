@@ -14,6 +14,15 @@ from developaid_reports_inputs import Capture
 from developaid_reports_saved import Cache, SavedProblem, Uncacheable
 
 
+@pytest.fixture(autouse=True)
+def _capture_timing_records(caplog, monkeypatch):
+    # Earlier browser servers configure Uvicorn with propagation disabled.
+    # Capture this logger directly and exactly once; restore its handlers and
+    # propagation after each test. The native-console subprocess stays native.
+    monkeypatch.setattr(timing._LOG, 'handlers', [caplog.handler])
+    monkeypatch.setattr(timing._LOG, 'propagate', False)
+
+
 def records(caplog):
     return [json.loads(record.getMessage().removeprefix('Executive report timing '))
             for record in caplog.records if record.name == timing._LOG.name]
