@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 
 from developaid_reports_inputs import Ineligible, digest
+import developaid_reports_timing as timing
 
 SCHEMA = 'executive-saved-core-v1'
 MAX_HOT = 16
@@ -262,17 +263,21 @@ class Cache:
             handle.close()
             raise
 
+    @timing.measured('admission')
     def admit(self, params):
         """Register a bounded hot context. No Source reads or computations here."""
         with self._locked():
             data = self._load()
             self._retire_obsolete(data, params['producer'])
             key, entry = self._admit_locked(data, params, self.clock())
+            admission_state = entry['state']
             if entry['state'] in {'error', 'uncached'}:
                 entry.update(state='pending', epoch=entry['epoch'] + 1)
             self._save(data)
+            pending = sum(item['state'] in {'pending', 'building'} for item in data['hot'].values())
             self._kick_locked()
-            return key
+        timing.event('queue', state=admission_state, pending=pending)
+        return key
 
     def changed(self, project=None):
         """Post-success event, never an upload/admission acknowledgement.
@@ -311,11 +316,13 @@ class Cache:
             self._kick_locked()
             return recent
 
+    @timing.measured('wait')
     def wait(self, params, *, admitted=False):
         key = self._key(params) if admitted else self.admit(params)
         # This wait runs only in the existing asynchronous viewer job worker.
         # The shared builder owns all expensive work and drains Source events.
         event = threading.Event()
+        observed_state, observed_at = None, time.monotonic()
         while True:
             with self._locked():
                 data = self._load()
@@ -323,6 +330,11 @@ class Cache:
                 if entry is None or entry['params'] != params:
                     raise SavedProblem('capacity')
                 state, ref = entry['state'], entry.get('ready')
+            if state != observed_state:
+                now = time.monotonic()
+                if observed_state is not None:
+                    timing.event('wait_state', state=observed_state, seconds=now - observed_at)
+                observed_state, observed_at = state, now
             if state in {'ready', 'uncached'} and ref:
                 try:
                     self.read(ref, params=params, pin=True)
@@ -387,12 +399,14 @@ class Cache:
             raise SavedProblem('source_changed')
         return item
 
+    @timing.measured('read')
     def read(self, ref, *, params, pin=False):
         """Freshness and JSON decoding are outside both global metadata locks."""
         key = self._key(params)
         if not isinstance(ref, dict) or ref.get('key') != key:
             raise SavedProblem('source_changed')
-        before = self.capture(params)
+        with timing.span('read_capture_before'):
+            before = self.capture(params)
         if before.digest != ref.get('generation'):
             raise SavedProblem('source_changed')
         with self._locked():
@@ -423,17 +437,19 @@ class Cache:
                 data['artifacts'][ref['artifact']]['pinned_until'] = max(
                     item.get('pinned_until', 0), self.clock() + self.reference_seconds)
                 self._save(data)
-        with handle:
-            raw = handle.read(self.max_artifact + 1)
-        if len(raw) != item['bytes'] or hashlib.sha256(raw).hexdigest() != item['sha256']:
-            self._corrupt(ref, observed)
-            raise SavedProblem('source_changed')
-        try:
-            value = json.loads(raw)
-        except (ValueError, RecursionError):
-            self._corrupt(ref, observed)
-            raise SavedProblem('source_changed') from None
-        after = self.capture(params)
+        with timing.span('artifact_decode'):
+            with handle:
+                raw = handle.read(self.max_artifact + 1)
+            if len(raw) != item['bytes'] or hashlib.sha256(raw).hexdigest() != item['sha256']:
+                self._corrupt(ref, observed)
+                raise SavedProblem('source_changed')
+            try:
+                value = json.loads(raw)
+            except (ValueError, RecursionError):
+                self._corrupt(ref, observed)
+                raise SavedProblem('source_changed') from None
+        with timing.span('read_capture_after'):
+            after = self.capture(params)
         if after != before:
             raise SavedProblem('source_changed')
         with self._locked():
@@ -448,6 +464,7 @@ class Cache:
             self._save(data)
         return value
 
+    @timing.measured('drain')
     def _drain(self, lease):
         """One global native worker; completion drains the newest dirty intent.
 
@@ -473,8 +490,10 @@ class Cache:
                         entry.update(attempt_epoch=epoch, self_retries=0)
                     entry.update(state='building', attempted=self.clock())
                     self._save(data)
+                timing.event('queue', state='building', pending=len(pending))
                 try:
-                    self.normalize(params)
+                    with timing.span('normalize'):
+                        self.normalize(params)
                     # Existing legal initialization may commit authoritative
                     # seeded cases and emit native Source events. Adopt that
                     # newest requested epoch BEFORE pinning/building; none of
@@ -488,7 +507,8 @@ class Cache:
                         if entry.get('attempt_epoch') != epoch:
                             entry.update(attempt_epoch=epoch, self_retries=0)
                         self._save(data)
-                    before = self.capture(params)
+                    with timing.span('build_capture_before'):
+                        before = self.capture(params)
                     # A post-commit event may not change relevant bytes. Avoid
                     # recalculation after proving those complete inputs equal.
                     with self._locked():
@@ -497,15 +517,20 @@ class Cache:
                         existing = data['artifacts'].get((ready or {}).get('artifact'))
                         if existing and self.clock() < existing['created']:
                             raise SavedProblem('clock_changed')
-                        if (ready and existing and existing.get('reusable', True)
-                                and ready['generation'] == before.digest
-                                and data['hot'][key]['epoch'] == epoch):
+                        reused = bool(ready and existing and existing.get('reusable', True)
+                                      and ready['generation'] == before.digest
+                                      and data['hot'][key]['epoch'] == epoch)
+                        if reused:
                             data['hot'][key].update(state='ready', completed=epoch)
                             self._save(data)
-                            continue
-                        self._prune(data, self.clock(), reserve=self.max_artifact)
-                        self._save(data)
-                    value = self.build(params)
+                        else:
+                            self._prune(data, self.clock(), reserve=self.max_artifact)
+                            self._save(data)
+                    if reused:
+                        timing.event('cache_hit', cacheable=True)
+                        continue
+                    with timing.span('native_build'):
+                        value = self.build(params)
                     reusable = not isinstance(value, Uncacheable)
                     if not reusable:
                         value = value.value
@@ -513,7 +538,8 @@ class Cache:
                                      separators=(',', ':')).encode()
                     if not 0 < len(raw) <= self.max_artifact:
                         raise SavedProblem('result_too_large')
-                    after = self.capture(params)
+                    with timing.span('build_capture_after'):
+                        after = self.capture(params)
                     if before != after:
                         raise SavedProblem('source_changed')
                     sha256 = hashlib.sha256(raw).hexdigest()
@@ -537,6 +563,7 @@ class Cache:
                         entry.update(ready=ref, state='ready' if reusable else 'uncached', completed=epoch)
                         entry.pop('failure', None)
                         self._save(data)
+                    timing.event('build_result', state='ready' if reusable else 'uncached', cacheable=reusable)
                 except Exception as exc:
                     code = ('ineligible' if isinstance(exc, Ineligible) else
                             exc.code if isinstance(exc, SavedProblem) else 'builder_failed')
@@ -551,5 +578,6 @@ class Cache:
                             entry.update(state='pending' if newer or retry else 'error',
                                          failure=code, completed=epoch)
                             self._save(data)
+                    timing.event('build_result', state=entry['state'] if entry else 'other', failures=[code])
         finally:
             lease.close()
