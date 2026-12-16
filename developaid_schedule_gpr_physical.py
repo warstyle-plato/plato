@@ -6,6 +6,8 @@ and the complete explicit work scope; a name or contractor alone is not enough.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import json
@@ -677,6 +679,7 @@ def catalog(project, cut, query="", offset=0):
                                                    automatic=state["automatic_mapping"]), state))
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project, source_kind, source_sha256, snapshot_id, revision, configuration):
     if source_kind != SOURCE_KIND:
         raise PhysicalProblem("Выберите работу утверждённого ГПР; привязки MS Project не применяются.")
@@ -749,6 +752,8 @@ def build(project, cut):
                     source_reason=source["reason"], source_calendar_missing=source.get("calendar_missing") or [],
                     available_corpus=source.get("available_corpus"))
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('gpr_physical_sources')
         return {"state": "unknown", "basis": "gpr", "tasks": [], "seeds": {}, "actual_finishes": {},
                 "physical_evidence": False, "binding_state": "unavailable",
                 "evidence_status": {"state": "unavailable", "archive": "unknown", "mapping": "unavailable",

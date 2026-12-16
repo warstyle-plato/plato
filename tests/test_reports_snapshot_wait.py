@@ -41,7 +41,8 @@ def viewer():
         page.add_init_script("""(() => {
           const nativeFetch = window.fetch;
           const state = window.__reportsJob = {readyAfter: 276000, starts: [], polls: [], held: [],
-            holdResults: false, holdAdmission: false, authorized: true, sessionStatus: 200, failure: null, fault: null};
+            holdResults: false, holdAdmission: false, authorized: true, sessionStatus: 200, failure: null, fault: null,
+            lazyMarket: false, marketStarts: [], marketHeld: [], holdMarket: false, marketReady: false};
           const response = (data, status = 200) => new Response(JSON.stringify(data), {
             status, headers: {'Content-Type': 'application/json'}});
           const ready = (job) => {
@@ -52,6 +53,7 @@ def viewer():
             if (state.fault === 'missing_section') delete result.sections.market;
             if (state.fault === 'unknown_pending') result.pending = null;
             if (state.fault === 'wrong_context') result.date = '2026-12-01';
+            if (state.lazyMarket) result.sections.market = {state: 'loading', html: '<p>Рынок открывается отдельно</p>'};
             return result;
           };
           window.fetch = (input, options = {}) => {
@@ -73,6 +75,18 @@ def viewer():
               });
               return Promise.resolve(response(state.readyAfter === 0 ? ready(job)
                 : {pending: true, ticket: job.ticket, detail: 'Собираю сводку.'}, state.readyAfter === 0 ? 200 : 202));
+            }
+            if (name === 'market') {
+              const job = {ticket: 'market-' + (state.marketStarts.length + 1), core_ticket: body.core_ticket};
+              state.marketStarts.push(job);
+              return Promise.resolve(response({pending: true, ...job}, 202));
+            }
+            if (name === 'market/result') {
+              const job = state.marketStarts.find(item => item.ticket === body.ticket);
+              const value = {pending: false, ...job, market: {state: 'ok',
+                html: '<p data-ready-market="' + job.ticket + '">' + job.core_ticket + '</p>'}};
+              if (state.holdMarket) return new Promise(resolve => state.marketHeld.push(() => resolve(response(value))));
+              return Promise.resolve(state.marketReady ? response(value) : response({pending: true, ...job}, 202));
             }
             if (name === 'result') {
               state.polls.push(body.ticket);
@@ -112,7 +126,7 @@ def start(page, expect):
 
 def soft_wait(page, expect):
     page.clock.fast_forward(120001)
-    expect(page.locator('#reportsLoadingMessage')).to_contain_text('Сводка ещё собирается')
+    expect(page.locator('#reportsLoadingMessage')).to_contain_text('Первый отчёт ещё готовится')
     expect(page.locator('#reportsCancelLoading')).to_be_visible()
     expect(page.locator('#reportsCancelLoading')).to_be_enabled()
     expect(page.locator('#reportsProgressText')).to_have_text('25%')
@@ -147,6 +161,63 @@ def test_fast_snapshot_does_not_leave_a_soft_warning_or_timeout(viewer):
     expect(page.locator('#reportsLoading')).to_be_hidden()
     expect(page.locator('#reportsFailure')).to_be_hidden()
     assert page.evaluate('window.__reportsJob.starts.length') == 1
+
+
+def test_saved_core_is_visible_before_lazy_market_and_market_refresh_does_not_reload_core(viewer):
+    page, expect = viewer
+    page.evaluate('Object.assign(window.__reportsJob, {readyAfter: 0, lazyMarket: true, marketReady: true})')
+    page.locator('#reportsLoad').click()
+    expect(page.locator('#reportsNavigation')).to_be_visible()
+    expect(page.locator('[data-ready-section="report"]')).to_be_visible()
+    assert page.evaluate('window.__reportsJob.marketStarts.length') == 0
+    page.locator('#reportsNavigation a[data-section="market"]').click()
+    expect(page.locator('#reportsContent-market')).to_have_attribute('data-state', 'loading')
+    page.clock.run_for(1201)
+    expect(page.locator('[data-ready-market="market-1"]')).to_have_text('ticket-1')
+    page.locator('[data-executive-market-refresh]').click()
+    page.clock.run_for(1201)
+    expect(page.locator('[data-ready-market="market-2"]')).to_have_text('ticket-1')
+    assert page.evaluate('window.__reportsJob.starts.length') == 1
+    assert page.evaluate('window.__reportsJob.marketStarts.length') == 2
+
+
+def test_late_market_response_after_project_change_cannot_replace_new_core(viewer):
+    page, expect = viewer
+    page.evaluate('Object.assign(window.__reportsJob, {readyAfter: 0, lazyMarket: true, holdMarket: true})')
+    page.locator('#reportsLoad').click()
+    expect(page.locator('#reportsNavigation')).to_be_visible()
+    page.locator('#reportsNavigation a[data-section="market"]').click()
+    page.wait_for_function('window.__reportsJob.marketStarts.length === 1')
+    page.clock.run_for(1201)
+    page.wait_for_function('window.__reportsJob.marketHeld.length === 1')
+    assert page.evaluate('window.__reportsJob.marketHeld.length') == 1
+    page.locator('#reportsChangeProject').click()
+    page.locator('#reportsProject').select_option('Второй учебный')
+    page.locator('#reportsLoad').click()
+    expect(page.locator('[data-ready-section="report"]')).to_have_text('ticket-2_report')
+    page.evaluate('window.__reportsJob.marketHeld.shift()()')
+    page.clock.run_for(1)
+    expect(page.locator('[data-ready-section="report"]')).to_have_text('ticket-2_report')
+    assert page.locator('[data-ready-market]').count() == 0
+
+
+def test_market_timeout_ends_even_ignored_abort_and_core_remains_usable(viewer):
+    page, expect = viewer
+    page.evaluate('Object.assign(window.__reportsJob, {readyAfter: 0, lazyMarket: true, holdMarket: true})')
+    page.locator('#reportsLoad').click()
+    expect(page.locator('#reportsNavigation')).to_be_visible()
+    page.locator('#reportsNavigation a[data-section="market"]').click()
+    page.wait_for_function('window.__reportsJob.marketStarts.length === 1')
+    page.clock.run_for(1201)
+    page.wait_for_function('window.__reportsJob.marketHeld.length === 1')
+    page.clock.fast_forward(45001)
+    expect(page.locator('#reportsContent-market')).to_have_attribute('data-state', 'error')
+    expect(page.locator('[data-executive-market-refresh]')).to_be_enabled()
+    page.evaluate('window.__reportsJob.marketHeld.shift()()')
+    page.clock.run_for(1)
+    expect(page.locator('#reportsContent-market')).to_have_attribute('data-state', 'error')
+    page.locator('#reportsNavigation a[data-section="report"]').click()
+    expect(page.locator('[data-ready-section="report"]')).to_have_text('ticket-1_report')
 
 
 def test_unconfirmed_admission_does_not_claim_a_server_job_is_building(viewer):

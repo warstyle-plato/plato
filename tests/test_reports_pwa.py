@@ -130,7 +130,7 @@ def snapshot_app(client,monkeypatch,tmp_path):
             'file_name': 'Учебная финмодель.xlsx', 'taken_at': '2026-10-01',
             'uploaded_at': '2026-10-02T12:00:00+03:00', 'source_sha256': hashlib.sha256(model).hexdigest()}))
     calls=[]
-    def build(project, period, date, *, executive_photos=False):
+    def build(project, period, date, *, executive_photos=False, cache_failures=None):
         calls.append((project,period,date))
         value=copy.deepcopy(built)
         value.update(project=project,kind=period,end=date)
@@ -154,6 +154,10 @@ def snapshot_app(client,monkeypatch,tmp_path):
     granted=client.post('/access/admin/reports',json={
         'key':'pwa-admin-test-password','chat':USER,'allowed':True})
     assert granted.status_code==200
+    # The installed cache requires a complete image identity. Set it after
+    # generated source setup, before any viewer read, so setup-time refreshes
+    # cannot race the renderer/provider stubs installed above.
+    monkeypatch.setattr(main_registry.core,'COMMIT','a' * 40)
     return client.app,calls,built,PROJECT
 
 
@@ -513,7 +517,8 @@ def test_mobile_pending_snapshot_can_be_cancelled_and_times_out(snapshot_app):
         page.get_by_role('button', name='Загрузить', exact=True).click()
         expect(page.locator('#reportsProgressText')).to_have_text('25%')
         page.clock.fast_forward(120001)
-        expect(page.locator('#reportsLoadingMessage')).to_contain_text('Сводка ещё собирается')
+        expect(page.locator('#reportsLoadingMessage')).to_have_text(
+            'Первый отчёт ещё готовится. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.')
         expect(page.locator('#reportsFailure')).to_be_hidden()
         expect(page.locator('#reportsCancelLoading')).to_be_visible()
         page.clock.fast_forward(480000)

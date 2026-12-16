@@ -4,6 +4,8 @@ Scan -> download/native preflight -> explicit apply. No cron, remote writes,
 source removal, signature confirmation, or filename-based financial identity.
 """
 from __future__ import annotations
+
+from developaid_reports_cache_events import after_source_write
 import datetime as dt
 import hashlib
 import io
@@ -628,6 +630,7 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
     return dict(stage_token=token,scope=view['scope'],scope_notice=scope_notice(view['scope']),
                 entries=checked,counts=counts,notice=notice)
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=None,book_commit=None):
     need(isinstance(stage_token,str) and HASH.fullmatch(stage_token), 'Номер проверки файлов неверен.')
     import developaid_contract_files as files

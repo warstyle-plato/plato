@@ -22,6 +22,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import base64
 import datetime
 import fcntl
@@ -86,6 +88,7 @@ def _is_image(data: bytes) -> bool:
     return data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n"
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('duplicate', False))
 def store(project: str, data: bytes, photo_id: str, day: str, author: str = "",
           caption: str = "", at: str = "", message_id: int = 0) -> dict[str, Any]:
     """Положить снимок из чата. Повтор того же снимка — не новая запись."""
@@ -120,6 +123,7 @@ def store(project: str, data: bytes, photo_id: str, day: str, author: str = "",
     return entry
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def select(project: str, photo_id: str, chosen: bool, by: str) -> dict[str, Any]:
     """Отметить фото для сводки или снять отметку. Каждая отметка — строка журнала."""
     if type(chosen) is not bool:

@@ -42,6 +42,8 @@
   let financeRevokeTimer;
   let financePresentation = {refresh() {}, cleanup() {}};
   let commentaryRequest;
+  let marketRequest;
+  let marketEpoch = 0;
   let commentaryEpoch = 0;
   let commentaryResult;
   let commentarySnapshotTicket;
@@ -98,6 +100,78 @@
         : $('reportBox').querySelector('[data-executive-finance-open]') || $('reportsFinanceOpen');
       target.focus({preventScroll: financeView});
     }
+    if (key === 'market' && bundle?.sections?.market?.state === 'loading') requestMarket();
+  }
+  function cancelMarket() {
+    marketEpoch += 1;
+    marketRequest?.abort();
+    marketRequest = undefined;
+  }
+  function renderMarket(item) {
+    const node = content('market');
+    node.innerHTML = typeof item?.html === 'string' ? item.html : '';
+    containReportTables(node);
+    node.dataset.state = item?.state || 'missing';
+    const note = document.createElement('p');
+    note.className = 'missing';
+    note.textContent = 'Даты рыночных источников указаны в отчёте. Если дата источника отсутствует, его актуальность не подтверждена.';
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.dataset.executiveMarketRefresh = '';
+    refresh.textContent = 'Обновить рыночные данные';
+    refresh.disabled = item?.state === 'loading';
+    node.append(note, refresh);
+  }
+  async function requestMarket() {
+    if (!authenticated || !authorized || !bundle || marketRequest) return;
+    cancelMarket();
+    const current = epoch;
+    const currentMarket = marketEpoch;
+    const currentBundle = bundle;
+    const controller = new AbortController();
+    marketRequest = controller;
+    const isCurrent = () => authenticated && authorized && epoch === current && marketEpoch === currentMarket
+      && bundle === currentBundle && !controller.signal.aborted;
+    renderMarket({state: 'loading', html: '<p class="missing">Загружаем рыночные данные. Сводка и финансовые расчёты доступны.</p>'});
+    const timer = setTimeout(() => controller.abort(), 45000);
+    let stop;
+    const interrupted = new Promise((resolve, reject) => {
+      stop = () => reject(new DOMException('Aborted', 'AbortError'));
+      controller.signal.addEventListener('abort', stop, {once: true});
+    });
+    try {
+      await Promise.race([interrupted, (async () => {
+        let data = await api('market', {body: {core_ticket: currentBundle.ticket}, signal: controller.signal});
+        if (!isCurrent()) return;
+        const ticket = data.ticket;
+        if (typeof ticket !== 'string' || data.core_ticket !== currentBundle.ticket) throw new Error('Рыночный отчёт относится к другой сводке. Откройте раздел заново.');
+        while (data.pending === true) {
+          await waitForResult(controller.signal);
+          if (!isCurrent()) return;
+          data = await api('market/result', {body: {ticket, core_ticket: currentBundle.ticket}, signal: controller.signal});
+          if (!isCurrent()) return;
+          if (data.ticket !== ticket || data.core_ticket !== currentBundle.ticket) throw new Error('Рыночный отчёт относится к другой сводке. Откройте раздел заново.');
+        }
+        if (!isCurrent()) return;
+        if (data.pending !== false || !data.market || typeof data.market.html !== 'string') throw new Error('Рыночный отчёт не получен. Повторите запрос.');
+        currentBundle.sections.market = data.market;
+        renderMarket(data.market);
+      })()]);
+    } catch (error) {
+      if (epoch !== current || marketEpoch !== currentMarket || bundle !== currentBundle) return;
+      if (handleAccessFailure(error)) return;
+      const message = controller.signal.aborted ? 'Источник рынка не ответил вовремя. Сводка и финансовые расчёты доступны.' : errorMessage(error);
+      const node = document.createElement('p');
+      node.className = 'missing';
+      node.textContent = message;
+      const item = {state: 'error', html: node.outerHTML};
+      currentBundle.sections.market = item;
+      renderMarket(item);
+    } finally {
+      clearTimeout(timer);
+      controller.signal.removeEventListener('abort', stop);
+      if (epoch === current && marketEpoch === currentMarket) marketRequest = undefined;
+    }
   }
   function cancelFinanceDownload() {
     financeRequestEpoch += 1;
@@ -140,6 +214,7 @@
     activeRequest = undefined;
     cancelFinanceDownload();
     cancelCommentary();
+    cancelMarket();
     return epoch;
   }
   function setProgress(value) {
@@ -897,7 +972,7 @@
     activeRequest = controller;
     $('reportsContext').hidden = true;
     $('reportsLoading').hidden = false;
-    $('reportsLoadingMessage').textContent = 'Загружаем сводку, ГПР, бюджет, продажи и рынок.';
+    $('reportsLoadingMessage').textContent = 'Загружаем сохранённую сводку проекта. Рынок открывается отдельно.';
     $('reportsResults').setAttribute('aria-busy', 'true');
     const softDeadline = Date.now() + SNAPSHOT_SOFT_WAIT_MS;
     const deadline = Date.now() + SNAPSHOT_HARD_WAIT_MS;
@@ -907,7 +982,7 @@
       if (current !== epoch || controller.signal.aborted) return;
       if (Date.now() >= softDeadline) {
         $('reportsLoadingMessage').textContent = accepted
-          ? 'Сводка ещё собирается. Все разделы появятся вместе. Можно продолжить ожидание или вернуться к параметрам.'
+          ? 'Первый отчёт ещё готовится. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.'
           : 'Сервер пока не подтвердил подготовку сводки. Можно продолжить ожидание или вернуться к параметрам.';
       } else if (typeof detail === 'string' && detail) $('reportsLoadingMessage').textContent = detail;
     };
@@ -982,6 +1057,11 @@
   $('reportsHome').addEventListener('click', (event) => { if (authenticated && authorized) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
   $('reportsChangeProject').addEventListener('click', () => { invalidate(); requestedContext = undefined; clearResults(); selectSection('report', {history: true, scroll: true}); $('reportsProject').focus(); });
   $('reportsResults').addEventListener('click', (event) => {
+    if (event.target.closest('[data-executive-market-refresh]')) {
+      event.preventDefault();
+      requestMarket();
+      return;
+    }
     const finance = event.target.closest('[data-executive-finance-open]');
     if (finance && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();

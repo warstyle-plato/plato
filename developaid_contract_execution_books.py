@@ -5,6 +5,8 @@ Only the execution inputs are selected; every original import stays intact.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import contextvars
 import copy
@@ -377,6 +379,7 @@ def _append(project, current, event):
         failed='Выбор накопительной не сохранён. Обновите проверку.')
 
 
+@after_source_write(project_position=0, project_keyword='project')
 @store.in_namespace
 def confirm(project, contract_id, cut, *, book_token, expected_revision, expected_head,
             inventory_sha256, preview_sha256, note, actor):

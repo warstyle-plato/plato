@@ -6,6 +6,8 @@ renamed when a later cumulative archive supplies the same legal identity.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import datetime as dt
 import fcntl
@@ -260,6 +262,7 @@ def _verify_native_source(project, source, content, *, allow_missing=False):
     return persisted is None, metadata is None
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('already', False))
 def commit(project, content, *, filename, expected_revision, preview_token, actor, **claims):
     import developaid_contract_files as files
     with _locked(project):
