@@ -217,9 +217,11 @@
     cancelMarket();
     return epoch;
   }
-  function setProgress(value) {
-    $('reportsProgress').value = value;
-    $('reportsProgressText').textContent = String(value) + '%';
+  function setProgress(value, label) {
+    // The server exposes readiness, not a measurable completion percentage.
+    if (value === null) $('reportsProgress').removeAttribute('value');
+    else $('reportsProgress').value = value;
+    $('reportsProgressText').textContent = label || String(value) + '%';
   }
   function clearResults() {
     financePresentation.cleanup();
@@ -248,7 +250,8 @@
     $('reportsProjectCurrent').hidden = true;
     $('reportsSectionHeading').hidden = true;
     $('reportsNavigation').hidden = true;
-    setProgress(0);
+    setProgress(null, 'Запрашиваем отчёт');
+    $('reportsLoadingElapsed').textContent = '';
     $('reportsResults').hidden = true;
     $('reportsLoading').hidden = true;
     $('reportsFailure').hidden = true;
@@ -1006,6 +1009,14 @@
     activeRequest = controller;
     $('reportsContext').hidden = true;
     $('reportsLoading').hidden = false;
+    const started = Date.now();
+    const updateElapsed = () => {
+      if (current !== epoch || controller.signal.aborted) return;
+      const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+      $('reportsLoadingElapsed').textContent = 'Прошло ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    };
+    updateElapsed();
+    const elapsedTimer = setInterval(updateElapsed, 1000);
     $('reportsLoadingMessage').textContent = 'Загружаем сохранённую сводку проекта. Рынок открывается отдельно.';
     $('reportsResults').setAttribute('aria-busy', 'true');
     const softDeadline = Date.now() + SNAPSHOT_SOFT_WAIT_MS;
@@ -1016,7 +1027,7 @@
       if (current !== epoch || controller.signal.aborted) return;
       if (Date.now() >= softDeadline) {
         $('reportsLoadingMessage').textContent = accepted
-          ? 'Первый отчёт ещё готовится. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.'
+          ? 'Отчёт ещё готовится на сервере. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.'
           : 'Сервер пока не подтвердил подготовку сводки. Можно продолжить ожидание или вернуться к параметрам.';
       } else if (typeof detail === 'string' && detail) $('reportsLoadingMessage').textContent = detail;
     };
@@ -1040,7 +1051,7 @@
         const ticket = data.ticket;
         if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
         accepted = true;
-        setProgress(25);
+        setProgress(null, 'Сервер готовит отчёт');
         while (data.pending === true) {
           updateWaitingMessage(data.detail);
           await waitForResult(controller.signal);
@@ -1054,7 +1065,7 @@
           || !Array.from(sections.keys()).every((key) => Object.prototype.hasOwnProperty.call(data.sections, key))) {
           throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
         }
-        setProgress(75);
+        setProgress(null, 'Отображаем отчёт');
         renderBundle(data);
       })()]);
     } catch (error) {
@@ -1066,6 +1077,7 @@
     } finally {
       clearTimeout(softTimer);
       clearTimeout(timer);
+      clearInterval(elapsedTimer);
       controller.signal.removeEventListener('abort', stop);
       if (current === epoch) { activeRequest = undefined; $('reportsResults').removeAttribute('aria-busy'); }
     }

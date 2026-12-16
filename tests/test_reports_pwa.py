@@ -509,7 +509,7 @@ def test_mobile_pending_snapshot_can_be_cancelled_and_times_out(snapshot_app):
             status=202, json={'pending': True, 'ticket': 'test-ticket'}))
 
         page.get_by_role('button', name='Загрузить', exact=True).click()
-        expect(page.locator('#reportsProgressText')).to_have_text('25%')
+        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
         page.get_by_role('button', name='Вернуться к параметрам', exact=True).click()
         expect(page.locator('#reportsContext')).to_be_visible()
         expect(page.locator('#reportsLoading')).to_be_hidden()
@@ -517,10 +517,10 @@ def test_mobile_pending_snapshot_can_be_cancelled_and_times_out(snapshot_app):
 
         page.clock.install()
         page.get_by_role('button', name='Загрузить', exact=True).click()
-        expect(page.locator('#reportsProgressText')).to_have_text('25%')
+        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
         page.clock.fast_forward(120001)
         expect(page.locator('#reportsLoadingMessage')).to_have_text(
-            'Первый отчёт ещё готовится. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.')
+            'Отчёт ещё готовится на сервере. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.')
         expect(page.locator('#reportsFailure')).to_be_hidden()
         expect(page.locator('#reportsCancelLoading')).to_be_visible()
         page.clock.fast_forward(480000)

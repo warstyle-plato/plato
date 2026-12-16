@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from urllib.parse import urlparse
 
 import pytest
@@ -120,16 +121,20 @@ def viewer():
 
 def start(page, expect):
     page.locator('#reportsLoad').click()
-    expect(page.locator('#reportsProgressText')).to_have_text('25%')
+    expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
+    assert not page.locator('#reportsProgress').evaluate("node => node.hasAttribute('value')")
+    expect(page.locator('#reportsLoadingElapsed')).to_have_text('Прошло 0:00')
     expect(page.locator('#reportsNavigation')).to_be_hidden()
 
 
 def soft_wait(page, expect):
     page.clock.fast_forward(120001)
-    expect(page.locator('#reportsLoadingMessage')).to_contain_text('Первый отчёт ещё готовится')
+    expect(page.locator('#reportsLoadingMessage')).to_contain_text('Отчёт ещё готовится на сервере')
     expect(page.locator('#reportsCancelLoading')).to_be_visible()
     expect(page.locator('#reportsCancelLoading')).to_be_enabled()
-    expect(page.locator('#reportsProgressText')).to_have_text('25%')
+    expect(page.locator('#reportsLoadingElapsed')).to_have_text(re.compile(r'^Прошло 2:[0-5][0-9]$'))
+    assert not page.locator('#reportsProgress').evaluate("node => node.hasAttribute('value')")
+    expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
     expect(page.locator('#reportsFailure')).to_be_hidden()
     expect(page.locator('#reportsNavigation')).to_be_hidden()
 
@@ -149,6 +154,9 @@ def test_mobile_wait_keeps_one_ticket_until_all_five_sections_are_ready_after_27
     assert page.evaluate('window.__reportsJob.starts.length') == 1
     assert page.evaluate('window.__reportsJob.polls.every(ticket => ticket === "ticket-1")')
     assert page.evaluate('localStorage.length + sessionStorage.length') == 0
+    elapsed = page.locator('#reportsLoadingElapsed').text_content()
+    page.clock.fast_forward(600001)
+    assert page.locator('#reportsLoadingElapsed').text_content() == elapsed
 
 
 def test_fast_snapshot_does_not_leave_a_soft_warning_or_timeout(viewer):
@@ -310,7 +318,7 @@ def test_unconfirmed_admission_does_not_claim_a_server_job_is_building(viewer):
     page.locator('#reportsLoad').click()
     page.clock.fast_forward(120001)
     expect(page.locator('#reportsLoadingMessage')).to_contain_text('Сервер пока не подтвердил')
-    expect(page.locator('#reportsProgressText')).to_have_text('0%')
+    expect(page.locator('#reportsProgressText')).to_have_text('Запрашиваем отчёт')
     page.locator('#reportsCancelLoading').click()
     page.evaluate('window.__reportsJob.held.shift()()')
     page.clock.run_for(1)
