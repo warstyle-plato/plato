@@ -66,6 +66,48 @@ def test_mobile_columns_keep_values_and_primary_fields_and_restore_source_widths
         browser.close()
 
 
+def test_legacy_media_query_list_updates_columns_and_removes_its_listeners():
+    api, launcher = _browser()
+    with api.sync_playwright() as p:
+        browser = launcher.launch(p, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        # Empty merged cells cross a spacer column, so the media callback must
+        # restore their original span when the viewport becomes wide.
+        page.set_content('''<main><table class="executive-approved-report">
+          <colgroup><col data-source-column="A"><col data-source-column="B"><col data-source-column="C"></colgroup>
+          <tr><td data-source-cell="A1" colspan="3"></td></tr>
+          <tr><td data-source-cell="A2">Показатель</td><td data-source-cell="B2"></td><td data-source-cell="C2">10</td></tr>
+          </table></main>''')
+        page.evaluate("""() => {
+          const nativeMatchMedia = window.matchMedia.bind(window);
+          window.legacyMedia = {listeners: new Set(), changes: 0};
+          window.matchMedia = query => {
+            const native = nativeMatchMedia(query), handlers = new Map();
+            return {get matches() { return native.matches; },
+              addListener(callback) {
+                const handler = event => { legacyMedia.changes++; callback(event); };
+                handlers.set(callback, handler); legacyMedia.listeners.add(callback);
+                native.addEventListener('change', handler);
+              },
+              removeListener(callback) {
+                native.removeEventListener('change', handlers.get(callback));
+                handlers.delete(callback); legacyMedia.listeners.delete(callback);
+              }};
+          };
+        }""")
+        page.add_script_tag(content=_function('prepareFinanceTables', '\n  function renderFinanceModel('))
+        page.evaluate('window.view = prepareFinanceTables(document.querySelector("main"))')
+        assert page.evaluate('legacyMedia.listeners.size') > 0
+        spans = page.locator('[data-finance-original-colspan]')
+        assert spans.evaluate_all('(cells) => cells.some(c => c.colSpan < Number(c.dataset.financeOriginalColspan))')
+        page.set_viewport_size({'width': 1200, 'height': 844})
+        page.wait_for_function('legacyMedia.changes > 0')
+        assert spans.evaluate_all('(cells) => cells.every(c => c.colSpan === Number(c.dataset.financeOriginalColspan))')
+        page.evaluate('view.cleanup()')
+        assert page.evaluate('legacyMedia.listeners.size') == 0
+        browser.close()
+
+
 def test_formatted_hidden_zero_and_nonempty_merged_spans_are_never_empty_columns():
     def mutate(wb, ws):
         ws['A28'] = 0; ws['A28'].number_format = '0.0;0.0;""'

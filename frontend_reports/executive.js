@@ -355,18 +355,43 @@
     } else showLogin(error.message, true);
     return true;
   }
+  class ReportsTransportError extends Error {}
+  async function readResponseBody(response, format) {
+    try { return await response[format](); }
+    catch (error) {
+      if (error instanceof TypeError) throw new ReportsTransportError();
+      throw error;
+    }
+  }
   async function api(path, {body, signal, raw = false} = {}) {
-    const response = await fetch('/reports/api/' + path, {
+    const options = {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal,
       headers: body === undefined ? {Accept: 'application/json'} : {'Content-Type': 'application/json', Accept: raw ? 'application/octet-stream' : 'application/json'},
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
-    });
+    };
+    let response;
+    try { response = await fetch('/reports/api/' + path, options); }
+    catch (error) {
+      if (error instanceof TypeError) throw new ReportsTransportError();
+      throw error;
+    }
     if (response.ok && raw) return response;
-    const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
+    let data = {};
+    if (response.status !== 204) {
+      try { data = await readResponseBody(response, 'json'); }
+      catch (error) {
+        if (error.name === 'AbortError') throw error;
+        // A known HTTP error still carries its access/status meaning when its body is unreadable.
+        if (response.ok) {
+          if (error instanceof ReportsTransportError) throw error;
+          throw new Error('Сервер вернул некорректный ответ. Повторите загрузку.');
+        }
+      }
+    }
     if (!response.ok) {
-      const error = new Error(typeof data.detail === 'string' ? data.detail : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+      const error = new Error(typeof data?.detail === 'string' ? data.detail : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
       error.status = response.status;
-      error.code = data.code;
+      error.code = data?.code;
       throw error;
     }
     return data;
@@ -523,7 +548,8 @@
     });
   }
   function errorMessage(error) {
-    return error instanceof TypeError ? 'Нет связи с сервером. Проверьте подключение и повторите загрузку.' : error.message;
+    if (error instanceof ReportsTransportError) return 'Нет связи с сервером. Проверьте подключение и повторите загрузку.';
+    return error instanceof TypeError ? 'Не удалось отобразить данные. Повторите загрузку.' : error.message;
   }
   function expired() { showLogin('Срок входа истёк. Войдите через Telegram ещё раз.', true); }
   function startExpiry(expiresAt) {
@@ -802,10 +828,18 @@
         columns.forEach((column, index) => column.style.setProperty('--finance-column-width', String(widths.get(index) || numeric) + 'px'));
         for (const entry of entries) entry.cell.colSpan = mobile.matches ? Math.max(1, entry.remaining) : entry.span;
       };
-      updates.push(update); mobile.addEventListener('change', update);
+      updates.push(update);
+      let unlisten = () => {};
+      if (typeof mobile.addEventListener === 'function' && typeof mobile.removeEventListener === 'function') {
+        mobile.addEventListener('change', update);
+        unlisten = () => mobile.removeEventListener('change', update);
+      } else if (typeof mobile.addListener === 'function' && typeof mobile.removeListener === 'function') {
+        mobile.addListener(update);
+        unlisten = () => mobile.removeListener(update);
+      }
       let observer;
       if (viewport && typeof ResizeObserver !== 'undefined') { observer = new ResizeObserver(update); observer.observe(viewport); }
-      cleanups.push(() => { mobile.removeEventListener('change', update); observer?.disconnect(); });
+      cleanups.push(() => { unlisten(); observer?.disconnect(); });
       update();
     }
     return {refresh() { updates.forEach(update => update()); }, cleanup() { cleanups.forEach(cleanup => cleanup()); }};
@@ -872,7 +906,7 @@
     $('reportsFinanceDownloadLabel').textContent = 'Открываем файл…';
     try {
       const response = await api('finance/file', {body: {ticket: currentBundle.ticket}, signal: controller.signal, raw: true});
-      const blob = await response.blob();
+      const blob = await readResponseBody(response, 'blob');
       if (current !== epoch || downloadEpoch !== financeRequestEpoch || currentBundle !== bundle) return;
       const url = URL.createObjectURL(blob);
       financeBlobUrl = url;
@@ -1017,7 +1051,7 @@
           if (data.ticket !== ticket) throw new Error('Сборка не соответствует выбранному запросу. Повторите загрузку.');
         }
         if (data.pending !== false || data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
-          || !Array.from(sections.keys()).every((key) => Object.hasOwn(data.sections, key))) {
+          || !Array.from(sections.keys()).every((key) => Object.prototype.hasOwnProperty.call(data.sections, key))) {
           throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
         }
         setProgress(75);
