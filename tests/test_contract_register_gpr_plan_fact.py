@@ -290,6 +290,12 @@ def test_performed_requires_exact_active_work_quantities():
         assert not performed_positions(changed, CUT)
     for change in (dict(estimate_discoveries=[{}]), dict(gpr=dict(withdrawal_review={'note': 'ДС'}))):
         assert not performed_positions({**card, **change}, CUT)
+    conflict = copy.deepcopy(card)
+    conflict['documents'].append(dict(card['documents'][0], sha256='b'*64))
+    assert not performed_positions(conflict, CUT)
+    partial = copy.deepcopy(card)
+    partial['documents'][0]['estimates'][0]['additional_only'] = True
+    assert not performed_positions(partial, CUT)
     partial = copy.deepcopy(card)
     partial['documents'][0]['estimates'][0]['scope'] = 'remaining'
     assert not performed_positions(partial, CUT)
@@ -302,6 +308,7 @@ def test_performed_badge_is_distinct_from_payment_and_termination():
     row = source_row()
     row.update(id=CONTRACT, contractor='Учебный подрядчик', contract='Д-01',
                contract_date='2026-01-01', subject='Монтаж фасада')
+    row.update(deadline='2026-01-02', deadline_passed=True)
     row['schedule_control'].update(documents=2, performed_positions=2)
     with browser_page(390) as (page, responses, errors):
         responses.data.update(rows=[row], cut=CUT)
@@ -309,5 +316,8 @@ def test_performed_badge_is_distinct_from_payment_and_termination():
         page.locator('#contractsTab').click()
         line = page.locator(f'tr[data-contract-id="{CONTRACT}"]')
         assert 'Выполнен · 100%' in line.inner_text()
+        assert 'Срок прошёл' not in line.inner_text()
+        summary = page.evaluate('(r) => contractCardSummary(r)', row)
+        assert 'Выполнен · 100%' in summary and 'Срок прошёл' not in summary
         assert 'Закрыт' not in line.inner_text()
         assert not errors

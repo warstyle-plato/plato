@@ -254,9 +254,14 @@ def performed_positions(listed, cut):
     document = composition.document(active[0], docs)
     if not document:
         return 0
+    if not active[0].get('estimate_composition'):
+        from developaid_contract_files import _edition
+        if any(other.get('estimates') and not other.get('act') and sha != document['sha256']
+               and _edition(other) == _edition(document) for sha, other in docs.items()):
+            return 0
     positions = {}
     for e, estimate in enumerate(document.get('estimates') or []):
-        if estimate.get('scope') != 'full' or not estimate.get('positions'):
+        if estimate.get('scope') != 'full' or estimate.get('additional_only') or not estimate.get('positions'):
             return 0
         for i, position in enumerate(estimate['positions']):
             positions[e, i] = (composition.source(estimate, document['sha256']), position)
