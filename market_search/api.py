@@ -30,7 +30,7 @@ from . import bnmap
 from . import bnmap_ui
 from . import salesroom
 from . import cabinet as cabinet_module
-from . import sales_store, chessboard
+from . import sales_store, chessboard, secondary_sales
 from .geocoder import GeocodingError
 from .http import RemoteServiceError
 from .service_v6 import MarketDiscoveryService
@@ -949,6 +949,14 @@ def install(app: FastAPI) -> MarketDiscoveryService:
     def _cabinet_dir() -> Path:
         return sales_store.default_dir()
 
+    def _report_catalog(request):
+        known = sales_store.projects(_cabinet_dir())
+        pair = secondary_sales.config()
+        if (pair and cabinet_module.authorised(request) and secondary_sales.available(pair)
+                and any(x["project"] == pair["primary"] for x in known)):
+            known.append({"project": pair["secondary"], "sources": [], "secondary": True})
+        return known
+
     def _sales_view(kept: dict[str, Any], project: str) -> dict[str, Any]:
         """Свод продаж из того, что лежит на складе.
 
@@ -1140,6 +1148,9 @@ def install(app: FastAPI) -> MarketDiscoveryService:
             # «без-имени» и не встретится со своей контрактацией никогда.
             kept = sales_store.projects(_cabinet_dir())
             project = kept[0]["project"] if len(kept) == 1 else ""
+        pair = secondary_sales.config()
+        if secondary_sales.matches(pair, project) and secondary_sales.available(pair):
+            raise HTTPException(403, "Этот проект принимает только отчёты из разрешённой группы.")
         if "chessboard" in parts and not project:
             raise HTTPException(422, "Сначала откройте проект отчёта о продажах для этой шахматки.")
         try:
@@ -1148,7 +1159,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         got = _sales_view(kept, project)
-        got["known"] = await run_in_threadpool(sales_store.projects, _cabinet_dir())
+        got["known"] = await run_in_threadpool(_report_catalog, request)
         for line in notes:
             got.setdefault("read_notes", []).append(line)
         return got
@@ -1157,12 +1168,23 @@ def install(app: FastAPI) -> MarketDiscoveryService:
     async def cabinet_sales(request: Request, project: str = "") -> dict[str, Any]:
         """Свод продаж по уже загруженным источникам — без файла."""
         cabinet_module.require_cabinet(request)
-        known = await run_in_threadpool(sales_store.projects, _cabinet_dir())
+        known = await run_in_threadpool(_report_catalog, request)
         if not project:
             project = known[0]["project"] if known else ""
         if not project:
             return {"project": "", "sources": [], "known": known,
                     "missing": ["источники не загружены"], "empty": True}
+        pair = secondary_sales.config()
+        if secondary_sales.matches(pair, project) and secondary_sales.available(pair):
+            if not any(x.get("secondary") and x["project"] == pair["secondary"] for x in known):
+                raise HTTPException(403, "Нет доступа к отчёту.")
+            project = pair["secondary"]
+            kept = await run_in_threadpool(sales_store.load, secondary_sales.directory(), project)
+            if kept.get("broken") or kept.get("project") != project:
+                raise HTTPException(409, "Проверьте источник отчёта.")
+            got = _sales_view(kept, project)
+            got.update(known=known, secondary=True, daily=secondary_sales.daily(kept))
+            return got
         kept = await run_in_threadpool(sales_store.load, _cabinet_dir(), project)
         got = _sales_view(kept, project)
         got["known"] = known

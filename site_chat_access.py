@@ -91,13 +91,17 @@ def project(grants: dict, owner_key: str, chat_id: int, action: str) -> str:
     return grant["project"]
 
 
-def authorize(path: Path, owner_key: str, chat_id: int, name: str) -> None:
+def authorize(path: Path, owner_key: str, chat_id: int, name: str, *, sales_pair=None) -> None:
     if not owner_key or chat_id >= 0 or not name:
         raise AccessDenied("Укажите проект и отрицательный Telegram ID группы.")
     with locked(path):
         grants = _current_state(path, owner_key)
         grant = {"version": 1, "generation": grants["_generation"], "authorization_id": secrets.token_hex(16), "chat_id": chat_id,
                  "project": name, "actions": list(ACTIONS)}
+        if sales_pair:
+            if project(grants, owner_key, chat_id, "sales:report") != name:
+                raise AccessDenied("Подтвердите основную привязку группы.")
+            grant["sales_pair"] = sales_pair
         grants[str(chat_id)] = {"grant": grant, "signature": _signature(grant, owner_key)}
         _save(path, grants)
 
