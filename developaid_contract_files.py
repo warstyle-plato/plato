@@ -1128,7 +1128,6 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     count = performed_positions(result, cut)
     if count:
         result['control']['performed_positions'] = count
-    result['control']['forecast'] = result['comparison']['forecast']
     return result
 
 
@@ -1283,6 +1282,7 @@ def _with_control(listed, acts, cut):
     if listed['control'].get('total') is not None:
         listed['control']['total']['incomplete'] = bool(
             listed['control']['total'].get('incomplete') or listed['comparison']['coverage']['partial'])
+    listed['control']['forecast'] = listed['comparison']['forecast']
     return listed
 
 
