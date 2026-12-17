@@ -1117,6 +1117,9 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                 record['warnings'] = [review['note']] + [
                     w for w in record['warnings']
                     if w != 'График производства работ упомянут, но его таблица не найдена.']
+    for record in records:
+        if record.get('schedule_withdrawal'):
+            result['gpr']['withdrawal_sources'] = [record['schedule_withdrawal']['source'], record['sha256']]
     result['gpr']['read_observations'] = gpr_read_previews
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []

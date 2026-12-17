@@ -52,7 +52,9 @@ def _export_source(project, cut, contract_id, result):
     state = result.get('gpr') or {}
     comparison = result.get('rds_comparison') or {}
     if (comparison.get('available') and comparison.get('schedule_withdrawn') and comparison.get('estimate_notice')
-            and not any(state.get(k) for k in ('source', 'preview', 'pending', 'schedule'))
+            and len(state.get('withdrawal_sources') or []) == 2
+            and not any(state.get(k) for k in ('source', 'preview', 'schedule'))
+            and all((item['source']['edition'].get('date') or '') > cut for item in state.get('pending') or [])
             and (state.get('project'), state.get('cut'), state.get('contract_id')) == (project, cut, contract_id)
             and re.fullmatch('[0-9a-f]{64}', str(state.get('guard') or ''))):
         return 'withdrawn', None, None, None
@@ -103,7 +105,7 @@ def bind_snapshot(project, cut, contract_id, result, label):
                'project': project, 'cut': cut, 'contract_id': contract_id, 'label': label,
                'filename': filename(project, label.get('contract') or 'contract', cut, draft=draft),
                'gpr_binding': {key: state[key] for key in ('project', 'contract_id', 'documents_raw_id',
-                   'document_source_ids', 'guard', 'source') if key in state}}
+                   'document_source_ids', 'guard', 'source', 'withdrawal_sources') if key in state}}
     context['gpr_binding']['source'] = source
     if mode == 'withdrawn':
         context.update(detail=result['rds_comparison']['estimate_notice'])

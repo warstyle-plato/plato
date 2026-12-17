@@ -90,27 +90,31 @@ def amended_scope(records, folders, cut, price):
     if not namespace.day(cut) or not price:
         return
     chart = _schedule_identity(records, cut)
-    if any(r.get('gpr_status') in ('pending_signed_confirmation', 'conflicting_edition') for r in records):
-        return
     if not chart or not chart.get('agreement') or chart.get('gpr_status') != 'accepted':
         return
     prior, contract = chart['agreement'], chart.get('contract')
     state = dict(cut=cut, schedule=chart['schedule'], source=dict(sha256=chart['sha256'],
                  contract=contract, edition=dict(kind='agreement', **prior)))
     review = review_amendment(records, folders, state)
-    if not review or price.get('state') != 'known' or (price.get('source') or {}).get('sha256') != review['source']:
+    if not review:
         return
     body = next(r for r in records if r['sha256'] == review['source'])
     agreement = body['agreement']
+    if (price.get('source') or {}).get('sha256') != review['source']:
+        from developaid_contract_price import resolve
+        price = resolve(records, agreement['date'])
+    if price.get('state') != 'known' or (price.get('source') or {}).get('sha256') != review['source']:
+        return
     approved = _approved(body)
     if not approved or not agreement['date'] <= approved <= cut:
         return
     peers = [r for r in records if r is not body and not r.get('act') and not r.get('removed_at')
-             and (r.get('agreement') or {}).get('date', '') and agreement['date'] <= r['agreement']['date'] <= cut]
+             and (r.get('agreement') or {}).get('date') == agreement['date']]
     if len(peers) != 1:
         return
     annex = peers[0]
-    if (annex.get('agreement') != agreement or annex.get('contract') != contract
+    if (sum(r.get('sha256') == annex['sha256'] for r in records) != 1
+            or annex.get('agreement') != agreement or annex.get('contract') != contract
             or annex.get('scan') is not None or annex.get('schedule') or _approved(annex) != approved):
         return
     label = 'Приложение № 1 «Расчет договорной стоимости»'

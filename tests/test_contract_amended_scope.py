@@ -26,7 +26,7 @@ def example(monkeypatch):
 
 
 @pytest.mark.parametrize('case', ['ok', 'missing', 'unsigned', 'earlier', 'other', 'total', 'unchecked',
-                                  'ambiguous', 'damaged', 'no_clause', 'old_chart', 'newer', 'partial'])
+                                  'ambiguous', 'damaged', 'no_clause', 'old_chart', 'newer', 'partial', 'neutral', 'future'])
 def test_revised_chart_and_scope(monkeypatch, tmp_path, case):
     chart, old, annex, body = example(monkeypatch)
     prior = dict(number='1', date='2025-02-01')
@@ -56,6 +56,9 @@ def test_revised_chart_and_scope(monkeypatch, tmp_path, case):
         annex['contract'] = dict(number='OTHER', date='2025-01-02')
     if case == 'ambiguous':
         records.append(dict(annex))
+    if case in ('neutral', 'future'):
+        records.append(dict(sha256='f'*64, agreement=dict(number='3', date='2025-03-04' if case == 'neutral' else '2025-04-04'),
+                            gpr_status=None if case == 'neutral' else 'pending_signed_confirmation'))
     if case == 'newer':
         records.append(dict(annex, agreement=dict(number='3', date='2025-03-04')))
     if case == 'no_clause':
@@ -63,9 +66,9 @@ def test_revised_chart_and_scope(monkeypatch, tmp_path, case):
     if case == 'old_chart':
         clause = clause.replace('01.02.2025', '11.02.2025')
     result = withdrawal.amended_scope(records, [tmp_path], '2025-03-02' if case == 'earlier' else '2025-03-05', price)
-    assert bool(result) == (case == 'ok')
-    assert bool(annex['estimates']) == (case == 'ok')
-    assert ('withdrawal_observed' in chart) == (case == 'ok')
+    assert bool(result) == (case in ('ok', 'neutral', 'future'))
+    assert bool(annex['estimates']) == (case in ('ok', 'neutral', 'future'))
+    assert ('withdrawal_observed' in chart) == (case in ('ok', 'neutral', 'future'))
 
 
 def test_summary_uses_counted_acts_once_and_no_obsolete_forecast():
@@ -76,10 +79,14 @@ def test_summary_uses_counted_acts_once_and_no_obsolete_forecast():
           const evidence={count:2,total:100,acts:[{number:'1',date:'2025-03-01',total:75},
              {number:'2',date:'2025-03-02',total:25}]};
           const d={contract_id:'one',documents:[],price:{amount:100,state:'known',amount_basis:'with_vat',history:[{}]},
-              fact:{act_evidence:evidence},control:{forecast:{finish:'2026-01-10'}},
+              fact:{act_evidence:evidence,confirmation:{state:'confirmed'}},control:{forecast:{finish:'2026-01-10'}},
               gpr:{},rds_comparison:{schedule_withdrawn:true,estimate_notice:'ГПР исключён',rows:[]}};
           function summary(){const el=document.createElement('div');el.innerHTML=contractCardSummary(r,d);return el.textContent;}
           const complete=summary();
+          d.fact.confirmation.missing_acts=['3'];
+          const partial=summary();
+          if(partial.includes('100 %')||!partial.includes('По загруженным КС-2'))throw Error(partial);
+          d.fact.confirmation.missing_acts=[];
           evidence.acts[1].number='1';
           const repeated=summary();
           evidence.acts[1].number='2';
@@ -156,4 +163,32 @@ def test_register_marks_unreviewed_and_only_confirmed_closure():
           renderContractRegister();
         }''')
         assert 'Закрыт' in page.locator('.contract-status-paid').inner_text()
+        page.evaluate('''() => {
+          const id=contractRegister.rows[0].id;
+          updateContractActEvidence(id,{contract_id:id,documents:[],control:{}});
+        }''')
+        assert not page.locator('.contract-status-paid').count()
+        assert 'Не сверено' in page.locator('.contract-row').first.inner_text()
         assert not errors
+
+
+@pytest.mark.parametrize('which', [0, 1])
+def test_export_rechecks_both_pdfs_even_with_unchanged_guard(monkeypatch, tmp_path, which):
+    import os
+    import developaid_contract_gpr as gpr
+    import developaid_contract_comparison_export as export
+    originals = [b'document', b'appendix']
+    hashes = [hashlib.sha256(raw).hexdigest() for raw in originals]
+    for sha, raw in zip(hashes, originals):
+        (tmp_path / (sha + '.pdf')).write_bytes(raw)
+    monkeypatch.setattr(files, '_folders', lambda *args: [tmp_path])
+    monkeypatch.setattr(gpr, 'guard', lambda folders: 'same')
+    meta = dict(gpr_binding=dict(project='test', contract_id='one', guard='same',
+                                source=None, withdrawal_sources=hashes))
+    export.require_current_sources(meta)
+    path = tmp_path / (hashes[which] + '.pdf')
+    before = path.stat()
+    path.write_bytes(b'changed!')
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(export.ExportProblem):
+        export.require_current_sources(meta)

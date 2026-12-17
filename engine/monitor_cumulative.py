@@ -1025,6 +1025,10 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                     # has sealed its successful native write. SourceHub's
                     # document-only acknowledgement deliberately stays an ack.
                     result['_refresh_document_scope'] = True
+            closure = (result.get('control') or {}).get('termination')
+            if closure and (not row or not row.get('contract_date') or not row.get('contract')
+                            or contract_files._same_contract(closure['contract'], row)):
+                result['control'].pop('termination')
             if correction_state:
                 result.update(contract_id=logical_id, documents_raw_id=documents_owner, source_correction=correction_state)
                 if result.get('gpr'):

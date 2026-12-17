@@ -91,7 +91,7 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
         context["source_correction"] = result["source_correction"]
     if result.get('gpr'):
         context['gpr_binding'] = {key: result['gpr'][key] for key in
-            ('project', 'contract_id', 'documents_raw_id', 'document_source_ids', 'guard', 'source')
+            ('project', 'contract_id', 'documents_raw_id', 'document_source_ids', 'guard', 'source', 'withdrawal_sources')
             if key in result['gpr']}
     revision = _sha({"schema": SCHEMA, **context, 'rds': comparison,
                      'canonical': {key: result.get(key) for key in ('documents', 'plan', 'fact', 'comparison')}})
