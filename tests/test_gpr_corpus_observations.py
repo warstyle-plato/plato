@@ -162,3 +162,111 @@ def test_late_confirmation_does_not_change_previous_cuts(api, site):
     assert points['corpus:ГПР!E5'][-1] == (dt.date.fromisoformat(NOV), .4, 'weekly_gpr')
     repeated = upload(client, site, DEC, workbook(site, december=False))
     assert repeated.get('duplicate') or not post(client, CHECK, **request(repeated['review'], NOV)).json()['token']
+
+
+def test_late_december_measurement_uses_utc_cut_on_both_screens(api, site):
+    client, _ = api
+    save_profile(site)
+    event = upload(client, site, DEC, workbook(site))['review']
+    old = monitor.build(PROJECT, DEC)['schedule']['readiness']
+    # At 00:01 Moscow time the default cut in both pages is still Dec 17 UTC.
+    site['clock'][0] = dt.datetime.fromisoformat('2026-12-17T21:01:00+00:00')
+    args = request(event, DEC)
+    preview = post(client, CHECK, **args).json()
+    assert preview['review']['visible_from'] == DEC
+    site['clock'][0] = dt.datetime.fromisoformat('2026-12-18T00:01:00+00:00')
+    assert post(client, CHECK, **args, token=preview['token']).status_code == 409
+    apply(client, args)
+    for cut in (DEC, '2026-12-18'):
+        state = monitor.build(PROJECT, cut)['schedule']['readiness']
+        built = report.build(PROJECT, 'week', cut)
+        assert built['gantt']['readiness'] == state
+        assert report.tiles(built)[0]['value'] == gpr_summary(state, cut)['value']
+        if cut == DEC:
+            assert state == old
+        else:
+            assert state['project']['progress'] == pytest.approx(.575)
+            assert DEC in state['project']['source_dates']
+            assert cut not in state['project']['source_dates']
+
+
+def approve_next(raw, day):
+    import developaid_schedule_versions as versions
+    current = monitor._working_baseline_state(PROJECT)
+    return monitor.approve_schedule_version(
+        PROJECT, raw, day, expected_previous_sha256=current['source_sha256'],
+        expected_source_sha256=versions.digest(raw), baseline_scope='remaining_work')
+
+
+@pytest.mark.parametrize('change', ['moved', 'ambiguous', 'other_corpus', 'other_stage', 'newer'])
+def test_confirmed_measurement_after_seventh_plan_revision(api, site, change):
+    from test_readiness_date_only_projection import changed
+    client, _ = api
+    for revision in range(2, 8):
+        raw = changed(site['raw'], [('ГПР', 'A1', str(revision))])
+        assert approve_next(raw, '2026-11-14')['revision'] == revision
+    site['parent'] = monitor._working_baseline_state(PROJECT)
+    pending = upload(client, site, DEC, workbook(site))
+    apply(client, request(pending['review'], DEC))
+    cut = '2026-12-18'
+    site['clock'][0] = dt.datetime.fromisoformat(cut + 'T09:00:00+00:00')
+    wb = load_workbook(io.BytesIO(raw))
+    ws = wb['ГПР']
+    ws['F5'] = '10.11.2026'
+    if change == 'ambiguous':
+        ws.append([c.value for c in ws[5]])
+    if change == 'other_corpus':
+        ws['E2'] = 'КОРПУС 3'
+    if change == 'other_stage':
+        ws['C5'] = 'Новая стадия'
+    if change == 'newer':
+        ws['E3'], ws['E5'] = 'Факт 18.12.2026', .95
+    ws.insert_cols(5)
+    stream = io.BytesIO()
+    wb.save(stream)
+    assert approve_next(stream.getvalue(), cut)['revision'] == 8
+    points = forecast.history(PROJECT, dt.date.fromisoformat(cut))
+    assert points['corpus:ГПР!I6'][-1] == (dt.date.fromisoformat(DEC), 0, 'weekly_gpr')
+    if change == 'moved':
+        assert points['corpus:ГПР!F5'][-1] == (dt.date.fromisoformat(DEC), .8, 'weekly_gpr')
+    elif change == 'newer':
+        assert points['corpus:ГПР!F5'][-1][1] == .95
+    else:
+        assert all(p[2] != 'weekly_gpr' for p in points['corpus:ГПР!F5'])
+
+
+def test_date_only_revision_keeps_confirmed_readings_in_both_summaries(api, site):
+    import developaid_gpr_source_prepare as prepare
+    client, _ = api
+    save_profile(site)
+    event = upload(client, site, DEC, workbook(site))['review']
+    apply(client, request(event, DEC))
+    original = monitor.build(PROJECT, DEC)['schedule']['readiness']
+    cut = '2026-12-18'
+    site['clock'][0] = dt.datetime.fromisoformat(cut + 'T09:00:00+00:00')
+    raw = prepare.prepare(PROJECT, event['plan'], expected_active_sha256=event['plan'],
+                          expected_revision=event['revision'], corrections=[{
+                              'cell': 'F5', 'expected_raw': '01.11.2026',
+                              'value': '10.11.2026', 'note': 'Synthetic date change'}])['data']
+    approve_next(raw, cut)
+    for day in (DEC, cut):
+        state = monitor.build(PROJECT, day)['schedule']['readiness']
+        built = report.build(PROJECT, 'week', day)
+        assert state['profile_sha256'] == original['profile_sha256']
+        assert state['project']['progress'] == original['project']['progress']
+        assert built['gantt']['readiness'] == state
+        assert report.tiles(built)[0]['value'] == gpr_summary(original, DEC)['value']
+
+
+def test_reappearing_task_does_not_inherit_discontinued_fact(api, site):
+    from test_readiness_date_only_projection import changed
+    client, _ = api
+    raw = workbook(site)
+    event = upload(client, site, DEC, raw)['review']
+    apply(client, request(event, DEC))
+    approve_next(changed(site['raw'], [('ГПР', 'B5', 'Other task')]), DEC)
+    approve_next(changed(site['raw'], [('ГПР', 'A1', 'Restored row')]), DEC)
+    points = forecast.history(PROJECT, dt.date.fromisoformat(DEC))
+    assert points['corpus:ГПР!E5'][-1][2] == 'approved_gpr'
+    assert points['corpus:ГПР!H6'][-1][2] == 'weekly_gpr'
+    assert upload(client, site, DEC, raw)['duplicate']

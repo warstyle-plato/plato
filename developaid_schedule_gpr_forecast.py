@@ -137,9 +137,10 @@ def history(project: str, cut: dt.date) -> dict[str, list[tuple[dt.date, float, 
     if source_carry and out:
         out.source_carry = source_carry
     earliest = cut - dt.timedelta(days=WINDOW_DAYS + STALE_DAYS)
-    if base_day and base_day <= cut and not source_carry:
+    if base_day and base_day <= cut:
         from developaid_corpus_facts import readings
-        for tid, day, value in readings(folder, selected, cut):
+        fact_state = monitor._baseline_state(project, cut) if source_carry else selected
+        for tid, day, value in readings(folder, fact_state, cut):
             add(tid, day, value, "weekly_gpr")
     weekly = folder / "schedule_fact"
     if weekly.exists():

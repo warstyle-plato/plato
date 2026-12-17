@@ -21,7 +21,7 @@ def _index(source):
     return index
 
 
-def _events(root, state):
+def _events(root):
     # All consumers of one Monitor/report build see the same set of events.
     context = monitor._APPROVED_SCHEDULE_READ.get()
     key = ('corpus-observations', str(root))
@@ -32,17 +32,59 @@ def _events(root, state):
                   for path in sorted((root / 'corpus_observations').glob('*.json'))]
         if context is not None:
             context[key] = events
-    for event in events:
-        if (event['plan'] == state['source_sha256'] and event['revision'] == state['revision']):
-            yield event
+    return events
+
+
+def _targets(root, version):
+    """Only explicit, unique pairs from the exact journaled workbook."""
+    sha = version['source_sha256']
+    path = root / 'baseline' / 'schedule_sources' / (sha + '.xlsx')
+    raw = versions._read(path)
+    if versions.digest(raw) != sha:
+        raise ValueError('Не совпадает отпечаток версии ГПР.')
+    source = corpus.read(raw)
+    if not source:
+        return {}
+    ids = {w['id'] for w in corpus.as_schedule(source)['works']}
+    targets = {}
+    for key, rows in _index(source).items():
+        if len(rows) == 1:
+            tid = 'corpus:ГПР!' + rows[0]['source_cells']['progress']
+            if tid in ids:
+                targets[key] = tid
+    return targets
 
 
 def readings(root, state, cut):
-    for event in _events(root, state):
-        if event['visible_from'] <= cut.isoformat():
-            day = dt.date.fromisoformat(event['fact_day'])
-            for item in event['items']:
-                yield item['id'], day, item['value']
+    """Require continuous identity across every intervening revision."""
+    catalogs = {}
+    for event in _events(root):
+        if event['visible_from'] > cut.isoformat():
+            continue
+        start, end = event['revision'], state['revision']
+        items = event['items']
+        if start == end and event['plan'] == state['source_sha256']:
+            mapped = [(item['id'], item['value']) for item in items]
+        elif 0 <= start < end:
+            chain = state['versions'][start:end]
+            if (not chain or chain[0]['previous_source_sha256'] != event['plan']
+                    or chain[-1]['source_sha256'] != state['source_sha256']):
+                continue
+            # A missing/ambiguous row breaks lineage, even if it later returns.
+            eligible = {tuple(i['identity']): i['value'] for i in items if i.get('identity')}
+            for version in chain:
+                sha = version['source_sha256']
+                if sha not in catalogs:
+                    catalogs[sha] = _targets(root, version)
+                targets = catalogs[sha]
+                eligible = {k: v for k, v in eligible.items() if k in targets}
+                if not eligible:
+                    break
+            mapped = [(targets[k], value) for k, value in eligible.items()]
+        else:
+            continue
+        for tid, value in mapped:
+            yield tid, dt.date.fromisoformat(event['fact_day']), value
 
 
 def _digest(review):
@@ -63,7 +105,7 @@ def review_source(project, source, state, fact_day):
     plan = corpus.read(raw)
     if not plan:
         return {'message': 'Файл сохранён для проверки. Утверждённый план не содержит корпусного ГПР.'}
-    for previous in _events(root, state):
+    for previous in _events(root):
         if previous['file'] == source['sha256']:
             return {'duplicate': True, 'message': 'Этот файл уже применён. Дата факта — '
                     + monitor._dotted(previous['fact_day']) + '. Повторных записей нет.'}
@@ -105,7 +147,7 @@ def review_source(project, source, state, fact_day):
                 skipped.append(cell + ' — уже есть показание на эту или более позднюю дату')
                 continue
             changed += int(not last or last[1] != value)
-            items.append(dict(id=tid, cell=cell, value=value,
+            items.append(dict(id=tid, identity=key, cell=cell, value=value,
                               previous=last[1] if last else None,
                               previous_date=last[0].isoformat() if last else None))
     review = dict(project=project, plan=state['source_sha256'], revision=state['revision'], file=source['sha256'],
