@@ -396,3 +396,15 @@
 #reportsProgress{width:min(100%,24rem);accent-color:currentColor}
 #reportsProgressText{display:block}
 #reportsLoadingElapsed{font-variant-numeric:tabular-nums}
+
+.reports-finance .executive-finance-primary > [hidden] { display: none !important; }
+@media screen and (max-width: 700px) {
+  .finance-mobile-summary { color: #172f49; }
+  .finance-mobile-summary button { min-height: 40px; font-size: 12px; }
+  .finance-mobile-line { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+    padding: 10px 6px; border-bottom: 1px solid #dce4ec; font-size: 13px; line-height: 1.35;
+    font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .finance-mobile-line strong { grid-column: 1 / -1; }
+  .finance-mobile-line span { text-align: right; white-space: pre-line; }
+  .finance-mobile-head { background: #edf3f8; font-size: 11px; font-weight: 600; }
+}
