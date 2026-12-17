@@ -49,9 +49,9 @@ def preset_for(project: str) -> str | None:
     """Условия кредитов, к которым явно привязан проект (с учётом псевдонимов)."""
     import developaid_monitor as monitor
 
-    folder = monitor._project_dir(project)
+    slug = monitor._resolved_slug(project)
     for name, preset in credit.PRESETS.items():
-        if any(monitor._project_dir(alias) == folder for alias in preset.get("projects") or []):
+        if any(monitor._resolved_slug(alias) == slug for alias in preset.get("projects") or []):
             return name
     return None
 
