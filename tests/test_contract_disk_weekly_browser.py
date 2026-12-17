@@ -294,3 +294,191 @@ def test_current_auth_denial_uses_existing_private_access_boundary(width):
         assert page.evaluate('contractWeeklyState') is None
         assert page.evaluate('contractDiskState') is None
         assert len(calls) == 1 and not errors
+
+
+def test_current_changes_precede_baseline_and_only_visible_observations_are_acknowledged():
+    from playwright.sync_api import expect
+    initial = [observation(i) for i in range(1, 202)]
+    changes = [observation(202, kind='modified'), observation(203, kind='discovered')]
+    entries = [observation(204, kind='modified', current=False), *initial, *changes]
+    with browser_page(390) as (page, _, errors):
+        calls = route_weekly(page, weekly(pending=entries, files=initial + changes))
+        open_weekly(page)
+        summary = page.locator('#contractWeeklyPendingSummary')
+        expect(summary).to_contain_text('Новых или изменённых файлов: 2')
+        summary.click()
+        filenames = page.locator('.contract-weekly-file')
+        expect(filenames).to_have_count(200)
+        assert filenames.all_text_contents()[:2] == ['book202.xlsx', 'book203.xlsx']
+        assert 'book201.xlsx' not in filenames.all_text_contents()
+        assert page.evaluate('contractWeeklyDisplayed') == [
+            item['observation_id'] for item in changes + entries[:198]]
+        assert len(calls) == 1 and not errors
+
+
+@pytest.mark.parametrize('count', [0, 3, 21])
+def test_prepare_books_rescans_and_never_applies(count):
+    from playwright.sync_api import expect
+    from test_contract_disk_catalog_browser import catalog
+    with browser_page(390) as (page, _, errors):
+        data = catalog()
+        for index, entry in enumerate(data['entries'][:29]):
+            entry['family'] = 'ks6' if index < count else 'pdf'
+        data['entries'][0]['status'] = 'changed'
+        manual, _ = install_manual(page, data)
+        route_weekly(page)
+        page.locator('#contractWeeklyBox > summary').click()
+        page.locator('#contractWeeklyBooks').click(timeout=5000)
+        if count == 3:
+            expect(page.locator('#contractDiskMsg')).to_contain_text('Проверка завершена')
+            assert manual[-1][0].endswith('/stage')
+            assert manual[-1][1]['item_ids'] == [f'{i:064x}' for i in range(3)]
+        else:
+            expect(page.locator('#contractDiskMsg')).to_contain_text('Нет доступных' if not count else 'Выбраны первые 20')
+            assert len(manual) == 2
+        assert manual[1][0].endswith('/scan') and manual[1][1]['source'] == URL
+        assert not any(path.endswith('/apply') for path, _ in manual)
+        assert not errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_prepare_acts_rescans_only_act_candidates_without_applying(width):
+    from playwright.sync_api import expect
+    from test_contract_disk_catalog_browser import catalog
+    with browser_page(width) as (page, _, errors):
+        data = catalog()
+        for index, name in enumerate(['КС-2 №1', 'КС-3 №1', 'КС-2, КС-3', 'КС-20', 'КС-2 №2',
+                                      'КС-2 №3', 'КС 2 №4', 'КС-2 №5', 'КС-2 №6']):
+            entry = data['entries'][index]
+            entry.update(family='pdf', filename=name+'.pdf')
+            entry['locations'][0].update(kind='КС-2', role='Юрист' if index == 4 else 'Экономист')
+        data['entries'][5]['status'] = 'already'
+        data['entries'][6]['status'] = 'changed'
+        data['entries'][7]['status'] = 'review'
+        data['entries'][8]['family'] = 'ks6'
+        data['entries'][9].update(family='act_book', filename='КС-2, КС-3 №7.xlsx')
+        data['entries'][9]['locations'][0].update(kind='КС-2', role='Экономист')
+        manual, _ = install_manual(page, data)
+        route_weekly(page)
+        page.locator('#contractWeeklyBox > summary').click()
+        page.locator('#contractWeeklyActs').click(timeout=5000)
+        expect(page.locator('#contractDiskMsg')).to_contain_text('Проверка завершена')
+        assert manual[1][0].endswith('/scan') and manual[1][1]['source'] == URL
+        assert manual[-1][0].endswith('/stage')
+        assert manual[-1][1]['item_ids'] == [f'{i:064x}' for i in (0, 6, 9)]
+        assert not any(path.endswith('/apply') for path, _ in manual)
+        assert not errors
+
+
+@pytest.mark.parametrize('family,mode', [('ks6','new'),('ks2','new'),('ks6','already'),
+                                         ('ks6','stale'),('ks2','review'),('ks6','baseline')])
+def test_prepare_only_observed_versions_for_one_contract(family, mode):
+    from playwright.sync_api import expect
+    from test_contract_disk_catalog_browser import catalog
+    with browser_page(390) as (page, _, errors):
+        data = catalog()
+        pending = []
+        for i, entry in enumerate(data['entries'][:3]):
+            kind = 'КС-2' if family == 'ks2' else 'КС-6а'
+            name = f'КС-2 №{i}.pdf' if family == 'ks2' else f'book{i}.xlsx'
+            path = f'/Экономист/Фирма/Д-01/{kind}/{name}'
+            obs = observation(i, path=path, classification_path=path, filename=name,
+                              sha256=str(i)*64, kind='baseline' if mode=='baseline' else 'modified', current=i!=2)
+            pending.append(obs)
+            entry.update(family='pdf' if family=='ks2' else 'ks6', filename=name,
+                         sha256=obs['sha256'], bytes=obs['bytes'], contract_id='x')
+            entry['locations'][0].update(path=path, kind=kind)
+            if mode=='already' or mode=='review' and i==1:
+                entry['status']=mode
+            if mode=='stale' and i==1:
+                entry['sha256']='f'*64
+        manual, _ = install_manual(page, data)
+        weekly_calls = route_weekly(page, weekly(pending=pending))
+        open_weekly(page)
+        page.locator('#contractWeeklyPending > summary').click()
+        button=page.locator(f'[data-weekly-family="{family}"]')
+        expect(button).to_contain_text('(2)')
+        if mode=='baseline':
+            expect(button).to_contain_text('из исходного списка')
+            mode='new'
+        button.click(timeout=5000)
+        message={'new':'Проверка завершена','already':'уже сохранены'}.get(mode,'Подготовка остановлена')
+        expect(page.locator('#contractDiskMsg')).to_contain_text(message)
+        assert manual[1][0].endswith('/scan')
+        if mode=='new':
+            assert manual[-1][0].endswith('/stage')
+            assert manual[-1][1]['item_ids']==[f'{i:064x}' for i in range(2)]
+        else:
+            assert len(manual)==2
+        assert len(weekly_calls)==1 and not any(p.endswith('/apply') for p,_ in manual)
+        assert not errors
+
+
+def test_do_not_prepare_a_partial_group_or_merge_legacy_contracts():
+    from playwright.sync_api import expect
+    entries = [observation(i, kind='modified') for i in range(201)]
+    for i in (1, 2):
+        path = f'/Сметчик/КС-6/Фирма/Д-{i}/book{i}.xlsx'
+        entries[i].update(path=path, classification_path=path)
+    with browser_page(390) as (page, _, errors):
+        calls = route_weekly(page, weekly(pending=entries, files=entries))
+        open_weekly(page)
+        page.locator('#contractWeeklyPendingSummary').click()
+        buttons = page.locator('[data-weekly-family="ks6"]')
+        expect(buttons).to_have_count(2)
+        assert all('(1)' in label for label in buttons.all_text_contents())
+        assert len(calls) == 1 and not errors
+
+def test_more_observations_reveal_whole_act_group_without_acknowledging_or_staging():
+    from playwright.sync_api import expect
+    entries = [observation(i) for i in range(401)]
+    for i in (0, 200, 400):
+        name = f'КС-2 №{i}.pdf'
+        path = '/Экономист/Фирма/Д-02/КС-2/' + name
+        entries[i].update(filename=name, path=path, classification_path=path, sha256=f'{i:064x}')
+    with browser_page(390) as (page, _, errors):
+        calls = route_weekly(page, weekly(pending=entries, files=entries))
+        open_weekly(page)
+        page.locator('#contractWeeklyPendingSummary').click()
+        acts = page.locator('[data-weekly-family="ks2"]')
+        more = page.locator('#contractWeeklyMore')
+        for n in (200, 400):
+            expect(acts).to_have_count(0)
+            expect(more).to_have_text('Показать ещё '+str(min(200, 401-n)))
+            expect(page.locator('.contract-weekly-entry')).to_have_count(n)
+            more.click()
+        expect(acts).to_contain_text('(3)')
+        expect(more).to_be_hidden()
+        assert page.evaluate('contractWeeklyDisplayed') == [x['observation_id'] for x in entries]
+        assert len(calls) == 1 and not errors
+
+
+def test_weekly_combined_acts_skip_saved_old_versions_and_other_contracts():
+    from playwright.sync_api import expect
+    from test_contract_disk_catalog_browser import catalog
+    data = catalog()
+    entries = []
+    for i, entry in enumerate(data['entries'][:5]):
+        name = f'КС-2 №{i}.pdf'
+        path = '/Экономист/Фирма/Д-01/КС-2/' + name
+        entries.append(observation(i, path=path, classification_path=path, filename=name,
+                                   sha256=str(i)*64, kind='discovered' if i==0 else 'baseline', current=i!=4))
+        entry.update(family='pdf', filename=name, sha256=str(i)*64, bytes=123, contract_id='x',
+                     status='already' if i==1 else 'new')
+        entry['locations'][0].update(path=path, kind='КС-2')
+    entries.append(dict(entries[0], kind='baseline', observation_id='a'*64))
+    path='/Экономист/Фирма/Д-02/КС-2/КС-2 №9.pdf'
+    entries.append(observation(9, path=path, classification_path=path, filename='КС-2 №9.pdf'))
+    with browser_page(390) as (page, _, errors):
+        calls, _ = install_manual(page, data)
+        weekly_calls = route_weekly(page, weekly(pending=entries))
+        open_weekly(page)
+        page.locator('#contractWeeklyPendingSummary').click()
+        button = page.locator('[data-weekly-all-acts]')
+        expect(button).to_contain_text('(4)')
+        button.click()
+        expect(page.locator('#contractDiskMsg')).to_contain_text('Проверка завершена')
+        assert calls[-1][0].endswith('/stage')
+        assert calls[-1][1]['item_ids'] == [f'{i:064x}' for i in (0, 2, 3)]
+        assert len(weekly_calls)==1 and not any(p.endswith('/apply') for p,_ in calls)
+        assert not errors

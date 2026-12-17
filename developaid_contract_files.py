@@ -223,11 +223,13 @@ def store(project: str, row: dict, filename: str, content: bytes, *, source_poli
 
 
 def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow_restore=True, before_write=None) -> dict:
-    """Read and keep one PDF of the contract `row`; the same file twice is one file."""
+    """Keep one contract PDF or a validated disk act workbook; the same file twice is one file."""
     folder = _directory(project, row.get("id"))
     if not content or len(content) > MAX_BYTES:
         raise ContractFilesProblem("Выберите непустой PDF размером не больше 20 МБ.")
-    if not content.startswith(b"%PDF"):
+    workbook = before_write is not None and filename.lower().endswith('.xlsx') and content.startswith(b'PK')
+    extension = '.xlsx' if workbook else '.pdf'
+    if not workbook and not content.startswith(b"%PDF"):
         raise ContractFilesProblem("Файл не открылся как PDF. Сохраните документ в PDF заново, например выгрузкой из системы электронного документооборота, и загрузите ещё раз.")
     sha = hashlib.sha256(content).hexdigest()
     folder = _document_folder(project, row.get('id'), sha, {'document_source_ids': row.get('document_source_ids') or []})
@@ -235,7 +237,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
     # Identity inventory/CAS shares this native lock, including first upload.
     with _locked(folder):
         existing = folder / f"{sha}.json"
-        if existing.exists() and (folder / f"{sha}.pdf").exists():
+        if existing.exists() and (folder / (sha+extension)).exists():
             if not allow_restore:
                 record = _preserved_record(folder, sha)
                 return {**_summary(record), "already": True, "restored": False,
@@ -245,7 +247,11 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             if restored:
                 _json(existing, record)
             return {**_summary(record), "already": True, "restored": restored}
-        record = _record(sha, Path(str(filename or "")).name[:240] or "документ.pdf", content, _now())
+        if workbook:
+            import developaid_contract_act_xlsx as act_xlsx
+            record = act_xlsx.read(content, row, Path(filename).name, _now())
+        else:
+            record = _record(sha, Path(str(filename or "")).name[:240] or "документ.pdf", content, _now())
         import developaid_contract_relative_start as relative_start
         native_start_witness = relative_start.captured_native_witness(record)
         if record.get("scan"):
@@ -265,7 +271,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             before_write(record)
         if native_start_witness is not None:
             record.update(_relative_start_native_patch(record,native_start_witness['page_texts'],native_start_witness['coverage']))
-        _write(folder / f"{sha}.pdf", content)
+        _write(folder / (sha+extension), content)
         _json(existing, record)
         return {**_summary(record), "already": False, "restored": False}
 
@@ -300,12 +306,14 @@ def identity_store_digest(value):
 
 def _preserved_record(folder: Path, sha: str) -> dict:
     import developaid_contract_identity_store as namespace
-    raw = namespace.read_bytes(folder/(sha+'.pdf'), MAX_BYTES)
+    suffix = '.xlsx' if (folder/(sha+'.xlsx')).exists() else '.pdf'
+    raw = namespace.read_bytes(folder/(sha+suffix), MAX_BYTES)
     metadata = namespace.read_bytes(folder/(sha+'.json'), 16*1024*1024)
     if not raw or hashlib.sha256(raw).hexdigest() != sha or not metadata:
         raise ContractFilesProblem('Сохранённый исходник не совпал с отпечатком; автоматический приём остановлен.')
     record = namespace.strict_json(metadata)
-    if not isinstance(record, dict) or record.get('sha256') != sha:
+    if (not isinstance(record, dict) or record.get('sha256') != sha
+            or bool(record.get('act_workbook')) != (suffix == '.xlsx')):
         raise ContractFilesProblem('Сохранённая карточка исходника не подтверждена.')
     return record
 
@@ -320,7 +328,8 @@ def _store_preserving_sources(project, row, filename, content, expected):
             or expected.get('family') != family
             or any(not re.fullmatch(r'[0-9a-f]{64}', str(expected.get(key) or '')) for key in ('bindings_sha256','archive_revision','decision_head'))):
         raise ContractFilesProblem('Проверка исходников относится к другому составу карточек.')
-    if not content or len(content) > MAX_BYTES or not content.startswith(b'%PDF'):
+    workbook = filename.lower().endswith('.xlsx') and content and content.startswith(b'PK')
+    if not content or len(content) > MAX_BYTES or not (content.startswith(b'%PDF') or workbook):
         raise ContractFilesProblem('Выберите непустой PDF размером не больше 20 МБ.')
     sha = hashlib.sha256(content).hexdigest()
     # Identity/project lock is held by the caller. Acquire the complete family
@@ -333,7 +342,7 @@ def _store_preserving_sources(project, row, filename, content, expected):
     lock = contextlib.nullcontext() if wanted.issubset(held) else identity._binding_locks(project, family, correction=True)
     with lock:
         folder = _document_folder(project, row['id'], sha, row)
-        if (folder/(sha+'.json')).exists() or (folder/(sha+'.pdf')).exists():
+        if (folder/(sha+'.json')).exists() or (folder/(sha+('.xlsx' if workbook else '.pdf'))).exists():
             record = _preserved_record(folder, sha)
             return {**_summary(record), 'already': True, 'restored': False,
                     'preserved_removed': bool(record.get('removed_at')),
@@ -419,6 +428,10 @@ def _component_refresh_fields(record: dict) -> set[str]:
 
 
 def _requires_refresh(record: dict) -> bool:
+    if record.get('act_workbook'):
+        if not record.get('act') or record.get('schedule') or record.get('estimates'):
+            raise ContractFilesProblem('Сохранённая книга КС-2 требует повторной проверки.')
+        return False
     if record.get('scan') is not None:
         return False
     reader = record.get('reader')
@@ -437,6 +450,9 @@ def _current(folder: Path, sha: str) -> dict:
     """
     path = folder / f"{sha}.json"
     record = _stored(path)
+    if record.get('act_workbook'):
+        _requires_refresh(record)
+        return _preserved_record(folder, sha)
     # A scan is not recognised again by a newer reader of text: its confirmed header stays as confirmed.
     if not _requires_refresh(record):
         return record

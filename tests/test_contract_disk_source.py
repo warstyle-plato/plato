@@ -361,3 +361,25 @@ def test_stage_with_only_stale_entry_explains_why_nothing_can_be_applied(setup, 
     assert staged['entries'][0]['reason'] == 'Реквизиты договора изменились. Проверьте каталог заново.'
     assert 'proof' not in staged['entries'][0] and 'source_policy' not in staged['entries'][0]
     assert not ledgers.list_snapshots('Fixture')
+
+
+def test_repacked_act_cannot_add_volume_or_hide_a_changed_edition(setup):
+    import developaid_contract_files as files
+    raw = b'%PDF-saved'
+    sha = hashlib.sha256(raw).hexdigest()
+    folder = files._directory('Fixture',ROW['id'])
+    folder.mkdir(parents=True)
+    (folder/(sha+'.pdf')).write_bytes(raw)
+    act = dict(number='7', date='2026-02-01', positions=[dict(number='1',quantity=2)])
+    record = dict(sha256=sha,contract=dict(number='A-12',date='2026-01-01'),act=act)
+    path = folder/(sha+'.json')
+    path.write_text(json.dumps(record))
+    with pytest.raises(disk._MatchingAct):
+        disk._check_act_number('Fixture', ROW, act)
+    for change in (dict(date='2026-02-02'),dict(positions=[dict(number='1',quantity=3)])):
+        with pytest.raises(disk.DiskSourceProblem,match='Сверьте редакцию'):
+            disk._check_act_number('Fixture',ROW,dict(act,**change))
+    disk._check_act_number('Fixture',ROW,dict(act,number='8'))
+    path.write_text(json.dumps(dict(record,removed_at='2026-03-01')))
+    with pytest.raises(disk.DiskSourceProblem,match='Сверьте редакцию'):
+        disk._check_act_number('Fixture', ROW, act)
