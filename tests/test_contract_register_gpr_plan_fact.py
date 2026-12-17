@@ -237,3 +237,34 @@ def test_register_keeps_gpr_values_visible_compact_and_separate_from_money_closu
             warning['register_display']['gpr_plan_fact']['price_caveat'])
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         assert not errors
+
+
+def test_register_uses_verified_withdrawal_without_assuming_closure(monkeypatch):
+    from tests.test_monitor_cumulative_controls import browser_page, CONTRACT
+    import developaid_contract_files as files
+    row = dict(id=CONTRACT, contractor='Учебный подрядчик', contract='Д-01',
+               contract_date='2026-01-01', subject='Монтаж фасада', deadline='2027-04-30')
+    register = {'rows': [row], 'cut': CUT}
+    note = 'ДС исключило прежний график.'
+    state = dict(withdrawal_sources=['a'*64, 'b'*64], cut=CUT, project='Учебный', contract_id=CONTRACT)
+    card = dict(documents=[{'sha256': 'b'*64, 'schedule_withdrawal': dict(source='a'*64, note=note)}],
+                gpr=state, control=dict(total={}, forecast={}, note='Нет привязки', left_out={}, data_gaps=[]))
+    monkeypatch.setattr(files, 'listing', lambda *args: card)
+    monkeypatch.setattr(files.fact, 'acts', lambda row: {})
+    files._register_control_raw('Учебный', register, CUT)
+    display.attach(register, CUT)
+    assert row['register_display']['gpr_plan_fact']['why'] == note
+    with browser_page(390) as (page, responses, errors):
+        responses.data.update(register)
+        page.locator('#cut').fill(CUT)
+        page.locator('#contractsTab').click()
+        line = page.locator(f'tr[data-contract-id="{CONTRACT}"]')
+        assert 'ГПР исключён по ДС' in line.inner_text()
+        assert 'Закрыт' not in line.inner_text()
+        assert 'План и факт не определены' not in line.inner_text()
+        assert not errors
+    for changes in [dict(source={'sha256': 'c'*64}), dict(preview={'schedule': {}}),
+                    dict(withdrawal_sources=['a'*64, 'd'*64]), dict(cut='2025-01-01')]:
+        card['gpr'] = {**state, **changes}
+        files._register_control_raw('Учебный', register, CUT)
+        assert display.gpr_plan_fact(row, CUT)['why'] == 'Нет привязки'

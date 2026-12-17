@@ -1356,7 +1356,19 @@ def _register_control_raw(project: str, register: dict, cut: str) -> dict:
             row['schedule_control']['gpr_binding'] = {key: value for key, value in listed['gpr'].items()
                 if key in {'project', 'contract_id', 'guard', 'document_source_ids', 'source'}}
             from developaid_contract_register_display import schedule_reference
-            reference = schedule_reference(listed['gpr'])
+            state = listed['gpr']
+            # Only the verified amendment and its matching annex can retire a chart.
+            if (state.get('withdrawal_sources') and state.get('cut') == cut
+                    and state.get('project') == project
+                    and state.get('contract_id') == (row.get('_documents_raw_id') or row['id'])
+                    and not any(state.get(k) for k in ('source', 'preview', 'schedule', 'pending'))):
+                for record in listed['documents']:
+                    withdrawal = record.get('schedule_withdrawal') or {}
+                    if (withdrawal.get('note') and withdrawal.get('source') and record.get('sha256')
+                            and [withdrawal['source'], record['sha256']] == state['withdrawal_sources']):
+                        row['schedule_control'].update(schedule_withdrawn=True, note=withdrawal['note'])
+                        break
+            reference = schedule_reference(state)
             if reference:
                 row['schedule_control']['gpr_reference'] = reference
         closure = found.get('termination')
