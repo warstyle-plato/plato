@@ -247,6 +247,7 @@ def performed_positions(listed, cut):
             or fact.get('source') not in ('ks2', 'ks6a') or fact.get('rds_unread')
             or confirmation.get('state') != 'confirmed' or confirmation.get('issues')
             or confirmation.get('missing_acts') or confirmation.get('upload_required')
+            or listed.get('estimate_discoveries') or listed.get('scan_table_limitation')
             or (listed.get('gpr') or {}).get('withdrawal_review')):
         return 0
     docs = {d['sha256']: d for d in listed['documents'] if d.get('sha256') and not d.get('removed_at')}
@@ -255,9 +256,7 @@ def performed_positions(listed, cut):
         return 0
     positions = {}
     for e, estimate in enumerate(document.get('estimates') or []):
-        if estimate.get('scope') == 'accepted':
-            continue
-        if not estimate.get('positions'):
+        if estimate.get('scope') != 'full' or not estimate.get('positions'):
             return 0
         for i, position in enumerate(estimate['positions']):
             positions[e, i] = (composition.source(estimate, document['sha256']), position)

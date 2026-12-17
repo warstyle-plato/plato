@@ -274,7 +274,7 @@ def test_performed_requires_exact_active_work_quantities():
     from developaid_contract_physical_audit import performed_positions
     sha = 'a'*64
     card = dict(plan=dict(cut=CUT, editions=[dict(in_force=True, estimate_sha256=sha)]),
-                documents=[dict(sha256=sha, estimates=[dict(positions=[
+                documents=[dict(sha256=sha, estimates=[dict(scope="full", positions=[
                     dict(quantity=q, unit='м') for q in (10, 20)])])],
                 fact=dict(cut=CUT, source='ks6a', confirmation=dict(state='confirmed'),
                           rds_positions=[dict(estimate=0, index=i, estimate_sha256=sha,
@@ -288,6 +288,11 @@ def test_performed_requires_exact_active_work_quantities():
         changed = copy.deepcopy(card)
         changed['fact']['rds_positions'][0].update(change)
         assert not performed_positions(changed, CUT)
+    for change in (dict(estimate_discoveries=[{}]), dict(gpr=dict(withdrawal_review={'note': 'ДС'}))):
+        assert not performed_positions({**card, **change}, CUT)
+    partial = copy.deepcopy(card)
+    partial['documents'][0]['estimates'][0]['scope'] = 'remaining'
+    assert not performed_positions(partial, CUT)
     card['fact']['rds_positions'].pop()
     assert not performed_positions(card, CUT)
 

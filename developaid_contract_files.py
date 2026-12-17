@@ -1124,6 +1124,11 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
+    from developaid_contract_physical_audit import performed_positions
+    count = performed_positions(result, cut)
+    if count:
+        result['control']['performed_positions'] = count
+    result['control']['forecast'] = result['comparison']['forecast']
     return result
 
 
@@ -1278,11 +1283,6 @@ def _with_control(listed, acts, cut):
     if listed['control'].get('total') is not None:
         listed['control']['total']['incomplete'] = bool(
             listed['control']['total'].get('incomplete') or listed['comparison']['coverage']['partial'])
-    from developaid_contract_physical_audit import performed_positions
-    count = performed_positions(listed, cut)
-    if count:
-        listed['control']['performed_positions'] = count
-    listed['control']['forecast'] = listed['comparison']['forecast']
     return listed
 
 
