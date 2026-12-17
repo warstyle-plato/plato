@@ -1124,6 +1124,10 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
+    from developaid_contract_physical_audit import performed_positions
+    count = performed_positions(result, cut)
+    if count:
+        result['control']['performed_positions'] = count
     return result
 
 
@@ -1352,11 +1356,25 @@ def _register_control_raw(project: str, register: dict, cut: str) -> dict:
             "whole_contract_finish": forecast.get("whole_contract_finish"),
             **{k: forecast.get(k) for k in ("finish", "deadline", "from_register", "done", "threat", "days_over",
                                             "days_early", "passed")}}
+        if found.get('performed_positions'):
+            row['schedule_control']['performed_positions'] = found['performed_positions']
         if listed.get('gpr'):
             row['schedule_control']['gpr_binding'] = {key: value for key, value in listed['gpr'].items()
                 if key in {'project', 'contract_id', 'guard', 'document_source_ids', 'source'}}
             from developaid_contract_register_display import schedule_reference
-            reference = schedule_reference(listed['gpr'])
+            state = listed['gpr']
+            # Only the verified amendment and its matching annex can retire a chart.
+            if (state.get('withdrawal_sources') and state.get('cut') == cut
+                    and state.get('project') == project
+                    and state.get('contract_id') == (row.get('_documents_raw_id') or row['id'])
+                    and not any(state.get(k) for k in ('source', 'preview', 'schedule', 'pending'))):
+                for record in listed['documents']:
+                    withdrawal = record.get('schedule_withdrawal') or {}
+                    if (withdrawal.get('note') and withdrawal.get('source') and record.get('sha256')
+                            and [withdrawal['source'], record['sha256']] == state['withdrawal_sources']):
+                        row['schedule_control'].update(schedule_withdrawn=True, note=withdrawal['note'])
+                        break
+            reference = schedule_reference(state)
             if reference:
                 row['schedule_control']['gpr_reference'] = reference
         closure = found.get('termination')
