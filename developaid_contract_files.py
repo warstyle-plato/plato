@@ -1278,6 +1278,10 @@ def _with_control(listed, acts, cut):
     if listed['control'].get('total') is not None:
         listed['control']['total']['incomplete'] = bool(
             listed['control']['total'].get('incomplete') or listed['comparison']['coverage']['partial'])
+    from developaid_contract_physical_audit import performed_positions
+    count = performed_positions(listed, cut)
+    if count:
+        listed['control']['performed_positions'] = count
     listed['control']['forecast'] = listed['comparison']['forecast']
     return listed
 
@@ -1352,6 +1356,8 @@ def _register_control_raw(project: str, register: dict, cut: str) -> dict:
             "whole_contract_finish": forecast.get("whole_contract_finish"),
             **{k: forecast.get(k) for k in ("finish", "deadline", "from_register", "done", "threat", "days_over",
                                             "days_early", "passed")}}
+        if found.get('performed_positions'):
+            row['schedule_control']['performed_positions'] = found['performed_positions']
         if listed.get('gpr'):
             row['schedule_control']['gpr_binding'] = {key: value for key, value in listed['gpr'].items()
                 if key in {'project', 'contract_id', 'guard', 'document_source_ids', 'source'}}

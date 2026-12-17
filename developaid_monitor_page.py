@@ -1693,7 +1693,8 @@ function contractReviewBadge(r){
  const empty=r.schedule_control?.documents===0;
  const duplicate=empty&&r.contract&&r.contract_date&&contractRegister.rows.some(x=>x.id!==r.id&&x.contract===r.contract&&x.contract_date===r.contract_date&&x.schedule_control?.documents>0);
  const reason=duplicate?'Есть другая карточка с тем же номером и датой':!r.contract_date?'Нет даты договора и документов':'Нет документов договора и РДС';
- const badge=closed?'<span class="contract-status-paid">Закрыт · расторгнут с '+esc(dt(closed.date))+'</span>':empty?'<span class="contract-status-empty">Не сверено</span><div class="contract-sub">'+reason+'</div>':'';
+ const performed=!empty&&r.schedule_control?.performed_positions>0;
+ const badge=closed?'<span class="contract-status-paid">Закрыт · расторгнут с '+esc(dt(closed.date))+'</span>':performed?'<span class="contract-status-paid">Выполнен · 100%</span>':empty?'<span class="contract-status-empty">Не сверено</span><div class="contract-sub">'+reason+'</div>':'';
  return {badge,empty:empty&&!closed};
 }
 function renderContractRegister(){
@@ -1758,7 +1759,8 @@ function contractCardSummary(r,d=null,raw=false){
  const statement=d?.control?.statement_summary||r.schedule_control?.statement_summary;
  const conflict=statement?.source_selection?.state==='unknown'||r.execution_book_choice?.state==='stale';
  const closure=d?.control?d.control.termination:r.schedule_control?.termination;
- const closureNote=closure?'<p class="contract-note"><span class="contract-status-paid">Закрыт</span> Договор расторгнут с '+esc(dt(closure.date))+'. Окончательный расчёт проверяется отдельно.</p>':'';
+ const performed=d?.control?d.control.performed_positions:r.schedule_control?.performed_positions;
+ const closureNote=closure?'<p class="contract-note"><span class="contract-status-paid">Закрыт</span> Договор расторгнут с '+esc(dt(closure.date))+'. Окончательный расчёт проверяется отдельно.</p>':performed>0?'<p class="contract-note"><span class="contract-status-paid">Выполнен · 100%</span> Объёмы по КС совпадают с действующей РДС по всем позициям ('+esc(performed)+').</p>':'';
  const review=d?.gpr?.withdrawal_review,withdrawn=d?.rds_comparison?.schedule_withdrawn;
  const warning=withdrawn?'<p class="contract-note">'+esc(d.rds_comparison.estimate_notice)+'</p>':'';
  const reviewPrice=r.source_correction?.role_freshness?.price===false;
@@ -2157,7 +2159,7 @@ function updateContractActEvidence(id,d){
  const shown=(contractRegister?.rows||[]).find(r=>String(r.id)===String(id)),row=contractRawMode?contractRawById(id):shown;if(!row)return;
  if(evidence)row.schedule_control={...(row.schedule_control||{}),act_evidence:evidence};
  if(!contractRawMode&&d.control&&Array.isArray(d.documents)&&d.contract_id===id){
-  row.schedule_control={...(row.schedule_control||{}),documents:d.documents.length,termination:d.control.termination};
+  row.schedule_control={...(row.schedule_control||{}),documents:d.documents.length,termination:d.control.termination,performed_positions:d.control.performed_positions};
   const {badge,empty}=contractReviewBadge(row);
   const target=[...$('contractsRows').querySelectorAll('tr[data-contract-id]')].find(x=>x.dataset.contractId===String(id));
   if(target){
