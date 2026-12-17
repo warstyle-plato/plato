@@ -29,6 +29,7 @@ import developaid_reports_saved_transport as saved_transport
 import developaid_reports_source as saved_source
 import developaid_reports_market_jobs as market_jobs
 import developaid_reports_build_state as build_state
+import developaid_reports_timing as timing
 from request_body import json_object
 
 PRIVATE = {'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
@@ -294,6 +295,7 @@ def install(app, core) -> None:
         # qualifiers. The shared cache never adopts it as reusable ready. Each
         # later snapshot request retries the builder; only exact owner tickets
         # may read this bounded transient artifact during their normal TTL.
+        timing.event('cache_eligibility', cacheable=not cache_failures, failures=cache_failures)
         return saved.Uncacheable(value) if cache_failures else value
 
     market_profile = 'executive-market-v1'

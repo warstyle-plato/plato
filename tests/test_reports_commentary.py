@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import time
 
 from fastapi.testclient import TestClient
@@ -149,16 +150,21 @@ def test_other_sessions_cannot_generate_or_poll_ones_commentary(client,prepared,
 
 def test_changed_fm_metadata_during_model_call_invalidates_commentary(client,prepared,monkeypatch):
     import main_registry
+    metadata_changed = threading.Event()
     def complete(payload):
         path=finance.dashboard._finance_file(prepared['project']).parent
         path.mkdir(parents=True,exist_ok=True)
         path.joinpath('finance_meta.json').write_text('{"money_unit":{"unit":"млн руб."}}')
+        metadata_changed.set()
         return {'output':[{'type':'message','content':[{'type':'output_text','text':json.dumps(ANSWER,ensure_ascii=False)}]}]}
     monkeypatch.setattr(main_registry.core,'_openai_responses_request',complete)
     started=client.post('/reports/api/commentary',json={'ticket':prepared['ticket']})
     assert started.status_code==202
+    # Check the completed change. A poll during publication can correctly
+    # fail closed because the saved source is temporarily unstable.
+    assert metadata_changed.wait(5), 'the model stub did not finish changing the source'
     response=wait(client,'/reports/api/commentary/result',started.json()['ticket'])
-    assert response.status_code==409 and response.json()['code']=='source_changed'
+    assert response.status_code==409 and response.json()['code']=='source_changed', response.text
     assert 'Проверить обеспечение' not in response.text
 
 

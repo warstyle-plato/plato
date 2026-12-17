@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from urllib.parse import urlparse
 
 import pytest
@@ -120,16 +121,20 @@ def viewer():
 
 def start(page, expect):
     page.locator('#reportsLoad').click()
-    expect(page.locator('#reportsProgressText')).to_have_text('25%')
+    expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
+    assert not page.locator('#reportsProgress').evaluate("node => node.hasAttribute('value')")
+    expect(page.locator('#reportsLoadingElapsed')).to_have_text('Прошло 0:00')
     expect(page.locator('#reportsNavigation')).to_be_hidden()
 
 
 def soft_wait(page, expect):
     page.clock.fast_forward(120001)
-    expect(page.locator('#reportsLoadingMessage')).to_contain_text('Первый отчёт ещё готовится')
+    expect(page.locator('#reportsLoadingMessage')).to_contain_text('Отчёт ещё готовится на сервере')
     expect(page.locator('#reportsCancelLoading')).to_be_visible()
     expect(page.locator('#reportsCancelLoading')).to_be_enabled()
-    expect(page.locator('#reportsProgressText')).to_have_text('25%')
+    expect(page.locator('#reportsLoadingElapsed')).to_have_text(re.compile(r'^Прошло 2:[0-5][0-9]$'))
+    assert not page.locator('#reportsProgress').evaluate("node => node.hasAttribute('value')")
+    expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
     expect(page.locator('#reportsFailure')).to_be_hidden()
     expect(page.locator('#reportsNavigation')).to_be_hidden()
 
@@ -149,6 +154,9 @@ def test_mobile_wait_keeps_one_ticket_until_all_five_sections_are_ready_after_27
     assert page.evaluate('window.__reportsJob.starts.length') == 1
     assert page.evaluate('window.__reportsJob.polls.every(ticket => ticket === "ticket-1")')
     assert page.evaluate('localStorage.length + sessionStorage.length') == 0
+    elapsed = page.locator('#reportsLoadingElapsed').text_content()
+    page.clock.fast_forward(600001)
+    assert page.locator('#reportsLoadingElapsed').text_content() == elapsed
 
 
 def test_fast_snapshot_does_not_leave_a_soft_warning_or_timeout(viewer):
@@ -161,6 +169,90 @@ def test_fast_snapshot_does_not_leave_a_soft_warning_or_timeout(viewer):
     expect(page.locator('#reportsLoading')).to_be_hidden()
     expect(page.locator('#reportsFailure')).to_be_hidden()
     assert page.evaluate('window.__reportsJob.starts.length') == 1
+
+
+@pytest.mark.parametrize(('fault', 'message'), [
+    ('fetch', 'Нет связи с сервером.'),
+    ('body', 'Нет связи с сервером.'),
+    ('render', 'Не удалось отобразить данные.'),
+    ('invalid_json', 'Сервер вернул некорректный ответ.'),
+])
+def test_transport_body_and_render_failures_have_distinct_visible_reasons(viewer, fault, message):
+    page, expect = viewer
+    page.evaluate("""fault => {
+      window.__reportsJob.readyAfter = 0;
+      if (fault === 'render') {
+        window.setupReportsBudgetDashboard = () => { throw new TypeError('private renderer detail'); };
+        return;
+      }
+      const fetch = window.fetch;
+      window.fetch = (input, options) => {
+        if (new URL(input, location.href).pathname !== '/reports/api/snapshot') return fetch(input, options);
+        if (fault === 'fetch') return Promise.reject(new TypeError('private transport detail'));
+        if (fault === 'body') return Promise.resolve({ok: true, status: 200,
+          json: () => Promise.reject(new TypeError('private body detail'))});
+        return Promise.resolve(new Response('Internal Server Error', {status: 200}));
+      };
+    }""", fault)
+    page.locator('#reportsLoad').click()
+    expect(page.locator('#reportsFailureMessage')).to_contain_text(message)
+    expect(page.locator('#reportsNavigation')).to_be_hidden()
+    expect(page.locator('[data-ready-section]')).to_have_count(0)
+    expect(page.locator('#reportsFailureMessage')).not_to_contain_text('private')
+    assert page.evaluate('window.__reportsJob.starts.length') == (1 if fault == 'render' else 0)
+
+
+def test_ready_bundle_does_not_require_object_hasown(viewer):
+    page, expect = viewer
+    page.evaluate('Object.hasOwn = undefined; window.__reportsJob.readyAfter = 0')
+    page.locator('#reportsLoad').click()
+    expect(page.locator('#reportsNavigation')).to_be_visible()
+    expect(page.locator('#reportsProgressText')).to_have_text('100%')
+    for key in SECTIONS:
+        expect(page.locator('[data-ready-section="' + key + '"]')).to_have_count(1)
+
+
+def test_inherited_section_and_overridden_hasownproperty_cannot_pass_completeness(viewer):
+    page, expect = viewer
+    page.evaluate("""() => {
+      window.__reportsJob.readyAfter = 0; Object.hasOwn = undefined;
+      const fetch = window.fetch;
+      window.fetch = async (input, options) => {
+        const response = await fetch(input, options);
+        if (new URL(input, location.href).pathname !== '/reports/api/snapshot') return response;
+        const data = await response.json();
+        const market = data.sections.market; delete data.sections.market;
+        Object.setPrototypeOf(data.sections, {market});
+        data.sections.hasOwnProperty = () => true;
+        return {ok: true, status: 200, json: async () => data};
+      };
+    }""")
+    page.locator('#reportsLoad').click()
+    expect(page.locator('#reportsFailureMessage')).to_contain_text('не соответствует выбранному проекту и дате')
+    expect(page.locator('#reportsNavigation')).to_be_hidden()
+    expect(page.locator('[data-ready-section]')).to_have_count(0)
+
+
+@pytest.mark.parametrize('status', [401, 403, 409])
+@pytest.mark.parametrize('body_failure', ['unreadable', 'null'])
+def test_http_access_and_source_status_survive_an_unreadable_error_body(viewer, status, body_failure):
+    page, expect = viewer
+    page.evaluate("""({status, bodyFailure}) => {
+      const fetch = window.fetch;
+      window.fetch = (input, options) => {
+        if (new URL(input, location.href).pathname !== '/reports/api/snapshot') return fetch(input, options);
+        if (status === 401) window.__reportsJob.sessionStatus = 401;
+        if (status === 403) window.__reportsJob.authorized = false;
+        return Promise.resolve({ok: false, status, json: () => bodyFailure === 'null'
+          ? Promise.resolve(null) : Promise.reject(new TypeError('body failed'))});
+      };
+    }""", {'status': status, 'bodyFailure': body_failure})
+    page.locator('#reportsLoad').click()
+    expect(page.locator('#reportsNavigation')).to_be_hidden()
+    if status == 409:
+        expect(page.locator('#reportsFailureMessage')).to_contain_text('Сервер не смог выполнить запрос')
+    else:
+        expect(page.locator('#reportsLogin' if status == 401 else '#reportsAccessPending')).to_be_visible()
 
 
 def test_saved_core_is_visible_before_lazy_market_and_market_refresh_does_not_reload_core(viewer):
@@ -226,7 +318,7 @@ def test_unconfirmed_admission_does_not_claim_a_server_job_is_building(viewer):
     page.locator('#reportsLoad').click()
     page.clock.fast_forward(120001)
     expect(page.locator('#reportsLoadingMessage')).to_contain_text('Сервер пока не подтвердил')
-    expect(page.locator('#reportsProgressText')).to_have_text('0%')
+    expect(page.locator('#reportsProgressText')).to_have_text('Запрашиваем отчёт')
     page.locator('#reportsCancelLoading').click()
     page.evaluate('window.__reportsJob.held.shift()()')
     page.clock.run_for(1)

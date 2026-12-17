@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 from developaid_reports_cache_events import after_source_write
+import developaid_reports_timing as report_timing
 
 import datetime
 import copy
@@ -1930,7 +1931,8 @@ def build(project: str, kind: str, end: Any, sales_project: str | None = None,
     # Срез Монитора — один расчёт на всю сводку: срок, график по корпусам и
     # финансирование.
     try:
-        view = _monitor_view(project, bounds["end"])
+        with report_timing.span('block_monitor_view', enabled=cache_failures is not None, slow_only=True):
+            view = _monitor_view(project, bounds["end"])
         dashboard = view.get("dashboard") or {}
     except Exception as exc:  # noqa: BLE001 — причина уходит в сводку
         if cache_failures is not None:
@@ -1969,7 +1971,8 @@ def build(project: str, kind: str, end: Any, sales_project: str | None = None,
             ("photos", lambda: dict(site_photos.for_report(
                 project, bounds["start"], bounds["end"], **({'executive': True} if executive_photos else {})), state="ok"))):
         try:
-            blocks[name] = collect()
+            with report_timing.span('block_' + name, enabled=cache_failures is not None, slow_only=True):
+                blocks[name] = collect()
         except Exception as exc:  # noqa: BLE001
             if cache_failures is not None:
                 cache_failures.append(name)
