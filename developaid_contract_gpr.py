@@ -414,6 +414,8 @@ def _latest_candidates(records, cut):
     if not eligible:
         return []
     latest = max(map(_edition, eligible))
+    if any(r.get('withdrawal_observed', '~') <= cut and _edition(r) == latest for r in eligible):
+        return []
     return sorted((record for record in eligible if _edition(record) == latest), key=lambda record: record['sha256'])
 
 

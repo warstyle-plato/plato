@@ -354,6 +354,7 @@ class MonitorContractDocumentRemove(MonitorContractDocuments):
 
 
 class MonitorContractScanHeader(BaseModel):
+    termination_date: str = _CumulativeField(default="", max_length=10)
     contract_number: str = _CumulativeField(default="", max_length=80)
     contract_date: str = _CumulativeField(default="", max_length=10)
     agreement_number: str = _CumulativeField(default="", max_length=80)
@@ -366,7 +367,7 @@ class MonitorContractScanHeader(BaseModel):
 
 class MonitorContractDocumentConfirm(MonitorContractDocuments):
     sha256: str = _CumulativeField(pattern=r"^[0-9a-f]{64}$")
-    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act)$")
+    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act|termination)$")
     values: MonitorContractScanHeader
 
 

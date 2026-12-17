@@ -50,6 +50,12 @@ def _export_source(project, cut, contract_id, result):
     The source policy remains owned by gpr.view/project_records.
     """
     state = result.get('gpr') or {}
+    comparison = result.get('rds_comparison') or {}
+    if (comparison.get('available') and comparison.get('schedule_withdrawn') and comparison.get('estimate_notice')
+            and not any(state.get(k) for k in ('source', 'preview', 'pending', 'schedule'))
+            and (state.get('project'), state.get('cut'), state.get('contract_id')) == (project, cut, contract_id)
+            and re.fullmatch('[0-9a-f]{64}', str(state.get('guard') or ''))):
+        return 'withdrawn', None, None, None
     if state.get('source'):
         if not (state.get('schedule') or {}).get('lines'):
             raise rds_export.ExportProblem('У действующего ГПР нет пригодных строк для выгрузки. Откройте карточку заново.')
@@ -99,6 +105,8 @@ def bind_snapshot(project, cut, contract_id, result, label):
                'gpr_binding': {key: state[key] for key in ('project', 'contract_id', 'documents_raw_id',
                    'document_source_ids', 'guard', 'source') if key in state}}
     context['gpr_binding']['source'] = source
+    if mode == 'withdrawn':
+        context.update(detail=result['rds_comparison']['estimate_notice'])
     if draft:
         context.update(detail=DRAFT_NOTICE, preview_binding={'source': source,
             'schedule_sha256': gpr.digest(schedule), 'candidate': candidate})
@@ -554,6 +562,25 @@ def _signature_comment(evidence, budget):
 
 def workbook(meta, cached):
     state = cached['gpr']
+    if meta.get('mode') == 'withdrawn':
+        comparison = cached['rds_comparison']
+        binding = cached.get('comparison_export') or {}
+        if (not comparison.get('schedule_withdrawn') or comparison.get('estimate_notice') != meta.get('detail')
+                or not binding.get('available') or state.get('source') or state.get('schedule')):
+            raise rds_export.ExportProblem('Обновите карточку для проверки редакции РДС.')
+        book = load_workbook(io.BytesIO(rds_export.workbook(binding, comparison, comparison['rows'])))
+        book['РДС — план и факт'].title = 'Выполнение'
+        sheet = book.create_sheet('ГПР исключён', 0)
+        sheet.column_dimensions['A'].width = 95
+        sheet['A1'] = meta['detail']
+        sheet['A1'].alignment = Alignment(wrap_text=True)
+        sheet.row_dimensions[1].height = 65
+        personnel = state.get('workforce') or {}
+        tab = workforce.write_sheet(book, personnel)
+        if tab is not None:
+            tab.title = 'Численность подрядчика'
+        write_company_workforce(book, personnel, sheet=tab, required=True)
+        return _serialize(book)
     draft = meta.get('mode') == 'preview' and meta.get('draft') is True
     if draft:
         mode, source, schedule, candidate = _export_source(meta['project'], meta['cut'], meta['contract_id'], cached)
@@ -605,6 +632,8 @@ def workbook(meta, cached):
         'Проект: '+meta['project']+' · Редакция ГПР: '+_edition_label(source),
         'Срез: '+gpr.day(meta['cut']).strftime('%d.%m.%Y')+' · Источник выполнения: '+_fact_source_label(comparison),
         reporting.SHORT_LEGEND]
+    if state.get('withdrawal_review'):
+        text_rows.insert(3, state['withdrawal_review']['note'])
     statement = statement_projection(comparison)
     if statement:
         text_rows[3:3] = ['\n'.join(statement_text(statement))]
@@ -890,6 +919,10 @@ def workbook(meta, cached):
     sheet.page_setup.orientation = 'landscape'
     sheet.page_setup.fitToWidth = 1
     sheet.page_setup.fitToHeight = 0
+    return _serialize(book)
+
+
+def _serialize(book):
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

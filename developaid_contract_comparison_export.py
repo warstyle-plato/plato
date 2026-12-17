@@ -259,6 +259,10 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         1):
         put(row, 1, text)
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=column_count)
+    if comparison.get('estimate_notice'):
+        sheet['A3'].value += '\n' + comparison['estimate_notice']
+        sheet['A3'].alignment = Alignment(wrap_text=True)
+        sheet.row_dimensions[3].height = 54
     sheet['A1'].font = Font(name='Calibri', size=15, bold=True)
     sheet.row_dimensions[2].height = 30
     sheet['A3'].comment = Comment(_text('\n'.join(filter_none([
