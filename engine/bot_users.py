@@ -1565,6 +1565,9 @@ def _apply_sales_chat(req: SalesChatRequest, project: str) -> dict[str, Any]:
                         where, sales_project, req.chat_id, req.batch_id, req.message_id)}
         if req.action != "report":
             raise HTTPException(400, "Неизвестное действие чата продаж.")
+        if not salesroom.report_in_scope(req.text, project, sales_project):
+            return {"bound": project, "sales_project": sales_project, "report_scope_mismatch": True,
+                    "ask": "", "ask_id": ""}
         kept = sales_store.load(where, sales_project)
         current = ((kept.get("sources") or {}).get("salesroom") or {}).get("data")
         day = str(req.taken_at or "")[:10]
@@ -1584,7 +1587,8 @@ def _apply_sales_chat(req: SalesChatRequest, project: str) -> dict[str, Any]:
                 source_day = (payload.get("as_of") if payload.get("as_of_provenance") == "uploader_declared"
                               else contracting.get("at"))
                 found = sales_questions.questions(
-                    updated, contracting.get("data"), source_day, day,
+                    salesroom.scoped_history(updated, project, sales_project),
+                    contracting.get("data"), source_day, day,
                     set(sales_questions.load_asked(where, sales_project))
                     | sales_dialogue.asked_keys(where, sales_project),
                     snapshot=((kept.get("sources") or {}).get("chessboard") or {}).get("data"),
