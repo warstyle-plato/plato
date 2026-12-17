@@ -270,3 +270,11 @@ def test_reappearing_task_does_not_inherit_discontinued_fact(api, site):
     assert points['corpus:ГПР!E5'][-1][2] == 'approved_gpr'
     assert points['corpus:ГПР!H6'][-1][2] == 'weekly_gpr'
     assert upload(client, site, DEC, raw)['duplicate']
+
+
+@pytest.mark.parametrize('bad', [{}, {'revision': [], 'unexpected': True}])
+def test_corpus_write_gate_precedes_payload_validation(api, bad):
+    client, root = api
+    assert post(client, CHECK, key='invalid', **bad).status_code in (401, 403)
+    assert post(client, CHECK, **bad).status_code == 422
+    assert not (root / 'monitor').exists()

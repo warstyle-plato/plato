@@ -173,6 +173,22 @@ def review_source(project, source, state, fact_day):
                 token=_digest(review) if fact_day and items and len(headers) == 1 else '')
 
 
+def review_upload(project, result):
+    """Enrich only the HTTP response, after the source writer has committed."""
+    day = result['taken_at']
+    active = monitor._working_baseline_state(project, day)
+    if not active.get('path') or not active.get('taken_at') or day < active['taken_at']:
+        return result
+    source = result['corpus_gpr']
+    # Remaining-work plans display the approved source instead of the upload.
+    if 'archived_source_sha256' in result:
+        source = corpus.latest(project, day)
+        if (not source or source.get('taken_at') != day
+                or source.get('sha256') != result['archived_source_sha256']):
+            return result
+    return {**result, **review_source(project, source, active, '')}
+
+
 def confirm(project, snapshot, file_sha, plan_sha, revision, fact_day, token='', author=''):
     """Recompute the proposed rows under the same lock as plan/manual changes."""
     if (not project.strip() or not fact_day or not monitor._day(snapshot)

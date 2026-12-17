@@ -1207,16 +1207,27 @@ def monitor_store_schedule_fact(req: MonitorScheduleFactRequest) -> dict[str, An
     """Еженедельный ГПР-факт: проценты и статусы поверх неизменного baseline."""
     _require_team_access(req.session, req.key, "Монитор проекта")
     try:
-        return developaid_monitor.store_schedule_fact(
+        result = developaid_monitor.store_schedule_fact(
             req.project, base64.b64decode(req.content_base64), req.taken_at,
             expected_source_sha256=req.expected_source_sha256)
+        if 'corpus_gpr' in result:
+            from developaid_corpus_facts import review_upload
+            return review_upload(req.project, result)
+        return result
     except FileExistsError as exc:
         raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
 
-class MonitorCorpusFactRequest(BaseModel):
+class MonitorCorpusFactAccess(BaseModel):
+    # Defer payload validation until the normal Monitor write gate has run.
+    model_config = {'extra': 'allow'}
+    key: str = ''
+    session: str = ''
+
+
+class MonitorCorpusFactRequest(MonitorCorpusFactAccess):
     model_config = {'extra': 'forbid'}
     project: str
     snapshot: str
@@ -1225,17 +1236,20 @@ class MonitorCorpusFactRequest(BaseModel):
     revision: int
     fact_day: str
     token: str = ''
-    key: str = ''
-    session: str = ''
 
 
 @app.post("/monitor/schedule-fact/corpus", include_in_schema=False)
-def monitor_corpus_fact(req: MonitorCorpusFactRequest) -> dict[str, Any]:
+def monitor_corpus_fact(req: MonitorCorpusFactAccess) -> dict[str, Any]:
     _require_team_access(req.session, req.key, "Монитор проекта")
+    from pydantic import ValidationError
+    try:
+        payload = MonitorCorpusFactRequest.model_validate(req.model_dump())
+    except ValidationError:
+        raise HTTPException(422, 'Проверьте поля запроса корпусного ГПР.') from None
     import developaid_corpus_facts as facts
     import developaid_schedule_versions as versions
     try:
-        return facts.confirm(**req.model_dump(exclude={'key', 'session'}),
+        return facts.confirm(**payload.model_dump(exclude={'key', 'session'}),
                              author=_monitor_note_author(req.session, req.key))
     except versions.ScheduleVersionConflict as exc:
         raise HTTPException(409, str(exc)) from None
