@@ -573,15 +573,20 @@ def store_schedule_fact(project: str, data: bytes, taken_at: Any, *, expected_so
     if corpus is not None:
         saved = corpus_gpr.store(project, data, day, corpus)
         active = _working_baseline_state(project, day)
+        review = {}
+        if active.get('path') and active.get('taken_at') and day >= active['taken_at']:
+            from developaid_corpus_facts import review_source
+            review = review_source(project, saved, active, '')
         if active.get('baseline_scope') == 'remaining_work':
             shown = corpus_gpr.for_view(project, day, baseline_sha256=active['source_sha256'])
             return {'taken_at': day, 'works': 0, 'completed': 0, 'corpus_gpr': shown,
                     'corpus_gpr_html': corpus_gpr.render_overview(shown, day),
                     'archived_source_sha256': saved['sha256'],
-                    'message': 'Исходник сохранён для проверки. Действующий утверждённый план не изменён.'}
+                    'message': 'Исходник сохранён для проверки. Действующий утверждённый план не изменён.',
+                    **review}
         return {"taken_at": day, "works": 0, "completed": 0,
                 "corpus_gpr": saved, "corpus_gpr_html": corpus_gpr.render(saved),
-                "message": saved["reason"]}
+                "message": saved["reason"], **review}
     selected = _baseline_state(project, day)
     if ((selected['revision'] and not expected_source_sha256)
             or (expected_source_sha256 and expected_source_sha256 != selected['source_sha256'])):

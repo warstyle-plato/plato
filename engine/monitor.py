@@ -1216,6 +1216,33 @@ def monitor_store_schedule_fact(req: MonitorScheduleFactRequest) -> dict[str, An
         raise HTTPException(400, str(exc))
 
 
+class MonitorCorpusFactRequest(BaseModel):
+    model_config = {'extra': 'forbid'}
+    project: str
+    snapshot: str
+    file_sha: str
+    plan_sha: str
+    revision: int
+    fact_day: str
+    token: str = ''
+    key: str = ''
+    session: str = ''
+
+
+@app.post("/monitor/schedule-fact/corpus", include_in_schema=False)
+def monitor_corpus_fact(req: MonitorCorpusFactRequest) -> dict[str, Any]:
+    _require_team_access(req.session, req.key, "Монитор проекта")
+    import developaid_corpus_facts as facts
+    import developaid_schedule_versions as versions
+    try:
+        return facts.confirm(**req.model_dump(exclude={'key', 'session'}),
+                             author=_monitor_note_author(req.session, req.key))
+    except versions.ScheduleVersionConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.post("/monitor/schedule-fact/withdraw", include_in_schema=False)
 def monitor_withdraw_schedule_fact(req: MonitorScheduleFactDayRequest) -> dict[str, Any]:
     """Убрать ГПР-факт на дату из расчёта; файл уходит в архив, не удаляется."""

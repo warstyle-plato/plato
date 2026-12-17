@@ -137,6 +137,10 @@ def history(project: str, cut: dt.date) -> dict[str, list[tuple[dt.date, float, 
     if source_carry and out:
         out.source_carry = source_carry
     earliest = cut - dt.timedelta(days=WINDOW_DAYS + STALE_DAYS)
+    if base_day and base_day <= cut and not source_carry:
+        from developaid_corpus_facts import readings
+        for tid, day, value in readings(folder, selected, cut):
+            add(tid, day, value, "weekly_gpr")
     weekly = folder / "schedule_fact"
     if weekly.exists():
         files = sorted(p for p in weekly.glob("*.xlsx") if _day(p.stem) and _day(p.stem) <= cut)

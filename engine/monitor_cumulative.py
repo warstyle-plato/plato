@@ -484,7 +484,7 @@ _CUMULATIVE_PATHS = _CARD_DELIVERY_PATHS | _IDENTITY_PATHS | _PDF_INTAKE_PATHS |
     "/monitor/contracts/comparison.xlsx", "/monitor/contracts/gpr.xlsx", "/monitor/contracts/gpr-change",
     "/monitor/contracts/document-links", "/monitor/contracts/document-remove",
     "/monitor/contracts/document-confirm",
-    "/monitor/view", "/monitor/gpr-view", "/monitor/gantt", "/monitor/schedule-fact", "/monitor/gpr-corpus/view",
+    "/monitor/view", "/monitor/gpr-view", "/monitor/gantt", "/monitor/schedule-fact", "/monitor/schedule-fact/corpus", "/monitor/gpr-corpus/view",
     "/monitor/schedule/saved-source-preview", "/monitor/schedule/saved-source-approve",
     "/monitor/readiness/profile-preview", "/monitor/readiness/profile-save",
     "/monitor/readiness/editor",
