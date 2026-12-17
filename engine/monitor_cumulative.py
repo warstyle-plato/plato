@@ -354,6 +354,7 @@ class MonitorContractDocumentRemove(MonitorContractDocuments):
 
 
 class MonitorContractScanHeader(BaseModel):
+    termination_date: str = _CumulativeField(default="", max_length=10)
     contract_number: str = _CumulativeField(default="", max_length=80)
     contract_date: str = _CumulativeField(default="", max_length=10)
     agreement_number: str = _CumulativeField(default="", max_length=80)
@@ -366,7 +367,7 @@ class MonitorContractScanHeader(BaseModel):
 
 class MonitorContractDocumentConfirm(MonitorContractDocuments):
     sha256: str = _CumulativeField(pattern=r"^[0-9a-f]{64}$")
-    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act)$")
+    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act|termination)$")
     values: MonitorContractScanHeader
 
 
@@ -1024,6 +1025,10 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                     # has sealed its successful native write. SourceHub's
                     # document-only acknowledgement deliberately stays an ack.
                     result['_refresh_document_scope'] = True
+            closure = (result.get('control') or {}).get('termination')
+            if closure and (not row or not row.get('contract_date') or not row.get('contract')
+                            or contract_files._same_contract(closure['contract'], row)):
+                result['control'].pop('termination')
             if correction_state:
                 result.update(contract_id=logical_id, documents_raw_id=documents_owner, source_correction=correction_state)
                 if result.get('gpr'):

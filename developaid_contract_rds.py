@@ -748,6 +748,10 @@ def build(listed: dict) -> dict:
                 len(targets) == 1 and targets[0].get('share') == 1 and source_codes[targets[0]['code']] == 1))
             rows.append(row)
     return {'layout': LAYOUT, 'available': True, 'cut': cut, 'rows': rows, 'headings': headings,
+            **({'schedule_withdrawn': True, 'estimate_notice': document['schedule_withdrawal']['note']}
+               if document.get('schedule_withdrawal') and not current.get('schedule_sha256') else {}),
+            **({'estimate_notice': listed['gpr']['withdrawal_review']['note']}
+               if (listed.get('gpr') or {}).get('withdrawal_review') else {}),
             'estimate_title': document.get('title') or '', 'estimate_sha256': document['sha256'],
             **({'estimate_composition':current['estimate_composition']} if current.get('estimate_composition') else {}),
             'source': fact.get('source'), 'source_note': fact.get('source_note') or '',

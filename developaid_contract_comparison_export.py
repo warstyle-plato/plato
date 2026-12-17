@@ -91,7 +91,7 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
         context["source_correction"] = result["source_correction"]
     if result.get('gpr'):
         context['gpr_binding'] = {key: result['gpr'][key] for key in
-            ('project', 'contract_id', 'documents_raw_id', 'document_source_ids', 'guard', 'source')
+            ('project', 'contract_id', 'documents_raw_id', 'document_source_ids', 'guard', 'source', 'withdrawal_sources')
             if key in result['gpr']}
     revision = _sha({"schema": SCHEMA, **context, 'rds': comparison,
                      'canonical': {key: result.get(key) for key in ('documents', 'plan', 'fact', 'comparison')}})
@@ -259,6 +259,10 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         1):
         put(row, 1, text)
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=column_count)
+    if comparison.get('estimate_notice'):
+        sheet['A3'].value += '\n' + comparison['estimate_notice']
+        sheet['A3'].alignment = Alignment(wrap_text=True)
+        sheet.row_dimensions[3].height = 54
     sheet['A1'].font = Font(name='Calibri', size=15, bold=True)
     sheet.row_dimensions[2].height = 30
     sheet['A3'].comment = Comment(_text('\n'.join(filter_none([

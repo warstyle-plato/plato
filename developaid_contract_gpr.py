@@ -414,6 +414,8 @@ def _latest_candidates(records, cut):
     if not eligible:
         return []
     latest = max(map(_edition, eligible))
+    if any(r.get('withdrawal_observed', '~') <= cut and _edition(r) == latest for r in eligible):
+        return []
     return sorted((record for record in eligible if _edition(record) == latest), key=lambda record: record['sha256'])
 
 
@@ -649,6 +651,19 @@ def require_current(binding, *, verify_pdf=False):
         if guard(folders) != binding['guard']:
             raise ContractFilesProblem('ГПР или дата его начала изменились. Откройте карточку заново.')
         source = binding.get('source')
+        if verify_pdf and binding.get('withdrawal_sources'):
+            import developaid_contract_identity_store as namespace
+            from developaid_contract_files import MAX_BYTES
+            for sha in binding['withdrawal_sources']:
+                if not re.fullmatch('[a-f0-9]{64}', sha):
+                    raise ContractFilesProblem('Обновите карточку для проверки источников ДС.')
+                paths = [folder / (sha+'.pdf') for folder in folders if (folder / (sha+'.pdf')).is_file()]
+                try:
+                    raw = namespace.read_bytes(paths[0], MAX_BYTES) if len(paths) == 1 else None
+                except namespace.IdentityProblem:
+                    raw = None
+                if not raw or hashlib.sha256(raw).hexdigest() != sha:
+                    raise ContractFilesProblem('Исходник ДС или РДС изменился. Откройте карточку заново.')
         if verify_pdf and source:
             found = [folder / (source['sha256']+'.pdf') for folder in folders
                      if (folder / (source['sha256']+'.pdf')).is_file()]

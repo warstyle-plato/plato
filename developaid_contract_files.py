@@ -168,9 +168,12 @@ def _named_in_scan(record: dict, row: dict) -> bool:
     return bool(expected) and expected in _contract_number((record.get("scan") or {}).get("text"))
 
 
-def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False) -> dict:
+def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False, revised_annex: bool = False) -> dict:
     try:
-        read = documents.read(content, native_only=True) if native_only else documents.read(content)
+        if revised_annex and native_only:
+            read = documents.read(content, native_only=True, revised_annex=True)
+        else:
+            read = documents.read(content, native_only=True) if native_only else documents.read(content)
         if native_only and (type(read) is not dict or read.get('scan') is not None or read.get('act') is not None):
             raise ContractFilesProblem('Новый разбор не является нативным документом без акта; прежний источник сохранён.')
         if native_only:
@@ -838,6 +841,8 @@ def _content_role(record: dict) -> frozenset[str] | None:
 
 
 def _title(record: dict) -> str:
+    if (record.get("scan") or {}).get("kind") == "termination":
+        return "Соглашение о расторжении с " + _shown(record["scan"].get("termination_date"))
     agreement, contract, act = record.get("agreement"), record.get("contract"), record.get("act")
     if act:
         return f"Акт КС-2 № {act.get('number') or 'без номера'} от {_shown(act.get('date'))}"
@@ -891,6 +896,8 @@ def _in_force(records: list[dict]):
     for record in records:
         if (record.get("schedule") or {}).get("lines"):
             current = record
+        if record.get('schedule_withdrawal'):
+            current = None
         for index, estimate in enumerate(record.get("estimates") or []):
             yield record, index, estimate, current
 
@@ -948,6 +955,8 @@ def _editions(records: list[dict], chosen: dict) -> list[dict]:
         brings_schedule = bool((record.get("schedule") or {}).get("lines"))
         brings_estimate = (record['sha256'] not in suppressed and
                           any(e.get("scope") != "accepted" for e in record.get("estimates") or []))
+        if record.get('schedule_withdrawal'):
+            schedule = None
         schedule = record if brings_schedule else schedule
         cohort = cohorts.get(record['sha256'])
         source = cohort if cohort is not None else record if brings_estimate else source
@@ -1037,6 +1046,11 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     history = sorted((event for folder in folders for event in gpr.events(folder)),
                      key=lambda event: (event['recorded_at'], event['event_id']))
     records = gpr.project_records([r for r in every if not r.get("removed_at")], history)
+    from developaid_contract_withdrawal import amended_scope
+    if any(r.get('agreement') and r.get('pages') == 2 and (r.get('terms') or {}).get('changes_deadline') for r in records):
+        replaced = amended_scope(records, folders, cut, price.resolve(records, cut))
+        if replaced:
+            estimate_previews = [v for v in estimate_previews if v['source']['sha256'] != replaced]
     # Display notes below normalize old warning containers. Diagnose only the
     # retained list, before a malformed mapping can become a list of its keys.
     scan_table_limitation = _scan_table_limitation(records)
@@ -1087,7 +1101,25 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                           "fact": _fact(editions, planned["in_force"], acts, cut, performed),
                           "performed": performed, "scan_table_limitation": scan_table_limitation},
                          acts, cut)
+    closures = [r for r in records if (r.get('scan') or {}).get('kind') == 'termination'
+                and r['scan'].get('confirmed_at') and r['scan'].get('termination_date', '~') <= cut]
+    if len(closures) == 1:
+        closed = closures[0]
+        result['control']['termination'] = dict(date=closed['scan']['termination_date'],
+                                                sha256=closed['sha256'], contract=closed['contract'])
     result['gpr'] = gpr.view(project, contract_id, records, folders, cut)
+    from developaid_contract_withdrawal import review_amendment
+    review = review_amendment(records, folders, result['gpr'])
+    if review:
+        result['gpr']['withdrawal_review'] = review
+        for record in records:
+            if record['sha256'] == review['source']:
+                record['warnings'] = [review['note']] + [
+                    w for w in record['warnings']
+                    if w != 'График производства работ упомянут, но его таблица не найдена.']
+    for record in records:
+        if record.get('schedule_withdrawal'):
+            result['gpr']['withdrawal_sources'] = [record['schedule_withdrawal']['source'], record['sha256']]
     result['gpr']['read_observations'] = gpr_read_previews
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
@@ -1141,13 +1173,19 @@ def confirm_scan(project: str, row: dict, sha256: str, kind: str, values: dict, 
     folder = _document_folder(project, row.get('id'), sha256, acts)
     if not re.fullmatch(r"[0-9a-f]{64}", str(sha256 or "")) or not (folder / f"{sha256}.json").exists():
         raise ContractFilesProblem("Документ не найден в карточке: обновите карточку.")
-    if kind not in ("contract", "agreement", "act"):
+    if kind not in ("contract", "agreement", "act", "termination"):
         raise ContractFilesProblem("Выберите, что это за документ: договор, дополнительное соглашение или акт КС-2.")
     text = lambda key: str(values.get(key) or "").strip()[:80]
     day = lambda key: _day(text(key))
     header = {"contract": {"number": documents._contract_number(text("contract_number")) or None,
                            "date": day("contract_date")}, "agreement": None, "act": None}
-    if kind == "agreement":
+    if kind == "termination":
+        effective = day("termination_date")
+        if (not effective or not header["contract"]["number"] or not row.get("contract_date")
+                or not row.get("contract") or header["contract"]["date"] != row["contract_date"]
+                or effective < row["contract_date"]):
+            raise ContractFilesProblem("Сверьте номер и дату договора и дату вступления расторжения в силу.")
+    elif kind == "agreement":
         header["agreement"] = {"number": text("agreement_number") or "б/н", "date": day("agreement_date")}
         if not header["agreement"]["date"]:
             raise ContractFilesProblem("Впишите дату дополнительного соглашения: по ней соглашение встаёт "
@@ -1175,6 +1213,9 @@ def confirm_scan(project: str, row: dict, sha256: str, kind: str, values: dict, 
             raise ContractFilesProblem("Этот документ прочитан из текста PDF, подтверждать его не нужно.")
         read = record["scan"].get("read") or {}
         record.update(header)
+        record["scan"].pop("termination_date", None)
+        if kind == "termination":
+            record["scan"]["termination_date"] = effective
         # What recognition missed is now filled in by the user; only the tables stay unread.
         record["warnings"] = [scan.TABLES_NOT_READ]
         record["scan"].update(confirmed_at=_now(), kind=kind, corrected=[
@@ -1250,6 +1291,8 @@ def _schedule_identity(records, cut):
     if not eligible:
         return None
     record = max(eligible, key=_edition)
+    if record.get('withdrawal_observed', '~') <= cut:
+        return None
     if sum(_edition(r) == _edition(record) for r in eligible) > 1:
         return None  # Conflicting documents of one edition need an explicit choice.
     return record
@@ -1316,6 +1359,9 @@ def _register_control_raw(project: str, register: dict, cut: str) -> dict:
             reference = schedule_reference(listed['gpr'])
             if reference:
                 row['schedule_control']['gpr_reference'] = reference
+        closure = found.get('termination')
+        if closure and not _same_contract(closure['contract'], row) and row.get('contract_date'):
+            row['schedule_control']['termination'] = closure
         if found.get('schedule_source'):
             row['schedule_control']['schedule_source'] = found['schedule_source']
     return register
