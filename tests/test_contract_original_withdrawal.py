@@ -126,3 +126,39 @@ def test_final_act_review_preserves_missing_and_confirmed_zero(monkeypatch):
           return [div.querySelectorAll('img').length,...Array.from(div.querySelectorAll('tbody tr'),tr=>tr.cells[4].textContent)]
         }""", review)
         assert actual == [0, '—', '0', '2', '6'] and not errors
+
+
+def test_contract_dates_are_display_evidence_only(monkeypatch):
+    records = example(monkeypatch)
+    body = records[3]
+    body['text'] += ' «2.4. Сроки выполнения Работ: - начало Работ – 01.01.2025; - окончание Работ – 28.02.2025.'
+    body['terms'] = dict(deadline=dict(value='2025-02-28', clause='2.4'))
+    apply_scope(records)
+    assert records[2]['schedule_withdrawal']['contract_period'] == dict(
+        start='2025-01-01', finish='2025-02-28', clause='2.4')
+    assert files._schedule_identity(records, '2025-03-03') is None
+    body['terms']['deadline']['value'] = '2025-03-11'
+    apply_scope(records)
+    assert 'contract_period' not in records[2]['schedule_withdrawal']
+
+
+def test_withdrawn_chart_shows_contract_period_without_date_prompt():
+    from tests.test_monitor_cumulative_controls import browser_page
+    from tests.test_contract_relative_gpr_calendar import ROW
+    period = dict(start='2025-01-01', finish='2025-02-28', clause='2.4')
+    annex = dict(sha256='b'*64, agreement=dict(number='2'),
+                 schedule_withdrawal=dict(source='a'*64, contract_period=period))
+    state = dict(cut='2025-03-03', withdrawal_sources=['a'*64, 'b'*64])
+    with browser_page(390) as (page, responses, errors):
+        responses.data['rows'] = [ROW]
+        page.locator('#contractsTab').click()
+        page.locator('.contract-open').first.click()
+        page.locator('#contractGpr > summary').click()
+        page.wait_for_function("document.querySelector('#contractGprBody').getAttribute('aria-busy') !== 'true'")
+        page.evaluate('([s,d])=>renderContractGpr(s,[],null,[d])', [state, annex])
+        body = page.locator('#contractGprBody')
+        assert 'Поэтапный график исключён по ДС № 2' in body.inner_text()
+        assert '01.01.2025 по 28.02.2025' in body.inner_text()
+        assert 'подтверждения начала' not in body.inner_text()
+        assert not body.locator('[data-gpr-jump], #contractGprHandover').count()
+        assert not errors
