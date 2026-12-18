@@ -2252,7 +2252,34 @@ function updateContractActEvidence(id,d){
  if(money)money.innerHTML=contractMoneyBrief(row,ratio);if(printed)printed.outerHTML=contractRegisterPrintFacts(row,ratio);
 }
 function contractUploadBlock(){return '<div class="contract-upload"><div class="files"><label for="contractDocumentFile">Договор и допсоглашения</label><input type="file" id="contractDocumentFile" accept=".pdf,application/pdf" aria-label="PDF договора или дополнительного соглашения"><button type="button" class="btn" id="contractDocumentUpload">Загрузить договор / ДС</button><button type="button" class="btn" id="contractKs2Upload">Загрузить КС-2</button><input type="file" id="contractKs2File" accept=".pdf,application/pdf" aria-label="Акт КС-2 в PDF" hidden></div><p class="contract-note">Файл будет добавлен в этот договор. Из КС-2 читаются отчётный период, итог и позиции. Выполнение берётся из пригодной накопительной КС-6а; если её нет, используются позиции загруженных КС-2.</p><div id="contractDocumentsMsg" class="msg" role="status" aria-live="polite"></div></div>'}
-function contractDocumentsBlock(){return '<h3 style="font-size:14px">Документы договора</h3><p class="contract-note">Загруженные файлы и их редакции. Выберите документ, чтобы проверить прочитанные условия.</p><details class="contract-sources"><summary>Как читаются документы</summary><p class="contract-note">Договор, дополнительные соглашения и КС-2 загружаются кнопками вверху этой карточки. Лучше всего подходят PDF с текстом, например выгрузка из системы электронного документооборота. Скан тоже можно загрузить: из него распознаётся только шапка — номер и дата документа, у акта ещё отчётный период. Таблицы по скану не читаются. Распознанную шапку нужно проверить и подтвердить, до этого документ в расчёт не входит. Из договора и соглашений читаются расчёт договорной стоимости и график производства работ, из акта КС-2 — его отчётный период, итог и позиции. КС-6а имеет приоритет при расчёте выполнения; если пригодной КС-6а нет, используются позиции КС-2. Период акта также уточняет даты выполнения, когда в КС-6а периоды названы только номерами актов. Ошибки дат в графике исправляются по полосе диаграммы и показываются красным.</p></details><div id="contractDocuments"></div>'}
+async function contractDiskReview(row,documents,context){
+ const host=$('contractDiskReview');
+ if(!host||!hasAuth()||keyRejected||contractRawMode||row?.source_correction?.fresh!==false)return;
+ const norm=value=>String(value||'').normalize('NFC').trim().toUpperCase().replace(/\s+/g,' ');
+ const party=value=>norm(value).replace(/^(ООО|АО|ПАО|ИП)\s+/,'').replace(/[«»"]/g,'');
+ const number=value=>norm(value).replaceAll('/','_');
+ const same=r=>number(r.contract)===number(row.contract)&&party(r.contractor)===party(row.contractor);
+ if(!number(row.contract)||!party(row.contractor)||contractRegister?.rows?.filter(same).length!==1)return;
+ try{
+  const {disk_weekly:w}=await post('/monitor/contracts/disk/weekly',{project:context.project});
+  if(!w?.enabled||w.status==='auth_paused'||!sameCumulativeContext(context)||host!==$('contractDiskReview'))return;
+  const day=String(w.last_success_at||'').slice(0,10);
+  if(!day||day>context.cut)return;
+  const seen=new Set(documents.map(x=>x.sha256));
+  const names=[];
+  for(const file of w.files||[]){
+   const parts=(file.classification_path||file.path||'').split('/');
+   if(parts[1]!=='Юрист'||!(parts.length===5||parts.length===6&&parts[4]==='Приложения')||
+      !same({contractor:parts[2],contract:parts[3]})||!file.filename?.toLowerCase().endsWith('.pdf')||
+      !file.sha256||seen.has(file.sha256))continue;
+   seen.add(file.sha256);
+   names.push(file.filename);
+  }
+  if(!names.length)return;
+  host.innerHTML='<details open><summary>На сверке · папка «Юрист»</summary><p>Уточните выбор источников в разделе «Подтверждение цены и выполнения». Эти PDF из описи на '+esc(day)+' не применены автоматически. В карточке могут быть их отдельные части.</p><ul>'+names.map(name=>'<li>'+esc(name)+'</li>').join('')+'</ul></details>';
+ }catch{if(host===$('contractDiskReview')&&sameCumulativeContext(context))host.textContent='Не удалось проверить опись Диска. Повторите проверку в разделе «Данные».'}
+}
+function contractDocumentsBlock(){return '<h3 style="font-size:14px">Документы договора</h3><p class="contract-note">Загруженные файлы и их редакции. Выберите документ, чтобы проверить прочитанные условия.</p><details class="contract-sources"><summary>Как читаются документы</summary><p class="contract-note">Договор, дополнительные соглашения и КС-2 загружаются кнопками вверху этой карточки. Лучше всего подходят PDF с текстом, например выгрузка из системы электронного документооборота. Скан тоже можно загрузить: из него распознаётся только шапка — номер и дата документа, у акта ещё отчётный период. Таблицы по скану не читаются. Распознанную шапку нужно проверить и подтвердить, до этого документ в расчёт не входит. Из договора и соглашений читаются расчёт договорной стоимости и график производства работ, из акта КС-2 — его отчётный период, итог и позиции. КС-6а имеет приоритет при расчёте выполнения; если пригодной КС-6а нет, используются позиции КС-2. Период акта также уточняет даты выполнения, когда в КС-6а периоды названы только номерами актов. Ошибки дат в графике исправляются по полосе диаграммы и показываются красным.</p></details><div id="contractDiskReview"></div><div id="contractDocuments"></div>'}
 async function uploadContractDocument(id,inputId='contractDocumentFile'){if(!hasAuth())return requireLogin();const file=$(inputId).files[0];if(!file||!/\.pdf$/i.test(file.name))return msg('contractDocumentsMsg','Выберите PDF договора, дополнительного соглашения или акта КС-2.','bad');if(file.size>20*1024*1024)return msg('contractDocumentsMsg','Файл должен быть не больше 20 МБ.','bad');const c=cumulativeContext(),host=$('contractDocuments'),n=++contractDocumentsRequest,buttons=[$('contractDocumentUpload'),$('contractKs2Upload')],current=()=>sameCumulativeContext(c)&&host.isConnected&&n===contractDocumentsRequest;buttons.forEach(b=>b.disabled=true);msg('contractDocumentsMsg','Читаю PDF…','warn');try{const content_base64=await b64(file);if(!current())return;await loadContractDocuments(id,{filename:file.name,content_base64})}catch(e){if(current())msg('contractDocumentsMsg','Не удалось прочитать выбранный PDF. Выберите файл ещё раз.','bad')}finally{if(current())buttons.forEach(b=>b.disabled=false)}}
 async function loadContractDocuments(id,upload){return contractDocumentsCall(id,upload?'/monitor/contracts/document-upload':'/monitor/contracts/documents',upload||{},d=>!upload?'':(d.document?.restored?'Этот файл был убран из карточки и теперь возвращён.':d.document?.already?'Этот файл уже был загружен. Показан сохранённый разбор.':'Документ прочитан и сохранён.')+(d.source_correction?.role_freshness?.price===false?' Источник цены требует проверки. В карточке откройте «Проверить подтверждение».':''))}
 function contractDocumentView(id){const active=contractById(id);return JSON.stringify([contractRawMode,String(id),active?.source_correction?.decision_id||'',active?.source_correction?.read_guard||'',active?.source_correction?.roles?.documents_raw_id||''])}
@@ -2315,6 +2342,7 @@ async function contractDocumentsCall(id,path,body,done,notify=null,resume=null){
   contractGprExport={...(d.gpr_export||{}),ticket:d.ticket,id,deliveryMode:operation.deliveryMode};
   renderContractGpr(d.gpr,d.rds_comparison?.weekly_review,d.rds_comparison?.earlier_chart_notice);renderContractDocuments(host,list,d.removed||[],d.plan,d.fact,d.control,d.comparison,d.rds_comparison,d.estimate_discoveries||[]);
   if(d.source_correction){const currentRow=(contractRegister.rows||[]).find(r=>String(r.id)===String(id));if(currentRow)currentRow.source_correction=d.source_correction;}
+  contractDiskReview(contractById(id),[...list,...(d.removed||[])],c);
   updateContractActEvidence(id,d);const summary=$('contractCardSummary'),row=contractById(id,contractRawMode);if(summary&&row)summary.innerHTML=contractCardSummary(row,d,contractRawMode);
   contractDocumentTransfer=null;buttons.forEach(b=>b.disabled=false);if(text)msg('contractDocumentsMsg',text,'good');else msg('contractDocumentsMsg',list.length?'':'Документы этого договора ещё не загружены.');return d;
  }catch(error){if(current()){operation.busy=false;lock(false);contractDocumentsRecovery(operation,error)}}

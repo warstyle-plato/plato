@@ -66,9 +66,15 @@ def test_scheduled_changes(monkeypatch, tmp_path):
     monkeypatch.setattr(client, 'download', download)
     assert run(30)[legal+'Новый.pdf'] == 'Загружен'
     assert len(files._all_records(folders)) == 4
+    # Different signed annex at the same location, followed by a repeat.
+    client.files[legal+'Новый.pdf'] = stamped(native_legal_pdf('gpr'))
+    assert run(37)[legal+'Новый.pdf'] == 'Загружен'
+    run(44)
+    assert len(files._all_records(folders)) == 5
+    assert len(files._all_records(folders, date.isoformat())) == 3
     client.files.pop(legal+'Новый.pdf')
-    run(37)
-    assert len(files._all_records(folders)) == 4
+    run(51)
+    assert len(files._all_records(folders)) == 5
 
 
 
@@ -95,3 +101,52 @@ def test_native_worker_uses_selected_owner_and_keeps_previous_cut(operational):
     assert len(files._all_records(folders, CUT)) == 2
     assert not files._all_records(folders, '2026-11-13')
     assert not files._all_records(files._folders(PROJECT, operational['old']))
+
+
+def test_ambiguous_folder_and_stale_source_do_not_write(monkeypatch, tmp_path):
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    row = dict(ROW, contract='88-ТСТ', contract_date='2026-02-01', customer=CUSTOMER, contractor=CONTRACTOR)
+    candidates = [row, dict(row, id='b'*64)]
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = 1800000000
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start)
+    folder = '/Юрист/Подрядчик Учебный/88-ТСТ/'
+    client = Client({folder+'base.pdf': b'baseline'})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(lambda *args: candidates, None))
+    assert weekly.run_due(now=start+weekly.INTERVAL, **worker) == {'checked': 1}
+    client.files[folder+'agreement.pdf'] = stamped(native_legal_pdf('agreement'))
+    assert weekly.run_due(now=start+2*weekly.INTERVAL, **worker) == {'checked': 1}
+    assert any('однозначно' in x.get('intake','') for x in weekly.view(project,epoch=epoch)['pending'])
+    candidates[:] = [dict(row, _disk_review_reason='Устарел источник цены')]
+    client.files[folder+'annex.pdf'] = stamped(native_legal_pdf('rds'))
+    assert weekly.run_due(now=start+3*weekly.INTERVAL, **worker) == {'checked': 1}
+    assert any(x.get('intake')=='Устарел источник цены' for x in weekly.view(project,epoch=epoch)['pending'])
+    assert not client.downloads
+    assert not files._all_records(files._folders(project, row['id']))
+
+
+def test_card_shows_stale_folder_separately():
+    from tests.test_monitor_cumulative_controls import CONTRACT, browser_page
+    from playwright.sync_api import expect
+    with browser_page(390) as (page, _, errors):
+        page.locator('#contractsTab').click()
+        button = page.locator(f'tr[data-contract-id="{CONTRACT}"] .contract-open')
+        button.wait_for()
+        row = page.evaluate("""id=>{
+            const r=contractById(id);
+            r.source_correction={fresh:false,roles:{documents_raw_id:id,execution_raw_id:id}};
+            return r;
+        }""", CONTRACT)
+        def handle(route):
+            items = [dict(classification_path=f"/Юрист/{p}/Д-01/{name}", filename=name, sha256=digit*64)
+                     for p,name,digit in [(row['contractor'],'ДС.pdf','b'),('Чужой','иной.pdf','c')]]
+            route.fulfill(json={'ok':True,'disk_weekly':dict(enabled=True,files=items,last_success_at='2026-01-01')})
+        page.route('**/monitor/contracts/disk/weekly', handle)
+        button.click()
+        review = page.locator('#contractDiskReview')
+        expect(review).to_contain_text('ДС.pdf',timeout=8000)
+        expect(review).not_to_contain_text('иной.pdf')
+        expect(page.locator('#contractDocuments')).not_to_contain_text('ДС.pdf')
+        assert not errors
