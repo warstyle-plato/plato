@@ -62,6 +62,9 @@ def source_bytes(model, source, deadline):
             # rather than restarting a 60-second timeout for each full chunk.
             socket = response.fp.raw._sock
             def read(size):
+                # HTTPResponse closes the socket on the last Content-Length byte.
+                if response.isclosed():
+                    return b""
                 socket.settimeout(remaining(deadline))
                 return response.read1(size)
             yield SimpleNamespace(read=read)
