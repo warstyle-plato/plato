@@ -263,6 +263,12 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
         page.locator('#contractsTab').click()
         page.locator(f'tr[data-contract-id="{ROW["id"]}"] .contract-open').click()
         page.locator('#contractGpr > summary').click()
+        for field in ('contractGprHandover', 'contractGprAdvance', 'contractGprDayOne'):
+            page.locator(f'[data-gpr-jump="{field}"]').click()
+            expect(page.locator('#'+field)).to_be_focused()
+        page.evaluate('(s)=>renderContractGpr({...s,can_edit:false})',value['gpr'])
+        expect(page.locator('[data-gpr-jump]')).to_have_count(0)
+        page.evaluate('(s)=>renderContractGpr(s)',value['gpr'])
         expect(page.locator('#contractGprAdvance')).to_be_visible()
         expect(page.locator('#contractGprBody')).to_contain_text('1-7')
         expect(page.locator('#contractGprBody')).to_contain_text('22-25')
