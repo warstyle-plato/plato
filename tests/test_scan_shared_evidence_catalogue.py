@@ -280,3 +280,20 @@ def test_shared_budget_only_narrows_and_default_legacy_results_and_work_are_equa
     cache.Reader(value,_budget=work,deadline=until-1,max_work=work.limit-1)
     assert work.used>prior and work.deadline==until-1 and work.limit==cache.MAX_WORK-1
     with pytest.raises(cache.CacheProblem):cache.Reader(value,_budget=work,max_work=work.used-1)
+
+
+def test_unavailable_rds_still_authenticates_table_continuation():
+    meta=source_meta(continuation_record())
+    context=meta['_scan_rds_pending_context']
+    bundle=context['bundle']
+    bundle['sources'][0].update(component=None,unavailable_reason='scan_rds_review_unavailable')
+    bundle['state']='unavailable'
+    meta[pending_review.KEY]=pending_review._commit(context)
+    item=meta['scan_table_observations'][1]
+    expected=evidence.TableNotes(item['source']['sha256'],item['proposal'],item['continuation'])
+    book=book_for(meta)
+    row=4+len(meta['scan_table_observations'][0]['proposal']['rows'])
+    assert evidence.CommentReader(book).resolve(book[table_review.TITLE].cell(row,1).comment.text)==expected.basis()
+    item['continuation']['reason']='altered'
+    with pytest.raises(rds.ExportProblem):
+        book_for(meta)

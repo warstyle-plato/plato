@@ -234,6 +234,21 @@ class _Decoder:
                            if x['page_ref']==positions[0]]
                 if len(relations)>1:raise ValueError('scan_evidence_continuation')
                 relation=relations[0] if relations else None
+            elif table['proposal'].get('layout') == 'unlabelled_source_bands':
+                # RDS normalization can be unavailable while table previews still
+                # have a continuation. Rebuild only from validated page operands.
+                from developaid_contract_scan_continuation import derive
+                prior=max((n for (sha,n),(_,t) in self.pages.items()
+                           if sha==key[1] and n<page and t is not None),default=None)
+                if prior is not None:
+                    left,right={},{}
+                    word,previous=self.pages[key[1],prior]
+                    first=tables._preview_entry(previous,source['record'],word,_evidence=left)
+                    word,_=self.pages[token]
+                    second=tables._preview_entry(table,source['record'],word,_evidence=right)
+                    if left and right:
+                        relation,used=derive(left,right,first,second)
+                        self.budget.add(used)
             self.budget.add(1+sum(len(row['fields']) for row in table['proposal']['rows']))
             self.table_notes[token]=TableNotes(source['record']['sha256'],table['proposal'],relation)
         return self.table_notes[token]
