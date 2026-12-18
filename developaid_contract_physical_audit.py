@@ -234,3 +234,46 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
             'cutoff_source_periods':copy.deepcopy(periods)} if cutoff_zero else {}),
         'gpr_binding':binding, 'conversion':'1:1' if known else None,
         'schedule_reason':(binding or {}).get('reason') or ''}
+
+
+def performed_positions(listed, cut):
+    """Count only a complete match to the active scope, independent of price or schedule."""
+    import developaid_contract_estimate_composition as composition
+    plan, fact = listed.get('plan') or {}, listed.get('fact') or {}
+    confirmation = fact.get('confirmation') or {}
+    active = [e for e in plan.get('editions') or [] if e.get('in_force')]
+    if (not cut or plan.get('cut') != cut or fact.get('cut') != cut or len(active) != 1
+            or not active[0].get('estimate_sha256') or fact.get('preliminary')
+            or fact.get('source') not in ('ks2', 'ks6a') or fact.get('rds_unread')
+            or confirmation.get('state') != 'confirmed' or confirmation.get('issues')
+            or confirmation.get('missing_acts') or confirmation.get('upload_required')
+            or listed.get('estimate_discoveries') or listed.get('scan_table_limitation')
+            or (listed.get('gpr') or {}).get('withdrawal_review')):
+        return 0
+    docs = {d['sha256']: d for d in listed['documents'] if d.get('sha256') and not d.get('removed_at')}
+    document = composition.document(active[0], docs)
+    if not document:
+        return 0
+    if not active[0].get('estimate_composition'):
+        from developaid_contract_files import _edition
+        if any(other.get('estimates') and not other.get('act') and sha != document['sha256']
+               and _edition(other) == _edition(document) for sha, other in docs.items()):
+            return 0
+    positions = {}
+    for e, estimate in enumerate(document.get('estimates') or []):
+        if estimate.get('scope') != 'full' or estimate.get('additional_only') or not estimate.get('positions'):
+            return 0
+        for i, position in enumerate(estimate['positions']):
+            positions[e, i] = (composition.source(estimate, document['sha256']), position)
+    observed = fact.get('rds_positions') or []
+    if not positions or len(positions) != len(observed):
+        return 0
+    for item in observed:
+        key = item.get('estimate'), item.get('index')
+        sha, position = positions.pop(key, (None, {}))
+        qty = position.get('quantity')
+        if (not sha or sha != item.get('estimate_sha256') or not position.get('unit')
+                or not numeric(qty) or qty <= 0 or not item.get('work_observed')
+                or not numeric(item.get('work_quantity')) or item['work_quantity'] != qty):
+            return 0
+    return len(observed)
