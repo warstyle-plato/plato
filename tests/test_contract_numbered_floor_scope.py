@@ -79,3 +79,17 @@ class NumberedFloorScopeTests(unittest.TestCase):
                 value = proposed("Кладка 2-4 этажа корпуса 5", "Кладка 2-4 этажа корпуса 5", **kwargs)
                 self.assertEqual(value["status"], "review")
                 self.assertEqual(value["lines"], [])
+
+    def test_explicit_corpus_then_floor_pairs_preserve_scope(self):
+        heading = "Подземная автостоянка, Корпус 8 этаж 2 и Корпус 9 этаж 3"
+        reordered = "Подземная автостоянка, Корпус 9 этаж 3, Корпус 8 этаж 2"
+        self.assertEqual(proposed(heading, reordered)["status"], "proposed")
+        for change in ("Корпус 8 этаж 3 и Корпус 9 этаж 2",
+                       "Корпус 8 этаж 2 и Корпус 9 этаж 4",
+                       "Корпус 8 этаж 2 и Корпус 9",
+                       "Корпус 8 этаж 2 и Корпус 9 этаж 3 кроме части"):
+            with self.subTest(change=change):
+                self.assertEqual(proposed(heading, "Подземная автостоянка, " + change)["status"], "review")
+        self.assertEqual(proposed(heading, "Корпус 8 этаж 2 и Корпус 9 этаж 3")["status"], "review")
+        for options in (dict(dated=False), dict(repeated=True)):
+            self.assertEqual(proposed(heading, heading, **options)["status"], "review")

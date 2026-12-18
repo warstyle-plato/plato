@@ -20,7 +20,6 @@
   let sessionExpiresAt;
   let sessionRequest;
   let sessionEpoch = 0;
-  let sessionDeadline;
   let heartbeatTimer;
   let authRequest;
   let authEpoch = 0;
@@ -41,7 +40,10 @@
   let financeRequestEpoch = 0;
   let financeBlobUrl;
   let financeRevokeTimer;
+  let financePresentation = {refresh() {}, cleanup() {}};
   let commentaryRequest;
+  let marketRequest;
+  let marketEpoch = 0;
   let commentaryEpoch = 0;
   let commentaryResult;
   let commentarySnapshotTicket;
@@ -67,8 +69,17 @@
     financeView = key === 'budget' && finance;
     window.closeReportsBudgetDetail?.();
     document.documentElement.classList.toggle('reports-budget', key === 'budget');
+    document.documentElement.classList.toggle('reports-finance', financeView);
+    const actions = document.querySelector('.executive-section-actions');
+    let disclosure = document.querySelector('.executive-finance-context-details');
+    if (financeView && actions && !disclosure) {
+      disclosure = document.createElement('details');
+      disclosure.className = 'executive-finance-context-details';
+      const summary = document.createElement('summary'); summary.textContent = 'Другие действия';
+      actions.before(disclosure); disclosure.append(summary, actions);
+    } else if (!financeView && disclosure && actions) disclosure.replaceWith(actions);
     $('reportsSectionTitle').textContent = financeView ? 'Утверждённая финмодель' : sections.get(key)[0];
-    $('reportsSectionDescription').textContent = financeView ? 'Короткий свод утверждённой модели и её исходный файл.' : sections.get(key)[1];
+    $('reportsSectionDescription').textContent = financeView ? 'ФЭП и расшифровка статей из утверждённой модели.' : sections.get(key)[1];
     $('reportsSectionNumber').textContent = String(Array.from(sections.keys()).indexOf(key) + 1).padStart(2, '0') + ' / 05';
     document.title = 'DevelopAid · ' + $('reportsSectionTitle').textContent;
     for (const id of sections.keys()) $('reportsPanel-' + id).hidden = id !== key;
@@ -77,6 +88,7 @@
     $('reportsProjectName').textContent = $('reportsProject').value;
     $('reportsBudgetContent').hidden = financeView;
     $('reportsFinanceModel').hidden = !financeView;
+    financePresentation.refresh();
     for (const link of $('reportsNavigation').querySelectorAll('a')) {
       if (link.dataset.section === key) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
@@ -87,6 +99,78 @@
       const target = financeView ? $('reportsSectionTitle')
         : $('reportBox').querySelector('[data-executive-finance-open]') || $('reportsFinanceOpen');
       target.focus({preventScroll: financeView});
+    }
+    if (key === 'market' && bundle?.sections?.market?.state === 'loading') requestMarket();
+  }
+  function cancelMarket() {
+    marketEpoch += 1;
+    marketRequest?.abort();
+    marketRequest = undefined;
+  }
+  function renderMarket(item) {
+    const node = content('market');
+    node.innerHTML = typeof item?.html === 'string' ? item.html : '';
+    containReportTables(node);
+    node.dataset.state = item?.state || 'missing';
+    const note = document.createElement('p');
+    note.className = 'missing';
+    note.textContent = 'Даты рыночных источников указаны в отчёте. Если дата источника отсутствует, его актуальность не подтверждена.';
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.dataset.executiveMarketRefresh = '';
+    refresh.textContent = 'Обновить рыночные данные';
+    refresh.disabled = item?.state === 'loading';
+    node.append(note, refresh);
+  }
+  async function requestMarket() {
+    if (!authenticated || !authorized || !bundle || marketRequest) return;
+    cancelMarket();
+    const current = epoch;
+    const currentMarket = marketEpoch;
+    const currentBundle = bundle;
+    const controller = new AbortController();
+    marketRequest = controller;
+    const isCurrent = () => authenticated && authorized && epoch === current && marketEpoch === currentMarket
+      && bundle === currentBundle && !controller.signal.aborted;
+    renderMarket({state: 'loading', html: '<p class="missing">Загружаем рыночные данные. Сводка и финансовые расчёты доступны.</p>'});
+    const timer = setTimeout(() => controller.abort(), 45000);
+    let stop;
+    const interrupted = new Promise((resolve, reject) => {
+      stop = () => reject(new DOMException('Aborted', 'AbortError'));
+      controller.signal.addEventListener('abort', stop, {once: true});
+    });
+    try {
+      await Promise.race([interrupted, (async () => {
+        let data = await api('market', {body: {core_ticket: currentBundle.ticket}, signal: controller.signal});
+        if (!isCurrent()) return;
+        const ticket = data.ticket;
+        if (typeof ticket !== 'string' || data.core_ticket !== currentBundle.ticket) throw new Error('Рыночный отчёт относится к другой сводке. Откройте раздел заново.');
+        while (data.pending === true) {
+          await waitForResult(controller.signal);
+          if (!isCurrent()) return;
+          data = await api('market/result', {body: {ticket, core_ticket: currentBundle.ticket}, signal: controller.signal});
+          if (!isCurrent()) return;
+          if (data.ticket !== ticket || data.core_ticket !== currentBundle.ticket) throw new Error('Рыночный отчёт относится к другой сводке. Откройте раздел заново.');
+        }
+        if (!isCurrent()) return;
+        if (data.pending !== false || !data.market || typeof data.market.html !== 'string') throw new Error('Рыночный отчёт не получен. Повторите запрос.');
+        currentBundle.sections.market = data.market;
+        renderMarket(data.market);
+      })()]);
+    } catch (error) {
+      if (epoch !== current || marketEpoch !== currentMarket || bundle !== currentBundle) return;
+      if (handleAccessFailure(error)) return;
+      const message = controller.signal.aborted ? 'Источник рынка не ответил вовремя. Сводка и финансовые расчёты доступны.' : errorMessage(error);
+      const node = document.createElement('p');
+      node.className = 'missing';
+      node.textContent = message;
+      const item = {state: 'error', html: node.outerHTML};
+      currentBundle.sections.market = item;
+      renderMarket(item);
+    } finally {
+      clearTimeout(timer);
+      controller.signal.removeEventListener('abort', stop);
+      if (epoch === current && marketEpoch === currentMarket) marketRequest = undefined;
     }
   }
   function cancelFinanceDownload() {
@@ -130,13 +214,18 @@
     activeRequest = undefined;
     cancelFinanceDownload();
     cancelCommentary();
+    cancelMarket();
     return epoch;
   }
-  function setProgress(value) {
-    $('reportsProgress').value = value;
-    $('reportsProgressText').textContent = String(value) + '%';
+  function setProgress(value, label) {
+    // The server exposes readiness, not a measurable completion percentage.
+    if (value === null) $('reportsProgress').removeAttribute('value');
+    else $('reportsProgress').value = value;
+    $('reportsProgressText').textContent = label || String(value) + '%';
   }
   function clearResults() {
+    financePresentation.cleanup();
+    financePresentation = {refresh() {}, cleanup() {}};
     cancelFinanceDownload();
     clearCommentary();
     bundle = null;
@@ -161,7 +250,8 @@
     $('reportsProjectCurrent').hidden = true;
     $('reportsSectionHeading').hidden = true;
     $('reportsNavigation').hidden = true;
-    setProgress(0);
+    setProgress(null, 'Запрашиваем отчёт');
+    $('reportsLoadingElapsed').textContent = '';
     $('reportsResults').hidden = true;
     $('reportsLoading').hidden = true;
     $('reportsFailure').hidden = true;
@@ -189,7 +279,6 @@
     sessionEpoch += 1;
     sessionRequest?.abort();
     sessionRequest = undefined;
-    clearTimeout(sessionDeadline);
   }
   function clearPrivateView() {
     invalidate();
@@ -269,32 +358,61 @@
     } else showLogin(error.message, true);
     return true;
   }
+  class ReportsTransportError extends Error {}
+  async function readResponseBody(response, format) {
+    try { return await response[format](); }
+    catch (error) {
+      if (error instanceof TypeError) throw new ReportsTransportError();
+      throw error;
+    }
+  }
   async function api(path, {body, signal, raw = false} = {}) {
-    const response = await fetch('/reports/api/' + path, {
+    const options = {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal,
       headers: body === undefined ? {Accept: 'application/json'} : {'Content-Type': 'application/json', Accept: raw ? 'application/octet-stream' : 'application/json'},
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
-    });
+    };
+    let response;
+    try { response = await fetch('/reports/api/' + path, options); }
+    catch (error) {
+      if (error instanceof TypeError) throw new ReportsTransportError();
+      throw error;
+    }
     if (response.ok && raw) return response;
-    const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
+    let data = {};
+    if (response.status !== 204) {
+      try { data = await readResponseBody(response, 'json'); }
+      catch (error) {
+        if (error.name === 'AbortError') throw error;
+        // A known HTTP error still carries its access/status meaning when its body is unreadable.
+        if (response.ok) {
+          if (error instanceof ReportsTransportError) throw error;
+          throw new Error('Сервер вернул некорректный ответ. Повторите загрузку.');
+        }
+      }
+    }
     if (!response.ok) {
-      const error = new Error(typeof data.detail === 'string' ? data.detail : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+      const error = new Error(typeof data?.detail === 'string' ? data.detail : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
       error.status = response.status;
-      error.code = data.code;
+      error.code = data?.code;
       throw error;
     }
     return data;
   }
-  async function loginApi(path, {signal, ...options} = {}) {
+  async function loginApi(path, {signal, timeoutMessage = 'Не удалось вовремя проверить вход. Повторите вход или проверку подтверждения.', ...options} = {}) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const controller = new AbortController();
-    const cancel = () => controller.abort();
-    if (signal?.aborted) cancel();
-    else signal?.addEventListener('abort', cancel, {once: true});
+    let rejectStopped;
+    const stopped = new Promise((_, reject) => { rejectStopped = reject; });
+    const cancel = () => { controller.abort(); rejectStopped(new DOMException('Aborted', 'AbortError')); };
+    signal?.addEventListener('abort', cancel, {once: true});
     let timedOut = false;
-    const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
-    try { return await api(path, {...options, signal: controller.signal}); }
+    const deadline = setTimeout(() => {
+      timedOut = true; controller.abort(); rejectStopped(new Error(timeoutMessage));
+    }, 10000);
+    try { return await Promise.race([api(path, {...options, signal: controller.signal}), stopped]); }
     catch (error) {
-      if (timedOut) throw new Error('Не удалось вовремя проверить вход. Повторите вход или проверку подтверждения.');
+      if (timedOut) throw new Error(timeoutMessage);
       throw error;
     } finally {
       clearTimeout(deadline);
@@ -433,7 +551,8 @@
     });
   }
   function errorMessage(error) {
-    return error instanceof TypeError ? 'Нет связи с сервером. Проверьте подключение и повторите загрузку.' : error.message;
+    if (error instanceof ReportsTransportError) return 'Нет связи с сервером. Проверьте подключение и повторите загрузку.';
+    return error instanceof TypeError ? 'Не удалось отобразить данные. Повторите загрузку.' : error.message;
   }
   function expired() { showLogin('Срок входа истёк. Войдите через Telegram ещё раз.', true); }
   function startExpiry(expiresAt) {
@@ -508,21 +627,20 @@
     clearTimeout(authPollTimer);
     const current = ++sessionEpoch;
     const controller = new AbortController(); sessionRequest = controller;
-    let timedOut = false;
     $('reportsAccessCheck').disabled = true;
-    sessionDeadline = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
     try {
-      const data = await api('session', {signal: controller.signal});
+      const data = await loginApi('session', {signal: controller.signal,
+        timeoutMessage: 'Не удалось вовремя проверить доступ. Проверьте подключение и повторите проверку.'});
       if (current !== sessionEpoch) return;
       adoptSession(data);
     } catch (error) {
-      if (current !== sessionEpoch || (error.name === 'AbortError' && !timedOut)) return;
+      if (current !== sessionEpoch || error.name === 'AbortError') return;
       if (error.status === 401 || error.code === 'access_revoked') {
         showLogin(error.code === 'access_revoked' ? error.message : '', error.code === 'access_revoked');
         if (error.code !== 'access_revoked') restorePendingAuth();
-      } else blockPrivateSession(timedOut ? 'Не удалось вовремя проверить доступ. Проверьте подключение и повторите проверку.' : errorMessage(error));
+      } else blockPrivateSession(errorMessage(error));
     } finally {
-      if (current === sessionEpoch) { sessionRequest = undefined; clearTimeout(sessionDeadline); $('reportsAccessCheck').disabled = false; scheduleHeartbeat(); }
+      if (current === sessionEpoch) { sessionRequest = undefined; $('reportsAccessCheck').disabled = false; scheduleHeartbeat(); }
     }
   }
   function scheduleClaim(delay = 2000) {
@@ -650,7 +768,174 @@
     return new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric',
       ...(withTime ? {hour: '2-digit', minute: '2-digit'} : {}), timeZone: 'Europe/Moscow'}).format(date);
   }
+  function prepareFinanceTables(root) {
+    const updates = [], cleanups = [];
+    const mobile = window.matchMedia('(max-width: 700px)');
+    // Build a read-only projection of the labelled ФЭП block. Values and
+    // display units come from the rendered workbook, never from arithmetic.
+    function compactBudget(table) {
+      const viewport = table.closest('.executive-table-scroll');
+      if (!viewport) return;
+      const rows = [...table.rows];
+      function text(cell) {
+        if (!cell) return '';
+        const copy = cell.cloneNode(true);
+        copy.querySelectorAll('br').forEach(br => br.replaceWith(' '));
+        return copy.textContent.trim();
+      }
+      const col = cell => cell.dataset.sourceCell?.match(/^[A-Z]+/)?.[0];
+      const title = rows.flatMap(row => [...row.cells]).find(c => /^фэп$/i.test(text(c)));
+      if (!title) return;
+      const label = col(title);
+      const start = rows.indexOf(title.parentElement);
+      const header = rows.slice(start, start + 5).find(row =>
+        [...row.cells].some(c => /^итого(?:\s|$|,)/i.test(text(c))));
+      if (!header) return;
+      const headings = [...header.cells];
+      const first = headings.findIndex(c => col(c) === label);
+      if (first < 0) return;
+      const fields = headings.slice(first + 1);
+      const boundary = fields.findIndex(c => /^(?:показатель|наименование|статья|тэп)(?:\s|$)/i.test(text(c)));
+      const block = boundary < 0 ? fields : fields.slice(0, boundary);
+      function field(rx, percent = false) {
+        const matches = block.filter(c => {
+          const value = text(c);
+          return rx.test(value) && !/\/|м²|кв\.\s*м|NSA|GBA/i.test(value) && value.includes('%') === percent;
+        });
+        return matches.length === 1 ? matches[0] : null;
+      }
+      const total = field(/^итого(?:\s|$|,)/i);
+      if (!total) return;
+      const budget = field(/^бюджет(?:\s|$|,)/i);
+      const delta = /^(?:откл|разниц|дельта|Δ)/i;
+      const amount = field(delta);
+      const percentColumns = block.filter(c => /^%$/.test(text(c)));
+      const ratio = field(delta, true) || (amount && percentColumns.length === 1
+        && block.indexOf(percentColumns[0]) === block.indexOf(amount) + 1 ? percentColumns[0] : null);
+      const panel = document.createElement('div');
+      panel.className = 'finance-mobile-summary';
+      const toggle = document.createElement('button');
+      toggle.type = 'button'; toggle.className = 'executive-text-button';
+      const list = document.createElement('div');
+      function line(name, values, heading = false) {
+        const row = document.createElement('div');
+        row.className = 'finance-mobile-line';
+        const article = document.createElement('strong');
+        article.textContent = name;
+        row.append(article);
+        for (const value of values) {
+          const cell = document.createElement('span');
+          cell.textContent = value || '—';
+          row.append(cell);
+        }
+        if (heading) row.classList.add('finance-mobile-head');
+        list.append(row);
+      }
+      line('ФЭП', [text(total), text(budget) || 'Бюджет', text(amount) || text(ratio) || 'Отклонение'], true);
+      for (const row of rows.slice(rows.indexOf(header) + 1)) {
+        const cells = new Map([...row.cells].map(c => [col(c), c]));
+        const name = text(cells.get(label));
+        if (/^(?:расшифров|тэп|показатель$|технико-эконом)/i.test(name)) break;
+        if (!name) continue;
+        const read = key => key ? text(cells.get(col(key))) : '';
+        const values = [read(total), read(budget), [read(amount), read(ratio)].filter(Boolean).join('\n')];
+        if (values.some(Boolean) || cells.get(col(total))?.colSpan === 1) line(name, values);
+      }
+      if (list.childElementCount < 2) return;
+      let full = false;
+      function display() {
+        panel.hidden = !mobile.matches;
+        viewport.hidden = mobile.matches && !full;
+        list.hidden = full;
+        toggle.textContent = full ? 'Кратко' : 'Подробно · все столбцы и расшифровка';
+        toggle.setAttribute('aria-expanded', String(full));
+      }
+      toggle.addEventListener('click', () => { full = !full; updates.forEach(fn => fn()); });
+      panel.append(toggle, list);
+      viewport.before(panel);
+      cleanups.push(() => { panel.remove(); viewport.hidden = false; });
+      return display;
+    }
+    // A formatted zero or other value may intentionally display no text. Such
+    // a format is never evidence that its source column is empty.
+    function mayHideValue(format) {
+      const sections = ['']; let quoted = false;
+      for (let i = 0; i < format.length; i += 1) {
+        const char = format[i];
+        if (char === '\\') { if (i + 1 >= format.length) return true; sections[sections.length - 1] += format[++i]; }
+        else if (char === '"') quoted = !quoted;
+        else if (quoted) sections[sections.length - 1] += char;
+        else if (char === '[') {
+          const end = format.indexOf(']', i + 1); if (end < 0) return true;
+          const token = format.slice(i + 1, end);
+          if (/^[<>=]/.test(token)) return true;
+          if (token.startsWith('$')) sections[sections.length - 1] += token.slice(1).split('-')[0];
+          i = end;
+        } else if (char === '_' || char === '*') { if (++i >= format.length) return true; }
+        else if (char === ';') sections.push('');
+        else sections[sections.length - 1] += char;
+      }
+      return quoted || sections.slice(0, 3).some(section => !section.trim());
+    }
+    for (const table of root.querySelectorAll('table.executive-approved-report')) {
+      const columns = [...table.querySelectorAll(':scope > colgroup > col[data-source-column]')];
+      const indices = new Map(columns.map((column, index) => [column.dataset.sourceColumn, index]));
+      const entries = [...table.querySelectorAll('[data-source-cell]')].map(cell => ({
+        cell, start: indices.get(cell.dataset.sourceCell.match(/^([A-Z]+)\d+$/)?.[1]), span: cell.colSpan || 1,
+      }));
+      if (!columns.length || entries.some(entry => entry.start === undefined || entry.start + entry.span > columns.length)) continue;
+      const used = new Set();
+      for (const entry of entries) {
+        if (entry.cell.textContent.trim() || mayHideValue(entry.cell.dataset.sourceNumberFormat || 'General')) {
+          for (let index = entry.start; index < entry.start + entry.span; index += 1) used.add(index);
+        }
+      }
+      const visible = columns.map((_, index) => index).filter(index => used.has(index));
+      if (!visible.length) continue;
+      for (const [index, column] of columns.entries()) column.classList.toggle('executive-finance-empty-column', !used.has(index));
+      for (const entry of entries) {
+        entry.remaining = Array.from({length: entry.span}, (_, index) => entry.start + index).filter(index => used.has(index)).length;
+        entry.cell.classList.toggle('executive-finance-empty-cell', !entry.remaining);
+        entry.cell.classList.toggle('executive-finance-label-cell', entry.start === visible[0]);
+        entry.cell.dataset.financeOriginalColspan = String(entry.span);
+      }
+      const viewport = table.closest('.executive-table-scroll');
+      const display = root.id === 'reportsFinanceContent' ? compactBudget(table) : null;
+      const update = () => {
+        display?.();
+        const available = viewport?.clientWidth || Math.max(260, document.documentElement.clientWidth - 24);
+        const numeric = Math.min(52, Math.max(40, Math.floor((available - 130) / 3)));
+        const label = Math.max(100, available - numeric * 3);
+        const widths = new Map(visible.map((index, position) => {
+          if (position === 0) return [index, label];
+          if (position < 4) return [index, numeric];
+          const sourceWidth = Number.parseFloat(columns[index].style.width);
+          const responsive = Number.isFinite(sourceWidth)
+            ? Math.min(165, Math.max(sourceWidth >= 18 ? 130 : numeric, sourceWidth * 6)) : numeric;
+          return [index, responsive];
+        }));
+        table.style.setProperty('--finance-compact-width', String([...widths.values()].reduce((total, width) => total + width, 0)) + 'px');
+        columns.forEach((column, index) => column.style.setProperty('--finance-column-width', String(widths.get(index) || numeric) + 'px'));
+        for (const entry of entries) entry.cell.colSpan = mobile.matches ? Math.max(1, entry.remaining) : entry.span;
+      };
+      updates.push(update);
+      let unlisten = () => {};
+      if (typeof mobile.addEventListener === 'function' && typeof mobile.removeEventListener === 'function') {
+        mobile.addEventListener('change', update);
+        unlisten = () => mobile.removeEventListener('change', update);
+      } else if (typeof mobile.addListener === 'function' && typeof mobile.removeListener === 'function') {
+        mobile.addListener(update);
+        unlisten = () => mobile.removeListener(update);
+      }
+      let observer;
+      if (viewport && typeof ResizeObserver !== 'undefined') { observer = new ResizeObserver(update); observer.observe(viewport); }
+      cleanups.push(() => { unlisten(); observer?.disconnect(); });
+      update();
+    }
+    return {refresh() { updates.forEach(update => update()); }, cleanup() { cleanups.forEach(cleanup => cleanup()); }};
+  }
   function renderFinanceModel(model) {
+    financePresentation.cleanup();
     const node = $('reportsFinanceContent');
     if (typeof model?.html === 'string' && model.html.trim()) node.innerHTML = model.html;
     else {
@@ -675,7 +960,17 @@
       $('reportsFinanceSource').append(row);
     }
     $('reportsFinanceSource').hidden = !$('reportsFinanceSource').children.length;
+    let sourceDetails = document.querySelector('.executive-finance-source-details');
+    if (!sourceDetails) {
+      sourceDetails = document.createElement('details'); sourceDetails.className = 'executive-finance-source-details';
+      const summary = document.createElement('summary'); summary.textContent = 'Источник'; summary.setAttribute('aria-label', 'Источник финмодели');
+      sourceDetails.append(summary, $('reportsFinanceSource'));
+      $('reportsFinanceModel').querySelector('.executive-finance-actions').append(sourceDetails);
+    }
+    sourceDetails.hidden = !$('reportsFinanceSource').children.length;
+    financePresentation = prepareFinanceTables(node);
     $('reportsFinanceDownload').hidden = model?.download_available !== true;
+    $('reportsFinanceDownload').setAttribute('aria-label', 'Открыть исходный файл Excel');
     $('reportsFinanceOpen').hidden = !!$('reportBox').querySelector('[data-executive-finance-open]');
     for (const trigger of $('reportsResults').querySelectorAll('[data-executive-finance-open]')) {
       trigger.setAttribute('aria-controls', 'reportsFinanceModel');
@@ -701,7 +996,7 @@
     $('reportsFinanceDownloadLabel').textContent = 'Открываем файл…';
     try {
       const response = await api('finance/file', {body: {ticket: currentBundle.ticket}, signal: controller.signal, raw: true});
-      const blob = await response.blob();
+      const blob = await readResponseBody(response, 'blob');
       if (current !== epoch || downloadEpoch !== financeRequestEpoch || currentBundle !== bundle) return;
       const url = URL.createObjectURL(blob);
       financeBlobUrl = url;
@@ -801,7 +1096,15 @@
     activeRequest = controller;
     $('reportsContext').hidden = true;
     $('reportsLoading').hidden = false;
-    $('reportsLoadingMessage').textContent = 'Загружаем сводку, ГПР, бюджет, продажи и рынок.';
+    const started = Date.now();
+    const updateElapsed = () => {
+      if (current !== epoch || controller.signal.aborted) return;
+      const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+      $('reportsLoadingElapsed').textContent = 'Прошло ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    };
+    updateElapsed();
+    const elapsedTimer = setInterval(updateElapsed, 1000);
+    $('reportsLoadingMessage').textContent = 'Загружаем сохранённую сводку проекта. Рынок открывается отдельно.';
     $('reportsResults').setAttribute('aria-busy', 'true');
     const softDeadline = Date.now() + SNAPSHOT_SOFT_WAIT_MS;
     const deadline = Date.now() + SNAPSHOT_HARD_WAIT_MS;
@@ -811,7 +1114,7 @@
       if (current !== epoch || controller.signal.aborted) return;
       if (Date.now() >= softDeadline) {
         $('reportsLoadingMessage').textContent = accepted
-          ? 'Сводка ещё собирается. Все разделы появятся вместе. Можно продолжить ожидание или вернуться к параметрам.'
+          ? 'Отчёт ещё готовится на сервере. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.'
           : 'Сервер пока не подтвердил подготовку сводки. Можно продолжить ожидание или вернуться к параметрам.';
       } else if (typeof detail === 'string' && detail) $('reportsLoadingMessage').textContent = detail;
     };
@@ -835,7 +1138,7 @@
         const ticket = data.ticket;
         if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
         accepted = true;
-        setProgress(25);
+        setProgress(null, 'Сервер готовит отчёт');
         while (data.pending === true) {
           updateWaitingMessage(data.detail);
           await waitForResult(controller.signal);
@@ -846,10 +1149,10 @@
           if (data.ticket !== ticket) throw new Error('Сборка не соответствует выбранному запросу. Повторите загрузку.');
         }
         if (data.pending !== false || data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
-          || !Array.from(sections.keys()).every((key) => Object.hasOwn(data.sections, key))) {
+          || !Array.from(sections.keys()).every((key) => Object.prototype.hasOwnProperty.call(data.sections, key))) {
           throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
         }
-        setProgress(75);
+        setProgress(null, 'Отображаем отчёт');
         renderBundle(data);
       })()]);
     } catch (error) {
@@ -861,6 +1164,7 @@
     } finally {
       clearTimeout(softTimer);
       clearTimeout(timer);
+      clearInterval(elapsedTimer);
       controller.signal.removeEventListener('abort', stop);
       if (current === epoch) { activeRequest = undefined; $('reportsResults').removeAttribute('aria-busy'); }
     }
@@ -886,6 +1190,11 @@
   $('reportsHome').addEventListener('click', (event) => { if (authenticated && authorized) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
   $('reportsChangeProject').addEventListener('click', () => { invalidate(); requestedContext = undefined; clearResults(); selectSection('report', {history: true, scroll: true}); $('reportsProject').focus(); });
   $('reportsResults').addEventListener('click', (event) => {
+    if (event.target.closest('[data-executive-market-refresh]')) {
+      event.preventDefault();
+      requestMarket();
+      return;
+    }
     const finance = event.target.closest('[data-executive-finance-open]');
     if (finance && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();

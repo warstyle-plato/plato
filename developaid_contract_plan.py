@@ -8,8 +8,8 @@ one enter the plan at once (methodology of 12.11.2026, rule 3: checking a link
 by hand is an option, not a gate); a position on review or an extra one is
 counted outside it with its money, and the reason stays with the position.
 
-The schedule has no monthly sums, so the money of a line is spread evenly over
-the days of its bar, and this is labelled as an assumption (2А). An estimate
+Use reconciled daily quantities when printed. Otherwise spread the cost evenly
+over the active days and label this assumption (2А). An estimate
 «на завершение работ» holds only the work left at its agreement date: its money
 is spread over the part of each bar from that date, and a line whose bar ended
 before the agreement is due on the agreement date. Work accepted before such an
@@ -19,6 +19,7 @@ same agreement is shown beside it.
 from __future__ import annotations
 
 import calendar
+import math
 import datetime as dt
 
 import developaid_contract_schedule_links as links
@@ -39,10 +40,49 @@ def _shown(day):
     return day.strftime("%d.%m.%Y")
 
 
+DAILY_SPLIT = ("Стоимость распределена пропорционально дневным объёмам ГПР, если их сумма совпадает "
+               "с количеством по строке и даты совпадают с полосами. Для остальных строк используется "
+               "равномерное распределение по активным дням.")
+
+
+def _daily_share(line, segments, day, start):
+    daily = line.get('daily_plan')
+    total = line.get('quantity')
+    if (not isinstance(daily, dict) or not daily or type(total) not in (float, int)
+            or not math.isfinite(total) or total <= 0 or not segments
+            or line.get('start') != segments[0][0].isoformat()
+            or line.get('finish') != segments[-1][1].isoformat()):
+        return None
+    dates = {}
+    for key, value in daily.items():
+        if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+            return None
+        try:
+            date = _day(key)
+        except (ValueError, TypeError):
+            return None
+        if date.isoformat() != key:
+            return None
+        if value:
+            dates[date] = value
+    if (len(dates) != sum((end-begin).days+1 for begin, end in segments)
+            or not all(any(begin <= date <= end for begin, end in segments) for date in dates)
+            or not math.isclose(math.fsum(dates.values()), total, abs_tol=1e-8, rel_tol=0)):
+        return None
+    remaining = {d: q for d, q in dates.items() if not start or d >= start}
+    if not remaining:
+        return None
+    return math.fsum(q for d, q in remaining.items() if d <= day) / math.fsum(remaining.values())
+
+
 def done(line: dict, day: dt.date, start: dt.date | None = None) -> float:
     """Planned share of `line` by the end of `day`; the plan starts not before `start`."""
     segments = links.dated_segments(line)
     if segments:
+        if line.get("daily_plan"):
+            share = _daily_share(line, segments, day, start)
+            if share is not None:
+                return share
         if start and start > segments[-1][1]:
             return 1.0 if day >= start else 0.0
         active = [(max(begin, start) if start else begin, finish) for begin, finish in segments
@@ -168,6 +208,8 @@ def edition(estimates: list[dict], schedule: dict | None, start: dt.date | None)
                                           sum(components[code][key]))
     lines = [{"code": code, "name": dated[code]["name"], "start": dated[code]["start"],
               **({'segments': dated[code]['segments']} if dated[code].get('segments') else {}),
+              **({"daily_plan": dated[code]["daily_plan"], "quantity": dated[code].get("quantity")}
+                 if dated[code].get("daily_plan") else {}),
               "finish": dated[code]["finish"], "amount": amount, "volume": _volume(volumes.get(code)),
               "work_amount": component_total(code, 'work'),
               "material_amount": component_total(code, 'material'),
@@ -249,7 +291,8 @@ def build(editions: list[dict], cut: str) -> dict:
         if not item.get("date"):
             entry["note"] = "Дата документа не прочитана: для плана на дату среза эта редакция не выбирается."
         shown.append(entry)
-    return {"cut": cut, "assumption": EVEN_SPLIT, "editions": shown,
+    daily = any(line.get("daily_plan") for entry in shown if entry["in_force"] for line in entry["lines"])
+    return {"cut": cut, "assumption": DAILY_SPLIT if daily else EVEN_SPLIT, "editions": shown,
             "in_force": in_force["sha256"] if in_force else None,
             "note": "" if in_force else (
                 f"На дату среза {_shown(day)} ни одна редакция с Расчётом ещё не действовала." if dated

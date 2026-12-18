@@ -7,6 +7,8 @@ provide calendar-day pace; stale or incomplete evidence cannot certify RNV.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import html
 import json
@@ -156,6 +158,7 @@ def catalog(project, cut, query='', offset=0):
                 model=evaluate(pm, snapshot, state['configuration'], cut))
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project, pm_sha256, snapshot_id, revision, configuration):
     configuration = _validate(configuration)
     folder = monitor._project_dir(project) / 'physical_schedule_links'
@@ -405,6 +408,8 @@ def build(project, cut, pm):
                     recorded_at=state['recorded_at'], source_changed=state['source_changed'],
                     confirmation_note=state['configuration']['note'])
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('schedule_physical_sources')
         return {'state': 'unknown', 'tasks': [], 'seeds': {}, 'physical_evidence': False,
                 'reasons': ['Привязки натуральных объёмов сейчас не читаются; физический прогноз не подтверждён.']}
 

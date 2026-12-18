@@ -57,6 +57,14 @@ def _export_source(project, cut, contract_id, result):
     The source policy remains owned by gpr.view/project_records.
     """
     state = result.get('gpr') or {}
+    comparison = result.get('rds_comparison') or {}
+    if (comparison.get('available') and comparison.get('schedule_withdrawn') and comparison.get('estimate_notice')
+            and len(state.get('withdrawal_sources') or []) == 2
+            and not any(state.get(k) for k in ('source', 'preview', 'schedule'))
+            and all((item['source']['edition'].get('date') or '') > cut for item in state.get('pending') or [])
+            and (state.get('project'), state.get('cut'), state.get('contract_id')) == (project, cut, contract_id)
+            and re.fullmatch('[0-9a-f]{64}', str(state.get('guard') or ''))):
+        return 'withdrawn', None, None, None
     if state.get('source'):
         if not (state.get('schedule') or {}).get('lines'):
             raise rds_export.ExportProblem('У действующего ГПР нет пригодных строк для выгрузки. Откройте карточку заново.')
@@ -104,8 +112,12 @@ def bind_snapshot(project, cut, contract_id, result, label):
                'project': project, 'cut': cut, 'contract_id': contract_id, 'label': label,
                'filename': filename(project, label.get('contract') or 'contract', cut, draft=draft),
                'gpr_binding': {key: state[key] for key in ('project', 'contract_id', 'documents_raw_id',
-                   'document_source_ids', 'guard', 'source') if key in state}}
+                   'document_source_ids', 'guard', 'source', 'withdrawal_sources') if key in state}}
+    if notice := rds_export.termination_notice(result, cut):
+        context['termination_notice'] = notice
     context['gpr_binding']['source'] = source
+    if mode == 'withdrawn':
+        context.update(detail=result['rds_comparison']['estimate_notice'])
     if draft:
         context.update(detail=DRAFT_NOTICE, preview_binding={'source': source,
             'schedule_sha256': gpr.digest(schedule), 'candidate': candidate})
@@ -166,6 +178,15 @@ def require_current_workforce(cached, project):
         raise rds_export.ExportProblem('Данные численности изменились. Откройте карточку заново перед выгрузкой.')
 
 
+def _month_note(line):
+    cells = line.get('month_cells') or []
+    if not cells or line.get('date_precision') != 'month':
+        return ''
+    shown = ', '.join(' '.join(filter(None, (cell['month'], cell.get('label')))) for cell in cells)
+    mismatch = ' Проверьте закраску.' if line.get('duration_printed') != len(cells) else ''
+    return f"{shown}. По таблице {line.get('duration_printed')} мес.{mismatch}"
+
+
 def segments(line):
     """Keep disjoint source bars; a legacy envelope is explicitly identified."""
     found = line.get('segments') or []
@@ -184,9 +205,9 @@ def timeline(schedule, cut, overlays=None, *, include_day='', headroom_days=0, e
         view_days.extend((gpr.day(include_day)-dt.timedelta(days=1),
                           gpr.day(include_day)+dt.timedelta(days=headroom_days)))
     relative = schedule.get('calendar_basis') == 'relative'
-    anchored = (schedule.get('anchor') or {}).get('handover_date') if relative else None
+    anchored = gpr.calendar_origin(schedule) if relative else None
     explicit = relative and schedule.get('start_conditions') is not None
-    if explicit and schedule.get('calendar_state') != 'anchored':
+    if explicit and schedule.get('calendar_state') != 'anchored' and not schedule.get('handover_is_day_one'):
         anchored = None
     if relative:
         maximum = max((column['finish_day'] for column in schedule.get('columns') or []), default=0)
@@ -225,7 +246,7 @@ def occupied(line, tick):
         if tick.get('start') and part.get('start'):
             if part['start'] <= tick['finish'] and part['finish'] >= tick['start']:
                 return True
-        elif tick.get('start_day') and part.get('start_day'):
+        elif not tick.get('start') and tick.get('start_day') and part.get('start_day'):
             if part['start_day'] <= tick['finish_day'] and part['finish_day'] >= tick['start_day']:
                 return True
     return False
@@ -393,13 +414,15 @@ def presentation(schedule, overlays, cut, positions=(), *, statement=None, sourc
     for line in schedule.get('lines') or []:
         parts = []
         for part in segments(line):
+            if first and schedule.get('handover_is_day_one') and not part.get('start'):
+                continue
             if first and part.get('start'):
                 begin, end = (gpr.day(part['start'])-first).days, (gpr.day(part['finish'])-first).days+1
             else:
                 begin, end = part.get('start_offset', (part.get('start_day') or 1)-1), part.get('end_offset', part.get('finish_day') or 0)
             if schedule.get('calendar_basis') == 'relative' and 'start_offset' in part and not line.get('relative_anchor_kind'):
                 begin, end = part['start_offset'], part['end_offset']
-                anchor = gpr.day((schedule.get('anchor') or {}).get('handover_date'))
+                anchor = gpr.day(gpr.calendar_origin(schedule))
                 if first and anchor:
                     begin, end = begin+(anchor-first).days, end+(anchor-first).days
             if end > begin:
@@ -421,6 +444,7 @@ def presentation(schedule, overlays, cut, positions=(), *, statement=None, sourc
                 bars.append({'start': split, 'end': end, 'state': 'plan'})
         rows.append({'code': line['code'], 'name': line['name'], 'start': line.get('start'),
                      'finish': line.get('finish'), 'relative_segments': line.get('relative_segments'),
+                     **({'month_note': _month_note(line)} if line.get('month_cells') else {}),
                      'duration_printed': line.get('duration_printed'), 'relative_unit': line.get('relative_unit'),
                      'relative_anchor_kind':line.get('relative_anchor_kind'),
                      'relative_anchor_source':line.get('relative_anchor_source'),
@@ -581,11 +605,77 @@ def _signature_comment(evidence, budget):
     return summary
 
 
+def _write_daily_plan(book, schedule):
+    """Keep the original day values even when the timeline uses multi-day ticks."""
+    lines = [line for line in schedule['lines'] if 'daily_plan' in line]
+    if not lines:
+        return
+    dates = {day for line in lines for day in line['daily_plan']}
+    if not dates:
+        return
+    parsed = [gpr.day(day) for day in dates]
+    if None in parsed:
+        raise rds_export.ExportProblem('Не удалось проверить даты дневного плана ГПР.')
+    first = min(parsed)
+    count = (max(parsed)-first).days + 1
+    if count > 1096 or count * len(lines) > 500000:
+        raise rds_export.ExportProblem('Слишком много дневных значений ГПР для одной выгрузки.')
+    sheet = book.create_sheet('План по дням')
+    sheet.sheet_view.showGridLines = False
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=5)
+    sheet['A1'] = 'ГПР · Плановые объёмы по дням из PDF. Пустая ячейка означает отсутствие записи.'
+    sheet['A1'].font = Font(bold=True, color='154563')
+    sheet.row_dimensions[1].height = 24
+    labels = ['Строка ГПР', 'Раздел', 'Работа', 'Ед.', 'Объём ГПР']
+    for i, width in enumerate((20, 32, 66, 12, 16), 1):
+        sheet.column_dimensions[get_column_letter(i)].width = width
+    for i in range(count):
+        labels.append(first + dt.timedelta(days=i))
+        sheet.column_dimensions[get_column_letter(len(labels))].width = 15
+    for column, label in enumerate(labels, 1):
+        cell = sheet.cell(2, column, label)
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='175B71')
+        if column > 5:
+            cell.number_format = 'dd.mm.yyyy'
+    for row, line in enumerate(lines, 3):
+        for col, key in enumerate(('code', 'section', 'name', 'unit'), 1):
+            cell = sheet.cell(row, col, rds_export._text(line.get(key)))
+            cell.data_type = 's'
+            cell.alignment = Alignment(wrap_text=True, vertical='top')
+        sheet.row_dimensions[row].height = min(408, 32 + 15*(len(line['name'])//55))
+        sheet.cell(row, 5, rds_export._number(line.get('quantity')))
+        for day, value in line['daily_plan'].items():
+            if value is not None:
+                cell = sheet.cell(row, 6 + (gpr.day(day)-first).days, rds_export._number(value))
+                cell.fill = PatternFill('solid', fgColor='D7F0EF')
+    sheet.auto_filter.ref = f'A2:E{len(lines)+2}'
+
+
 def workbook(meta, cached):
     if meta.get('mode') == 'source_review':
         return scan_quote_export.workbook(meta, text=rds_export._text,
             problem=rds_export.ExportProblem, max_bytes=rds_export.MAX_XLSX_BYTES)
     state = cached['gpr']
+    if meta.get('mode') == 'withdrawn':
+        comparison = cached['rds_comparison']
+        binding = cached.get('comparison_export') or {}
+        if (not comparison.get('schedule_withdrawn') or comparison.get('estimate_notice') != meta.get('detail')
+                or not binding.get('available') or state.get('source') or state.get('schedule')):
+            raise rds_export.ExportProblem('Обновите карточку для проверки редакции РДС.')
+        book = load_workbook(io.BytesIO(rds_export.workbook(binding, comparison, comparison['rows'])))
+        book['РДС — план и факт'].title = 'Выполнение'
+        sheet = book.create_sheet('ГПР исключён', 0)
+        sheet.column_dimensions['A'].width = 95
+        sheet['A1'] = '\n'.join(filter(None, [meta['detail'], meta.get('termination_notice')]))
+        sheet['A1'].alignment = Alignment(wrap_text=True)
+        sheet.row_dimensions[1].height = 65
+        personnel = state.get('workforce') or {}
+        tab = workforce.write_sheet(book, personnel)
+        if tab is not None:
+            tab.title = 'Численность подрядчика'
+        write_company_workforce(book, personnel, sheet=tab, required=True)
+        return _serialize(book)
     draft = meta.get('mode') == 'preview' and meta.get('draft') is True
     if draft:
         mode, source, schedule, candidate = _export_source(meta['project'], meta['cut'], meta['contract_id'], cached)
@@ -637,6 +727,12 @@ def workbook(meta, cached):
         'Проект: '+meta['project']+' · Редакция ГПР: '+_edition_label(source),
         'Срез: '+gpr.day(meta['cut']).strftime('%d.%m.%Y')+' · Источник выполнения: '+_fact_source_label(comparison),
         reporting.SHORT_LEGEND]
+    if meta.get('termination_notice'):
+        text_rows.insert(3, meta['termination_notice'])
+    if state.get('withdrawal_review'):
+        text_rows.insert(3, state['withdrawal_review']['note'])
+    if draft and comparison.get('earlier_chart_notice'):
+        text_rows.insert(3, comparison['earlier_chart_notice'])
     statement = statement_projection(comparison)
     if statement:
         text_rows[3:3] = ['\n'.join(statement_text(statement))]
@@ -818,7 +914,7 @@ def workbook(meta, cached):
     for line in schedule['lines']:
         overlay = overlays.get(line['code'])
         progress = physical_progress(line, overlay, meta['cut'], fact_source_dates(comparison))
-        for column, value in enumerate((line['code'], line['name'], line.get('start'), line.get('finish'),
+        for column, value in enumerate((line['code'], line['name'] + ('\n' + _month_note(line) if line.get('month_cells') else ''), line.get('start'), line.get('finish'),
                  progress['fraction'] if progress else 'Общий % не рассчитан; операции выше' if positions else 'не подтверждён',
                  progress_cell_text(progress)+'\nГПР, стр. '+str(line.get('page') or '—')), 1):
             put(row, column, value)
@@ -831,7 +927,7 @@ def workbook(meta, cached):
         for index, state_name in cell_states(line, ticks, overlay, meta['cut']).items():
             put(row, index+7, '').fill = PatternFill('solid', fgColor=COLORS[state_name])
         sheet.cell(row, 2).comment = Comment(rds_export._text(str(segments(line))+
-            ('\nДлительность, напечатанная в ГПР: '+str(line['duration_printed'])+' '+str(line.get('relative_unit'))
+            ('\nДлительность, напечатанная в ГПР: '+str(line['duration_printed'])+' '+('мес.' if line.get('month_cells') else str(line.get('relative_unit')))
              if line.get('duration_printed') is not None else '')+
             ('\n'+progress_text(progress) if progress else '\nПригодного отдельного физического показателя нет.')), 'DevelopAid')
         sheet.cell(row,2).comment.text += '\n'+json.dumps(identity(line,'source_plan'),ensure_ascii=False)
@@ -897,6 +993,7 @@ def workbook(meta, cached):
     if personnel_sheet is not None:
         personnel_sheet.title = 'Численность подрядчика'
     write_company_workforce(book, personnel, sheet=personnel_sheet, required=True)
+    _write_daily_plan(book, schedule)
     for page in book:
         if draft:
             title = page['A1']
@@ -922,6 +1019,10 @@ def workbook(meta, cached):
     sheet.page_setup.orientation = 'landscape'
     sheet.page_setup.fitToWidth = 1
     sheet.page_setup.fitToHeight = 0
+    return _serialize(book)
+
+
+def _serialize(book):
     output = io.BytesIO()
     book.save(output)
     from developaid_contract_builder_plan import cache_builder_formulas

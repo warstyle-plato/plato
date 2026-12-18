@@ -158,6 +158,7 @@ def test_date_markers_need_a_calendar_origin_and_keep_a_known_zero_offset(width,
             # The origin date has legitimate offset zero; the data cut is drawn
             # at the end of that day, exactly as on an ordinary calendar.
             expect(markers).to_have_count(1)
+            expect(page.locator('[data-gpr-jump]')).to_have_count(0)
             expect(markers).to_have_attribute('data-date', '2026-11-27')
             assert float(markers.get_attribute('x1')) == pytest.approx(1000 / 21)
         else:
@@ -167,7 +168,12 @@ def test_date_markers_need_a_calendar_origin_and_keep_a_known_zero_offset(width,
             expect(local_axis.locator('span').last).to_have_text('3 нед.')
             if width == 390:
                 expect(local_axis).to_be_visible()
-            expect(page.locator('.contract-gpr-markers')).to_contain_text('после подтверждения начала ГПР')
+            jump = page.locator('[data-gpr-jump="contractGprHandover"]')
+            expect(jump).to_have_text('Указать дату передачи площадки')
+            jump.click()
+            expect(page.locator('#contractGprHandover')).to_be_focused()
+            page.evaluate('(value)=>renderContractGpr({...value,can_edit:false})', state)
+            expect(page.locator('[data-gpr-jump]')).to_have_count(0)
             assert page.evaluate('contractGprState.presentation.start') is None
             assert page.evaluate('Object.keys(contractGprState.schedule.anchor).length') == 0
         assert not errors

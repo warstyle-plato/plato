@@ -75,6 +75,33 @@ def decide(item: dict, schedule: dict | None, lines: list[str] | None, shares: l
             "chosen": lines is not None, "decided_at": decided_at}
 
 
+def _valve_review(positions):
+    """Describe adjacent explicit decisions without selecting a line or assigning dates."""
+    for index in range(1, len(positions) - 1):
+        left, item, right = positions[index-1], positions[index], positions[index+1]
+        if (item.get("status") != "review" or item.get("carry") or item.get("suggested")
+                or item.get("reason") != links.UNKNOWN_WORK
+                or item.get("lines") or item.get("kind") or item.get("part") != "below"
+                or not re.match(r"Автоматический воздухоотводчик\b", item.get("name") or "", re.I)):
+            continue
+        number = re.fullmatch(r"(\d+(?:\.\d+)*)\.(\d{1,6})", str(item.get("number") or ""))
+        if not number or not item.get("section"):
+            continue
+        prefix, index = number.groups()
+        if any(peer.get("number") != f"{prefix}.{int(index) + step}"
+               or peer.get("status") != "confirmed" or not peer.get("chosen")
+               or len(peer.get("lines") or []) != 1
+               or any(peer.get(k) != item.get(k) for k in ("section", "part", "buildings"))
+               for peer, step in ((left, -1), (right, 1))):
+            continue
+        line = left["lines"][0]
+        if (line["code"] == right["lines"][0]["code"]
+                and _same(line["name"], "Установка запорной и регулирующей арматуры")):
+            item["reason"] = (f"Соседние позиции {left['number']} и {right['number']} привязаны к этапу "
+                              f"{line['code']} «{line['name']}». Воздухоотводчик входит в этот этап? "
+                              "Выберите строку ГПР для подтверждения.")
+
+
 def apply(result: dict, choices: dict, schedule: dict | None) -> dict:
     """Proposals of `links.propose` with the owner's choices laid over them."""
     current = {line["code"]: line for line in links.leaves(schedule)}
@@ -95,10 +122,23 @@ def apply(result: dict, choices: dict, schedule: dict | None) -> dict:
                              + ", ".join(f"{line['code']} «{line['name']}»" for line in gone)
                              + ". Подтвердите связь заново.")
             continue
+        if (item.get("floor_range") and choice.get("chosen") is False and choice.get("origin") == "duration"
+                and {line["code"] for line in choice["lines"]} != {line["code"] for line in item["lines"]}):
+            item["carry"] = ("Прежнее подтверждение охватывает другой набор этажей. "
+                             "Проверьте строки ГПР для этажей из РДС.")
+            continue
         chosen = [current[line["code"]] for line in choice["lines"]]
         manual = choice["origin"] == "manual"
+        stage_note = ""
+        if item.get("section_match"):
+            # Confirming a stage does not give its individual positions separate deadlines.
+            if len(chosen) == 1 and [line["code"] for line in item["lines"]] == [chosen[0]["code"]]:
+                stage_note = item["assumption"]
+            else:
+                item.pop("section_match")
         item.update(status="confirmed", lines=links.linked(chosen, _whole(choice["shares"]) if manual else None),
                     reason="", suggested=[], fix=None, origin=choice["origin"], chosen=choice["chosen"], decided_at=choice["decided_at"],
-                    assumption=(MANUAL_NOTE if manual else links.SHARE_ASSUMPTION) if len(chosen) > 1 else "")
+                    assumption=(MANUAL_NOTE if manual else links.SHARE_ASSUMPTION) if len(chosen) > 1 else stage_note)
+    _valve_review(result["positions"])
     result.update(links.summary(result["positions"], schedule))
     return result

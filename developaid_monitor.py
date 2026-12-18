@@ -19,6 +19,8 @@ baseline sources. Legacy storage functions remain for API compatibility, but
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import contextvars
 import functools
@@ -183,6 +185,7 @@ def _day(value: Any) -> datetime.date | None:
         return None
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_retention(project: str, data: bytes, taken_at: Any,
                     filename: str = "") -> dict[str, Any]:
     """Положить реестр гарантийных удержаний снимком на его дату.
@@ -233,6 +236,7 @@ def latest_retention(project: str) -> dict[str, Any] | None:
     return parsed
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_estimate(project: str, data: bytes, taken_at: Any,
                    filename: str = "") -> dict[str, Any]:
     """Store one immutable weekly RSS 6.1.2 snapshot."""
@@ -278,6 +282,7 @@ def _has_sheet(data: bytes | Path, name: str) -> bool:
         wb.close()
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_schedule(project: str, gpr: bytes, pm: bytes | None,
                    taken_at: Any) -> dict[str, Any]:
     """Store the first GPR and compatible payment baseline under the source lock."""
@@ -505,6 +510,7 @@ def schedule_version_preview(project: str, data: bytes, effective_from: str, *,
     return result
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('unchanged', False))
 def approve_schedule_version(project: str, data: bytes, effective_from: str, *,
                              expected_previous_sha256: str, expected_source_sha256: str,
                              author: str = '', owner_rnv_date=None, owner_rnv_note=None,
@@ -543,6 +549,7 @@ def _schedule_fact_matches_baseline(project: str, path: Path, cut: str) -> bool:
     return _fact_matches_baseline(project, cut, path.stem, source_sha)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_schedule_fact(project: str, data: bytes, taken_at: Any, *, expected_source_sha256: str = '') -> dict[str, Any]:
     """Положить еженедельный ГПР-факт снимком: проценты и статусы поверх baseline.
 
@@ -633,6 +640,7 @@ def store_schedule_fact(project: str, data: bytes, taken_at: Any, *, expected_so
     return out
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def withdraw_schedule_fact(project: str, taken_at: Any, author: str = "") -> dict[str, Any]:
     """Убрать ГПР-факт на дату из расчёта: файл уходит в архив, не удаляется.
 
@@ -705,6 +713,7 @@ def _schedule_packages(project: str, data: bytes, cut: str = '') -> dict[str, An
     return dict(gpr_packages.apply(found["packages"], baseline), fact_day=found["fact_day"])
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def replace_finance_baseline(project: str, data: bytes,
                              taken_at: Any, file_name: str = "") -> dict[str, Any]:
     import developaid_finance_allocations as allocations
@@ -782,11 +791,19 @@ def finance_baseline_meta(project: str) -> dict[str, Any]:
         return {}
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_metadata')
+        return {}
+    if not isinstance(stored, dict):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_metadata')
     return stored if isinstance(stored, dict) else {}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_work_fact(project: str, rows: list[dict[str, Any]],
                     taken_at: Any, *, expected_source_sha256: str = '') -> dict[str, Any]:
     """Точечный факт по работам ГПР — процент и статус, введённые со страницы.
@@ -1364,6 +1381,7 @@ def moved_between_snapshots(project: str, first: str, second: str) -> dict[str, 
 # not fail during a rolling release, but their data no longer affects Monitor.
 # ---------------------------------------------------------------------------
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_sales(project: str, rows: list[dict[str, Any]], taken_at: Any) -> dict[str, Any]:
     """Продажи строками — то, чего книга ещё не знает.
 
@@ -1398,6 +1416,7 @@ def store_sales_file(project: str, data: bytes, taken_at: Any) -> dict[str, Any]
     return store_sales(project, [], taken_at)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_programme(project: str, data: bytes, start: Any, taken_at: Any) -> dict[str, Any]:
     day = _iso(taken_at)
     folder = _project_dir(project) / "programme"
@@ -1406,6 +1425,7 @@ def store_programme(project: str, data: bytes, start: Any, taken_at: Any) -> dic
     return {"taken_at": day, "ignored_by_monitor": True}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_proposal(project: str, data: bytes, sheet: str, start: Any,
                    code: str, taken_at: Any) -> dict[str, Any]:
     day = _iso(taken_at)

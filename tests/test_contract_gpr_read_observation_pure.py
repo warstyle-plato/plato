@@ -25,7 +25,7 @@ def values():
              'lines':[{'code':'1','name':'OWNED old','quantity':5,'start':'2026-01-01','finish':'2026-01-02','page':1}]}}
     old['estimate_layout']=discovery.bound_layout(old,discovery.native_coverage(data,1,[],[],
         documents.ESTIMATE_READER_VERSION,composition.READER_VERSION))
-    parsed=copy.deepcopy(old);parsed['schedule']['reader_version']=2
+    parsed=copy.deepcopy(old);parsed['schedule']['reader_version']=documents.GPR_READER_VERSION
     parsed['schedule']['lines'][0].update(name='=OWNED <name>',quantity=0,unit=None)
     return old,parsed
 
@@ -42,7 +42,7 @@ def test_pure_forgery_cannot_clear_component_debt(mutation):
     elif mutation=='provenance':record['price_reader_provenance']=None
     elif mutation=='nested_removed':record['terms']['removed_at']=False
     elif mutation=='bool_epoch':record[gpr.READ_OBSERVATION]['reader_version']=True
-    elif mutation=='future_epoch':record[gpr.READ_OBSERVATION]['gpr_reader']=3
+    elif mutation=='future_epoch':record[gpr.READ_OBSERVATION]['gpr_reader']=documents.GPR_READER_VERSION+1
     elif mutation=='coverage_bool':record[gpr.READ_OBSERVATION]['coverage']['page_count']=True
     elif mutation=='candidate':record[gpr.READ_OBSERVATION]['candidate']['schedule']['lines'][0]['name']='tampered'
     else:record[gpr.READ_OBSERVATION].pop('coverage')
@@ -92,17 +92,20 @@ def test_pure_plan_reads_held_JSON_once_and_guard_binds_observation_epoch(monkey
 
 
 def test_pure_literal_sheet_retains_zero_unknown_basis_and_no_formula():
-    old,parsed=values();record={**old,gpr.READ_OBSERVATION:gpr.observe_read(old,parsed)}
+    old,parsed=values()
+    parsed['schedule']['lines'][0]['section']='=Раздел'
+    record={**old,gpr.READ_OBSERVATION:gpr.observe_read(old,parsed)}
     observations=gpr.read_observation_previews([record])
     book=Workbook();pending.append_gpr_review_sheet(book,observations,text=export._text,number=export._number,problem=export.ExportProblem)
     raw=io.BytesIO();book.save(raw);sheet=load_workbook(io.BytesIO(raw.getvalue()))[pending.GPR_TITLE]
     assert sheet.cell(3,4).value=='=OWNED <name>'and sheet.cell(3,4).data_type=='s'
     assert sheet.cell(3,6).value==0 and sheet.cell(3,5).value is None
     assert 'Основа границ'in sheet.cell(3,10).value
+    assert sheet.cell(3,11).value=='=Раздел' and sheet.cell(3,11).data_type=='s'
     assert all(c.data_type!='f'for row in sheet for c in row)
 
 
-@pytest.mark.parametrize('value',[True,2.0,3])
+@pytest.mark.parametrize('value',[True,2.0,documents.GPR_READER_VERSION+1])
 def test_pure_bad_active_epoch_never_becomes_read_current(value):
     old,parsed=values();old['schedule']['reader_version']=value
     with pytest.raises(files.ContractFilesProblem):files._requires_refresh(old)

@@ -407,3 +407,65 @@ def test_derived_projection_does_not_reuse_the_latest_source_reported_total():
 def test_invalid_cut_is_explicit():
     with pytest.raises(ValueError, match='дату среза'):
         compose([], '2026-02-30')
+
+
+def repeated_month_row():
+    work = view(period(1, quantity=1), period(1, amount=200, quantity=2))
+    work['source'].update(completed_quantity_cell='L9', completed_amount_cell='M9')
+    for p, q, amount in zip(work['periods'], ('F9', 'I9'), ('G9', 'J9')):
+        p['source'].update(quantity_cell=q, amount_cell=amount)
+    return work
+
+
+def test_repeated_month_columns_agree_with_native_totals_and_count_once_across_archives():
+    work = repeated_month_row()
+    rows = [source(day, work) for day in ('2026-03-01', '2026-04-01')]
+    before = copy.deepcopy(rows)
+    item = only(compose(rows, CUT))
+    assert item['completed_quantity'] == 3 and item['completed_amount'] == 300
+    assert [p['source']['quantity_cell'] for p in item['periods']] == ['F9', 'I9']
+    assert all(len(p['history_sources']) == 2 for p in item['periods'])
+    assert rows == before
+
+
+@pytest.mark.parametrize('bad', ['cells', 'sheet', 'quantity', 'amount', 'future', 'version', 'blank'])
+def test_repeated_month_requires_independent_totals_and_unique_native_cells(bad):
+    work = repeated_month_row()
+    if bad == 'cells':
+        work['periods'][1]['source']['quantity_cell'] = 'F9'
+    elif bad == 'sheet':
+        work['periods'][1]['source']['sheet'] = 'Другой'
+    elif bad == 'future':
+        work['future_periods_excluded'] = True
+    elif bad == 'blank':
+        work['source']['completed_quantity_cell'] = None
+    rows = [source('2026-03-01', work)]
+    if bad in ('quantity', 'amount'):
+        rows[0][0]['items'][0]['completed_' + bad] += 1
+    if bad == 'version':
+        rows.append(source('2026-03-02', work, sha='b'))
+    item = only(compose(rows, CUT))
+    assert item['detail_history_state'] == 'unknown'
+    assert item['completed_quantity'] is item['completed_amount'] is None
+
+
+def test_reconciled_increments_are_distinct_events_but_archive_copies_are_not():
+    from developaid_contract_fact import acts
+    from developaid_contract_statement_components import event_id
+    work = repeated_month_row()
+    item = only(compose([source('2026-03-01', work), source('2026-03-02', work)], CUT))
+    first, second = acts({'physical_items':[item]})['acts']
+    assert event_id(first) and event_id(second) and event_id(first) != event_id(second)
+    assert event_id(first) == event_id(copy.deepcopy(first))
+    first['source']['quantity_cell'] = 'Z9'
+    assert event_id(first) is None
+
+
+def test_same_file_disagreeing_column_values_cannot_be_combined_even_with_equal_totals():
+    work = repeated_month_row()
+    changed = copy.deepcopy(work)
+    left, right = changed['periods']
+    left['quantity'], right['quantity'] = right['quantity'], left['quantity']
+    item = only(compose([source('2026-03-01', work), source('2026-03-02', changed)], CUT))
+    assert item['detail_history_state'] == 'unknown'
+    assert item['completed_quantity'] is None

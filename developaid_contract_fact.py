@@ -151,7 +151,7 @@ def acts(row: dict | None) -> dict | None:
             quantity = period.get('quantity')
             if period_basis == 'material' and quantity is None:
                 quantity = period.get('material_quantity')
-            observation = {"number": item.get("position") or "", "name": item.get("name") or "",
+            observation = {**_annex_plan(item), "number": item.get("position") or "", "name": item.get("name") or "",
                           "unit": item.get("unit") or "", "quantity": quantity,
                           "basis": period_basis,
                           'physical_quantity_basis':period.get('quantity_basis') or 'explicit_quantity',
@@ -259,6 +259,51 @@ def statement_materials(found: dict | None, cut: str) -> dict:
     return result
 
 
+def _printed_name(value):
+    # A PDF line wrap inside a hyphenated word or model can insert a space.
+    return re.sub(r'(?<=[^\W_])- +(?=[a-zа-я])', '-', _norm(value))
+
+
+def _annex_plan(item):
+    """Retain the source plan for repetitive machinery entries, never the monthly increment."""
+    if not re.search(r'\(\d+ месяцев\)$', _printed_name(item.get('name'))):
+        return {}
+    return {'annex_plan': (item.get('plan_quantity'), item.get('planned_amount'))}
+
+
+def _separate_annex_match(act, estimates, candidates):
+    plan = act.get('annex_plan')
+    if (not isinstance(plan, (list, tuple)) or len(plan) != 2 or len(candidates) != 2
+            or not all(statement_components.numeric(v) and v > 0 for v in plan)):
+        return None
+    left, right = (estimates[e] for e, i in candidates)
+    if (len(estimates) != 2 or any(e.get("scope") != "full" for e in estimates)
+            or not left.get('edition') or left['edition'] != right.get('edition')
+            or not left.get('annex') or not right.get('annex') or left['annex'] == right['annex']):
+        return None
+    name = re.sub(r' \(\d+ месяцев\)$', '', _printed_name(act.get('name')))
+    matches = []
+    for e, i in candidates:
+        p = estimates[e]['positions'][i]
+        if not name or _printed_name(p['name']) != name or p.get('unit') != act.get('unit'):
+            return None
+        total = (p.get('amount') or {}).get('total')
+        if not all(statement_components.numeric(v) and v > 0 for v in (p.get('quantity'), total)):
+            return None
+        if abs(p['quantity'] - plan[0]) <= 1e-6 and abs(total - plan[1]) <= .005:
+            matches.append((e, i))
+    return (*matches[0], 'number') if len(matches) == 1 else None
+
+
+def _linear_meter_pair(left, right):
+    # Keep stored work identities and scaled/compound units unchanged.
+    return {_unit(left), _unit(right)} in ({'м.п', 'пог. м'}, {'м.п.', 'пог. м'}, {'п.м.', 'пог. м'})
+
+
+def _printed_unit_pair(left, right):
+    return _linear_meter_pair(left, right) or {_unit(left), _unit(right)} == {'компл', 'компл.'}
+
+
 def match(act: dict, estimates: list[dict]):
     """(estimate index, position index, how) of `act` among the positions of `estimates`, or a reason."""
     number, unit, name = _code(act["number"]), _unit(act["unit"]), _norm(act["name"])
@@ -269,14 +314,36 @@ def match(act: dict, estimates: list[dict]):
     same = [c for c in numbered if _unit(position(c)["unit"]) == unit]
     named = [c for c in every if _norm(position(c)["name"]) == name and _unit(position(c)["unit"]) == unit]
     if len(same) > 1:
+        if not named and act.get('annex_plan'):
+            exact = _separate_annex_match(act, estimates, same)
+            if exact:
+                return exact
         same = [c for c in same if c in named]
         if len(same) != 1:
             return f"В расчёте несколько позиций № {number} в «{act['unit']}»: какая из них выполнена, не ясно."
     if same:
         if named and same[0] not in named:
+            # A repeated model can wrap in only some PDF rows. Keep the
+            # unique position number and unit, never borrow the other row.
+            printed = _printed_name(position(same[0])['name'])
+            # A printed three-part article code, not a two-endpoint range.
+            printed = re.sub(r'(?<![\w-])(\d{2})- (?=\d{2}-\d{3}(?![\w-]))', r'\1-', printed)
+            if len(numbered) == 1 and name and unit and printed == _printed_name(name):
+                return (*same[0], "number")
             return (f"Номер указывает на позицию № {number}, а название и единица — на позицию "
                     f"№ {position(named[0])['number'] or 'без номера'} расчёта.")
         return (*same[0], "number")
+    if len(numbered) > 1 and not named and name and unit:
+        # Only distinct members of the same composed estimate may reuse the printed number.
+        origins = [estimates[e].get('source_document') or {} for e, _ in numbered]
+        if all(len({o.get(k) for o in origins if o.get(k)}) == len(numbered) for k in ('sha256', 'annex')):
+            exact = [c for c in numbered if _norm(position(c)['name']) == name]
+            if len(exact) == 1 and _linear_meter_pair(position(exact[0])['unit'], act['unit']):
+                return (*exact[0], 'number')
+    if len(numbered) == 1 and not named and name:
+        candidate = position(numbered[0])
+        if _norm(candidate["name"]) == name and _printed_unit_pair(candidate["unit"], act["unit"]):
+            return (*numbered[0], "number")
     if numbered:
         return (f"В расчёте позиция № {number} измеряется в «{position(numbered[0])['unit']}», "
                 f"а в КС — в «{act['unit']}»: объём не пересчитать в деньги.")
@@ -293,6 +360,122 @@ def match(act: dict, estimates: list[dict]):
         return (*parents[0], "nested")
     return ("В расчёте нет позиции с этим номером или с таким же названием и единицей"
             + (f" (№ {act['number']})" if number else "") + ".")
+
+
+def _shifted_block(old, new, prior, revised):
+    """A reused code needs a unique consecutive shift on both sides of the leaf."""
+    group = prior['group']
+    prefix = str(group['number']) + '.'
+    def index(rows):
+        numbered = {}
+        for _, _, p in rows:
+            code = _code(p.get('number'))
+            if not code.startswith(prefix) or not code[len(prefix):].isdigit():
+                continue
+            if code in numbered:
+                return {}
+            numbered[code] = p
+        return numbered
+
+    a, b = index(old), index(new)
+    suffix = _code(prior['number'])[len(prefix):]
+    if not suffix.isdecimal() or len(suffix) > 6:
+        return False
+    n = int(suffix)
+    if n < 2 or _code(revised['number']) != prefix + str(n+1):
+        return False
+    for i in (n-1, n, n+1):
+        before, after = a.get(prefix + str(i)), b.get(prefix + str(i+1))
+        if (not before or not after or before.get('group') != group
+                or before.get('section') != prior.get('section')
+                or not before.get('name') or not before.get('unit') or not before.get('unit_price')
+                or any(before.get(k) != after.get(k) for k in ('group','section','name','unit','unit_price'))):
+            return False
+        for rows in (old, new):
+            if sum(p.get('group') == group and p.get('name') == before['name']
+                   and p.get('unit') == before['unit'] for _, _, p in rows) != 1:
+                return False
+    return True
+
+
+def _renumbered_work(act, edition, current, source_rows):
+    """Bridge a moved work-only leaf using a fully reconciled cumulative row."""
+    if (not current or not edition or edition is current or act.get('basis') != 'work' or act.get('quantity_material')
+            or act.get('preliminary') or not all(act.get(k) for k in ('number', 'name', 'unit'))):
+        return None
+    source = act.get('source') or {}
+    keys = ('file_sha256', 'sheet', 'row')
+    if not all(source.get(key) for key in keys):
+        return None
+    rows = [r for r in source_rows if all((r.get('source') or {}).get(k) == source[k] for k in keys)]
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if (row.get('position'), row.get('name'), row.get('unit')) != (act['number'], act['name'], act['unit']):
+        return None
+
+    def leaves(version):
+        return [(e, i, p) for e, estimate in enumerate(version['estimates'])
+                if estimate.get('scope') != 'accepted'
+                for i, p in enumerate(estimate.get('positions') or [])]
+
+    if any(len(version.get('estimates') or []) != 1 or version['estimates'][0].get('scope') != 'full'
+           for version in (edition, current)):
+        return None
+    old, new = leaves(edition), leaves(current)
+    numbered = [p for _, _, p in new if _code(p.get('number')) == _code(act['number'])]
+    if len(numbered) != 1:
+        return None
+    revised = numbered[0]
+    group = revised.get('group') or {}
+    if not group.get('number') or not group.get('name'):
+        return None
+
+    def same(p):
+        return (p.get('group') == group and p.get('section') == revised.get('section')
+                and p.get('name') == act['name'] and p.get('unit') == act['unit'])
+
+    candidates = [(e, i, p) for e, i, p in old if same(p)]
+    if not same(revised) or sum(same(p) for _, _, p in new) != 1 or len(candidates) != 1:
+        return None
+    e, i, prior = candidates[0]
+    prefix = str(group['number']) + '.'
+    if not all(str(p.get('number')).startswith(prefix) for p in (prior, revised)):
+        return None
+    if (any(_code(p.get('number')) == _code(act['number']) for _, _, p in old)
+            and not _shifted_block(old, new, prior, revised)):
+        return None
+    price = (prior.get('unit_price') or {}).get('work')
+    numeric = statement_components.numeric
+    if not numeric(price) or price <= 0 or prior['unit_price'] != revised.get('unit_price'):
+        return None
+
+    def reconciles(quantity, amount):
+        return (numeric(quantity) and quantity > 0 and numeric(amount)
+                and abs(quantity * price - amount) <= .005)
+
+    for leaf in (prior, revised):
+        amounts = leaf.get('amount') or {}
+        if (leaf['unit_price'].get('material') != 0 or amounts.get('material') != 0
+                or amounts.get('work') != amounts.get('total')
+                or not reconciles(leaf.get('quantity'), amounts.get('total'))):
+            return None
+    if (not reconciles(act.get('quantity'), act.get('act_amount'))
+            or not reconciles(row.get('completed_quantity'), row.get('completed_amount'))
+            or row.get('plan_quantity') != revised['quantity']
+            or row['completed_quantity'] != revised['quantity']
+            or act['quantity'] > min(prior['quantity'], revised['quantity'])):
+        return None
+    periods = row.get('periods') or []
+    if (not source.get('quantity_cell') or not periods or row.get('undated_periods')
+            or any(not reconciles(p.get('quantity'), p.get('amount')) or p.get('material_quantity')
+                   for p in periods)
+            or abs(sum(p['quantity'] for p in periods) - row['completed_quantity']) > 1e-6
+            or sum((p.get('source') or {}).get('quantity_cell') == source['quantity_cell']
+                   and p.get('date_end') == act.get('end') and p['quantity'] == act['quantity']
+                   for p in periods) != 1):
+        return None
+    return e, i, 'renumbered_work'
 
 
 def _price(position, component="total"):
@@ -417,6 +600,53 @@ def _cutoff_observation(records, current, act):
         'preliminary': bool(act.get('preliminary'))})
 
 
+def _earlier_annex_work(act, current, sources):
+    """Only physical evidence from fully reconciled, separately identified annex rows."""
+    estimates = current['estimates']
+    if (len(estimates) != 2 or any(e.get('scope') != 'full' for e in estimates)
+            or not estimates[0].get('edition') or estimates[0]['edition'] != estimates[1].get('edition')
+            or estimates[0]['edition'].get('date') != current.get('date')
+            or not all(e.get('annex') for e in estimates) or estimates[0]['annex'] == estimates[1]['annex']
+            or act.get('basis') != 'work' or act.get('quantity_material') is not None
+            or not statement_components.numeric(act.get('quantity')) or act['quantity'] <= 0):
+        return False
+    matched = match(act, estimates)
+    if isinstance(matched, str) or matched[2] != 'number':
+        return False
+    row = estimates[matched[0]]['positions'][matched[1]]
+    name = _printed_name(act.get('name'))
+    if act.get('annex_plan'):
+        name = re.sub(r' \(\d+ месяцев\)$', '', name)
+    if not name or _printed_name(row.get('name')) != name or row.get('unit') != act.get('unit'):
+        return False
+    ref = act.get('source') or {}
+    if not statement_components._source_valid(ref):
+        return False
+    candidates = [s for s in sources if s.get('position') == act.get('number')
+                  and s.get('name') == act.get('name') and s.get('unit') == row['unit']
+                  and s.get('plan_quantity') == row.get('quantity')]
+    if len(candidates) != 1:
+        return False
+    item = candidates[0]
+    qty, amount = row.get('quantity'), (row.get('amount') or {}).get('total')
+    if (not all(statement_components.numeric(n) and n > 0 for n in (qty, amount))
+            or item.get('completed_quantity') != qty or item.get('completed_amount') != amount
+            or item.get('undated_periods') or item.get('future_periods_excluded')
+            or any((item.get('source') or {}).get(k) != ref[k] for k in ('file_sha256', 'sheet', 'row'))):
+        return False
+    periods = [p for p in item.get('periods') or [] if p.get('quantity') or p.get('amount')]
+    if (act.get('preliminary') or act.get('physical_quantity_basis') != 'explicit_quantity'
+            or any(p.get('material_quantity') is not None or not p.get('date_start') for p in periods)):
+        return False
+    return (all(p.get('date_end') and statement_components.numeric(p.get('quantity')) and p['quantity'] > 0
+                and statement_components.numeric(p.get('amount')) and p['amount'] > 0 for p in periods)
+            and abs(math.fsum(p['quantity'] for p in periods)-qty) <= 1e-6
+            and abs(math.fsum(p['amount'] for p in periods)-amount) <= .005
+            and any(p['date_end'] == act.get('end') and p['quantity'] == act['quantity']
+                    and p['amount'] == act.get('act_amount') and ref.get('quantity_cell')
+                    and (p.get('source') or {}).get('quantity_cell') == ref['quantity_cell'] for p in periods))
+
+
 def _rds_observation(records, current, act, components, edition):
     """Retain the existing typed match and component calculation before GPR allocation.
 
@@ -463,7 +693,9 @@ def _rds_observation(records, current, act, components, edition):
                 'material_basis': components['material_basis']}
     if evidence not in record['sources']:
         record['sources'].append(evidence)
-    if edition['title'] not in record['priced_editions']:
+    if edition is None:
+        record['unpriced_prior_period'] = True
+    if edition and edition['title'] not in record['priced_editions']:
         record['priced_editions'].append(edition['title'])
     if components['reason'] and components['reason'] not in record['reasons']:
         record['reasons'].append(components['reason'])
@@ -751,10 +983,17 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
             _accumulate_money(result['before'], None)
             continue
         if edition is None:
+            if (current and not start and result['source'] == 'ks6a'
+                    and _earlier_annex_work(act, current, result['physical_source_rows'])):
+                reason = 'Объём подтверждён КС-6а. Нет РДС с ценами на дату окончания этого периода.'
+                _rds_observation(rds_positions, current, act,
+                                 statement_components.unknown_historical(act, reason), None)
             result["review"].append({**act, "reason": "Период КС закончился раньше даты первой редакции расчёта, "
                                                       "загруженной в карточку."})
             continue
         found_at = match(act, edition["estimates"])
+        if isinstance(found_at, str) and result['source'] == 'ks6a':
+            found_at = _renumbered_work(act, edition, current, result['physical_source_rows']) or found_at
         if isinstance(found_at, str):
             result["review"].append({**act, "edition": edition["title"], "reason": found_at})
             continue

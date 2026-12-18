@@ -4,9 +4,12 @@ Scan -> download/native preflight -> explicit apply. No cron, remote writes,
 source removal, signature confirmation, or filename-based financial identity.
 """
 from __future__ import annotations
+
+from developaid_reports_cache_events import after_source_write
 import datetime as dt
 import hashlib
 import io
+from itertools import chain
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -368,6 +371,27 @@ def native_owner(row, *, execution=False):
     return (row.get('_disk_execution_owner' if execution else '_disk_native_owner') or row) if row else row
 
 
+def act_owner(owner, execution):
+    """Keep the document owner. A work label outside quotes is not a legal name."""
+    if not owner or not execution:
+        return owner
+    match = re.fullmatch(r'(ООО (?:«[^«»]{1,120}»|"[^"]{1,120}")) \((?:грунт|монолит)\)',
+                         str(owner.get('contractor') or ''), re.I)
+    if not match or not ns.day(owner.get('contract_date')) or not owner.get('contract') or not owner.get('customer'):
+        return owner
+    candidate = dict(owner, contractor=match[1])
+    return candidate if legal_identity(candidate) == legal_identity(execution) else owner
+
+
+def document_row(entry, row):
+    owner = native_owner(row)
+    locations = entry.get('locations')
+    if (row.get('_disk_operational') and locations and
+            all(location_purpose(loc) == 'ks2_pdf' for loc in locations)):
+        return act_owner(owner, row.get('_disk_execution_owner'))
+    return owner
+
+
 def native_family(project, row):
     import developaid_contract_files as files
     return files.source_family(project, native_owner(row))
@@ -397,7 +421,7 @@ def legal_identity(row):
 
 def known(entry, hashes):
     sha, project = entry['sha256'], hashes['project']
-    if entry['family'] in {'pdf', 'ks2'}:
+    if entry['family'] in ('pdf', 'act_book', 'ks2'):
         family = entry.get('source_family') or [entry.get('contract_id')]
         owner = next((member for member in family if sha in hashes['documents'].get(member, set())), None)
         if owner is None:
@@ -445,6 +469,10 @@ def scan(project, source, cut, *, client=None, row_provider=None):
     source = source_url(source)
     coverage = {}
     candidates, files = (row_provider or rows)(project, cut), catalog(client or Client(), source,coverage=coverage)
+    return classify(project, source, cut, candidates, files, coverage, manual=True)
+
+
+def classify(project, source, cut, candidates, files, coverage, *, manual=False):
     hashes = native_hashes(project)
     with ns.locked(project):
         root = folder(project)
@@ -466,6 +494,8 @@ def scan(project, source, cut, *, client=None, row_provider=None):
             common = loc['kind'] == COMMON
             suffix = PurePosixPath(item['filename']).suffix.lower()
             family = ('ks6' if purpose in {'ks6_book','summary_book'} and suffix in {'.xls','.xlsx','.xlsm'} else
+                      'act_book' if purpose == 'ks2_pdf' and suffix == '.xlsx'
+                      and re.match(r'^КС[\s‐‑–—-]*2(?![0-9])', item['filename'], re.I) else
                       'ks2' if purpose == 'ks2_pdf' and suffix in {'.xls','.xlsx'} else
                       'pdf' if purpose in {'legal_pdf','ks2_pdf'} and suffix == '.pdf' else '')
             matches = [] if common else match_rows(loc, candidates,
@@ -502,7 +532,8 @@ def scan(project, source, cut, *, client=None, row_provider=None):
         body = dict(schema=SCHEMA, project_scope=ns.project_scope(project), source=source, cut=cut, scope=coverage, entries=entries, issues=issues)
         revision = ns.digest(body)
         save(root/'catalogs'/(revision+'.json'), body)
-        save(root/'latest.json', dict(source=source, revision=revision, locations=files))
+        if manual:
+            save(root/'latest.json', dict(source=source, revision=revision, locations=files))
         return dict(revision=revision, scope=coverage, scope_notice=scope_notice(coverage), checked_at=dt.datetime.now(dt.timezone.utc).isoformat(), entries=entries, issues=issues,
                     missing_previous_files=[p for p in old if p not in {x['path'] for x in files}],
                     notice='Проверка каталога не меняет Монитор. Исчезнувшие файлы не удаляются из принятых источников.')
@@ -549,7 +580,171 @@ def check_ks2(entry, raw, row):
     return dict(kind='ks2', acts=1, positions=len(act['positions']),
                 document=record, financial_acceptance=False)
 
-def pdf_party_proofs(raw, row):
+def _stacked_act_roles(page, proofs, *, portrait=False):
+    """Match the two centred, two-line titles against the first-page role cells."""
+    words = page.get_text('words')
+    for role, proof in proofs.items():
+        labels = [w for w in words if w[4].casefold() == proof['role_cell'].casefold()]
+        if len(labels) != 1:
+            return None
+        label = labels[0]
+        height = label[3]-label[1]
+        if height <= 0:
+            return None
+        same_row = [w for w in words if abs(w[1]-label[1]) < height and w != label]
+        # Only the person's name and initials may follow in the far right column.
+        right = sorted((w for w in same_row if w[0] >= page.rect.width*.75), key=lambda w: w[0])
+        if right and not re.fullmatch(r'[А-ЯЁ][а-яё-]+ (?:[А-ЯЁ]\. ?){2}', ' '.join(w[4] for w in right)):
+            return None
+        band = [w for w in same_row if w[0] < page.rect.width*.75]
+        if any(w[0] <= label[2] for w in band):
+            return None
+        if portrait and band and all(abs(w[1]-label[1]) < height*.15 for w in band):
+            line = ' '.join(w[4] for w in sorted(band, key=lambda w: w[0]))
+            repeated = proof['quote'].replace('«', '"').replace('»', '"')
+            if line not in ('Директор '+repeated, 'Генеральный директор '+repeated):
+                return None
+            proof.update(repeated_page=page.number+1, repeated_quote=repeated,
+                         repeated_title=line[:-len(repeated)].strip())
+            continue
+        title = sorted((w for w in band if w[1] < label[1]), key=lambda w: w[0])
+        name = sorted((w for w in band if w[1] > label[1]), key=lambda w: w[0])
+        if not title or not name or len(title)+len(name) != len(band):
+            return None
+        if any(not .35 < abs(w[1]-label[1])/height < .8 for w in band):
+            return None
+        if abs(title[0][0]+title[-1][2]-name[0][0]-name[-1][2]) > 4:
+            return None
+        position = ' '.join(w[4] for w in title)
+        repeated = ' '.join(w[4] for w in name)
+        if (position.casefold() not in {'директор', 'генеральный директор'}
+                or repeated != proof['quote'].replace('«', '"').replace('»', '"')):
+            return None
+        proof.update(repeated_page=page.number+1, repeated_quote=repeated, repeated_title=position)
+    return proofs
+
+
+def _act_party_cells(document, row):
+    """Act with separate role cells, repeated beside the signature lines."""
+    import developaid_monitor_contracts as contracts
+    import developaid_contract_pdf_intake as intake
+    end = document[-1]
+    portrait = 2 <= len(document) <= 4 and all(p.rect.height > p.rect.width for p in document)
+    if portrait:
+        # Some print templates leave a final sheet containing only a page counter.
+        if (len(document) > 2 and
+                re.fullmatch(rf'Страница\s+{len(document)}\s+из\s+{len(document)}', end.get_text().strip())
+                and not end.get_images() and not end.get_drawings() and not end.first_annot):
+            end = document[-2]
+        if any(re.search(r'подрядчик:|\bООО\b', document[i].get_text(), re.I)
+               for i in range(1, end.number)):
+            return None
+    if ((len(document) not in (1, 2) and not portrait) or contracts._party_norm(row.get('customer')) ==
+            contracts._party_norm(row.get('contractor'))):
+        return None
+    wide = len(document) == 2 and all(page.rect.width > page.rect.height for page in document) and any(
+        b[4].strip().casefold().startswith('генподрядчик: ') for b in document[1].get_text('blocks'))
+    quotes = str.maketrans({'«': '"', '»': '"'})
+    gap = 45 if wide else 32 if portrait else 6
+    proofs = {}
+    adjacent_header = True
+    for index, page in enumerate((document[0], end)):
+        if index and (wide or portrait):
+            stacked = _stacked_act_roles(page, {k:dict(v) for k,v in proofs.items()}, portrait=portrait)
+            if stacked or wide or len(document) != 2 or not adjacent_header:
+                return stacked
+            # Preserve the original two-page adjacent-cell template.
+            gap = 6
+        blocks = [b for b in page.get_text('blocks') if b[6] == 0]
+        for role, label in (('customer', 'Генподрядчик:'), ('contractor', 'Подрядчик:')):
+            labels = [b for b in blocks if b[4].strip().casefold() == label.casefold()]
+            if len(document) == 1:
+                labels.sort(key=lambda b: b[1])
+                if len(labels) != 2 or labels[0][3] >= page.rect.height/2 or labels[1][1] <= page.rect.height/2:
+                    return None
+                cell = labels[index]
+            elif len(labels) == 1:
+                cell = labels[0]
+            else:
+                return None
+            band = [b for b in blocks if b != cell and b[1] < cell[3] and b[3] > cell[1]]
+            adjacent = [b for b in band if b[0] <= cell[2]+gap]
+            if any(intake._quoted_parties(b[4]) for b in band if b not in adjacent):
+                return None
+            if len(adjacent) != 1:
+                return None
+            other = adjacent[0]
+            if not index and other[0]-cell[2] > 6:
+                adjacent_header = False
+            edge = 1 if index else 3
+            if not (0 <= other[0]-cell[2] <= gap and abs(other[edge]-cell[edge]) < 1):
+                return None
+            line = other[4].splitlines()[0].strip()
+            prefix = r'(?:Генеральный директор|Директор) ' if index else ''
+            suffix = r'$' if index else r', (?:[0-9]{6}, |ИНН [0-9]{10} КПП [0-9]{9}\b)'
+            match = re.match(prefix+r'(ООО (?:«[^«»]{1,120}»|"[^"]{1,120}"))' +suffix, line, re.I)
+            named = contracts._party_norm(row.get(role))
+            if (not match or not named or intake._quoted_parties(other[4]) != {named}
+                    or contracts._party_norm(match[1]) != named):
+                return None
+            if not index:
+                proofs[role] = dict(name=row[role], designation=label[:-1].lower(), page=1,
+                                    quote=match[1], role_cell=cell[4].strip(), basis='act_cells')
+            else:
+                if proofs[role]['quote'].translate(quotes) != match[1].translate(quotes):
+                    return None
+                proofs[role].update(repeated_page=len(document), repeated_quote=line)
+    return proofs
+
+
+def _annex_signature_cells(document, row):
+    """Two aligned signature columns, corroborated by the EDI text on both sheets."""
+    from developaid_monitor_contracts import _party_norm
+    if len(document) != 2 or any(p.rotation or p.rect.width <= p.rect.height for p in document):
+        return None
+    page = document[-1]
+    expected = [_party_norm(row.get(role)) for role in ('customer', 'contractor')]
+    if not all(expected) or expected[0] == expected[1]:
+        return None
+    company = r'ООО "[^"\n]{1,120}"'
+    for sheet in document:
+        blocks = [b[4].strip() for b in sheet.get_text('blocks') if b[6] == 0]
+        for marker, name in zip(('УТВЕРЖДЕНО', 'ОТПРАВЛЕНО'), expected):
+            found = [b for b in blocks if b.startswith(marker)]
+            match = re.match(marker + r'\s+(' + company + r'),', found[0]) if len(found) == 1 else None
+            if not match or _party_norm(match[1]) != name:
+                return None
+    lines = [(b, ' '.join(word for word in text.split()))
+             for block in page.get_text('dict', flags=0)['blocks'] for line in block.get('lines', [])
+             for b, text in [(line['bbox'], ''.join(span['text'] for span in line['spans']))] if text.strip()]
+    labels = ('ГЕНПОДРЯДЧИК:', 'ПОДРЯДЧИК:')
+    heads = sorted((b, text) for b, text in lines if text in labels)
+    if len(heads) != 2 or tuple(text for b, text in heads) != labels:
+        return None
+    left, right = [b for b, text in heads]
+    mid = page.rect.width / 2
+    if left[1] < page.rect.height / 2 or not left[2] < mid < right[0] or abs(left[1]-right[1]) > 1:
+        return None
+    band = [(b, text) for b, text in lines if b[3] > left[1] and b[1] < left[1]+40]
+    if len(band) != 6:
+        return None
+    proofs = {}
+    for i, (role, title) in enumerate((('customer', 'Директор'), ('contractor', 'Генеральный директор'))):
+        head, label = heads[i]
+        col = sorted(((b, text) for b, text in band if abs(b[0]-head[0]) < 1), key=lambda x:x[0][1])
+        if len(col) != 3 or col[0][1] != label or col[1][1] != title:
+            return None
+        box, quote = col[2]
+        if (not head[3] <= col[1][0][1] < col[1][0][3] <= box[1]
+                or any(b[2] > (page.rect.width if i else mid) for b, _ in col)
+                or not re.fullmatch(company, quote) or _party_norm(quote) != expected[i]):
+            return None
+        proofs[role] = dict(name=row[role], designation=label[:-1].lower(), page=2,
+                            quote=quote, role_cell=label, basis='annex_signature_cells')
+    return proofs
+
+
+def pdf_party_proofs(raw, row, *, act=False, annex=False):
     """Reuse native explicit party/role clauses; folder hints are not evidence."""
     import pymupdf
     import developaid_contract_pdf_intake as intake
@@ -558,6 +753,14 @@ def pdf_party_proofs(raw, row):
     starts = re.compile(r'(?<![а-я])(?:'+'|'.join(re.escape(x) for x in sorted(forms,key=len,reverse=True))+r')\s*[«“"]',re.I)
     proofs = {}
     with pymupdf.open(stream=raw,filetype='pdf') as document:
+        if act:
+            cells = _act_party_cells(document, row)
+            if cells:
+                return cells
+        if annex:
+            cells = _annex_signature_cells(document, row)
+            if cells:
+                return cells
         texts = [page.get_text() for page in document]
     for role in ('customer','contractor'):
         named = contracts._party_norm(row.get(role))
@@ -588,7 +791,67 @@ def pdf_party_proofs(raw, row):
         need(role in proofs, 'Роль и полное наименование стороны не подтверждены цитатой PDF. Откройте штатный приём документа договора.')
     return proofs
 
-def check_pdf(entry, raw, row):
+class _MatchingAct(DiskSourceProblem):
+    """Same parsed work in another file. Never authorizes a new write."""
+
+
+def _check_act_number(project, row, act):
+    import developaid_contract_files as files
+    number = str(act.get('number') or '').strip()
+    need(number, 'Не прочитан номер КС-2.')
+    matches = []
+    for folder in files._folders(project, row['id'], row):
+        for path in folder.glob('*.json'):
+            if not HASH.fullmatch(path.stem):
+                continue
+            raw = ns.read_bytes(path, 16*1024*1024)
+            need(raw, 'Карточка акта изменилась. Повторите проверку.')
+            record = ns.strict_json(raw)
+            need(isinstance(record, dict) and (not record.get('act') or isinstance(record['act'],dict)),
+                 'Проверьте сохранённую карточку акта.')
+            previous = record.get('act') or {}
+            if str(previous.get('number') or '').strip().lstrip('0') != number.lstrip('0'):
+                continue
+            saved = files._preserved_record(folder, path.stem)
+            need(saved == record, 'Состав актов изменился. Повторите проверку.')
+            matches.append(saved)
+    if not matches:
+        return
+    old = matches[0]
+    if (len(matches) == 1 and not old.get('removed_at') and old.get('contract')
+            and not files._same_contract(old['contract'], row)
+            and act.get('positions') and not act.get('unread_positions')
+            and old['act'] == act):
+        raise _MatchingAct(f'КС-2 № {number}. Все прочитанные данные акта уже есть в карточке. '
+                           'Файл отличается. Повторно объёмы не добавлены.')
+    raise DiskSourceProblem(f'КС-2 № {number} уже встречается в карточке. Сверьте редакцию и период вручную.')
+
+
+def check_document(entry, raw, row, project=None):
+    if entry['family'] == 'pdf':
+        if project and any(location_purpose(loc) == 'ks2_pdf' for loc in entry.get('locations', [])):
+            return check_pdf(entry, raw, row, project)
+        return check_pdf(entry, raw, row)
+    if entry['family'] == 'ks2':
+        need(entry.get('locations') and all(location_purpose(loc) == 'ks2_pdf' for loc in entry['locations']),
+             'Сверьте расположение книги КС-2.')
+        proof = check_ks2(entry, raw, row)
+        if project:
+            _check_act_number(project, row, proof['document']['act'])
+        return proof
+    import developaid_contract_act_xlsx as act_xlsx
+    need(entry['family'] == 'act_book' and entry.get('locations')
+         and all(location_purpose(loc) == 'ks2_pdf' for loc in entry['locations']),
+         'Сверьте расположение книги КС-2.')
+    record = act_xlsx.read(raw, row, entry['filename'], '')
+    if project:
+        _check_act_number(project, row, record['act'])
+    return dict(kind='act_book', document_types=['КС-2'], contract=record['contract'],
+                number=record['act']['number'], positions=len(record['act']['positions']),
+                notice='Прочитан лист KC2. Подписи не проверены.')
+
+
+def check_pdf(entry, raw, row, project=None):
     import developaid_contract_files as files
     need(row and ns.day(row.get('contract_date')), 'Дата договора не подтверждена в карточке. Уточните реквизиты перед приёмом с Диска.')
     record = files._record(entry['sha256'], entry['filename'], raw, dt.datetime.now(dt.timezone.utc).isoformat())
@@ -607,8 +870,14 @@ def check_pdf(entry, raw, row):
          'В PDF не подтверждены номер и дата договора. Имя папки и совпадение сторон не заменяют реквизиты исходника.')
     reason = files._same_contract(source_contract, row)
     need(not reason, reason or 'Принадлежность PDF не подтверждена.')
-    parties = pdf_party_proofs(raw,row)
-    return dict(kind='pdf', document_types=pdf_document_types(record), semantic_basis='native_pdf_content',
+    if project and record.get('act'):
+        _check_act_number(project, row, record['act'])
+    parties = (pdf_party_proofs(raw, row, act=True) if record.get('act')
+               else pdf_party_proofs(raw, row, annex=True) if record.get('agreement') and any(
+                   e.get('annex') and e.get('positions') for e in record.get('estimates') or [])
+               else pdf_party_proofs(raw, row))
+
+    return dict(kind='pdf', **({'number':record['act']['number']} if record.get('act') else {}), document_types=pdf_document_types(record), semantic_basis='native_pdf_content',
                 title=record.get('title'), contract=record.get('contract'), parties=parties,
                 notice='Тип документа прочитан из PDF. Сохранение не подтверждает подпись, ГПР или финансовый факт.')
 
@@ -638,21 +907,30 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
             raw = client.download(view['source'],entry['locations'][0]['path'],entry['sha256'],entry['bytes'])
         need(len(raw) == entry['bytes'] and hashlib.sha256(raw).hexdigest() == entry['sha256'], 'Исходник не совпал с проверенным файлом.')
         try:
-            if entry['family'] in {'pdf', 'ks2'}:
+            if entry['family'] in ('pdf', 'act_book', 'ks2'):
                 need(entry.get('source_family') == native_family(project,row), 'Состав исходных карточек изменился. Проверьте каталог заново.')
-            before = capture_source_guard(project,row,pdf=entry['family'] in {'pdf', 'ks2'})
-            proof = (check_pdf(entry,raw,native_owner(row)) if entry['family'] == 'pdf' else
-                     check_ks2(entry,raw,native_owner(row)) if entry['family'] == 'ks2' else
-                     check_ks6(entry,raw,native_owner(row,execution=True)))
-            after = capture_source_guard(project,row,pdf=entry['family'] in {'pdf', 'ks2'})
+            before = capture_source_guard(project,row,pdf=entry['family'] in ('pdf', 'act_book', 'ks2'))
+            proof = check_document(entry,raw,document_row(entry,row),project) if entry['family'] in ('pdf', 'act_book', 'ks2') else check_ks6(entry,raw,native_owner(row,execution=True))
+            after = capture_source_guard(project,row,pdf=entry['family'] in ('pdf', 'act_book', 'ks2'))
             need(before == after, 'Источники изменились во время разбора. Повторите проверку.')
             entry.update(status='ready',proof=proof,source_policy=after)
+        except _MatchingAct as exc:
+            entry.update(status='matching_act', reason=str(exc))
         except ValueError as exc:
             entry.update(status='review',reason=str(exc))
         with ns.locked(project):
             if not path.exists():
                 save(path,raw,raw=True)
         checked.append(entry)
+    by_act = {}
+    for entry in checked:
+        if entry['status'] == 'ready' and entry.get('proof', {}).get('document_types') == ['КС-2']:
+            key = (tuple(entry['source_family']), str(entry['proof']['number']).strip().lstrip('0'))
+            by_act.setdefault(key, []).append(entry)
+    for group in by_act.values():
+        if len(group) > 1:
+            for entry in group:
+                entry.update(status='review',reason='Несколько файлов одного номера КС-2. Сверьте редакцию.')
     body = dict(schema=SCHEMA,project_scope=view['project_scope'],cut=view['cut'],scope=view['scope'],catalog_revision=revision,entries=checked)
     token = ns.digest(body)
     with ns.locked(project):
@@ -662,9 +940,14 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
               'Применение обновит Монитор только по проверенным файлам.' if counts['ready'] else
               f"Ни один файл не готов к применению. Требуют сверки: {counts['review']}. "
               'Причины указаны под каждым файлом.')
+    repeats = sum(entry['status']=='matching_act' for entry in checked)
+    if repeats:
+        counts['matching_act'] = repeats
+        notice += f' Совпали с актами карточки и пропущены: {repeats}.'
     return dict(stage_token=token,scope=view['scope'],scope_notice=scope_notice(view['scope']),
                 entries=checked,counts=counts,notice=notice)
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=None,book_commit=None):
     need(isinstance(stage_token,str) and HASH.fullmatch(stage_token), 'Номер проверки файлов неверен.')
     import developaid_contract_files as files
@@ -683,20 +966,18 @@ def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=No
             need(COMMON in entry['kinds'] or row and row_guard(row) == entry['row_guard'], 'Реквизиты договора изменились. Повторите проверку перед применением.')
             raw = ns.read_bytes(root/'bytes'/(entry['sha256']+'.bin'),MAX_FILE)
             need(raw and len(raw) == entry['bytes'] and hashlib.sha256(raw).hexdigest() == entry['sha256'], 'Проверенный оригинал отсутствует или изменился.')
-            if entry['family'] in {'pdf', 'ks2'}:
+            if entry['family'] in ('pdf', 'act_book', 'ks2'):
                 need(entry.get('source_family') == native_family(project,row), 'Состав исходных карточек изменился. Проверьте каталог заново.')
             if known(entry,hashes):
                 outcomes.append(dict(id=entry['id'],status='already',sha256=entry['sha256']))
                 continue
             # Validate the entire batch before the first native business write.
-            if entry['family'] == 'pdf':
-                check_pdf(entry,raw,native_owner(row))
-            elif entry['family'] == 'ks2':
-                check_ks2(entry,raw,native_owner(row))
+            if entry['family'] in ('pdf', 'act_book', 'ks2'):
+                check_document(entry,raw,document_row(entry,row),project)
             else:
                 check_ks6(entry,raw,native_owner(row,execution=True))
             pending.append((entry,raw,row))
-        documents = [(entry,raw,row) for entry,raw,row in pending if entry['family'] in {'pdf', 'ks2'}]
+        documents = [(entry,raw,row) for entry,raw,row in pending if entry['family'] in ('pdf', 'act_book', 'ks2')]
         books = [(entry,raw) for entry,raw,_ in pending if entry['family']=='ks6']
         baselines, carried = {}, {}
         for entry,_,_ in documents:
