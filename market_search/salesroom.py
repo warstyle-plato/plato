@@ -448,6 +448,10 @@ def report_in_scope(text: str, project: str, sales_project: str) -> bool:
     if len(re.findall(r"\bотч[её]т\s+за\s+\d{1,2}\.\d{1,2}\.\d{4}", text, re.I)) > 1:
         return False
     metric = _FIRST_METRIC.search(text)
+    if metric:
+        for extra in _REPORT_TITLE.finditer(text, metric.end()):
+            if is_sales_report(text[extra.end():]):
+                return False
     head = text[:metric.start()] if metric else text
     titles = list(_REPORT_TITLE.finditer(head))
     if len(titles) > 1:
@@ -457,6 +461,8 @@ def report_in_scope(text: str, project: str, sales_project: str) -> bool:
         head = head[:title.start()] + " " + head[title.end():]
     elif not metric:
         return True
+    if re.search(r'[^а-яёa-z0-9\s«»"“”„:–—-]', head, re.I):
+        return False
     label = name(head)
     if not label:
         # Only an absent label may inherit the authorized chat.
