@@ -1116,6 +1116,12 @@ def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = 
         result = _monitor_cumulative_source_write(payload['project'], operation, payload, archive)
         # Bind supplemental downloads to the sealed response, after source locks
         # and notifications. No new read or change to the committed documents.
+        if (result.get('ok') and result.get('source_correction')
+                and result.get('gpr_export') and not result.get('comparison_export')):
+            import developaid_contract_gpr_export as gpr_export
+            result['gpr_export'] = gpr_export.bind_snapshot(
+                payload['project'], payload['cut'], result['contract_id'], result,
+                result['gpr_export'].get('label') or {})
         if result.get('ok') and result.get('source_correction') and result.get('source_review_export'):
             import developaid_contract_scan_quote_export as scan_quote_export
             review = next(iter(result['source_review_export'].values()), {})

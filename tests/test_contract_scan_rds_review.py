@@ -213,6 +213,15 @@ def test_final_source_correction_rebinds_review_and_gpr_even_without_financial_m
         'selected': result['source_correction'], 'context': context,
         'ownership': SimpleNamespace(store_guard=lambda value: 'OWNED-new')}
     exec(compile(ast.fix_missing_locations(module), '<OWNED-final-rebind>', 'exec'), env)
+    # Supplemental downloads are now sealed by the outer operation after
+    # the protected write. Exercise both stages, including the original pin.
+    execute = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                   and node.name == '_monitor_cumulative_execute')
+    env.update(_CUMULATIVE_SOURCE_WRITES={'document-upload'},
+               _monitor_cumulative_source_write=lambda *args: result)
+    exec(compile(ast.Module(body=[execute], type_ignores=[]), '<OWNED-operation>', 'exec'), env)
+    result['ok'] = True
+    assert env['_monitor_cumulative_execute']('document-upload', env['payload']) is result
     assert result['comparison_export'] == {}
     assert result['source_correction']['input_guard'] == {'OWNED-current': True}
     assert result['gpr_export']['revision'] != old[0]
