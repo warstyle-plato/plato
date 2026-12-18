@@ -377,3 +377,64 @@ def test_previous_runtime_export_is_rejected_even_with_unchanged_sources(monkeyp
     monkeypatch.setattr(export,'SCHEMA',schema)
     with pytest.raises(export.ExportProblem,match='Версия'):
         xlsx(cached)
+
+
+def test_confirmed_termination_visible_on_export_without_changing_quantities():
+    cached = native_card()
+    original = cached['comparison_export']
+    before, header = table(xlsx(cached))
+    cached['control']['termination'] = {'date': '2026-03-06'}
+    assert export.bind_snapshot(PROJECT, CUT, CONTRACT, cached, original['label']) == original
+    cached['control']['termination']['date'] = CUT
+    with pytest.raises(export.ExportProblem):
+        xlsx(cached)
+    cached['comparison_export'] = export.bind_snapshot(PROJECT, CUT, CONTRACT, cached, original['label'])
+    after, current = table(xlsx(cached))
+    assert 'расторгнут с 05.03.2026' in after['A3'].value
+    assert current == header
+    assert list(before.values)[header:] == list(after.values)[header:]
+
+
+def test_later_unread_scan_identifies_old_estimate_without_replacing_rows():
+    import developaid_contract_rds as rds
+    cached = native_card()
+    original = cached['comparison_export']
+    source = cached['documents'][0]
+    source['agreement'] = dict(number='1', date='2026-02-10')
+    scan = dict(sha256='d'*64, contract=source['contract'], scan=dict(card_number_found=True),
+                agreement=dict(number='2', date=CUT))
+    cached['documents'].append(scan)
+    cached['scan_table_limitation'] = dict(code='TABLES_NOT_READ', count=1,
+                                           sources=[dict(sha256=scan['sha256'])])
+    old = copy.deepcopy(cached['rds_comparison']['rows'])
+    cached['rds_comparison'] = rds.build(cached)
+    assert cached['rds_comparison']['rows'] == old
+    cached['comparison_export'] = export.bind_snapshot(PROJECT, CUT, CONTRACT, cached, original['label'])
+    sheet, _ = table(xlsx(cached))
+    assert 'ДС №1 от 10.02.2026' in sheet['A3'].value
+    assert 'ДС №2 от 05.03.2026' in sheet['A3'].value
+    for change in (dict(agreement=dict(date='2026-03-06')), dict(agreement=source['agreement']),
+                   dict(removed_at=CUT), dict(contract=dict(number='other')), dict(scan={}),
+                   dict(estimates=[{}]), dict(sha256='e'*64)):
+        cached['documents'][-1] = {**scan, **change}
+        assert not rds._later_scan_notice(cached, source, dt.date.fromisoformat(CUT))
+
+
+def test_long_audit_comment_moves_to_sheet_without_losing_or_executing_notes():
+    cached = native_card()
+    label = cached['comparison_export']['label']
+    notes = ['=1+1'] + ['Позиция ' + str(i) + ' — проверить объём' for i in range(1400)] + ['Я'*34000]
+    cached['rds_comparison']['data_gaps'] = notes
+    cached['comparison_export'] = export.bind_snapshot(PROJECT, CUT, CONTRACT, cached, label)
+    sheet, _ = table(xlsx(cached))
+    audit = sheet.parent['Пояснения к выполнению']
+    assert audit.title in sheet['A3'].comment.text
+    restored = {}
+    for number, text in list(audit.rows)[1:]:
+        assert text.data_type == 's'
+        restored[number.value] = restored.get(number.value, '') + text.value
+    assert list(restored.values())[-len(notes):] == notes
+    cached['rds_comparison']['data_gaps'] = [*notes, 'bad\x00value']
+    cached['comparison_export'] = export.bind_snapshot(PROJECT, CUT, CONTRACT, cached, label)
+    with pytest.raises(export.ExportProblem):
+        xlsx(cached)

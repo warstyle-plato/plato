@@ -4,7 +4,7 @@ import math
 import copy
 import datetime as dt
 from collections import Counter
-from developaid_contract_fact import match
+from developaid_contract_fact import match, _printed_unit_pair
 from developaid_monitor_statement_union import _unit
 
 
@@ -161,7 +161,9 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
             'quantity_bases':sorted({p.get('quantity_basis') or 'explicit_quantity' for p in (item.get('periods') or [])+(item.get('undated_periods') or [])}),
             'match':linked if isinstance(linked,str) else linked[2],
             'match_status':'rejected' if isinstance(linked,str) else 'linked',
-            'conversion':'1:1' if _unit(evidence['unit']) == _unit(position.get('unit')) else 'unit_conflict'})
+            'conversion':'1:1' if (_unit(evidence['unit']) == _unit(position.get('unit'))
+                or (not isinstance(linked, str) and _printed_unit_pair(evidence['unit'], position.get('unit'))))
+                else 'unit_conflict'})
     known = bool(observed and observed.get('work_observed') and numeric(observed.get('work_quantity')))
     quantity = observed.get('work_quantity') if known else None
     # These are already accepted, position-bound increments, not a raw KS-6
@@ -212,6 +214,14 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
         reason = ('В исходном накопительном итоге есть число, но нет принятой датированной записи объёма работ. '
                   'Нулевой итог при пустых периодах не подтверждает нулевое выполнение. '
                   'Исходное число и координаты сохранены в аудите; факт на срез неизвестен.')
+        if (fact.get('source') == 'ks6a' and 1 < len(linked_sources) <= 6
+                and all(x.get('conversion') == '1:1' for x in linked_sources)
+                and any(x['reported_work_quantity'] is None for x in linked_sources)):
+            def describe(item):
+                value = item['reported_work_quantity']
+                shown = str(value).replace('.', ',') if numeric(value) else 'объём не указан'
+                return f"№ {item['number']} — {shown}"
+            reason = 'В КС-6а ' + ', '.join(map(describe, linked_sources)) + '. Общий объём не подтверждён.'
     elif linked_sources:
         state, reason = 'source_quantity_missing', 'Строка КС найдена, но физический объём работ не подтверждён. Поставка не означает монтаж.'
     elif fact.get('source') == 'ks2' and known is False:

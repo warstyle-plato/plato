@@ -29,6 +29,9 @@ import json
 import re
 from collections import Counter
 
+NO_SCHEDULE_REASON = ("График производства работ этой или прежней редакции не загружен: "
+                      "сопоставить позицию не с чем.")
+
 # Order matters: the first kind found in the name wins.
 _KINDS = (
     ("piles", "оголовки свай", r"свай"),
@@ -59,6 +62,7 @@ _FLOOR_SCOPE_AFTER_NOUN = re.compile(r"(" + _FLOOR_WORD + r")\s*(" + _FLOOR_NUMB
 # Work of the whole site: a position and a line that both name no building belong together.
 _SITE_WIDE = {"site"}
 _SIDE = {"above": "надземной", "below": "подземной"}
+UNKNOWN_WORK = "Вид работ по названию позиции не определён."
 SHARE_ASSUMPTION = ("Стоимость позиции разделена между строками графика пропорционально их длительности: "
                     "это допущение, а не данные расчёта.")
 
@@ -122,6 +126,31 @@ def floors(name):
     return {int(n) for n in _FLOOR.findall(_text(name))}
 
 
+_CORPUS_FLOOR_PAIR = re.compile(r"корпус\s+№?\s*(\d{1,6})\s+этаж\s+(\d{1,6})", re.I)
+
+
+def _paired_floors(text, inherited):
+    """Only complete, individually labelled pairs. Parking has no implied floor."""
+    parts = re.split(r"\s*,\s*(?:и\s+)?|\s+и\s+", text, flags=re.I)
+    parking = parts[0].casefold() in ("подземная автостоянка", "автостоянка")
+    if parking:
+        parts = parts[1:]
+    if len(parts) < 2:
+        return None
+    by_corpus = {}
+    for clause in parts:
+        pair = _CORPUS_FLOOR_PAIR.fullmatch(clause)
+        if not pair:
+            return None
+        place, floor = "корпус " + pair[1], int(pair[2])
+        if place in by_corpus:
+            return None
+        by_corpus[place] = [(floor, floor)]
+    if set(by_corpus) | ({"автостоянка"} if parking else set()) != inherited:
+        return None
+    return {"known": True, "by_corpus": by_corpus}
+
+
 def _floor_scope(names, inherited):
     """First explicit floor statement, by corpus; unread wording stays unknown.
 
@@ -134,6 +163,8 @@ def _floor_scope(names, inherited):
         words = list(re.finditer(_FLOOR_WORD, text, re.I))
         if not words:
             continue
+        if len(words) > 1 and (paired := _paired_floors(text, inherited)):
+            return paired
         after_noun = list(_FLOOR_SCOPE_AFTER_NOUN.finditer(text))
         noun_starts = {match.start(1) for match in after_noun}
         mentions = [(match[2], match.start(1), match.end(), match.start(2), False) for match in after_noun]
@@ -323,6 +354,28 @@ def _words(name):
     return re.findall(r"[0-9a-zа-я]+", _text(name).casefold().replace("ё", "е"))
 
 
+def _kit_note(position, line, *, show_dates=True):
+    """Report a trailing component missing from an otherwise identical kit description."""
+    if printed(line) != _text(position.get("number")).rstrip("."):
+        return
+    name = _text(position.get("name"))
+    if not re.search(r"\bв составе\s*:", name, re.I):
+        return
+    schedule = _words(line["name"])
+    for marker in re.finditer(r"\s+[-–—]\s+(?=[а-яёa-z])", name, re.I):
+        if _words(name[:marker.start()]) == schedule:
+            extra = name[marker.end():]
+            label = extra
+            if len(extra) > 60:
+                label = (extra[:60].rsplit(" ", 1)[0] or extra[:60]).rstrip(" -–—,") + "…"
+            period = ""
+            if show_dates and not line.get("segments") and _days(line):
+                begin, end = (dt.date.fromisoformat(line[k]) for k in ("start", "finish"))
+                period = f" ({begin:%d.%m.%Y}–{end:%d.%m.%Y})"
+            return (f"В РДС есть «{label}». В строке {line['code']} ГПР этот компонент "
+                    f"не указан. Входит ли он в срок всего комплекта{period}?")
+
+
 def _same_name(one, other, words=6):
     """The first words of the shorter name run on in the other: a schedule cuts long names short."""
     one, other = _words(one), _words(other)
@@ -397,10 +450,230 @@ def _line_signs(lines):
     return signs
 
 
+def _section_targets(lines, signs):
+    """Exact numbered headings only. A dated section may have a separate insulation bar."""
+    targets = {}
+    leaves = {id(sign["line"]) for sign in signs}
+    names = Counter(_text(line["name"]) for line in lines)
+    for line in lines:
+        name = _text(line["name"])
+        if (not re.match(r"^Раздел \d+\. \S", name) or names[name] != 1
+                or id(line) not in leaves or line.get("parent") or printed(line) != line["code"]
+                or line.get("section") or line.get("relative_anchor_kind") == "paid_advance"):
+            continue
+        children = [child for child in lines if child["code"].startswith(line["code"] + ".")]
+        if children and (len(children) != 1 or id(children[0]) not in leaves
+                         or _text(children[0]["name"]).casefold().rstrip(".") != "теплоизоляционные работы"
+                         or children[0].get("section") or children[0].get("parent")
+                         or children[0].get("relative_anchor_kind") == "paid_advance"):
+            continue
+        targets[name] = (line, children[0] if children else None)
+    return targets
+
+
+def _water_scope_review(position, schedule):
+    """Offer the matching T3 operation for comparison only, never allocate T4."""
+    group = position.get('group') or {}
+    code = group.get('number') or ''
+    name = group.get('name') or ''
+    if (schedule.get('unfit') or not re.fullmatch(r'\d+\.\d+', code)
+            or not re.fullmatch(re.escape(code) + r'\.\d+', position.get('number') or '')
+            or not re.fullmatch(r'(?:Оборудование|Трубопроводная арматура|(?:Изоляция|Крепление|Фитинги) трубопроводов|Трубопровод) Т3 и Т4', name)):
+        return []
+    parent = code.split('.')[0]
+    section = (position.get('section') or '').rstrip(' -')
+    if not re.fullmatch(r'Раздел ' + parent + r'\. Монтаж системы внутреннего водоснабжения\. (?:Подземная часть|Корпус \d+)', section):
+        return []
+    title = name.removesuffix(' и Т4') + ' (Поставка и монтаж)'
+    lines = schedule.get('lines') or []
+    candidates = [line for line in lines if line.get('parent') == parent and line.get('name') == title]
+    if len(candidates) != 1:
+        return []
+    line = candidates[0]
+    try:
+        begin, end = (dt.date.fromisoformat(line[k]) for k in ('start', 'finish'))
+    except (ValueError, KeyError, TypeError):
+        return []
+    if (end < begin or (line.get('segments') and dated_segments(line) != [(begin, end)])
+            or line.get('code') != code or line.get('printed', code) != code
+            or sum(x.get('code') == code for x in lines) != 1
+            or line.get('section') and line['section'].rstrip(' -') != section
+            or any(x.get('parent') == parent and re.search(r'[ТT]\s*-?\s*4\b', x.get('name') or '') for x in lines)
+            or _days(line) <= 0
+            or line.get('bar') != {'start': line['start'], 'finish': line['finish']}
+            or line.get('corrected') or len(line.get('segments') or []) > 1):
+        return []
+    return [dict(code=code, share=None, status='scope_review', name=title,
+                 start=line['start'], finish=line['finish'], partial_system='Т3',
+                 date_precision=line.get('date_precision'))]
+
+
+def _relative_section_note(schedule, target):
+    """Describe the printed bar only. Its origin may differ from the start of works."""
+    parts = target.get("relative_segments") or []
+    if (schedule.get("calendar_basis") != "relative" or schedule.get("relative_unit") != "day"
+            or target.get("relative_anchor_kind") != "signed_site_handover"
+            or target.get("start") or target.get("finish") or len(parts) != 1):
+        return ""
+    start, end = parts[0].get("start_day"), parts[0].get("finish_day")
+    if type(start) is not int or type(end) is not int or not 1 <= start <= end:
+        return ""
+    note = f" Дни {start}–{end} по шкале ГПР. Это период этапа, срок позиции требует сверки."
+    if schedule.get("relative_origin_required"):
+        note += " Для начала СМР указан акт передачи площадки. Начало общей шкалы не подтверждено."
+    return note
+
+
+def _floor_range_matches(scope, where, found):
+    """Require one unambiguous work per requested floor, without expanding arbitrary ranges."""
+    if not scope['known'] or set(scope['by_corpus']) != where:
+        return []
+    intervals = scope['by_corpus'][next(iter(where))]
+    count = sum(end - begin + 1 for begin, end in intervals)
+    if not count or count > len(found):
+        return []
+    by_floor = {}
+    for sign in found:
+        target = sign['floor_scope']
+        if not target or not target['known'] or set(target['by_corpus']) != where:
+            return []
+        spans = target['by_corpus'][next(iter(where))]
+        if not any(a <= end and b >= begin for a, b in spans for begin, end in intervals):
+            continue
+        n = spans[0][0]
+        if spans != [(n, n)] or n in by_floor or sign['missing']:
+            return []
+        by_floor[n] = sign
+    return [by_floor[n] for n in sorted(by_floor)] if len(by_floor) == count else []
+
+
+def _missing_heading_floors(item, signs, key, where):
+    """Review only. A missing parent cannot establish above-ground dates."""
+    if (item["part"] != "above" or key not in {"vertical", "slab"} or len(where) != 1
+            or not next(iter(where)).startswith("корпус ")):
+        return
+    scope = _floor_scope([item["name"]], where)
+    if not scope or not scope["known"] or set(scope["by_corpus"]) != where:
+        return
+    intervals = scope["by_corpus"][next(iter(where))]
+    if len(intervals) != 1:
+        return
+    first, last = intervals[0]
+    if first < 1 or last - first >= len(signs):
+        return
+    matched = {}
+    for sign in signs:
+        if sign["kind"] != key or sign["buildings"] != where or sign["part"] == "below":
+            continue
+        line = sign["line"]
+        own = _floor_scope([line["name"]], where)
+        if not own or not own["known"] or set(own["by_corpus"]) != where:
+            return
+        ranges = own["by_corpus"][next(iter(where))]
+        if all(end < first or start > last for start, end in ranges):
+            continue
+        n = ranges[0][0]
+        if (ranges != [(n, n)] or n in matched or sign["part"] or not sign["missing"]
+                or _days(line) <= 0):
+            return
+        matched[n] = sign
+    if len(matched) != last - first + 1:
+        return
+    ordered = [matched[n] for n in sorted(matched)]
+    lines = [sign["line"] for sign in ordered]
+    item["reason"] = (f"Проверьте, относятся ли строки ГПР {_codes(ordered)} "
+                      f"к надземной части ({next(iter(where))}). В графике отсутствует заголовок раздела.")
+    if first == last:
+        item["suggested"] = [lines[0]["code"]]
+    else:
+        item["source_candidates"] = [{k: line[k] for k in ("code", "name", "start", "finish")} for line in lines]
+        item["reason"] += f" Уточните распределение объёма по этажам {first}–{last}."
+
+
+def _glazing_review(position, estimate, index, signs, lines):
+    """Match a renumbered specification for review only, never by mark alone."""
+    group = position.get("group") or {}
+    code = _text(group.get("number"))
+    section = _text(position.get("section"))
+    if (not re.fullmatch(r"\d+(?:\.\d+){1,2}", code)
+            or not re.fullmatch(re.escape(code) + r"\.\d+", _text(position.get("number")))
+            or not re.fullmatch(r"Корпус \d+ этаж \d+(?:-\d+)?", section, re.I)):
+        return None
+    title = _text(group.get("name"))
+    system = re.match(r"\((В-\d+)\) Витражная система ", title)
+    door = re.match(r"Дверной блок \(витражной системы (В-\d+)\) ", title)
+    if not (system or door):
+        return None
+    prefix = (system or door)[1] + (" (блок). " if door else ". ")
+    if not _text(position.get("name")).startswith(prefix):
+        return None
+
+    def specification(value):
+        return re.sub(r" - (?=\d)", " -", _text(value))
+
+    matches = [s["line"] for s in signs if _text(s["line"].get("section")) == section
+               and specification(s["line"]["name"]) == specification(title)]
+    if len(matches) != 1:
+        return None
+    line = matches[0]
+    parent = code.split(".")[0]
+    if (not line.get("parent") or line["parent"] == parent or _days(line) <= 0
+            or sum(printed(row) == printed(line) for row in lines) != 1):
+        return None
+    headings = [_text(row.get("name")) for row in estimate.get("structure") or []
+                if row.get("number") == parent and type(row.get("before_position")) is int
+                and 0 <= row["before_position"] <= index]
+    parents = [_text(row["name"]) for row in lines if row["code"] == line["parent"]]
+    if len(headings) == 1 and headings == parents and headings[0].startswith("Монтаж светопрозрачных конструкций"):
+        return line
+    return None
+
+
+def _daily_work_matches(position, line, where):
+    """Only a review suggestion. Preserve every mark and joint of a trial pile."""
+    name = _text(position.get('name')).casefold()
+    printed = _text(line['name']).casefold()
+    unit = _text(position.get('unit')).lower().rstrip('.')
+    given = _text(line.get('unit')).lower().rstrip('.')
+    if not name or not unit or not given:
+        return False
+    if name == printed:
+        return unit == given or (name.startswith('мобилизация комплекса ')
+                                 and {unit, given} == {'комплекс', 'компл'})
+    if name.startswith('вдавливание свай '):
+        # A composite pile mark identifies the installation, never a separate
+        # drilling or supply line. Only suggest a balanced daily operation.
+        mark = re.match(r'вдавливание свай с\d+\.\d+-св\.\d+ гост \d+-\d{4}', name)
+        if unit != 'шт' or given != unit or len(where) != 1 or not mark:
+            return False
+        tail = 'доставку, выгрузку и подачу свай в зону работы сву'
+        return bool(re.fullmatch(
+            r', включая э/э, ' + tail + r' ?\( без документов \(протоколов\) о контроле качества сварных соединений\)',
+            name[mark.end():]) and re.fullmatch(
+            re.escape(mark.group()) + r',? в т\.ч лидерное бурение скважин ø\d+мм, '
+            r'без уборки и вывоза выбуренного грунта, включая э/э, '
+            r'додавливание голов свай ниже существующей отметки грунта, ' + tail, printed))
+    if (unit != 'шт' or given != unit or len(where) != 1
+            or not re.match(r'погружение (?:удлиненных )?пробных свай ', name)):
+        return False
+    # The daily operation can explicitly include preparation, priced separately
+    # in the estimate. Never drop a second pile mark or a qualification.
+    base, separator, extra = printed.partition(', в т.ч ')
+    suffix = ' с существующей отметки грунта'
+    drilling = (r'лидерное бурение скважин ø\d+ ?мм'
+                r'(?:, разбуривание устья лидерной скважины ø\d+ ?мм на глубину балл?астного слоя грунта, '
+                r'без уборки и вывоза выбуренного грунта)?')
+    return bool(separator and re.fullmatch(drilling, extra)
+                and name.endswith(suffix)
+                and base.replace(',' + suffix, suffix) == name.replace(',' + suffix, suffix))
+
+
 def propose(estimate, schedule, *, agreement=False):
     """Links of every position of `estimate` to leaf lines of `schedule`."""
     lines = [line for line in (schedule or {}).get("lines") or []]
+    daily = [line for line in lines if 'daily_plan' in line]
     signs = _line_signs(lines)
+    sections = {} if agreement else _section_targets(lines, signs)
     ambiguous = _ambiguous_codes(lines)
     repeated = _repeated_codes(lines)
     inner = ambiguous - repeated
@@ -429,15 +702,65 @@ def propose(estimate, schedule, *, agreement=False):
                 "reason": "", "assumption": "", "suggested": [], "fix": None}
         positions.append(item)
         if not lines:
-            item["reason"] = ("График производства работ этой или прежней редакции не загружен: "
-                              "сопоставить позицию не с чем.")
+            item["reason"] = NO_SCHEDULE_REASON
             continue
         numbers = {_text(position.get("number")).rstrip("."),
                    _text((position.get("group") or {}).get("number")).rstrip(".")}
         if any(line["code"] in ambiguous and printed(line) in numbers for line in lines):
             item["reason"] = ambiguous_reason
             continue
+        if daily:
+            # There are no printed position numbers. A broad work kind can
+            # combine delivery, drilling and installation into one period.
+            matches = [line for line in daily if line.get('start') and line.get('finish')
+                       and not ambiguous and _daily_work_matches(position, line, where)
+                       and isinstance(line['daily_plan'], dict) and line['daily_plan']
+                       and all(type(q) in (int, float) and q >= 0 for q in line['daily_plan'].values())
+                       and (line.get('quantity') or 0) > 0
+                       and abs(sum(line['daily_plan'].values()) - line['quantity']) < 1e-8
+                       and line.get('quantity') == position.get('quantity')
+                       and (_first(buildings, line['name'], line.get('section')) or set()) == where]
+            if len(matches) == 1:
+                item['suggested'] = [matches[0]['code']]
+                item['reason'] = ('Проверьте марку и корпус. Дневная операция включает также бурение.'
+                                  if ' в т.ч лидерное бурение' in matches[0]['name'].lower() else
+                                  'Совпадают название, единица и объём. Проверьте связь с ненумерованной строкой ГПР.')
+            else:
+                item['reason'] = 'В дневном ГПР нет однозначной связи с позицией. Сверьте работу и её объём.'
+            continue
+        partial = _water_scope_review(position, schedule or {})
+        if partial:
+            op = partial[0]
+            period = '–'.join(dt.date.fromisoformat(op[k]).strftime('%d.%m.%Y') for k in ('start', 'finish'))
+            basis = ("по отметкам диаграммы" if op['date_precision'] == 'chart_marks' else "по графику")
+            item['reason'] = (f"РДС объединяет Т3 и Т4. В строке ГПР {op['code']} указана только Т3. "
+                              f"Период {basis} — {period}. Действует ли он для Т4? "
+                              "Если нет, укажите отдельный срок Т4.")
+            item['source_candidates'] = partial
+            continue
         same, numbered = _numbered(position, signs, lines)
+        if not same and not ambiguous:
+            group_no = _text((position.get("group") or {}).get("number")).rstrip(".")
+            if group_no and _text(position.get("number")).startswith(group_no + "."):
+                at_number = [line for line in lines if printed(line) == group_no]
+                if (_text(group).casefold() == "сопутствующие работы" and len(at_number) == 1
+                        and not _same_name(at_number[0]["name"], group)):
+                    item["reason"] = (f"В РДС {group_no} — сопутствующие работы. В ГПР {group_no} — "
+                                      f"«{at_number[0]['name']}». Укажите отдельную строку ГПР или согласованный срок.")
+                    continue
+                if not at_number and re.search(r"помещени[ея]\s*№\s*\d", _text(group), re.I):
+                    exact = [s for s in signs if _text(s['line']['name']).casefold() == _text(group).casefold()]
+                    if len(exact) == 1:
+                        candidate = exact[0]['line']
+                        if (candidate.get('start') and candidate.get('finish') and _days(candidate) > 0
+                                and not (side and exact[0]['part'] and side != exact[0]['part'])
+                                and not _floor_scope_reason(_floor_scope(names, where), exact[0]['floor_scope'], candidate['code'])
+                                and printed(candidate).rpartition('.')[0] == group_no.rpartition('.')[0]
+                                and not (where and exact[0]['buildings'] and where != exact[0]['buildings'])):
+                            item['suggested'] = [candidate['code']]
+                            item['reason'] = (f"Название и помещения совпадают, номера различаются. "
+                                              f"Сверьте раздел РДС {group_no} со строкой ГПР {printed(candidate)}.")
+                            continue
         if same:
             line = same[0]["line"]
             there = same[0]["buildings"]
@@ -445,6 +768,17 @@ def propose(estimate, schedule, *, agreement=False):
             diagnostic = _floor_scope_diagnostic(own_floors, same[0]["floor_scope"])
             if diagnostic:
                 item["scope_diagnostic"] = diagnostic
+            kit = None
+            if len(numbered) == 1:
+                conflict = ((where and there and where != there)
+                            or (side and same[0]["part"] and side != same[0]["part"])
+                            or _floor_scope_reason(own_floors, same[0]["floor_scope"], line["code"]))
+                kit = _kit_note(position, line, show_dates=not conflict)
+            if kit:
+                item["reason"] = kit
+                item["kit_review"] = True
+                item["source_candidates"] = [{k: line.get(k) for k in ("code", "name", "start", "finish")}]
+                continue
             copies = len(numbered)
             if copies > 1:
                 # Owner's decision А: the owner picks the line; the line named alike is only ticked in advance.
@@ -477,8 +811,40 @@ def propose(estimate, schedule, *, agreement=False):
             else:
                 item.update(status="proposed", lines=linked([line]))
             continue
+        if not ambiguous and (candidate := _glazing_review(position, estimate, index, signs, lines)):
+            item["kind"] = None  # Joint insulation is not a waterproofing work package.
+            item["suggested"] = [candidate["code"]]
+            item["reason"] = (f"Совпали описание конструкции, корпус и этажи. Номера различаются "
+                              f"(РДС {position['group']['number']}, ГПР {printed(candidate)}). "
+                              "Проверьте объём и сроки новой редакции.")
+            continue
+        if key == "insulation" and any(
+                re.search(r"\b(?:витраж|оконн(?:ая система|ый блок))", _text(name), re.I) for name in names[:2]):
+            item["kind"] = None
+            item["reason"] = ("Для изоляции окна или витража не найдена соответствующая строка остекления. "
+                              "Проверьте график и выберите строку вручную.")
+            continue
+        section = sections.get(_text(position.get("section")))
+        if section and not where and not side and not floor and not ambiguous and not floors(group or ""):
+            target, insulation = section
+            description = " ".join(_text(x) for x in names[:2]).casefold()
+            if insulation and re.search(r"изол|термочех", description):
+                if (not re.search(r"\b(?:теплоизоляц|термочех|(?:монтаж|устройство) изоляции)", description)
+                        or re.search(r"гидроизол|звукоизол|электроизол|огнезащит", description)):
+                    item["reason"] = "Уточните вид изоляции и срок отдельного этапа."
+                    continue
+                target = insulation
+            if not target.get("start") or not target.get("finish") or _days(target) <= 0:
+                item["source_candidates"] = [{k: target.get(k) for k in ("code", "name", "start", "finish")}]
+                item["reason"] = (f"Раздел РДС совпал с этапом ГПР № {target['code']} «{target['name']}». "
+                                  "У этапа нет подтверждённых календарных дат." + _relative_section_note(schedule, target))
+                continue
+            item.update(status="proposed", lines=linked([target]), kind=target["name"],
+                        section_match=True,
+                        assumption="План по этапу ГПР «" + target["name"] + "». Отдельный срок позиции не указан.")
+            continue
         if key is None:
-            item["reason"] = "Вид работ по названию позиции не определён."
+            item["reason"] = UNKNOWN_WORK
             continue
         if not where and key not in _SITE_WIDE:
             item["reason"] = "Корпус или автостоянка в позиции не названы."
@@ -487,6 +853,11 @@ def propose(estimate, schedule, *, agreement=False):
             item["reason"] = ("Позиция относится к нескольким объектам (" + ", ".join(sorted(where))
                               + "): как разделить её между ними, расчёт не говорит.")
             continue
+        scope = _floor_scope([item["name"]], where) if side == "above" and key in ("vertical", "slab") and where else None
+        if scope and (not scope["known"] or not floor or any(
+                len(spans) > 1 or spans[0][0] != spans[0][1] for spans in scope["by_corpus"].values())):
+            floor = set()  # A numeric list must not collapse to its last floor.
+            item["floor_range"] = True
         alike = [s for s in signs if s["kind"] == key and s["buildings"] == where
                  and (not floor or s["floors"] & floor)]
         found = [s for s in alike if s["part"] == side] if side else alike
@@ -499,7 +870,14 @@ def propose(estimate, schedule, *, agreement=False):
                               f"«{place}» и виду работ, но в графике не сказано, подземная это часть или надземная"
                               + (f": строки пронумерованы под разделом {', '.join(headings)}, а самого раздела в графике нет" if headings
                                  else "") + ".")
+            if not ambiguous:
+                _missing_heading_floors(item, signs, key, where)
             continue
+        if item.get("floor_range"):
+            found = _floor_range_matches(scope, where, found) if not ambiguous and not unsure else []
+            if not found:
+                item["reason"] = "Не удалось однозначно сопоставить каждый этаж РДС со строкой ГПР. Проверьте этажи и вид работ."
+                continue
         if not side and len({s["part"] for s in found}) > 1:
             item["reason"] = (f"Позиция не говорит, подземная это часть или надземная, а строки «{label}» "
                               f"для объекта «{place}» есть в графике в обеих частях.")
@@ -523,7 +901,7 @@ def propose(estimate, schedule, *, agreement=False):
         if len(found) > 1:
             item["assumption"] = SHARE_ASSUMPTION
     for item in positions:
-        if item['status'] != 'review' or item['lines'] or item['suggested']:
+        if item['status'] != 'review' or item['lines'] or item['suggested'] or item.get('source_candidates'):
             continue
         numbered = [sign['line'] for sign in signs if printed(sign['line']) == _text(item.get('number')).rstrip('.')]
         if len(numbered) == 1 and not _same_name(numbered[0]['name'], item['name']):

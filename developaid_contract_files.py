@@ -194,6 +194,8 @@ def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native
         raise ContractFilesProblem(str(exc)) from None
     record = {"sha256": sha, "filename": filename, "uploaded_at": uploaded_at,
               "reader": documents.READER_VERSION, **read}
+    if (record.get('schedule') or {}).get('calendar_basis') == 'month_review':
+        record['gpr_pending'] = True
     if record.get('estimate_layout'):
         record['estimate_layout'] = estimate_discovery.bound_layout(record, record['estimate_layout'])
     import developaid_contract_relative_start as relative_start
@@ -387,6 +389,13 @@ def _component_refresh_fields(record: dict) -> set[str]:
         raise _EstimateDiscoveryProblem(str(exc)) from None
     if relative_start.eligible(record) and not conditions_current:
         fields.add(relative_start.FIELD)
+    # Revisit a missed standalone chart only as an observation. A filename
+    # cannot authorize a new active schedule or replace a retained decision.
+    if (schedule is None and not observed and record.get('reader') == documents.READER_VERSION
+            and record.get('scan') is None and not record.get('act') and not record.get('estimates')
+            and isinstance(record.get('warnings'), list) and documents.MISSING_SCHEDULE in record['warnings']
+            and re.search(r'(?<![^\W_])(?:гпр|gpr)(?![^\W_])', str(record.get('filename')), re.I)):
+        fields.add('schedule')
     if documents.relative_interval_cache(schedule):
         version = schedule.get('relative_interval_reader_version')
         if type(version) is int and version > documents.RELATIVE_GPR_READER_VERSION:
@@ -512,7 +521,18 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
                     fresh.update(relative_start.observe(record, parsed))
                 except (relative_start.ConditionProblem, gpr.ReadObservationProblem) as exc:
                     raise _EstimateDiscoveryProblem(str(exc)) from None
-            if 'schedule' in cache_fields:
+            # A native estimate refresh can also find a weekly annex inside
+            # the very same amendment. Keep it as evidence, never activate it.
+            weekly_annex = (
+                'estimate_layout' in cache_fields and record.get('schedule') is None
+                and not record.get('estimates') and not record.get(gpr.READ_OBSERVATION)
+                and documents.MISSING_SCHEDULE in (record.get('warnings') or [])
+                and record.get('agreement') and record['agreement'] == parsed.get('agreement')
+                and record.get('contract') and record['contract'] == parsed.get('contract')
+                and any(e.get('scope') == 'full' and e.get('positions') for e in parsed.get('estimates') or [])
+                and (parsed.get('schedule') or {}).get('relative_unit') == 'week'
+                and parsed['schedule'].get('calendar_basis') == 'relative' and parsed['schedule'].get('lines'))
+            if 'schedule' in cache_fields or weekly_annex:
                 import developaid_contract_gpr as gpr
                 try:
                     fresh[gpr.READ_OBSERVATION] = gpr.observe_read(record, parsed)
@@ -594,6 +614,14 @@ def _publish_reread(path, fresh, expected_metadata_sha256, metadata_read=None):
         if current is None or hashlib.sha256(current).hexdigest() != expected_metadata_sha256:
             raise ContractFilesProblem('Исходные привязки изменились во время обновления разбора. Обновите реестр.')
     _json(path, fresh)
+    import developaid_contract_gpr as gpr
+    if gpr.READ_OBSERVATION in fresh:
+        _held.observation_revision = observation_revision() + 1
+
+
+def observation_revision():
+    """Only derived observations written by this worker during a card read."""
+    return getattr(_held, 'observation_revision', 0)
 
 
 def _verify_refresh_pdf(folder, sha, verified):
@@ -891,7 +919,29 @@ def _document_folder(project: str, contract_id: str, sha: str, found: dict | Non
 
 
 def _in_force(records: list[dict]):
-    """Each estimate with the latest schedule at or before its edition."""
+    """Bind the editor to the chart used by a verified set of annexes."""
+    import developaid_contract_estimate_composition as composition
+    shared = {}
+    if any((r.get("estimate_composition") or {}).get("declarations") for r in records):
+        cohorts, _ = composition.resolve(records)
+        charts = [r for r in records if (r.get("schedule") or {}).get("lines")]
+        active = None
+        for record in records:
+            if (record.get("schedule") or {}).get("lines"):
+                active = record
+            source = cohorts.get(record["sha256"])
+            if not source or source["estimate_composition"]["state"] != "known":
+                continue
+            # The plan is formed at the last member, not the upload time of
+            # each PDF. Never borrow a chart from another agreement.
+            matches = [r for r in charts if composition._identity(r) == composition._identity(source)]
+            if (len(matches) == 1 and active is matches[0]
+                    and not active.get('withdrawal_observed') and not active.get('removed_at')
+                    and active.get('gpr_status') not in ('conflicting_edition', 'pending_signed_confirmation')
+                    and (not active.get('gpr_pending') or active.get('gpr_status') == 'accepted')
+                    and not awaits_confirmation(active)):
+                for member in source["estimate_composition"]["sources"]:
+                    shared[member["sha256"], member["estimate_index"]] = active
     current = None
     for record in records:
         if (record.get("schedule") or {}).get("lines"):
@@ -899,7 +949,7 @@ def _in_force(records: list[dict]):
         if record.get('schedule_withdrawal'):
             current = None
         for index, estimate in enumerate(record.get("estimates") or []):
-            yield record, index, estimate, current
+            yield record, index, estimate, shared.get((record.get("sha256"), index), current)
 
 
 def _proposal(record: dict, estimate: dict, schedule: dict | None) -> dict:
@@ -1046,7 +1096,9 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     history = sorted((event for folder in folders for event in gpr.events(folder)),
                      key=lambda event: (event['recorded_at'], event['event_id']))
     records = gpr.project_records([r for r in every if not r.get("removed_at")], history)
-    from developaid_contract_withdrawal import amended_scope
+    from developaid_contract_withdrawal import amended_scope, original_scope
+    if any(r.get('agreement') and r.get('pages') == 1 and not r.get('estimates') for r in records):
+        original_scope(records, folders, cut, price.resolve(records, cut) or {})
     if any(r.get('agreement') and r.get('pages') == 2 and (r.get('terms') or {}).get('changes_deadline') for r in records):
         replaced = amended_scope(records, folders, cut, price.resolve(records, cut))
         if replaced:
@@ -1107,6 +1159,11 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         closed = closures[0]
         result['control']['termination'] = dict(date=closed['scan']['termination_date'],
                                                 sha256=closed['sha256'], contract=closed['contract'])
+    if not closures:
+        from developaid_contract_withdrawal import completion_review
+        completion = completion_review(records, folders, planned, cut)
+        if completion:
+            result['control']['completion_review'] = completion
     result['gpr'] = gpr.view(project, contract_id, records, folders, cut)
     from developaid_contract_withdrawal import review_amendment
     review = review_amendment(records, folders, result['gpr'])

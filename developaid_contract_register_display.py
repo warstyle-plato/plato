@@ -319,7 +319,8 @@ def schedule_reference(state):
              and _day(line.get('finish')) and line['start'] <= line['finish']]
     sha = (source or {}).get('sha256')
     provenance = isinstance(sha, str) and re.fullmatch(r'[a-f0-9]{64}', sha) is not None
-    relative_missing = schedule.get('calendar_basis') == 'relative' and not _day((schedule.get('anchor') or {}).get('handover_date'))
+    from developaid_contract_gpr import calendar_origin
+    relative_missing = schedule.get('calendar_basis') == 'relative' and not _day(calendar_origin(schedule))
     result = {'kind': 'preview' if preview else 'gpr', 'source_sha256': sha,
               'pending_count': len(state.get('pending') or []),
               'date': max(line['finish'] for line in dated) if dated and provenance and not relative_missing else None,
@@ -328,6 +329,8 @@ def schedule_reference(state):
               'relative': schedule.get('calendar_basis') == 'relative',
               'anchor_missing': relative_missing,
               'conditions': state.get('conditions') or [], 'assumption': schedule.get('assumption') or ''}
+    if 'joint_start' in schedule:
+        result['joint_start_required'] = True
     return result
 
 
@@ -380,6 +383,10 @@ def finish(row):
         return {'state': 'conditional', 'date': None, 'kind': 'condition',
                 'label': str(days)+' '+unit+' от начала работ', 'source_label': 'Условие договора',
                 'caveat': 'Для календарной даты нужно подтвердить основания начала работ.'}
+    if reference.get('anchor_missing') and reference.get('joint_start_required'):
+        return {'state': 'conditional', 'date': None, 'kind': 'relative_gpr',
+                'label': 'После аванса и передачи площадки', 'source_label': 'Относительный ГПР',
+                'caveat': reference.get('assumption')}
     if reference.get('anchor_missing'):
         return {'state': 'conditional', 'date': None, 'kind': 'relative_gpr',
                 'label': 'От даты передачи площадки', 'source_label': 'Относительный ГПР',

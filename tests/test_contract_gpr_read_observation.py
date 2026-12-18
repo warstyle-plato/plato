@@ -301,3 +301,48 @@ def test_pending_appendix_same_in_both_native_formatters_without_availability_ch
     before=meta['revision'];other['gpr']['read_observations'][0]['candidate_sha256']='d'*64
     with pytest.raises((gpr.ReadObservationProblem,comparison_export.ExportProblem)):
         comparison_export.select_snapshot(other,'Учебный проект',other['rds_comparison']['cut'],other['contract_id'],before,[])
+
+
+def test_unread_standalone_schedule_only_requests_review(card, monkeypatch):
+    folder, sha, raw, old, parsed, calls = fixture_stage(card, monkeypatch)
+    old.update(schedule=None, estimates=[], warnings=[documents.MISSING_SCHEDULE])
+    import developaid_contract_relative_start as relative_start
+    old.pop(relative_start.FIELD, None)
+    old.pop(relative_start.WITNESS_FIELD, None)
+    for name in ('contract.pdf', 'groupGPR.pdf'):
+        assert 'schedule' not in files._component_refresh_fields(dict(old, filename=name))
+    for name in ('02_GPR_attachment.pdf', 'ГПР.pdf'):
+        assert 'schedule' in files._component_refresh_fields(dict(old, filename=name))
+    old['filename'] = 'ГПР.pdf'
+    files._json(folder/(sha+'.json'), old)
+    import main
+    import developaid_monitor_contracts as contracts
+    monkeypatch.setattr(contracts, 'build', lambda *a, **kw: {'rows':[copy.deepcopy(ROW)], 'cut':CUT})
+    for _ in range(2):
+        result = main.core._monitor_cumulative_execute('documents',
+            dict(project=PROJECT, contract_id=ROW['id'], cut=CUT))
+        assert result['ok'], result.get('detail')
+        assert not result['gpr']['source']
+        assert len(result['gpr']['read_observations']) == 1
+        fresh = files._stored(folder/(sha+'.json'))
+        assert fresh['schedule'] is None and not files._requires_refresh(fresh)
+        assert fresh['price_reader_provenance'] == old['price_reader_provenance']
+        assert gpr.events(folder) == [] and calls == [1]
+
+
+@pytest.mark.parametrize('operation, observation, expected', [
+    ('documents', False, 1), ('documents', True, 2), ('document-upload', True, 1),
+])
+def test_one_retry_only_for_observation_reads(monkeypatch, operation, observation, expected):
+    import main
+    calls = []
+
+    def conflict(*args):
+        calls.append(args[0])
+        return {'ok': False, 'status': 409}
+
+    monkeypatch.setattr(main.core, '_monitor_cumulative_execute_scoped', conflict)
+    monkeypatch.setattr(files, 'observation_revision', lambda: len(calls) if observation else 0)
+    result = main.core._monitor_cumulative_execute(operation, {'project': PROJECT})
+    assert result == {'ok': False, 'status': 409}
+    assert calls == [operation] * expected
