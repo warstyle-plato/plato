@@ -1289,6 +1289,7 @@ function weeklyFileFamily(e){
  if(!['Экономист','Сметчик'].includes(parts[0])||parts.length!==5||!e.path||!e.sha256)return '';
  const folders=[parts[1],parts[3]];
  if(folders.some(x=>['КС-6','КС-6а'].includes(x))&&/\.xls[xm]?$/i.test(e.filename))return 'ks6';
+ if(folders.some(x=>['КС-2','КС-2, КС-3'].includes(x))&&/\.xlsx?$/i.test(e.filename)&&!/^кс[\s‐‑–—-]*3(?![0-9])/i.test(e.filename))return 'ks2';
  if(folders.some(x=>['КС-2','КС-2, КС-3'].includes(x))&&/^кс[\s‐‑–—-]*2(?![0-9]).*\.(pdf|xlsx)$/i.test(e.filename)&&
     !(/\.pdf$/i.test(e.filename)&&/кс[\s‐‑–—-]*3(?![0-9])/i.test(e.filename)))return 'ks2';
  return '';

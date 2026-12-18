@@ -383,3 +383,18 @@ def test_spreadsheet_source_comment_is_bounded_and_does_not_invent_lineage():
     comment = rds._spreadsheet_fact_sources(many)
     assert len(comment) < 12500 and 'Дополнительные источники сохранены' in comment
     assert 'Учебный акт 0.xlsx' in comment and many == before
+
+
+@pytest.mark.parametrize('name', ['КС-2.xlsx', 'Акт.xlsx', 'КС-2.xls'])
+def test_disk_routes_by_sheet_and_preserves_original(setup, name):
+    raw = biff_workbook() if name.endswith('.xls') else workbook()
+    client = Client({'/Экономист/Учебный подрядчик/A-12/КС-2/'+name: raw})
+    with disk.ns.namespace('Fixture'):
+        view = disk.scan('Fixture', URL, '2026-02-02', client=client)
+        entry, = view['entries']
+        staged = disk.stage('Fixture', view['revision'], [entry['id']], client=client)
+        ready, = staged['entries']
+        assert ready['status'] == 'ready' and ready['proof']['kind'] == 'ks2'
+        assert disk.apply('Fixture', staged['stage_token'])['entries'][0]['status'] == 'imported'
+        original = hashlib.sha256(raw).hexdigest()+'.'+name.split('.')[-1]
+        assert (files._directory('Fixture', ROW['id'])/original).read_bytes() == raw

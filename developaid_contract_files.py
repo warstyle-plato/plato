@@ -238,8 +238,8 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
     if not content or len(content) > MAX_BYTES:
         raise ContractFilesProblem("Выберите непустой PDF или книгу КС-2 XLS/XLSX размером не больше 20 МБ.")
     suffix = '.pdf' if content.startswith(b'%PDF') else Path(str(filename)).suffix.lower()
-    workbook = (before_write is not None and suffix == '.xlsx' and content.startswith(b'PK')
-                and re.match(r'^КС[\s‐‑–—-]*2(?![0-9])', Path(filename).name, re.I))
+    import developaid_contract_act_xlsx as act_xlsx
+    workbook = before_write is not None and act_xlsx.has_kc2_sheet(content, filename)
     if suffix not in {'.pdf', '.xls', '.xlsx'}:
         raise ContractFilesProblem("Файл не открылся как PDF. Сохраните документ в PDF заново, например выгрузкой из системы электронного документооборота, и загрузите ещё раз.")
     sha = hashlib.sha256(content).hexdigest()

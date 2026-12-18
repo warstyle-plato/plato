@@ -832,15 +832,16 @@ def check_document(entry, raw, row, project=None):
         if project and any(location_purpose(loc) == 'ks2_pdf' for loc in entry.get('locations', [])):
             return check_pdf(entry, raw, row, project)
         return check_pdf(entry, raw, row)
-    if entry['family'] == 'ks2':
+    import developaid_contract_act_xlsx as act_xlsx
+    if entry['family'] in ('ks2', 'act_book') and not act_xlsx.has_kc2_sheet(raw, entry['filename']):
         need(entry.get('locations') and all(location_purpose(loc) == 'ks2_pdf' for loc in entry['locations']),
              'Сверьте расположение книги КС-2.')
         proof = check_ks2(entry, raw, row)
         if project:
             _check_act_number(project, row, proof['document']['act'])
+        proof.update(document_types=['КС-2'], number=proof['document']['act']['number'])
         return proof
-    import developaid_contract_act_xlsx as act_xlsx
-    need(entry['family'] == 'act_book' and entry.get('locations')
+    need(entry['family'] in ('act_book', 'ks2') and entry.get('locations')
          and all(location_purpose(loc) == 'ks2_pdf' for loc in entry['locations']),
          'Сверьте расположение книги КС-2.')
     record = act_xlsx.read(raw, row, entry['filename'], '')
