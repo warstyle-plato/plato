@@ -308,6 +308,7 @@ def request():
         taken_at="2026-11-16", filename="synthetic", content_base64="YQ==", contract_id="b" * 64,
         deadline="", contract_date="", note="", evidence_id="", confirmed=False, book_sha256=[], corpus_token="",
         expected_guard="c" * 64, action="anchor", handover_date="", advance_date="", counterparty_signed=False,
+        raw_id="", document_sha256="", retry_scan_body=False,
         sha256="", estimate=0, choices=[], clear=False, restore=False, source_sha256="", revision="",
         assignments=[], item_ids=[], management_article="", model_dump=lambda **kwargs: {},
         kind="synthetic", snapshot_id="", file_sha256="", sheet="", cell="", raw="",
