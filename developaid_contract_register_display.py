@@ -421,6 +421,8 @@ def gpr_plan_fact(row, cut):
     component = (control.get('components') or {}).get('work') or {}
     if not empty['cut']:
         return {**empty, 'why': 'Дата сравнения с ГПР не подтверждена.'}
+    if control.get('schedule_withdrawn') and not control.get('schedule_source'):
+        return {**empty, 'withdrawn': True, 'why': control['note']}
     if not component:
         note = control.get('note')
         return {**empty, 'why': note if isinstance(note, str) and 0 < len(note) <= 160 else

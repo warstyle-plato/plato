@@ -237,3 +237,87 @@ def test_register_keeps_gpr_values_visible_compact_and_separate_from_money_closu
             warning['register_display']['gpr_plan_fact']['price_caveat'])
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         assert not errors
+
+
+def test_register_uses_verified_withdrawal_without_assuming_closure(monkeypatch):
+    from tests.test_monitor_cumulative_controls import browser_page, CONTRACT
+    import developaid_contract_files as files
+    row = dict(id=CONTRACT, contractor='Учебный подрядчик', contract='Д-01',
+               contract_date='2026-01-01', subject='Монтаж фасада', deadline='2027-04-30')
+    register = {'rows': [row], 'cut': CUT}
+    note = 'ДС исключило прежний график.'
+    state = dict(withdrawal_sources=['a'*64, 'b'*64], cut=CUT, project='Учебный', contract_id=CONTRACT)
+    card = dict(documents=[{'sha256': 'b'*64, 'schedule_withdrawal': dict(source='a'*64, note=note)}],
+                gpr=state, control=dict(total={}, forecast={}, note='Нет привязки', left_out={}, data_gaps=[]))
+    monkeypatch.setattr(files, 'listing', lambda *args: card)
+    monkeypatch.setattr(files.fact, 'acts', lambda row: {})
+    files._register_control_raw('Учебный', register, CUT)
+    display.attach(register, CUT)
+    assert row['register_display']['gpr_plan_fact']['why'] == note
+    with browser_page(390) as (page, responses, errors):
+        responses.data.update(register)
+        page.locator('#cut').fill(CUT)
+        page.locator('#contractsTab').click()
+        line = page.locator(f'tr[data-contract-id="{CONTRACT}"]')
+        assert 'ГПР исключён по ДС' in line.inner_text()
+        assert 'Закрыт' not in line.inner_text()
+        assert 'План и факт не определены' not in line.inner_text()
+        assert not errors
+    for changes in [dict(source={'sha256': 'c'*64}), dict(preview={'schedule': {}}),
+                    dict(withdrawal_sources=['a'*64, 'd'*64]), dict(cut='2025-01-01')]:
+        card['gpr'] = {**state, **changes}
+        files._register_control_raw('Учебный', register, CUT)
+        assert display.gpr_plan_fact(row, CUT)['why'] == 'Нет привязки'
+
+
+def test_performed_requires_exact_active_work_quantities():
+    from developaid_contract_physical_audit import performed_positions
+    sha = 'a'*64
+    card = dict(plan=dict(cut=CUT, editions=[dict(in_force=True, estimate_sha256=sha)]),
+                documents=[dict(sha256=sha, estimates=[dict(scope="full", positions=[
+                    dict(quantity=q, unit='м') for q in (10, 20)])])],
+                fact=dict(cut=CUT, source='ks6a', confirmation=dict(state='confirmed'),
+                          rds_positions=[dict(estimate=0, index=i, estimate_sha256=sha,
+                                              work_quantity=q, work_observed=True)
+                                         for i, q in enumerate((10, 20))]))
+    assert performed_positions(card, CUT) == 2
+    assert not performed_positions(card, '2026-11-29')
+    for change in (dict(index=1), dict(work_quantity=9.9999), dict(work_quantity=11),
+                   dict(work_quantity=None, material_quantity=10), dict(estimate_sha256='b'*64),
+                   dict(work_observed=False)):
+        changed = copy.deepcopy(card)
+        changed['fact']['rds_positions'][0].update(change)
+        assert not performed_positions(changed, CUT)
+    for change in (dict(estimate_discoveries=[{}]), dict(gpr=dict(withdrawal_review={'note': 'ДС'}))):
+        assert not performed_positions({**card, **change}, CUT)
+    conflict = copy.deepcopy(card)
+    conflict['documents'].append(dict(card['documents'][0], sha256='b'*64))
+    assert not performed_positions(conflict, CUT)
+    partial = copy.deepcopy(card)
+    partial['documents'][0]['estimates'][0]['additional_only'] = True
+    assert not performed_positions(partial, CUT)
+    partial = copy.deepcopy(card)
+    partial['documents'][0]['estimates'][0]['scope'] = 'remaining'
+    assert not performed_positions(partial, CUT)
+    card['fact']['rds_positions'].pop()
+    assert not performed_positions(card, CUT)
+
+
+def test_performed_badge_is_distinct_from_payment_and_termination():
+    from tests.test_monitor_cumulative_controls import browser_page, CONTRACT
+    row = source_row()
+    row.update(id=CONTRACT, contractor='Учебный подрядчик', contract='Д-01',
+               contract_date='2026-01-01', subject='Монтаж фасада')
+    row.update(deadline='2026-01-02', deadline_passed=True)
+    row['schedule_control'].update(documents=2, performed_positions=2)
+    with browser_page(390) as (page, responses, errors):
+        responses.data.update(rows=[row], cut=CUT)
+        page.locator('#cut').fill(CUT)
+        page.locator('#contractsTab').click()
+        line = page.locator(f'tr[data-contract-id="{CONTRACT}"]')
+        assert 'Выполнен · 100%' in line.inner_text()
+        assert 'Срок прошёл' not in line.inner_text()
+        summary = page.evaluate('(r) => contractCardSummary(r)', row)
+        assert 'Выполнен · 100%' in summary and 'Срок прошёл' not in summary
+        assert 'Закрыт' not in line.inner_text()
+        assert not errors
