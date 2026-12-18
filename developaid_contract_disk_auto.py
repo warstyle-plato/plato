@@ -44,7 +44,16 @@ def approved(raw, cut):
 
 def process(project, manifest, pending, client, intake, cut, guard):
     rows, commit = intake
-    view = disk.classify(project, manifest['source'], cut, rows(project, cut),
+    candidates = rows(project, cut)
+    bindings = {}
+    for row in candidates:
+        roles = (row.get('source_correction') or {}).get('roles') or {}
+        # A renewed price token is expected. A different owner is not.
+        bindings[row['id']] = disk.ns.digest([row['id'], roles.get('documents_raw_id'),
+                                              roles.get('price_raw_id'), roles.get('execution_raw_id')])
+    waiting = {row['id'] for row in candidates if row.get('_disk_review_reason')}
+    retry = {}
+    view = disk.classify(project, manifest['source'], cut, candidates,
                          manifest['files'], manifest['coverage'])
     outcomes = {}
     prepared = []
@@ -53,10 +62,16 @@ def process(project, manifest, pending, client, intake, cut, guard):
         if item['path'] in pending:
             outcomes[item['path']] = item['reason']
     for entry in view['entries']:
-        paths = {loc['path'] for loc in entry['locations']} & pending
+        paths = {loc['path'] for loc in entry['locations']} & pending.keys()
         if not paths:
             continue
-        if entry['status'] not in ('new', 'changed'):
+        expected = {pending[path] for path in paths if pending[path]}
+        if expected and expected != {bindings.get(entry.get('contract_id'))}:
+            reason = 'Изменился договор. Сверьте принадлежность файла вручную.'
+        elif entry.get('contract_id') in waiting and entry['family'] == 'pdf':
+            reason = entry.get('reason') or 'Проверьте выбор источников в карточке.'
+            retry.update(dict.fromkeys(paths, bindings[entry['contract_id']]))
+        elif entry['status'] not in ('new', 'changed'):
             reason = entry.get('reason') or 'Уже в карточке'
         elif entry['family'] == 'ks6':
             reason = 'Укажите дату снимка при ручной проверке ведомости.'
@@ -130,4 +145,4 @@ def process(project, manifest, pending, client, intake, cut, guard):
                 reason = {'imported': 'Загружен', 'already': 'Уже в карточке'}.get(
                     item['status'], item.get('reason') or 'Требуется сверка документа.')
                 outcomes.update(dict.fromkeys(batch[item['id']], reason))
-    return outcomes
+    return outcomes, retry

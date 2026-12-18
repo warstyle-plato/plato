@@ -177,3 +177,39 @@ def test_negative_or_conflicting_edo_never_reaches_card(monkeypatch, tmp_path):
     reasons = [x.get('intake') for x in weekly.view(project, epoch=epoch)['pending'] if x['kind']=='discovered']
     assert len(reasons) == 5 and all('подписи' in reason for reason in reasons)
     assert not files._all_records(files._folders(project, row['id']))
+
+
+def test_same_pdf_rechecked_once_after_source_confirmation(operational):
+    provider = main.core._monitor_contract_disk_rows
+    row, = provider(PROJECT, CUT)
+    folder = '/Юрист/Учебный исполнитель/SOURCE-B/Приложения/'
+    path = folder+'annex.pdf'
+    client = Client({folder+'base.pdf': b'baseline'})
+    now = dt.datetime.fromisoformat(CUT).replace(tzinfo=dt.timezone.utc).timestamp()
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    weekly.configure(PROJECT, URL, True, '', epoch=epoch, now=now-3*weekly.INTERVAL)
+    blocked = True
+
+    def candidates(project, cut):
+        if blocked:
+            correction = row['source_correction']
+            stale = dict(correction, fresh=False, roles=dict(correction['roles'], price_token='old'))
+            return [dict(row, source_correction=stale, _disk_review_reason='Устарел источник цены')]
+        return provider(project, cut)
+
+    worker = dict(epoch=epoch, client_factory=lambda: client,
+                  intake=(candidates, main.core._monitor_contract_disk_document_commit))
+    assert weekly.run_due(now=now-2*weekly.INTERVAL, **worker) == {'checked': 1}
+    client.files[path] = stamped(pdf_for(disk.native_owner(row), 'Приложение 1'))
+    assert weekly.run_due(now=now-weekly.INTERVAL, **worker) == {'checked': 1}
+    folders = files._folders(PROJECT, operational['new'])
+    assert not client.downloads and not files._all_records(folders)
+    assert any(x.get('intake')=='Устарел источник цены' for x in weekly.view(PROJECT,epoch=epoch)['pending'])
+    blocked = False
+    assert weekly.run_due(now=now, **worker) == {'checked': 1}
+    assert client.downloads == [path]
+    assert len(files._all_records(folders, CUT)) == 1
+    assert not files._all_records(folders, '2026-11-13')
+    assert weekly.run_due(now=now+weekly.INTERVAL, **worker) == {'checked': 1}
+    assert client.downloads == [path]
+    assert len(files._all_records(folders)) == 1

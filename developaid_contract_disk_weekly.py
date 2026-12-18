@@ -625,16 +625,22 @@ def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, cl
             yield folder, bundle
 
     with guard() as (_, bundle):
-        pending = {path for path, item in bundle['state']['intake'].items() if not item['result']}
+        pending = {path: item.get('waiting_for_source') for path, item in bundle['state']['intake'].items()
+                   if not item['result'] or item.get('waiting_for_source')}
     if not pending:
         return
     with ns.namespace(project):
         cut = dt.datetime.fromtimestamp(clock(), dt.timezone.utc).date().isoformat()
-        results = auto.process(project, manifest, pending, (client_factory or disk.Client)(), intake, cut, guard)
+        results, retry = auto.process(project, manifest, pending, (client_factory or disk.Client)(), intake, cut, guard)
     with guard() as (folder, bundle):
         state = bundle['state']
         for path, reason in results.items():
-            state['intake'][path]['result'] = reason[:600]
+            item = state['intake'][path]
+            item['result'] = reason[:600]
+            if path in retry:
+                item['waiting_for_source'] = retry[path]
+            else:
+                item.pop('waiting_for_source', None)
         _write(folder/'connection.json', bundle)
 
 
