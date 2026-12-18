@@ -137,3 +137,4 @@ def test_import_form_is_present_only_in_authenticated_market_view(tmp_path, monk
     assert market.status_code == 200 and 'id="pulse-import-form"' in market.text
     assert 'id="pulse-import-form"' not in client.get("/cabinet/sales", headers=headers).text
     assert "test-admin" not in market.text
+    assert 'class="card noprint" id="pulse-import-card"' in market.text

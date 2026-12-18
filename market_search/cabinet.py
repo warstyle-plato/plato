@@ -5364,7 +5364,7 @@ def diagnostics() -> dict[str, Any]:
 
 
 PULSE_IMPORT_FORM = r"""
-<details class="card" id="pulse-import-card">
+<details class="card noprint" id="pulse-import-card">
   <summary><b>Загрузить Excel из «Пульса»</b></summary>
   <p class="muted">Месячный отчёт «Москва старая» (.xlsx). Предыдущие месяцы сохранятся.
     Если файл не пройдёт проверку, данные отчёта не изменятся.</p>
