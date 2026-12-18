@@ -226,7 +226,7 @@ def _relative_start_native_patch(record, texts, coverage):
 
 @after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('already', False) or bool(result.get('restored', False)))
 def store(project: str, row: dict, filename: str, content: bytes, *, source_policy: dict | None = None) -> dict:
-    """Keep a PDF or a direct KS2 spreadsheet, preserving source lifecycles."""
+    """Keep a PDF; optional automatic intake preserves existing source lifecycles."""
     if source_policy is not None:
         return _store_preserving_sources(project, row, filename, content, source_policy)
     return _store_core(project, row, filename, content)

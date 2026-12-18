@@ -932,7 +932,11 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
         if len(group) > 1:
             for entry in group:
                 entry.update(status='review',reason='Несколько файлов одного номера КС-2. Сверьте редакцию.')
-    body = dict(schema=SCHEMA,project_scope=view['project_scope'],cut=view['cut'],scope=view['scope'],catalog_revision=revision,entries=checked)
+    # Persist both verified spreadsheet layouts under the established act
+    # family before sealing the batch. The UI keeps its original filter.
+    staged_entries = [dict(entry, family='act_book') if entry['family'] == 'ks2'
+                      else entry for entry in checked]
+    body = dict(schema=SCHEMA,project_scope=view['project_scope'],cut=view['cut'],scope=view['scope'],catalog_revision=revision,entries=staged_entries)
     token = ns.digest(body)
     with ns.locked(project):
         save(root/'stages'/(token+'.json'),body)
@@ -967,18 +971,18 @@ def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=No
             need(COMMON in entry['kinds'] or row and row_guard(row) == entry['row_guard'], 'Реквизиты договора изменились. Повторите проверку перед применением.')
             raw = ns.read_bytes(root/'bytes'/(entry['sha256']+'.bin'),MAX_FILE)
             need(raw and len(raw) == entry['bytes'] and hashlib.sha256(raw).hexdigest() == entry['sha256'], 'Проверенный оригинал отсутствует или изменился.')
-            if entry['family'] in ('pdf', 'act_book', 'ks2'):
+            if entry['family'] in ('pdf', 'act_book'):
                 need(entry.get('source_family') == native_family(project,row), 'Состав исходных карточек изменился. Проверьте каталог заново.')
             if known(entry,hashes):
                 outcomes.append(dict(id=entry['id'],status='already',sha256=entry['sha256']))
                 continue
             # Validate the entire batch before the first native business write.
-            if entry['family'] in ('pdf', 'act_book', 'ks2'):
+            if entry['family'] in ('pdf', 'act_book'):
                 check_document(entry,raw,document_row(entry,row),project)
             else:
                 check_ks6(entry,raw,native_owner(row,execution=True))
             pending.append((entry,raw,row))
-        documents = [(entry,raw,row) for entry,raw,row in pending if entry['family'] in ('pdf', 'act_book', 'ks2')]
+        documents = [(entry,raw,row) for entry,raw,row in pending if entry['family'] in ('pdf', 'act_book')]
         books = [(entry,raw) for entry,raw,_ in pending if entry['family']=='ks6']
         baselines, carried = {}, {}
         for entry,_,_ in documents:
