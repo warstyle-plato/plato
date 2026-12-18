@@ -3573,6 +3573,9 @@ def _telegram_group_message(chat: dict[str, Any], message: dict[str, Any]) -> No
                 return
             if not answer.get("bound"):
                 _telegram_group_seen(chat, "отчёт продаж прочитан, но группа не авторизована — доступ разрешает владелец в кабинете")
+            elif answer.get("report_scope_mismatch"):
+                _telegram_group_seen(chat, "отчёт не сохранён: проект в заголовке не совпадает "
+                                     "с привязкой группы или указан неоднозначно")
             elif not answer.get("sales_project"):
                 _telegram_group_seen(chat, "отчёт продаж прочитан, но проект «"
                                      + str(answer.get("bound")) + "» не связан с отчётом "
