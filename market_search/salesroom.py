@@ -444,6 +444,9 @@ def report_in_scope(text: str, project: str, sales_project: str) -> bool:
         return " ".join(re.findall(r"[а-яa-z0-9]+", value.casefold().replace("ё", "е")))
 
     text = text or ""
+    # Multiple reports may arrive together, including flattened history.
+    if len(re.findall(r"\bотч[её]т\s+за\s+\d{1,2}\.\d{1,2}\.\d{4}", text, re.I)) > 1:
+        return False
     metric = _FIRST_METRIC.search(text)
     head = text[:metric.start()] if metric else text
     titles = list(_REPORT_TITLE.finditer(head))
@@ -456,8 +459,8 @@ def report_in_scope(text: str, project: str, sales_project: str) -> bool:
         return True
     label = name(head)
     if not label:
-        # Legacy daily reports without a project use the authorized chat.
-        return True
+        # Only an absent label may inherit the authorized chat.
+        return not head.strip()
     label = re.sub(r"^(?:жк|проект|жилой комплекс) ", "", label)
     return label in {name(project), name(sales_project)}
 
