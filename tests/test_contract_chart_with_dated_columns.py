@@ -28,7 +28,7 @@ def _body(page, top, rows):
 
 
 def pdf(marks=('10.05.26', '20.05.26', '30.05.26', '10.06.26'),segmented=False,
-        contract_number='8-ТСТ', contract_date='01.05.2026'):
+        contract_number='8-ТСТ', contract_date='01.05.2026', heading=None, divided=False, notes_ordinal=None, heading_x=392):
     document = pymupdf.open()
     page = _page(document)
     _text(page, 30, 25, f'Приложение № 2 к Договору подряда № {contract_number} от {contract_date}')
@@ -52,9 +52,17 @@ def pdf(marks=('10.05.26', '20.05.26', '30.05.26', '10.06.26'),segmented=False,
     # Printed column ordinals must not become work1 with name2.
     numbers_bottom = bottom+16
     for i in range(len(BOUNDS)-1):
-        _text(page, BOUNDS[i]+2, bottom+11, str(i+1))
+        value = notes_ordinal if notes_ordinal and i == len(BOUNDS)-2 else str(i+1)
+        _text(page, BOUNDS[i]+2, bottom+11, value)
         page.draw_line((BOUNDS[i], bottom), (BOUNDS[i], numbers_bottom), width=.5)
     page.draw_line((BOUNDS[0], numbers_bottom), (BOUNDS[-1], numbers_bottom), width=.5)
+    if heading:
+        for x in (BOUNDS[0], BOUNDS[1], BOUNDS[-1]):
+            page.draw_line((x, numbers_bottom), (x, numbers_bottom+20), width=.5)
+        if divided:
+            page.draw_line((430, numbers_bottom), (430, numbers_bottom+20), width=.5)
+        _text(page, heading_x, numbers_bottom+12, heading)
+        numbers_bottom += 20
     _body(page, numbers_bottom, [('1.1', 'Кладка тестовая А', ((0,0),(2,3)))])
     # The following page has no title, calendar or column header.
     _body(_page(document), 40, [('1.2', 'Кладка тестовая Б', ((1,3),))])
@@ -184,3 +192,76 @@ def test_invalid_or_non_monotonic_labels_keep_rows_but_never_fabricate_dates(mar
     assert [line['code'] for line in schedule['lines']] == ['1.1','1.2']
     assert all(line['start'] is None and line['finish'] is None for line in schedule['lines'])
     assert any(reason in warning for warning in schedule['warnings'])
+
+@pytest.mark.parametrize('heading,divided,expected', [
+    ('Раздел 1. Корпус 4', False, 'Раздел 1. Корпус 4'),
+    ('Раздел 2. Корпус 4', False, None),
+    ('Раздел 1. Корпус 4', True, None),
+    ('1. Монтаж в корпусе 4:', False, '1. Монтаж в корпусе 4:'),
+    ('2. Монтаж в корпусе 4:', False, None),
+    ('1. Монтаж в корпусе 4:', True, None),
+    ('1. Монтаж в корпусе 4', False, None),
+])
+def test_merged_chart_heading_requires_matching_child_and_unbroken_cell(heading, divided, expected):
+    lines = documents.read(pdf(heading=heading, divided=divided))['schedule']['lines']
+    assert [line['section'] for line in lines] == [expected, expected]
+    assert [line['code'] for line in lines] == ['1.1', '1.2']
+    assert [line['start'] for line in lines] == ['2026-05-10', '2026-05-20']
+
+
+def test_annex_section_spanning_name_and_calendar_keeps_its_full_title():
+    title = 'Прил 3.4 Раздел 1. Монтаж в корпусе 4'
+    lines = documents.read(pdf(heading=title, heading_x=245))['schedule']['lines']
+    assert [line['section'] for line in lines] == [title, title]
+
+
+def test_trailing_notes_are_not_a_calendar_period_on_either_page():
+    data = pdf(marks=('10.05.26', '20.05.26', '30.05.26', 'Примечание'), notes_ordinal='11')
+    chart = documents.read(data)['schedule']
+    assert [(r['code'], r['start'], r['finish']) for r in chart['lines']] == [
+        ('1.1', '2026-05-10', '2026-05-30'), ('1.2', '2026-05-20', '2026-05-30')]
+
+
+@pytest.mark.parametrize('marks', [('10.05.26', '', '30.05.26', 'Примечание'),
+                                   ('10.05.26', 'Примечание', '30.05.26', '10.06.26'),
+                                   ('10.05.26', '20.05.26', '30.05.26', 'Неизвестно')])
+def test_notes_do_not_hide_an_unread_calendar_date(marks):
+    chart = documents.read(pdf(marks=marks))['schedule']
+    assert all(not r['start'] and not r['finish'] for r in chart['lines'])
+
+
+@pytest.mark.parametrize('label,mark,valid', [
+    ('недель', '15.05.26', True),
+    ('недель', '', False),
+    ('смен', '15.05.26', False),
+])
+def test_week_duration_is_not_a_calendar_mark(label, mark, valid):
+    document = pymupdf.open()
+    page = _page(document)
+    _text(page, 30, 25, 'Приложение № 2 к Договору подряда № 1-Т от 01.05.2026')
+    _text(page, 30, 40, 'График производства работ')
+    bounds = (30, 60, 270, 345, 390, 430, 470)
+    for x in bounds:
+        page.draw_line((x, 60), (x, 175), width=.5)
+    for y in (60, 135, 175):
+        page.draw_line((30, y), (470, y), width=.5)
+    _text(page, 32, 75, '№')
+    _text(page, 62, 75, 'Наименование работ')
+    _text(page, 272, 75, 'Длительно')
+    _text(page, 272, 89, 'сть, ' + label)
+    for x, date in zip(bounds[3:], ('08.05.26', mark, '22.05.26')):
+        if date:
+            page.insert_text((x+15, 130), date, fontsize=7, fontname='cyr', rotate=90)
+    _text(page, 32, 151, '1.')
+    _text(page, 62, 151, 'Пробный монтаж')
+    _text(page, 272, 151, '2')
+    page.draw_rect(pymupdf.Rect(345, 135, 430, 175), color=None, fill=BLUE)
+    line, = documents.read(document.tobytes())['schedule']['lines']
+    assert (line['start'], line['finish']) == (('2026-05-08', '2026-05-15') if valid else (None, None))
+    assert line.get('quantity') is None
+
+
+def test_divided_title_does_not_fall_back_to_truncated_name():
+    data = pdf(heading='Раздел 2. Монтаж в корпусе 4', heading_x=245, divided=True)
+    lines = documents.read(data)['schedule']['lines']
+    assert [(line['code'], line['section']) for line in lines] == [('1.1', None), ('1.2', None)]

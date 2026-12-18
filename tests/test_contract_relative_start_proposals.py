@@ -127,7 +127,7 @@ def test_changed_protected_source_or_proposal_cannot_be_current(mutation):
 def test_component_epoch_is_separate_and_old_human_source_intent_is_unchanged():
     _,record,marker=owned();before=copy.deepcopy(record)
     record[start.FIELD]=marker
-    assert documents.READER_VERSION==18 and documents.GPR_READER_VERSION==2 and documents.RELATIVE_GPR_READER_VERSION==2
+    assert documents.READER_VERSION==18 and documents.GPR_READER_VERSION==3 and documents.RELATIVE_GPR_READER_VERSION==2
     assert gpr._candidate(record)==gpr._candidate(before)
     assert gpr.read_source_preimage(record)==gpr.read_source_preimage(before)
     history=[{'action':'anchor','source':{'sha256':record['sha256']},'handover_date':'2038-01-01','advance_date':'2037-01-01'}]

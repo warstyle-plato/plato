@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import json
 import re
@@ -236,6 +238,7 @@ def parse_daily_report(text: str) -> dict[str, Any]:
     }
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_daily_report(project: str, text: str, taken_at: Any) -> dict[str, Any]:
     day = _day(taken_at)
     parsed = parse_daily_report(text)
@@ -366,6 +369,7 @@ def read_telegram_export(raw: str) -> list[tuple[str, str]]:
     return reader.rows
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def store_telegram_export(project: str, raw: str) -> dict[str, Any]:
     """Внести в проект все сводки выгрузки. Разбор и хранение — те же.
 
@@ -431,6 +435,7 @@ def declared_parties(project: str) -> list[dict[str, Any]]:
             and str(row.get("name") or "").strip()] if isinstance(got, dict) else []
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def declare_party(project: str, name: str, author: str,
                   remove: bool = False) -> list[dict[str, Any]]:
     """Добавить (или убрать) подрядчика проекта, названного руками."""

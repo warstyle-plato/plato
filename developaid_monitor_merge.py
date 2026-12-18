@@ -27,6 +27,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import fcntl
 import hashlib
@@ -161,6 +163,7 @@ def _combine(source: Path, target: Path, source_root: Path, target_root: Path) -
     _write(target, json.dumps(mine, ensure_ascii=False))
 
 
+@after_source_write(project_position=None, project_keyword=None, success=lambda result: bool(result.get('applied', False)))
 def merge(source: str, target: str, author: str, apply: bool = False,
           now: datetime.datetime | None = None) -> dict[str, Any]:
     """Свести проект ``source`` в ``target``; без ``apply`` — только показать план."""

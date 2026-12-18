@@ -14,6 +14,16 @@ import management_contour
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend_reports"
+_REPORT_ICON_FILES = {size: f'reports-v1-{size}.png' for size in (180, 192, 512)}
+# Keep the old fixed URLs usable by browsers with the previous installed shell.
+_REPORT_ICON_ALIASES = {'icon-192.png': _REPORT_ICON_FILES[192],
+                        'icon-512.png': _REPORT_ICON_FILES[512],
+                        'maskable-512.png': _REPORT_ICON_FILES[512]}
+# Build paths only from this server-owned inventory, before reading any request.
+_REPORT_ICON_PATHS = {name: FRONTEND / 'icons' / name
+                      for name in _REPORT_ICON_FILES.values()}
+_REPORT_ICON_PATHS.update({alias: _REPORT_ICON_PATHS[target]
+                           for alias, target in _REPORT_ICON_ALIASES.items()})
 _DESTINATIONS = {str(link["href"]): link for role in management_contour.ROLES
                  for link in role["links"]}
 SECTIONS = (
@@ -73,7 +83,7 @@ def enhance(page: str, current: str) -> str:
             '<meta name="apple-mobile-web-app-capable" content="yes">'
             '<meta name="apple-mobile-web-app-status-bar-style" content="default">'
             '<meta name="apple-mobile-web-app-title" content="Отчёты">'
-            '<link rel="apple-touch-icon" href="/reports/icons/icon-192.png">'
+            '<link rel="apple-touch-icon" sizes="180x180" href="/reports/icons/reports-v1-180.png">'
             '<link rel="stylesheet" href="/reports/assets/app.css">'
             '<link rel="stylesheet" href="/reports/assets/workspace.css">'
             + ('<link rel="stylesheet" href="/reports/assets/budget.css">'
@@ -113,9 +123,9 @@ def install(app: FastAPI, core) -> None:
             'start_url': '/reports/', 'scope': '/', 'display': 'standalone',
             'background_color': '#ffffff', 'theme_color': '#171a20', 'lang': 'ru',
             'categories': ['business', 'productivity'],
-            'icons': [{'src': f'/reports/icons/icon-{size}.png', 'sizes': f'{size}x{size}',
+            'icons': [{'src': f'/reports/icons/{_REPORT_ICON_FILES[size]}', 'sizes': f'{size}x{size}',
                        'type': 'image/png', 'purpose': 'any'} for size in (192, 512)]
-                     + [{'src': '/reports/icons/maskable-512.png', 'sizes': '512x512',
+                     + [{'src': f'/reports/icons/{_REPORT_ICON_FILES[512]}', 'sizes': '512x512',
                          'type': 'image/png', 'purpose': 'maskable'}],
             'shortcuts': [{'name': title, 'url': '/reports/?section=' + key}
                           for key, _href, _label, title, _access in SECTIONS],
@@ -136,10 +146,10 @@ def install(app: FastAPI, core) -> None:
 
     @app.get('/reports/icons/{name}', include_in_schema=False)
     def reports_icon(name: str) -> FileResponse:
-        if name not in {'icon-192.png', 'icon-512.png', 'maskable-512.png'}:
+        path = _REPORT_ICON_PATHS.get(name)
+        if path is None:
             raise HTTPException(404, 'Иконка не найдена')
-        return FileResponse(ROOT / 'frontend_v2' / 'icons' / name,
-                            media_type='image/png', headers=_NO_CACHE)
+        return FileResponse(path, media_type='image/png', headers=_NO_CACHE)
 
     @app.get('/reports/sw.js', include_in_schema=False)
     def reports_worker() -> Response:
@@ -147,6 +157,8 @@ def install(app: FastAPI, core) -> None:
         digest = hashlib.sha256()
         for name in ('executive.html', 'executive.js', 'executive.css', 'app.js', 'app.css', 'workspace.css', 'budget.js', 'budget.css', 'offline.html', 'sw.js'):
             digest.update((FRONTEND / name).read_bytes())
+        for name in _REPORT_ICON_FILES.values():
+            digest.update((FRONTEND / 'icons' / name).read_bytes())
         source = (FRONTEND / 'sw.js').read_text(encoding='utf-8')
         source = source.replace('__REPORTS_BUILD__', json.dumps(core.VERSION + '-' + digest.hexdigest()[:12]))
         return Response(source, media_type='application/javascript',

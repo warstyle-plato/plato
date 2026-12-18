@@ -215,3 +215,19 @@ def test_composition_only_refresh_keeps_native_price_approval_and_reader_witness
     assert identity.document_evidence(fresh,sha)==evidence
     assert {k:v for k,v in fresh.items()if k!='estimate_composition'}==old
     assert journal.load(PROJECT)==before
+
+
+def test_editor_uses_the_graph_of_the_declared_set_even_when_an_annex_precedes_it():
+    docs = records()
+    chart = docs.pop(1)
+    docs.insert(3, chart)
+    assert [s for _, _, _, s in files._in_force(docs)] == [chart] * 3
+    # Incomplete composition and unrelated amendments cannot look forward.
+    assert next(files._in_force(docs[:-1]))[-1] is None
+    other = dict(chart, agreement=dict(AGREEMENT, number='3'))
+    assert next(files._in_force([*docs[:3], other, docs[-1]]))[-1] is None
+    duplicate = dict(chart, sha256='f' * 64)
+    assert next(files._in_force([*docs, duplicate]))[-1] is None
+    for guard in (dict(gpr_pending=True), dict(gpr_status='conflicting_edition'),
+                  dict(withdrawal_observed='2026-11-02')):
+        assert next(files._in_force([*docs[:3], dict(chart, **guard), docs[-1]]))[-1] is None

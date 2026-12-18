@@ -5,6 +5,8 @@ selected execution, qualified price and existing legal-document owners.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import copy
 
@@ -235,6 +237,7 @@ def preview(project, raw_ids, cut, *, canonical_source_token, execution_token, p
     return checked
 
 
+@after_source_write(project_position=0, project_keyword='project')
 @store.in_namespace
 def confirm(project, raw_ids, cut, *, expected_revision, expected_decision_head, inventory_sha256,
             preview_sha256, source_tokens, canonical_source_token, execution_token, price_token,

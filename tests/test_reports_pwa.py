@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import developaid_reports_access as access
-from developaid_reports_pwa import SECTIONS, app_url
+from developaid_reports_pwa import FRONTEND, SECTIONS, app_url
 
 VIEW = 'pwa-viewer-test-password'
 USER = 610001
@@ -26,7 +26,9 @@ def client(monkeypatch, tmp_path):
     import main_registry
     monkeypatch.setattr(main_registry.core,'_PROJECTS_DIR',tmp_path/'projects')
     monkeypatch.setattr(main_registry.core,'_MO_CALC_API_URL','')
-    return TestClient(main_registry.app, base_url='https://testserver')
+    from tests.reports_app_fixture import installed_reports_client
+    with installed_reports_client(main_registry.app, main_registry.core, monkeypatch) as viewer:
+        yield viewer
 
 
 def test_installation_metadata_points_to_the_viewer(client):
@@ -34,6 +36,8 @@ def test_installation_metadata_points_to_the_viewer(client):
     assert response.status_code == 200
     manifest = response.json()
     assert manifest['display'] == 'standalone'
+    assert manifest['short_name'] == 'Отчёты'
+    assert all('/reports/icons/reports-v1-' in item['src'] for item in manifest['icons'])
     assert manifest['scope'] == '/'
     assert manifest['id'] == manifest['start_url'] == '/reports/'
     assert [item['url'] for item in manifest['shortcuts']] == ['/reports/?section=' + key for key in ('report','gpr','budget','sales','market')]
@@ -45,6 +49,14 @@ def test_installation_metadata_points_to_the_viewer(client):
     page = client.get('/reports/')
     assert page.status_code == 200 and 'Войти через Telegram' in page.text
     assert 'id="reportsPassword"' not in page.text
+    assert 'name="apple-mobile-web-app-title" content="Отчёты"' in page.text
+    touch = '/reports/icons/reports-v1-180.png'
+    assert f'rel="apple-touch-icon" sizes="180x180" href="{touch}"' in page.text
+    assert Image.open(BytesIO(client.get(touch).content)).size == (180, 180)
+    new = client.get('/reports/icons/reports-v1-192.png')
+    legacy = client.get('/reports/icons/icon-192.png')
+    assert new.content == legacy.content
+    assert touch in client.get('/reports/sw.js').text
     for secret in ('pwa-admin-test-password','pwa-market-test-password',VIEW):
         assert secret not in page.text
 
@@ -71,6 +83,32 @@ def test_public_assets_are_strict_and_worker_is_revalidated(client):
     assert worker.headers['cache-control'] == 'no-cache'
 
 
+@pytest.mark.parametrize(('name', 'filename'), [
+    ('reports-v1-180.png', 'reports-v1-180.png'),
+    ('reports-v1-192.png', 'reports-v1-192.png'),
+    ('reports-v1-512.png', 'reports-v1-512.png'),
+    ('icon-192.png', 'reports-v1-192.png'),
+    ('icon-512.png', 'reports-v1-512.png'),
+    ('maskable-512.png', 'reports-v1-512.png'),
+])
+def test_report_icons_serve_the_fixed_file_for_each_supported_name(client, name, filename):
+    response = client.get('/reports/icons/' + name)
+    assert response.status_code == 200
+    assert response.content == (FRONTEND / 'icons' / filename).read_bytes()
+    assert response.headers['content-type'] == 'image/png'
+    assert response.headers['cache-control'] == 'no-cache'
+    assert response.headers['x-content-type-options'] == 'nosniff'
+
+
+@pytest.mark.parametrize('name', [
+    'reports-v1-181.png', 'reports-v1.svg', 'main.py',
+    '%2e%2e%2fmain.py', '%2fetc%2fpasswd', '..%5cmain.py',
+    '%252e%252e%252fmain.py', 'reports-v1-192.png%00',
+])
+def test_report_icons_reject_unknown_and_path_like_names(client, name):
+    assert client.get('/reports/icons/' + name).status_code == 404
+
+
 @pytest.fixture
 def snapshot_app(client,monkeypatch,tmp_path):
     import main_registry
@@ -94,7 +132,7 @@ def snapshot_app(client,monkeypatch,tmp_path):
             'file_name': 'Учебная финмодель.xlsx', 'taken_at': '2026-10-01',
             'uploaded_at': '2026-10-02T12:00:00+03:00', 'source_sha256': hashlib.sha256(model).hexdigest()}))
     calls=[]
-    def build(project, period, date, *, executive_photos=False):
+    def build(project, period, date, *, executive_photos=False, cache_failures=None):
         calls.append((project,period,date))
         value=copy.deepcopy(built)
         value.update(project=project,kind=period,end=date)
@@ -118,6 +156,10 @@ def snapshot_app(client,monkeypatch,tmp_path):
     granted=client.post('/access/admin/reports',json={
         'key':'pwa-admin-test-password','chat':USER,'allowed':True})
     assert granted.status_code==200
+    # The installed cache requires a complete image identity. Set it after
+    # generated source setup, before any viewer read, so setup-time refreshes
+    # cannot race the renderer/provider stubs installed above.
+    monkeypatch.setattr(main_registry.core,'COMMIT','a' * 40)
     return client.app,calls,built,PROJECT
 
 
@@ -347,7 +389,12 @@ def test_finance_tile_opens_preloaded_native_model_and_owned_excel(snapshot_app)
         expect(page.locator('#reportsFinanceContent [data-finance-metric=profit]')).to_contain_text('−15 250 ₽')
         expect(page.locator('#reportsFinanceSource')).to_contain_text('01.10.2026')
         expect(page.locator('#reportsNavigation a')).to_have_count(5)
-        page.get_by_text('Эффективность модели',exact=True).click()
+        efficiency=page.get_by_text('Эффективность модели',exact=True)
+        expect(efficiency).to_be_hidden()
+        page.locator('#reportsFinanceContent .executive-finance-highlights > summary').focus()
+        page.keyboard.press('Enter')
+        expect(efficiency).to_be_visible()
+        efficiency.click()
         expect(page.locator('[data-finance-metric=irr_equity]')).to_contain_text('17,2%')
         assert not requests and len(calls)==1
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -357,7 +404,7 @@ def test_finance_tile_opens_preloaded_native_model_and_owned_excel(snapshot_app)
         expect(page.locator('#reportsFinanceModel')).to_be_visible()
         assert not requests
         with page.expect_download() as downloaded:
-            page.get_by_role('button',name='Открыть файл Excel',exact=True).click()
+            page.get_by_role('button',name='Открыть исходный файл Excel',exact=True).click()
         download=downloaded.value
         assert download.suggested_filename=='Учебная финмодель.xlsx'
         assert hashlib.sha256(Path(download.path()).read_bytes()).digest()==hashlib.sha256(original).digest()
@@ -442,4 +489,43 @@ def test_telegram_account_waits_for_admin_checkbox_and_revocation_clears_open_ap
         expect(page.locator('#reportsFinanceContent')).to_be_empty()
         expect(page.locator('#reportsCommentaryItems')).to_be_empty()
         assert not page.evaluate('localStorage.length || sessionStorage.length')
+        browser.close()
+
+
+def test_mobile_pending_snapshot_can_be_cancelled_and_times_out(snapshot_app):
+    from playwright.sync_api import sync_playwright, expect
+    import browser_launch
+    from tests.browser import serve
+
+    app, _, _, _ = snapshot_app
+    with serve(app, 18764) as base, sync_playwright() as p:
+        browser = browser_launch.launch(p, args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        _sign_in(page, base, expect)
+        page.get_by_role('button', name='Сменить параметры', exact=True).click()
+        page.route('**/reports/api/snapshot', lambda route: route.fulfill(
+            status=202, json={'pending': True, 'ticket': 'test-ticket'}))
+        page.route('**/reports/api/result', lambda route: route.fulfill(
+            status=202, json={'pending': True, 'ticket': 'test-ticket'}))
+
+        page.get_by_role('button', name='Загрузить', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
+        page.get_by_role('button', name='Вернуться к параметрам', exact=True).click()
+        expect(page.locator('#reportsContext')).to_be_visible()
+        expect(page.locator('#reportsLoading')).to_be_hidden()
+        expect(page.locator('#reportsNavigation')).to_be_hidden()
+
+        page.clock.install()
+        page.get_by_role('button', name='Загрузить', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
+        page.clock.fast_forward(120001)
+        expect(page.locator('#reportsLoadingMessage')).to_have_text(
+            'Отчёт ещё готовится на сервере. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.')
+        expect(page.locator('#reportsFailure')).to_be_hidden()
+        expect(page.locator('#reportsCancelLoading')).to_be_visible()
+        page.clock.fast_forward(480000)
+        expect(page.locator('#reportsFailureMessage')).to_contain_text('за десять минут')
+        expect(page.locator('#reportsContext')).to_be_visible()
+        expect(page.locator('#reportsLoading')).to_be_hidden()
+        expect(page.locator('#reportsNavigation')).to_be_hidden()
         browser.close()

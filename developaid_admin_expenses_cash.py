@@ -46,9 +46,8 @@ def total(values):
 
 
 def fm_budget(data, meta=None):
-    from openpyxl import load_workbook
     from openpyxl.utils.cell import coordinate_from_string,column_index_from_string
-    leaves,headers,units=source._cells(data)
+    leaves,headers,units,parent_tax=source._cells(data,include_parent_tax=True)
     import developaid_finance_units as finance_units
     resolved=finance_units.resolve(units,meta,hashlib.sha256(data).hexdigest())
     declaration=(meta if isinstance(meta,dict) else {}).get('money_unit')
@@ -61,17 +60,14 @@ def fm_budget(data, meta=None):
     sums={k:total(number(r['cells'][k]['cached_value']) for r in leaves) for k in ('total','fact','plan')}
     columns={k:column_index_from_string(coordinate_from_string(ref)[0])-1 for k,ref in headers.items()}
     parent=None;tax=[];all_tax_codes=[]
-    with contextlib.closing(load_workbook(io.BytesIO(data),read_only=True,data_only=True,keep_links=False)) as book:
-        sheet=book['cf_1_new']
-        for index,cells in enumerate(sheet.iter_rows(max_col=max(2,*columns.values())+1),1):
-            code=str(cells[2].value or '').strip().rstrip('.')
-            if code!='2.4' and not(code=='2.4.5' or code.startswith('2.4.5.')):continue
-            row={'code':code,'row':index,'cells':{k:f'{coordinate_from_string(headers[k])[0]}{index}' for k in columns},
-                 **{k:scalar(number(source._raw(cells[c])['cached_value'])*factor) if number(source._raw(cells[c])['cached_value']) is not None else None for k,c in columns.items()}}
-            if code=='2.4':
-                if parent is not None:raise source.SourceProblem('codes_ambiguous')
-                parent=row
-            else:tax.append(row);all_tax_codes.append(code)
+    for item in parent_tax:
+        code=item['code']
+        row={'code':code,'row':item['row'],'cells':{k:item['cells'][k]['cell'] for k in columns},
+             **{k:scalar(number(item['cells'][k]['cached_value'])*factor) if number(item['cells'][k]['cached_value']) is not None else None for k in columns}}
+        if code=='2.4':
+            if parent is not None:raise source.SourceProblem('codes_ambiguous')
+            parent=row
+        else:tax.append(row);all_tax_codes.append(code)
     tax_leaves=[r for r in tax if not any(c.startswith(r['code']+'.') for c in all_tax_codes)]
     tax_known=len(set(all_tax_codes))==len(all_tax_codes)
     taxes={k:(scalar(total(number(r[k]) for r in tax_leaves)) if tax_leaves else 0.0) if tax_known else None for k in sums}
@@ -365,6 +361,8 @@ def for_project(project,cut):
         except Exception:result['classification_audit'] = {'state':'diagnostic_unavailable','financial_acceptance':False}
         return result
     except Exception:
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('admin_cash_source')
         return {'state':'missing','budget':None,'paid_observed_net':None,'balance_after_observed_payments':None,
             'observed_overspend':None,'remaining_need':None,'financial_acceptance':False,
             'warning':'Расчёт АХР по сохранённым источникам не получен. Обновите просмотр; повторная загрузка файлов не требуется.'}

@@ -1,6 +1,8 @@
 """An explicit owner-declared storage unit belongs to exact saved FM bytes."""
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import copy
 import datetime as dt
 import hashlib
@@ -20,8 +22,15 @@ def metadata(path):
         return {}
     try:
         value = json.loads(path.with_name('finance_meta.json').read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_unit_metadata')
+        return {}
+    if not isinstance(value, dict):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_unit_metadata')
     return value if isinstance(value, dict) else {}
 
 
@@ -44,6 +53,7 @@ def resolve(header, meta, source_sha256):
                 header_evidence=copy.deepcopy(header), declaration=copy.deepcopy(declaration))
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def configure(project, unit='', *, expected_source_sha256=''):
     import developaid_monitor as monitor
     import developaid_finance_allocations as allocations
@@ -67,7 +77,14 @@ def configure(project, unit='', *, expected_source_sha256=''):
             declaration = dict(unit=unit, basis='owner_declaration', source_sha256=digest,
                 recorded_at=dt.datetime.now(dt.timezone.utc).isoformat())
             meta.update(source_sha256=digest, money_unit=declaration)
-            versions._atomic(path.with_name(monitor.FINANCE_META),
-                             json.dumps(meta, ensure_ascii=False).encode())
+            _commit_unit_declaration(project, path.with_name(monitor.FINANCE_META),
+                                     json.dumps(meta, ensure_ascii=False).encode())
         return dict(source_sha256=digest, money_unit=meta.get('money_unit'),
                     file_name=meta.get('file_name') or 'finance.xlsx', taken_at=meta.get('taken_at'))
+
+
+@after_source_write(project_position=0, project_keyword='project')
+def _commit_unit_declaration(project, path, data):
+    """Record only an actual declaration write; configure owns the lock scope."""
+    import developaid_schedule_versions as versions
+    return versions._atomic(path, data)

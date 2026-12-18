@@ -184,3 +184,184 @@ def test_a_name_only_starting_alike_is_not_the_same_line():
                             "(В-3) Витраж из алюминиевого профиля")
     assert not links._same_name("(В-3) Витражная система", "(В-8) Витражная система")
     assert not links._same_name("", "Витражная система")
+
+
+def test_stage_requires_dates_and_unique_heading_and_never_uses_procurement():
+    title = 'Раздел 8. Станция охлаждения'
+    estimate = {'positions': [_position('20', 'Насос', title)]}
+    line = _line('9', title)
+    item, = links.propose(estimate, {'lines': [line]})['positions']
+    assert item['status'] == 'review' and not item['lines']
+    assert item['source_candidates'][0]['code'] == '9'
+    dated = _line('9', title, '2026-03-01', '2026-03-20')
+    for lines in [[dated, dict(dated, code='10')], [dict(dated, relative_anchor_kind='paid_advance')],
+                  [dated, _line('9.1', 'Другая работа')]]:
+        item, = links.propose(estimate, {'lines': lines})['positions']
+        assert not item['lines'] and not item.get('section_match')
+    assert not links.propose(estimate, {'lines': [dated]}, agreement=True)['positions'][0]['lines']
+
+
+def test_stage_keeps_separate_insulation_work():
+    title = 'Раздел 2. Станция охлаждения'
+    lines = [_line('3', title, '2026-03-01', '2026-03-20'),
+             dict(_line('3.1', 'Теплоизоляционные работы.', '2026-03-15', '2026-03-19'), parent=None)]
+    positions = [_position('20', name, title) for name in ('Насос', 'Теплоизоляция', 'Гидроизоляция')]
+    items = links.propose({'positions': positions}, {'lines': lines})['positions']
+    assert [i['lines'][0]['code'] for i in items[:2]] == ['3', '3.1']
+    assert items[2]['status'] == 'review' and not items[2]['lines']
+
+
+def test_relative_section_describes_printed_days_without_assigning_a_date():
+    title = 'Раздел 8. Станция охлаждения'
+    estimate = {'positions': [_position('20', 'Насос', title)]}
+    bar = {'start_day': 8, 'finish_day': 21}
+    line = dict(_line('9', title), relative_anchor_kind='signed_site_handover', relative_segments=[bar])
+    schedule = dict(calendar_basis='relative', relative_unit='day', relative_origin_required=True, lines=[line])
+    item, = links.propose(estimate, schedule)['positions']
+    assert item['status'] == 'review' and not item['lines']
+    assert 'Дни 8–21' in item['reason'] and 'Начало общей шкалы не подтверждено' in item['reason']
+    for segments in ([], [bar, bar], [dict(bar, finish_day=2)]):
+        line['relative_segments'] = segments
+        assert 'Дни ' not in links.propose(estimate, schedule)['positions'][0]['reason']
+
+
+def test_kit_with_extra_component_requires_scope_review():
+    name = "Насосная станция в составе: насос и бак - 1 шт."
+    line = _line("8", name, "2026-03-10", "2026-03-14")
+
+    def match(description):
+        estimate = {"positions": [_position("8", description)]}
+        return links.propose(estimate, {"lines": [line]})["positions"][0]
+
+    base = match(name)
+    assert "scope_diagnostic" not in base
+    assert "scope_diagnostic" not in match(name + " - 1 комплект")
+    extra = match(name + " - шкаф управления - 1 шт.")
+    assert extra["status"] == "review" and not extra["lines"]
+    assert "шкаф управления" in extra["reason"]
+    assert extra["kit_review"] is True
+    assert "10.03.2026–14.03.2026" in extra["reason"]
+    assert not extra["suggested"]
+    other = _position("8", name + " - шкаф управления", "Корпус 2")
+    mismatch, = links.propose({"positions": [other]}, {"lines": [dict(line, section="Корпус 1")]})["positions"]
+    assert mismatch["status"] == "review" and "10.03.2026" not in mismatch["reason"]
+    line["segments"] = [dict(start="2026-03-10", finish="2026-03-11"),
+                        dict(start="2026-03-13", finish="2026-03-14")]
+    assert "10.03.2026–14.03.2026" not in match(name + " - шкаф управления")["reason"]
+    line.update(segments=[], finish=None)
+    assert "10.03.2026" not in match(name + " - шкаф управления")["reason"]
+
+
+def test_identical_room_heading_with_different_number_requires_review():
+    title = 'Устройство стен (помещение № 21, 22)'
+    work = _facade_position('7.4.1', 'Покраска', '', dict(number='7.4', name=title))
+    extra = _facade_position('7.2.1', 'Такелаж', '', dict(number='7.2', name='Сопутствующие работы'))
+    line = _line('7.2', title, '2026-01-01', '2026-01-15')
+
+    def review(*lines):
+        return links.propose({'positions': [work, extra]}, {'lines': list(lines)}, agreement=True)['positions']
+
+    wall, rigging = review(line)
+    assert wall['status'] == 'review' and wall['suggested'] == ['7.2'] and not wall['lines']
+    assert not rigging['suggested'] and not rigging['lines'] and title in rigging['reason']
+    for lines in ([dict(line, name=title.replace('22', '23'))], [line, dict(line, code='7.3')],
+                  [dict(line, finish=None)], [line, line]):
+        assert not review(*lines)[0]['suggested']
+
+
+def test_missing_heading_only_suggests_unique_floor_and_keeps_ranges_for_review():
+    def check(floor, *extra, side="Надземная", agreement=False):
+        pos = _position("91", f"Устройство стен {floor} этажа", f"Корпус 2. {side} часть")
+        schedule = {"lines": SCHEDULE["lines"] + list(extra)}
+        item = links.propose({"positions": [pos]}, schedule, agreement=agreement)["positions"][0]
+        assert item["status"] == "review" and not item["lines"]
+        return item
+
+    second = _line("4.1.2", "Устройство стен 2-го этажа", "2026-03-11", "2026-03-20")
+    assert check("1-го", second)["suggested"] == ["4.1.1"]
+    assert check("1-го", second, agreement=True)["suggested"] == ["4.1.1"]
+    assert not check("1-го", dict(second, name="Устройство стен 1-го этажа"))["suggested"]
+    assert not check("1-го", side="Подземная")["suggested"]
+    assert not check("1-2").get("source_candidates")
+    assert not check("1-2", dict(second, finish=None)).get("source_candidates")
+    group = check("1-2", second)
+    assert not group["suggested"]
+    assert [line["code"] for line in group["source_candidates"]] == ["4.1.1", "4.1.2"]
+    assert "распределение" in group["reason"]
+
+
+def test_glazing_joint_insulation_does_not_inherit_facade_waterproofing_dates():
+    position = _facade_position("9.2.3", "Изоляция примыканий витража", "Корпус 1",
+                                {"number": "9.2", "name": "Витражная система"})
+    schedule = {"lines": [_facade("5.3", "Штукатурка фасада с гидроизоляцией", "Корпус 1")]}
+    result, = links.propose({"positions": [position]}, schedule)["positions"]
+    assert result["lines"] == [] and result["status"] == "review"
+    assert "витраж" in result["reason"]
+    schedule["lines"].append(_facade("9.2", "Витражная система", "Корпус 1"))
+    result, = links.propose({"positions": [position]}, schedule)["positions"]
+    assert [line["code"] for line in result["lines"]] == ["9.2"]
+
+
+def test_renumbered_glazing_group_only_suggests_same_specification_and_section():
+    section = "Корпус 8 этаж 2-6"
+    title = "(В-9) Витражная система алюминиевая с заполнением 4 -16 мм"
+    heading = "Монтаж светопрозрачных конструкций"
+    position = dict(number="5.4.2", name="В-9. Остекление рамы", section=section,
+                    group=dict(number="5.4", name=title))
+    line = dict(_line("7.3", title.replace("-16", "- 16"), "2026-03-01", "2026-03-15"), section=section)
+
+    def review(rows, item=position, parent=heading):
+        estimate = {"positions": [item], "structure": [dict(number="5", name=parent, before_position=0)]}
+        return links.propose(estimate, {"lines": [_line("7", heading), *rows]})["positions"][0]
+
+    result = review([line])
+    assert result["status"] == "review" and result["lines"] == []
+    assert result["suggested"] == ["7.3"]
+    joint = review([line], dict(position, name="В-9. Изоляция витража"))
+    assert joint["kind"] is None and joint["suggested"] == ["7.3"]
+    for change in (dict(name=title.replace("16", "18")), dict(section="Корпус 8 этаж 2-7"),
+                   dict(section="Корпус 9 этаж 2-6"), dict(finish=None), dict(parent="8")):
+        assert not review([{**line, **change}])["suggested"]
+    assert not review([line, dict(line, code="7.4")])["suggested"]
+    assert not review([line], parent="Монтаж перегородок")["suggested"]
+    assert not review([line], dict(position, name="В-9 (блок). Остекление"))["suggested"]
+    assert not review([line], dict(position, name="В-90. Остекление"))["suggested"]
+
+
+def test_window_insulation_needs_a_window_schedule():
+    positions = [_facade_position("5.1.2", "Изоляция примыканий", "Корпус 1",
+                                  {"number": "5.1", "name": name})
+                 for name in ("Оконный блок", "(В-2 окно) Оконная система")]
+    schedule = {"lines": [_facade("9.1", "Штукатурка фасада с гидроизоляцией", "Корпус 1")]}
+    items = links.propose({"positions": positions}, schedule, agreement=True)["positions"]
+    assert all(item["status"] == "review" and not item["lines"] and "окна" in item["reason"]
+               for item in items)
+
+
+def test_floor_range_never_expands_to_the_whole_building_or_the_last_floor():
+    import developaid_contract_link_choices as decisions
+
+    def proposal(text, *extra):
+        estimate = dict(positions=[_position("91", "Устройство стен " + text, OVER)])
+        return links.propose(estimate, dict(lines=SCHEDULE["lines"] + list(extra)))
+
+    third = _line("3.1.5", "Возведение вертикальных конструкций 3-го этажа", "2026-03-22", "2026-03-31")
+    schedule = dict(lines=SCHEDULE["lines"]+[third])
+    for text in ("2-3 этажа", "2 – 3 этажа", "2 и 3 этажа"):
+        result = proposal(text, third)
+        item, = result['positions']
+        assert [row['code'] for row in item['lines']] == ['3.1.3', '3.1.5']
+        assert item['status'] == 'proposed' and item['assumption'] == links.SHARE_ASSUMPTION
+        assert abs(sum(row['share'] for row in item['lines'])-1) < 1e-9
+        prior = decisions.decide(item, schedule, ['3.1.1','3.1.3','3.1.5'], None, '2026-03-01')
+        selected = decisions.apply(proposal(text, third), {item['key']:prior}, schedule)['positions'][0]
+        assert selected['status'] == 'confirmed' and len(selected['lines']) == 3
+        prior['chosen'] = False
+        corrected = decisions.apply(result, {item['key']:prior}, schedule)['positions'][0]
+        assert corrected['status'] == 'proposed' and 'этажей' in corrected['carry']
+        assert [row['code'] for row in corrected['lines']] == ['3.1.3','3.1.5']
+    for result in (proposal('2-3 этажа'), proposal('3-2 этажа', third),
+                   proposal('2-3 этажа', third, dict(third, code='3.1.6')),
+                   proposal('2-3 этажа', dict(third, finish=None))):
+        item, = result['positions']
+        assert item['status'] == 'review' and not item['lines']

@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import io
 import json
@@ -26,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import developaid_actuals as actuals
+import developaid_monthly_budget_cache as budget_cache
 import developaid_monitor as monitor
 
 _MONTHS = {name: number for number, name in enumerate(
@@ -165,6 +168,7 @@ def _month_header(rows: list[list[Any]]) -> tuple[int | None, list[tuple[int, st
     return None, []
 
 
+@budget_cache.cached
 def read_budget(data: bytes) -> dict[str, Any]:
     """Разобрать план-факт БДДС: план и факт нужных строк по месяцам.
 
@@ -283,6 +287,7 @@ def read_budget(data: bytes) -> dict[str, Any]:
                                  if article["key"] not in article_rows]}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def store_budget(project: str, data: bytes, taken_at: Any,
                  filename: str = "") -> dict[str, Any]:
     """Положить план-факт БДДС снимком на дату загрузки."""
@@ -388,6 +393,7 @@ def list_budgets(project: str) -> dict[str, Any]:
     return {"files": files, "removed": removed}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def remove_budget(project: str, name: str) -> dict[str, Any]:
     """Убрать ошибочно загруженный бюджет из расчёта: файл уходит в `.removed/`, не стирается."""
     folder = monitor._project_dir(project) / "budget"
@@ -406,6 +412,7 @@ def remove_budget(project: str, name: str) -> dict[str, Any]:
     return list_budgets(project)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def restore_budget(project: str, name: str) -> dict[str, Any]:
     """Вернуть убранный бюджет; его время загрузки — прежнее, из журнала."""
     folder = monitor._project_dir(project) / "budget"

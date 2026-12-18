@@ -7,6 +7,8 @@ after the reserve is exhausted does the model report uncovered financing.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime
 import io
 import json
@@ -56,9 +58,15 @@ def _stored_funding_source(project: str, path: Path) -> dict[str, Any]:
     else:
         try:
             meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            meta = {}
         except (OSError, ValueError):
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('funding_source_metadata')
             meta = {}
         if not isinstance(meta, dict):
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('funding_source_metadata')
             meta = {}
     day = _source_day(meta.get("taken_at"))
     root = monitor._project_dir(project)
@@ -304,6 +312,8 @@ def _finance_for_cut(project: str, cut: Any = "") -> dict[str, Any]:
         selected_cut = monitor._day(day)
         sha = (model.get("budget_composition") or {}).get("source_sha256")
         if sha and meta.get("source_sha256") and sha != meta["source_sha256"]:
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('finance_source_pair')
             return {"known": False, "reason": "Версия финансовой модели изменилась; суммы и дата источника не совпадают."}
         if version is not None and selected_cut is not None and version > selected_cut:
             return {"known": False,
@@ -2015,7 +2025,11 @@ def _unspent(project: str, rss: Path, estimate: dict[str, Any],
         register = None
     try:
         contracts = actuals.read_contracts(rss)
-    except Exception:  # noqa: BLE001 — листа договоров в РСС может не быть
+    except KeyError:  # an absent optional worksheet remains qualified absence
+        contracts = None
+    except Exception:  # noqa: BLE001
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('funding_contract_register')
         contracts = None
     needy = [row for row in (waterfall.get("articles") or [])
              if float(row.get("unfunded_take") or 0.0) > 0]
@@ -2173,6 +2187,8 @@ def _funding_risk(project: str, rss: Path, cut: datetime.date, view: dict[str, A
             try:
                 result['bank_observations'] = _rss_bank_observations(rss, cut)
             except Exception as exc:
+                import developaid_reports_build_state as build_state
+                build_state.technical_failure('rss_bank_observations')
                 result['bank_observations'] = {'reason': type(exc).__name__+': '+str(exc)}
         notes = funding_source_notes(result)
         result["limit_reconciliation_lines"] = [notes["paid"], notes["limit"],
@@ -2530,6 +2546,8 @@ def _schedule_need(project: str, rss: Path, estimate: dict[str, Any],
         raw = Path(found[day]["path"]).read_bytes()
         schedule = funding_schedule.read_schedule(raw)
     except funding_schedule.ScheduleUnreadable:
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('funding_schedule_source')
         return None
     monthly: dict[str, float] = {}
     rows = [row for row in schedule["rows"]
@@ -2545,8 +2563,15 @@ def _schedule_need(project: str, rss: Path, estimate: dict[str, Any],
     path = Path(found[day]["path"])
     try:
         metadata = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         metadata = {}
+    except (OSError, ValueError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('funding_schedule_metadata')
+        metadata = {}
+    if not isinstance(metadata, dict):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('funding_schedule_metadata')
     metadata = metadata if isinstance(metadata, dict) else {}
     return {"day": day, "file": found[day].get("file") or "", "chapter": chapter,
             "source_dates": _stored_funding_source(project, path),
@@ -2647,6 +2672,8 @@ def _sales_snapshot(project: str, cut: datetime.date) -> dict[str, Any]:
         try:
             parsed = actuals.read_sales(book)
         except Exception:
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('sales_workbook')
             parsed = None
         if parsed:
             for row in parsed["rows"]:
@@ -2961,6 +2988,7 @@ def _dashboard(project: str, rss: Path, cut: datetime.date, view: dict[str, Any]
     }
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def _store_sales_file(project: str, data: bytes, taken_at: Any) -> dict[str, Any]:
     day = monitor._iso(taken_at)
     from openpyxl import load_workbook

@@ -33,11 +33,15 @@ def client(monkeypatch, tmp_path):
     import main_registry
     import developaid_monitor as monitor
     monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path / 'monitor')
+    monitor._project_dir('Учебный проект')
+    monkeypatch.setattr(main_registry.core, 'COMMIT', 'a' * 40)
     monkeypatch.setattr(main_registry.core, '_PROJECTS_DIR', tmp_path / 'projects')
     monkeypatch.setattr(main_registry.core, '_MO_CALC_API_URL', '')
     monkeypatch.setattr(main_registry.core, '_monitor_report_projects', lambda: {
         'projects': [{'project': 'Учебный проект'}], 'sales_projects': []})
-    return TestClient(main_registry.app, base_url='https://testserver')
+    from tests.reports_app_fixture import installed_reports_client
+    with installed_reports_client(main_registry.app, main_registry.core, monkeypatch) as viewer:
+        yield viewer
 
 
 def begin_and_confirm(client, chat=USER):
@@ -147,7 +151,7 @@ def test_cookie_is_readonly_private_and_logout_revokes_it(client, monkeypatch):
     assert all(flag in claimed.headers['set-cookie'] for flag in ('HttpOnly', 'Secure', 'SameSite=strict', 'Path=/reports'))
     cookie = client.cookies.get(access.COOKIE)
     assert client.post('/reports/api/logout', json={}).status_code == 204
-    client.cookies.set(access.COOKIE, cookie, path='/reports')
+    client.cookies.set(access.COOKIE, cookie, domain='testserver.local', path='/reports')
     assert client.get('/reports/api/session').status_code == 401
     login(client)
     now = time.time()
@@ -156,7 +160,7 @@ def test_cookie_is_readonly_private_and_logout_revokes_it(client, monkeypatch):
 
 
 def test_password_paths_cannot_bypass_personal_permissions(client):
-    root = access.directory(); root.mkdir(parents=True)
+    root = access.directory(); root.mkdir(parents=True, exist_ok=True)
     root.joinpath('access.json').write_text(json.dumps({'password_hash': '0'*64, 'salt':'1'*64,
         'generation':'2'*32,'iterations':600000,'version':1}))
     old_cookie='A'*43
@@ -229,7 +233,7 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
     calls = []
     monkeypatch.setattr(executive.ledgers, 'snapshot_job_context', lambda project: {'project': project})
     monkeypatch.setattr(executive.ledgers, 'validate_snapshot_job_context', lambda context: None)
-    def build(project, period, date, *, executive_photos=False):
+    def build(project, period, date, *, executive_photos=False, cache_failures=None):
         calls.append((project, period, date))
         return {'built': {'at': '2026-12-05T12:00+03:00'}}
     monkeypatch.setattr(executive.management, 'build', build)
@@ -249,12 +253,13 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
         time.sleep(.01)
     assert response.status_code == 200, response.text
     assert set(response.json()['sections']) == {'report','gpr','budget','sales','market'}
-    assert len(calls) == 2
+    assert response.json()['sections']['market']['state'] == 'loading'
+    assert len(calls) == 1
     other = TestClient(client.app, base_url='https://testserver')
     login(other)
     assert other.post('/reports/api/result', json={'ticket': ticket}).status_code == 404
     assert client.post('/reports/api/result', json={'ticket': ticket}).status_code == 200
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert client.get('/reports/api/session').json()['selected_project'] == 'Учебный проект'
     assert client.post('/reports/api/logout', json={}).status_code == 204
     login(client)
@@ -267,3 +272,58 @@ def test_snapshot_is_a_single_owner_bound_read_of_all_sections(client, monkeypat
     import main_registry
     monkeypatch.setattr(main_registry.core, '_monitor_report_projects', lambda: {'projects': [], 'sales_projects': []})
     assert client.get('/reports/api/session').json()['selected_project'] == ''
+
+
+def test_slow_market_does_not_hold_project_snapshot(client, monkeypatch):
+    from threading import Event
+    import developaid_reports_executive as executive
+
+    login(client)
+    monkeypatch.setattr(executive, 'MARKET_WAIT_SECONDS', .1)
+    monkeypatch.setattr(executive.ledgers, 'snapshot_job_context', lambda project: {})
+    monkeypatch.setattr(executive.ledgers, 'validate_snapshot_job_context', lambda context: None)
+    monkeypatch.setattr(executive.management, 'build',
+                        lambda *a, **k: {'built': {'at': '2026-12-05T12:00+03:00'}})
+    monkeypatch.setattr(executive.presentation, 'sections', lambda report: {
+        key: {'html': '<p>Готово</p>', 'state': 'ok'}
+        for key in ('report', 'gpr', 'budget', 'sales')
+    })
+    release, started = Event(), Event()
+
+    class SlowMarket:
+        def build_report(self, project, **kwargs):
+            started.set()
+            release.wait(5)
+            return {}
+
+    monkeypatch.setattr(client.app.state, 'market_discovery_service', SlowMarket(), raising=False)
+    try:
+        job = client.post('/reports/api/snapshot', json={
+            'project': 'Учебный проект', 'date': executive.today(), 'period': 'week',
+        })
+        assert job.status_code == 202
+        assert not started.is_set()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            response = client.post('/reports/api/result', json={'ticket': job.json()['ticket']})
+            if response.status_code != 202:
+                break
+            time.sleep(.02)
+        assert response.status_code == 200, response.text
+        sections = response.json()['sections']
+        assert all(sections[key]['state'] == 'ok' for key in ('report', 'gpr', 'budget', 'sales'))
+        assert sections['market']['state'] == 'loading'
+        market = client.post('/reports/api/market', json={'core_ticket': job.json()['ticket']})
+        assert market.status_code == 202, market.text
+        assert started.wait(1)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            result = client.post('/reports/api/market/result', json={
+                'ticket': market.json()['ticket'], 'core_ticket': job.json()['ticket']})
+            if result.status_code != 202: break
+            time.sleep(.02)
+        assert result.status_code == 200, result.text
+        assert result.json()['market']['state'] == 'error'
+        assert 'не ответил вовремя' in result.json()['market']['html']
+    finally:
+        release.set()

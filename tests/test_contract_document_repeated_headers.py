@@ -111,3 +111,17 @@ def test_contract_work_suffixes_are_never_folded_together(found, target):
 def test_number_punctuation_and_spaces_are_kept_in_an_ordinary_reference():
     read = documents.identity('Договор подряда № УЧ / 7.2 - А Б от 04.03.2027')
     assert read['contract'] == {'number': 'УЧ / 7.2-А Б', 'date': '2027-03-04'}
+
+
+def test_general_contract_reference_is_not_the_agreement_dateline():
+    text = ('Дополнительное соглашение № 7 к Договору генерального подряда № УЧ-42 '
+            'от 12.08.2024 г. Москва «19» марта 2025 года')
+    expected = dict(contract=dict(number='УЧ-42', date='2024-08-12'),
+                    agreement=dict(number='7', date='2025-03-19'))
+    assert documents.identity(text) == expected
+    assert documents.identity(text.split(' г. Москва')[0])['agreement']['date'] is None
+    annex = ('Приложение № 3.2 к Договору генерального подряда № УЧ-42 от 12 августа 2024 '
+             'в редакции Дополнительного соглашения № 7 от 19.03.2025')
+    assert documents.identity(annex) == expected
+    with pytest.raises(documents.ContractHeaderAmbiguity):
+        documents.identity('Договор генерального подряда № УЧ-43 ' + annex)
