@@ -771,6 +771,91 @@
   function prepareFinanceTables(root) {
     const updates = [], cleanups = [];
     const mobile = window.matchMedia('(max-width: 700px)');
+    // Build a read-only projection of the labelled ФЭП block. Values and
+    // display units come from the rendered workbook, never from arithmetic.
+    function compactBudget(table) {
+      const viewport = table.closest('.executive-table-scroll');
+      if (!viewport) return;
+      const rows = [...table.rows];
+      function text(cell) {
+        if (!cell) return '';
+        const copy = cell.cloneNode(true);
+        copy.querySelectorAll('br').forEach(br => br.replaceWith(' '));
+        return copy.textContent.trim();
+      }
+      const col = cell => cell.dataset.sourceCell?.match(/^[A-Z]+/)?.[0];
+      const title = rows.flatMap(row => [...row.cells]).find(c => /^фэп$/i.test(text(c)));
+      if (!title) return;
+      const label = col(title);
+      const start = rows.indexOf(title.parentElement);
+      const header = rows.slice(start, start + 5).find(row =>
+        [...row.cells].some(c => /^итого(?:\s|$|,)/i.test(text(c))));
+      if (!header) return;
+      const headings = [...header.cells];
+      const first = headings.findIndex(c => col(c) === label);
+      if (first < 0) return;
+      const fields = headings.slice(first + 1);
+      const boundary = fields.findIndex(c => /^(?:показатель|наименование|статья|тэп)(?:\s|$)/i.test(text(c)));
+      const block = boundary < 0 ? fields : fields.slice(0, boundary);
+      function field(rx, percent = false) {
+        const matches = block.filter(c => {
+          const value = text(c);
+          return rx.test(value) && !/\/|м²|кв\.\s*м|NSA|GBA/i.test(value) && value.includes('%') === percent;
+        });
+        return matches.length === 1 ? matches[0] : null;
+      }
+      const total = field(/^итого(?:\s|$|,)/i);
+      if (!total) return;
+      const budget = field(/^бюджет(?:\s|$|,)/i);
+      const delta = /^(?:откл|разниц|дельта|Δ)/i;
+      const amount = field(delta);
+      const percentColumns = block.filter(c => /^%$/.test(text(c)));
+      const ratio = field(delta, true) || (amount && percentColumns.length === 1
+        && block.indexOf(percentColumns[0]) === block.indexOf(amount) + 1 ? percentColumns[0] : null);
+      const panel = document.createElement('div');
+      panel.className = 'finance-mobile-summary';
+      const toggle = document.createElement('button');
+      toggle.type = 'button'; toggle.className = 'executive-text-button';
+      const list = document.createElement('div');
+      function line(name, values, heading = false) {
+        const row = document.createElement('div');
+        row.className = 'finance-mobile-line';
+        const article = document.createElement('strong');
+        article.textContent = name;
+        row.append(article);
+        for (const value of values) {
+          const cell = document.createElement('span');
+          cell.textContent = value || '—';
+          row.append(cell);
+        }
+        if (heading) row.classList.add('finance-mobile-head');
+        list.append(row);
+      }
+      line('ФЭП', [text(total), text(budget) || 'Бюджет', text(amount) || text(ratio) || 'Отклонение'], true);
+      for (const row of rows.slice(rows.indexOf(header) + 1)) {
+        const cells = new Map([...row.cells].map(c => [col(c), c]));
+        const name = text(cells.get(label));
+        if (/^(?:расшифров|тэп|показатель$|технико-эконом)/i.test(name)) break;
+        if (!name) continue;
+        const read = key => key ? text(cells.get(col(key))) : '';
+        const values = [read(total), read(budget), [read(amount), read(ratio)].filter(Boolean).join('\n')];
+        if (values.some(Boolean) || cells.get(col(total))?.colSpan === 1) line(name, values);
+      }
+      if (list.childElementCount < 2) return;
+      let full = false;
+      function display() {
+        panel.hidden = !mobile.matches;
+        viewport.hidden = mobile.matches && !full;
+        list.hidden = full;
+        toggle.textContent = full ? 'Кратко' : 'Подробно · все столбцы и расшифровка';
+        toggle.setAttribute('aria-expanded', String(full));
+      }
+      toggle.addEventListener('click', () => { full = !full; updates.forEach(fn => fn()); });
+      panel.append(toggle, list);
+      viewport.before(panel);
+      cleanups.push(() => { panel.remove(); viewport.hidden = false; });
+      return display;
+    }
     // A formatted zero or other value may intentionally display no text. Such
     // a format is never evidence that its source column is empty.
     function mayHideValue(format) {
@@ -815,7 +900,9 @@
         entry.cell.dataset.financeOriginalColspan = String(entry.span);
       }
       const viewport = table.closest('.executive-table-scroll');
+      const display = root.id === 'reportsFinanceContent' ? compactBudget(table) : null;
       const update = () => {
+        display?.();
         const available = viewport?.clientWidth || Math.max(260, document.documentElement.clientWidth - 24);
         const numeric = Math.min(52, Math.max(40, Math.floor((available - 130) / 3)));
         const label = Math.max(100, available - numeric * 3);
