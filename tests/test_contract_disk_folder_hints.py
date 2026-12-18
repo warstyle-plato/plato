@@ -21,6 +21,7 @@ def owner(setup, monkeypatch, **changes):
 
 
 @pytest.mark.parametrize('kind,filename,family', [('КС-2', 'Акт.xlsx', 'ks2'),
+                                                ('КС-2', 'КС-2.xlsx', 'act_book'),
                                                 ('КС-6а', 'Книга.xlsx', 'ks6'),
                                                 ('КС-6а', 'Книга.xlsm', 'ks6')])
 def test_unique_same_party_spreadsheet_hint_is_selectable_without_download(setup, monkeypatch, kind, filename, family):

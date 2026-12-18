@@ -499,7 +499,7 @@ def classify(project, source, cut, candidates, files, coverage, *, manual=False)
                       'ks2' if purpose == 'ks2_pdf' and suffix in {'.xls','.xlsx'} else
                       'pdf' if purpose in {'legal_pdf','ks2_pdf'} and suffix == '.pdf' else '')
             matches = [] if common else match_rows(loc, candidates,
-                spreadsheet_hint=family in {'ks2', 'ks6'})
+                spreadsheet_hint=family in {'ks2', 'act_book', 'ks6'})
             row = matches[0] if len(matches) == 1 else None
             scope = 'project' if common else row['id'] if row else ns.digest(dict(party=loc['party'], contract=loc['contract']))
             identifier = ns.digest(dict(scope=scope, sha256=item['sha256']))
