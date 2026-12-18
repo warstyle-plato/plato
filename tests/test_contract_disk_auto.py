@@ -10,12 +10,17 @@ import developaid_contract_files as files
 import developaid_monitor as monitor
 
 
-def stamped(raw):
+def stamped(raw, status='УТВЕРЖДЕНО', extra=''):
     with pymupdf.open(stream=raw, filetype='pdf') as pdf:
         page = pdf.new_page()
         page.insert_font(fontname="cyr", fontfile=_font())
         _text(page, 35, 40, 'ДОКУМЕНТ ПОДПИСАН ЭЛЕКТРОННОЙ ПОДПИСЬЮ')
-        _text(page, 35, 70, 'ОТПРАВЛЕНО 05.11.26 11:00 УТВЕРЖДЕНО 06.11.26 12:00')
+        for i, line in enumerate(('ОТПРАВЛЕНО', '05.11.26 11:00', status, '06.11.26 12:00')):
+            _text(page, 35, 70+i*18, line)
+        if extra:
+            other = pdf.new_page()
+            other.insert_font(fontname="cyr", fontfile=_font())
+            _text(other, 35, 40, extra)
         return pdf.tobytes()
 
 
@@ -150,3 +155,25 @@ def test_card_shows_stale_folder_separately():
         expect(review).not_to_contain_text('иной.pdf')
         expect(page.locator('#contractDocuments')).not_to_contain_text('ДС.pdf')
         assert not errors
+
+
+def test_negative_or_conflicting_edo_never_reaches_card(monkeypatch, tmp_path):
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    row = dict(ROW, contract='88-ТСТ', contract_date='2026-02-01', customer=CUSTOMER, contractor=CONTRACTOR)
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = 1800000000
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start)
+    folder = '/Юрист/Подрядчик Учебный/88-ТСТ/'
+    client = Client({folder+'base.pdf': b'baseline'})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(lambda *args: [row], None))
+    assert weekly.run_due(now=start+weekly.INTERVAL, **worker) == {'checked': 1}
+    raw = native_legal_pdf('agreement')
+    for index, status in enumerate(['НЕ УТВЕРЖДЕНО', 'НЕУТВЕРЖДЕНО', 'ОТКЛОНЕНО', 'АННУЛИРОВАНО']):
+        client.files[folder+str(index)+'.pdf'] = stamped(raw, status)
+    client.files[folder+'conflict.pdf'] = stamped(raw, extra='ДОКУМЕНТ АННУЛИРОВАН')
+    assert weekly.run_due(now=start+2*weekly.INTERVAL, **worker) == {'checked': 1}
+    reasons = [x.get('intake') for x in weekly.view(project, epoch=epoch)['pending'] if x['kind']=='discovered']
+    assert len(reasons) == 5 and all('подписи' in reason for reason in reasons)
+    assert not files._all_records(files._folders(project, row['id']))

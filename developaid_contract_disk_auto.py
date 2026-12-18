@@ -1,4 +1,5 @@
 """Admission of changes in a comparable, published weekly manifest."""
+import re
 from contextvars import ContextVar
 
 import developaid_contract_disk_source as disk
@@ -14,11 +15,23 @@ def approved(raw, cut):
     dates = set()
     with pymupdf.open(stream=raw, filetype='pdf') as pdf:
         for page in pdf:
-            text = ' '.join(page.get_text().upper().split())
+            lines = [line.strip() for line in page.get_text().upper().splitlines()]
+            text = ' '.join(' '.join(lines).split())
+            if re.search(r'\b(?:НЕ[\s:–—-]*(?:УТВЕРЖД|ОТПРАВЛ|ПОДПИС|СОГЛАСОВ)|'
+                         r'ОТКЛОН[ЕЁН]|АННУЛИР|ОТОЗВАН|ОТКАЗАН|ОТМЕН[ЕЁ]Н|'
+                         r'ОТКАЗ В ПОДПИСАНИИ|НЕДЕЙСТВИТЕЛ)', text):
+                return False
             marker = 'ДОКУМЕНТ ПОДПИСАН ЭЛЕКТРОННОЙ ПОДПИСЬЮ'
             if marker not in text:
                 continue
-            quote = text[text.index(marker):][:3500]
+            # Operator states must be positive standalone lines, in order.
+            # A mention in ordinary prose is insufficient for admission.
+            footer = text[text.index(marker):]
+            states = [line for line in lines if line in ('ОТПРАВЛЕНО', 'УТВЕРЖДЕНО')]
+            if (states != ['ОТПРАВЛЕНО', 'УТВЕРЖДЕНО'] or text.count(marker) != 1
+                    or footer.count('ОТПРАВЛЕНО') != 1 or footer.count('УТВЕРЖДЕНО') != 1):
+                return False
+            quote = footer[:3500]
             date = withdrawal._approved({'signature_evidence': {
                 'method': 'visible_edo_text', 'observations': [{
                     'quote': quote, 'approved_mark': 'УТВЕРЖДЕНО' in quote,
