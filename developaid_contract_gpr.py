@@ -347,6 +347,8 @@ def _activation_ok(event):
 
 
 def accepted(record, history):
+    if (record.get('schedule') or {}).get('calendar_basis') == 'month_review':
+        return False
     if not record.get('gpr_pending'):
         return True  # Existing recognised legacy graphs retain unknown signing status.
     return any(_activation_ok(event) and event.get('source') == source_key(record) for event in history)
@@ -361,8 +363,8 @@ def _usable(record):
         and (record.get('schedule') or {}).get('lines') and not awaits_confirmation(record))
 
 
-def _admissible(record):
-    if not _usable(record):
+def _admissible(record, *, preview=False):
+    if not _usable(record) or (not preview and record['schedule'].get('calendar_basis') == 'month_review'):
         return False
     contract, agreement, scan = record.get('contract'), record.get('agreement'), record.get('scan')
     confirmed = scan is None
@@ -386,11 +388,24 @@ def _legal_group(source):
     return digest({'contract': source.get('contract'), 'edition': source.get('edition')})
 
 
+JOINT_ASSUMPTION = ('ГПР отсчитывается от более поздней из двух дат — оплаты аванса и подписания '
+                    'акта передачи площадки. Для расчёта нужны обе даты. Сроки по полосам ориентировочные.')
+
+
 def _source_schedule(record):
     value = copy.deepcopy(record.get('schedule') or {})
     for key in ('source_identity', 'anchor', 'calendar_state', 'unfit', 'reader_version', 'relative_interval_reader_version'):
         value.pop(key, None)
     if value.get('calendar_basis') == 'relative':
+        # Invert only the derived calendar annotation, preserving every source warning in order.
+        if 'joint_start' in value and _joint_start(record):
+            from developaid_contract_documents import RELATIVE_ASSUMPTION
+            value.pop('joint_start')
+            if value.get('assumption') == JOINT_ASSUMPTION:
+                value['assumption'] = RELATIVE_ASSUMPTION
+                if value.get('warnings'):
+                    value['warnings'] = [RELATIVE_ASSUMPTION if w == JOINT_ASSUMPTION else w
+                                         for w in value['warnings']]
         for line in value.get('lines') or []:
             for key in ('segments', 'start', 'finish', 'bar', 'date_precision', 'dates_from'):
                 line.pop(key, None)
@@ -410,13 +425,18 @@ def _candidate(record):
 
 def _latest_candidates(records, cut):
     from developaid_contract_files import _edition, _date
-    eligible = [record for record in records if _admissible(record) and _date(record) <= cut]
+    eligible = [record for record in records if _admissible(record, preview=True) and _date(record) <= cut]
     if not eligible:
         return []
     latest = max(map(_edition, eligible))
     if any(r.get('withdrawal_observed', '~') <= cut and _edition(r) == latest for r in eligible):
         return []
-    return sorted((record for record in eligible if _edition(record) == latest), key=lambda record: record['sha256'])
+    latest_records = [record for record in eligible if _edition(record) == latest]
+    # A month-only source can be previewed. Never activate it, fall back to
+    # an older edition or omit it from a conflicting same-edition choice.
+    if not all(_admissible(record) for record in latest_records):
+        return []
+    return sorted(latest_records, key=lambda record: record['sha256'])
 
 
 def _history_witness(history):
@@ -514,6 +534,32 @@ def _verify_candidate_pdfs(folders, candidates):
             raise ContractFilesProblem('Объём источников одной редакции ГПР превышает предел проверки.')
 
 
+def _joint_start(record):
+    from developaid_contract_relative_start import _condition
+    terms = (record.get('terms') or {}).get('candidates') or []
+    if len(terms) != 1:
+        return False
+    term = terms[0]
+    kinds = ['paid_advance', 'signed_site_handover']
+    return bool(term.get('conditional') and term.get('duration_days')
+                and term.get('start_conditions') == kinds
+                and _condition(term.get('start_quote') or '')['expression'] ==
+                {'op': 'all', 'operands': [{'op': 'event', 'kind': kind} for kind in kinds]})
+
+
+def calendar_origin(schedule):
+    if 'joint_start' in schedule:
+        return schedule['joint_start']
+    return (schedule.get('anchor') or {}).get('handover_date')
+
+
+def _separate_day_starts(schedule):
+    return (schedule.get('relative_origin_required') is True
+            and schedule.get('calendar_basis') == 'relative' and schedule.get('relative_unit') == 'day'
+            and {c.get('kind') for c in schedule.get('start_conditions') or []}
+                == {'signed_site_handover', 'paid_advance'})
+
+
 def project_records(records, history):
     """A copy only: original cells, financial facts and saved parses are untouched."""
     from developaid_contract_files import _edition
@@ -548,9 +594,29 @@ def project_records(records, history):
         begin = day((anchor or {}).get('handover_date'))
         explicit = schedule.get('start_conditions') is not None
         origin_unknown = bool(schedule.get('relative_origin_required'))
+        if _separate_day_starts(schedule):
+            schedule['can_confirm_handover_origin'] = True
+            if begin and anchor.get('handover_is_day_one') is True:
+                origin_unknown = False
+                schedule['relative_origin_required'] = False
+                schedule['handover_is_day_one'] = True
+                schedule['relative_origin_note'] = (
+                    'День 1 для СМР и шкалы ГПР — дата передачи площадки. '
+                    'Закупка отсчитывается отдельно от даты оплаты аванса.')
         starts = {'signed_site_handover':begin,'paid_advance':day((anchor or {}).get('advance_date'))}
         needed = {line.get('relative_anchor_kind') for line in schedule.get('lines') or []
                   if line.get('relative_segments')} if explicit else {'signed_site_handover'}
+        joint = not explicit and not origin_unknown and _joint_start(record)
+        if joint:
+            needed = set(starts)
+            begin = max(starts.values()) if all(starts.values()) else None
+            schedule['joint_start'] = begin.isoformat() if begin else None
+            from developaid_contract_documents import RELATIVE_ASSUMPTION
+            if schedule.get('assumption') == RELATIVE_ASSUMPTION:
+                schedule['assumption'] = JOINT_ASSUMPTION
+                if schedule.get('warnings'):
+                    schedule['warnings'] = [JOINT_ASSUMPTION if w == RELATIVE_ASSUMPTION else w
+                                            for w in schedule['warnings']]
         known = [starts.get(kind) for kind in needed]
         schedule['calendar_state'] = ('origin_unknown' if origin_unknown else
             'anchored' if known and all(known) else 'partial' if any(known) else 'relative')
@@ -574,7 +640,9 @@ def project_records(records, history):
             line['bar'] = {'start': line['start'], 'finish': line['finish']} if line['start'] else None
             line['date_precision'] = 'relative_bar_estimate'
             basis = 'manual_advance_relative_bar' if explicit and line.get('relative_anchor_kind') == 'paid_advance' else 'manual_handover_relative_bar'
-            if explicit and not line_begin:
+            if joint:
+                basis = 'manual_joint_relative_bar'
+            if (explicit or joint) and not line_begin:
                 basis = 'relative_bar_until_documented_start'
             line['dates_from'] = {'start':basis,'finish':basis}
         for resource in schedule.get('resources') or []:
@@ -598,7 +666,7 @@ def view(project, contract_id, records, folders, cut):
     selected = source_key(active) if active else None
     candidates = _latest_candidates(records, cut)
     legal = len({_legal_group(source_key(record)) for record in candidates}) == 1
-    activatable = {record['sha256'] for record in candidates} if legal else set()
+    activatable = {record['sha256'] for record in candidates if _admissible(record)} if legal else set()
     schedule = (active or {}).get('schedule')
     pending = [record for record in records if record.get('gpr_status') in
                {'pending_signed_confirmation', 'conflicting_edition'}]
@@ -734,6 +802,62 @@ def save(project, row, cut, source_sha256, expected_guard, action, note, actor,
             event['source_choice'] = {'schema': SOURCE_CHOICE_SCHEMA, 'candidates': candidate_set,
                 'candidates_sha256': digest(candidate_set), 'guard_before': expected_guard,
                 'history_event_ids_before': before_ids, 'history_sha256_before': before_hash}
+        if guard(folders) != expected_guard:
+            raise ContractFilesProblem('Источники или история ГПР изменились во время проверки. Обновите карточку.')
+        event['event_id'] = digest(event)
+        _json(folders[0]/EVENTS, [*stored, event])
+        return listing(project, row['id'], cut, acts)
+
+
+def validate_anchor_dates(handover_date, advance_date):
+    """Leave calendar headroom for relative intervals and forecast dates."""
+    from developaid_contract_files import ContractFilesProblem
+    for value in (handover_date, advance_date):
+        if value:
+            parsed = day(value)
+            if not parsed or not 1900 <= parsed.year <= 2200:
+                raise ContractFilesProblem('Укажите дату передачи или аванса с 1900 по 2200 год в формате ГГГГ-ММ-ДД.')
+
+
+@after_source_write(project_position=0, project_keyword='project')
+def confirm_day_one(project, row, cut, source_sha256, expected_guard, note, actor,
+                    handover_date, advance_date='', acts=None):
+    """Append a confirmed day origin only for the current dual-trigger daily schedule."""
+    from developaid_contract_files import (_folders, _all_records, _locked, _json, _now, _same_contract,
+                                          _date, awaits_confirmation, listing, ContractFilesProblem)
+    if not isinstance(actor, str) or not actor:
+        raise ContractFilesProblem('Не удалось установить автора изменения ГПР.')
+    if not isinstance(note, str) or not 5 <= len(note.strip()) <= 1000:
+        raise ContractFilesProblem('Укажите основание изменения ГПР: документ или проверенный источник.')
+    validate_anchor_dates(handover_date, advance_date)
+    folders = _folders(project, row['id'], acts)
+    with contextlib.ExitStack() as locks:
+        for folder in sorted(folders):
+            locks.enter_context(_locked(folder))
+        records = _all_records(folders)
+        if guard(folders) != expected_guard:
+            raise ContractFilesProblem('Источники или дата начала ГПР изменились. Обновите карточку перед сохранением.')
+        record = next((record for record in records if record['sha256'] == source_sha256), None)
+        if (record is None or record.get('removed_at') or awaits_confirmation(record)
+                or not (record.get('schedule') or {}).get('lines') or not _date(record) or _date(record) > cut):
+            raise ContractFilesProblem('Эта редакция ГПР недоступна на выбранную дату.')
+        if _same_contract(record.get('contract'), row) or not record.get('contract'):
+            raise ContractFilesProblem('Принадлежность ГПР этому договору не подтверждена по исходному документу.')
+        history = [event for folder in folders for event in events(folder)]
+        if not handover_date or not _separate_day_starts(record['schedule']):
+            raise ContractFilesProblem('Для отсчёта СМР нужен дневной ГПР с разными основаниями и дата передачи площадки.')
+        projected = project_records(records, history)
+        current = view(project, row['id'], projected, folders, cut)
+        if current.get('source') != source_key(record):
+            raise ContractFilesProblem('Выбрана прежняя редакция ГПР. Обновите карточку перед изменением даты.')
+        stored = events(folders[0])
+        event = {'sequence': len(stored)+1, 'previous': stored[-1]['event_id'] if stored else '',
+                 'schema': SCHEMA, 'project': project, 'contract_id': row['id'], 'source': source_key(record),
+                 'action': 'anchor', 'recorded_at': _now(), 'actor': actor,
+                 'origin': 'manual_document_reference', 'note': note.strip(),
+                 'handover_date': handover_date, 'advance_date': advance_date, 'handover_is_day_one': True,
+                 'counterparty_signed': None, 'counterparty': row.get('contractor') or '',
+                 'cryptographically_validated': False, 'signature_evidence': None}
         if guard(folders) != expected_guard:
             raise ContractFilesProblem('Источники или история ГПР изменились во время проверки. Обновите карточку.')
         event['event_id'] = digest(event)

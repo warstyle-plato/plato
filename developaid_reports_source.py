@@ -77,6 +77,11 @@ class Sources:
                 if params['namespace'] != namespace:
                     raise Ineligible('namespace changed')
                 self.identity.assert_namespace(params['project'])
+                # Native legal and notes readers create these directories even
+                # for empty sections. Do so before the first source capture,
+                # keeping both directories and all their contents in scope.
+                for section in ('legal', 'notes'):
+                    (root / section).mkdir(exist_ok=True)
                 self.legal.ensure_seed(params['project'])
                 self.identity.assert_namespace(params['project'])
         normalize_seed()

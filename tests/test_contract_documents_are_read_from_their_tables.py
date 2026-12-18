@@ -333,3 +333,97 @@ def test_months_that_do_not_match_the_day_numbers_leave_bars_unread():
     assert any("Месяцы графика не совпали с числами дней" in w for w in schedule["warnings"])
     assert all(line["bar"] is None for line in schedule["lines"])
     assert any("у строки 2.2 «Плиты» нет дат" in w for w in schedule["warnings"])
+
+
+def test_month_grid_preserves_separate_marks_and_does_not_invent_days(monkeypatch):
+    from types import SimpleNamespace
+    import developaid_contract_gpr as gpr
+    cells = [['№ п/п','Наименование работ','','Длительность, месяц (2026- 2027)','декабрь','январь','февраль'],
+             ['1.', 'Монтаж и демонтаж', '', '1', 'монтаж', '', 'демонтаж'],
+             ['', '', 'Количество рабочих и ИТР', '', '2', '1', '3']]
+    grid = SimpleNamespace(columns=list(range(0,80,10)), cells=cells, band=lambda i:(10,20))
+    monkeypatch.setattr(documents, '_Grid', lambda page:grid)
+    monkeypatch.setattr(documents, '_fills', lambda page:[
+        ((0,1,0),pymupdf.Rect(x,10,x+10,20)) for x in (40,60)])
+    schedule = {'warnings':[]}
+    assert documents._month_grid(None, 1, schedule)
+    line, = schedule['lines']
+    assert line['start'] is line['finish'] is None
+    assert line['month_cells'] == [{'month':'2026-12','label':'монтаж'}, {'month':'2027-02','label':'демонтаж'}]
+    assert len(schedule['warnings']) == 1
+    assert not gpr._admissible(dict(sha256='a'*64, contract=dict(number='Т',date='2026-12-01'),schedule=schedule))
+    cells[0][-1] = 'март'
+    assert not documents._month_grid(None, 1, {'warnings':[]})
+
+
+def _daily_chart(axis="3.9 3", value="1,5", year="2026"):
+    pdf = pymupdf.open()
+    page = _page(pdf)
+    for i, line in enumerate((TITLE[0].replace("2026", year), TITLE[1], "График производства работ")):
+        _text(page, 40, 30 + i * 10, line)
+    columns = (40, 260, 305, 355, 410, 465, 520, 575)
+    _table(page, [("Наименование работ", "Ед.", "Кол-во", "1.9 1", "2.9 2", axis, "4.9 4"),
+                  ("Корпус 1", "", "", "", "", "", ""),
+                  ("Монтаж", "шт", "2", "0,5", "0", value, ""),
+                  ("Перерыв", "сут", "1", "", "1", "1", "")], 80, columns=columns)
+    page.draw_line((440, 350), (440, 390))
+    return documents.read(pdf.tobytes(), native_only=True)["schedule"]
+
+
+def test_daily_plan_retains_zero_gaps_and_separate_periods():
+    chart = _daily_chart()
+    work, pause = chart["lines"]
+    assert work["section"] == "Корпус 1"
+    assert work["daily_plan"] == {"2025-09-01": 0.5, "2025-09-02": 0, "2025-09-03": 1.5}
+    assert work["segments"] == [{"start": day, "finish": day} for day in ("2025-09-01", "2025-09-03")]
+    assert pause["quantity"] == 1
+    assert any("сумма дневных" in warning for warning in chart["warnings"])
+    assert _daily_chart("4.9 3") is None
+    assert _daily_chart("3.9 2") is None
+    assert _daily_chart(value="нет") is None
+    assert _daily_chart(year="2027") is None
+
+
+def test_daily_schedule_does_not_spread_a_cost_by_broad_kind():
+    import developaid_contract_schedule_links as links
+    chart = _daily_chart()
+    work = chart["lines"][0]
+    work.update(name="Вдавливание свай", section="Корпус 1")
+    position = dict(number="1", name="Вдавливание свай", quantity=2, unit="шт", section="Корпус 1")
+    for changes in ({}, {"name": "Поставка свай"}, {"quantity": 3}, {"section": "Корпус 2"}):
+        result = links.propose({"positions": [{**position, **changes}]}, chart)["positions"][0]
+        assert result["lines"] == [] and result["status"] == "review"
+        assert result["suggested"] == ([] if changes else [work["code"]])
+
+
+def _quantity_chart(*, swapped=False):
+    pdf = pymupdf.open()
+    columns = (35, 75, 320, 380, 450, 585, 720)
+    page = _page(pdf)
+    _text(page, 40, 50, "График производства работ")
+    dates = ["Срок начала работ", "Срок окончания работ"]
+    header = ["№ п/п", "Наименование работ", "Ед. изм", "Кол-во"] + (dates[::-1] if swapped else dates)
+    _table(page, [header, list("123456"), ("7", "Монтаж", "", "", "", ""),
+                  ("7.1", "Опора", "шт", "0", "03.09.2026", "04.09.2026")], 80, columns=columns)
+    page.draw_line((50, 350), (50, 390))
+    page = _page(pdf)
+    _text(page, 210, 82, "2")
+    _table(page, [("7.2", "2 трубы", "м", "12,5", "05.09.2026", "06.09.2026"),
+                  ("8", "Изоляция", "м", "", "31.11.2026", "")], 80, columns=columns)
+    page = _page(pdf)
+    _table(page, [("9", "Другая таблица", "м", "1", "100", "100")], 80, columns=columns)
+    return documents.read(pdf.tobytes(), native_only=True)
+
+
+def test_schedule_with_quantity_and_explicit_dates():
+    chart = _quantity_chart()["schedule"]
+    assert chart["pages"] == [1, 2]
+    group, first, second, missing = chart["lines"]
+    assert (group["start"], group["finish"]) == ("2026-09-03", "2026-09-06")
+    assert group["dates_from"]["start"] == "works"
+    assert first["quantity"] == 0 and first["finish"] == "2026-09-04"
+    assert (second["name"], second["unit"], second["quantity"]) == ("2 трубы", "м", 12.5)
+    assert second["cells"] == {"start": "2026-09-05", "finish": "2026-09-06"}
+    assert missing["quantity"] is missing["start"] is missing["finish"] is None
+    assert missing["unread"] == {"start": "31.11.2026"}
+    assert _quantity_chart(swapped=True)["schedule"] is None

@@ -284,7 +284,7 @@ def test_previously_recognised_legacy_graph_and_exact_activation_survive_reread(
     assert gpr.events(folder) == history
 
 
-def test_advance_and_handover_are_separate_conditions(card):
+def _set_joint_terms(card):
     folder, sha, source = card
     from developaid_contract_terms import read
     source['terms'] = read(['Срок начала Работ-с даты оплаты аванса и подписания Сторонами Акта передачи '
@@ -297,15 +297,41 @@ def test_advance_and_handover_are_separate_conditions(card):
     witness=source.pop(relative_start.WITNESS_FIELD)
     source.update(relative_start.build(source,witness['page_texts'],prior['coverage']))
     files._json(folder/(sha+'.json'), source)
+    return source
+
+
+def test_advance_and_handover_are_separate_conditions(card):
+    source = _set_joint_terms(card)
     handover = change(files.listing(PROJECT, ROW['id'], CUT))
     condition = handover['gpr']['conditions'][0]
     assert condition['duration_days'] == 45 and condition['missing_triggers'] == ['paid_advance']
     assert condition['reference_finish'] is None
+    schedule = handover['gpr']['schedule']
+    assert schedule['calendar_state'] == 'partial'
+    assert schedule['joint_start'] is None
+    from developaid_contract_register_display import schedule_reference
+    assert schedule_reference(handover['gpr'])['anchor_missing']
+    assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['schedule']['joint_start'] is None
+    assert all(not line['start'] for line in schedule['lines'])
+    assert not export.timeline(schedule, CUT)[0]['start']
+    assert all(not v['start'] for r in schedule['resources'] for v in r['values'])
     forecast = handover['control']['forecast'] or {}
     assert forecast.get('deadline') is None or not forecast.get('from_register')
     both = change(handover, advance_date='2026-02-06')
     assert both['gpr']['conditions'][0]['start'] == '2026-02-06'
     assert both['gpr']['conditions'][0]['reference_only'] is True
+    for card_state, expected in [(both, '2026-02-06'),
+                                (change(both, advance_date='2026-01-30'), '2026-02-02')]:
+        schedule = card_state['gpr']['schedule']
+        assert schedule['joint_start'] == expected
+        assert not schedule_reference(card_state['gpr'])['anchor_missing']
+        assert schedule['columns'][0]['start'] == expected
+        assert export.timeline(schedule, CUT)[0]['start'] == min(expected, CUT)
+        assert schedule['anchor']['handover_date'] == '2026-02-02'
+    alternative = copy.deepcopy(source)
+    term = alternative['terms']['candidates'][0]
+    term['start_quote'] = term['start_quote'].replace(' и ', ' или ')
+    assert not gpr._joint_start(alternative)
 
 
 def test_no_money_ratio_or_split_mapping_is_painted_as_physical():
@@ -690,3 +716,126 @@ def test_native_popup_gantt_anchor_reload_and_two_sheet_download(card, width, tm
         expect(page.locator('#contractGprHandover')).to_have_value('')
         expect(page.locator('#contractGprBody')).to_contain_text('дата начала не указана')
         assert not errors
+
+
+def test_popup_joint_start_waits_for_both_dates(card):
+    _set_joint_terms(card)
+    width = 390
+    from playwright.sync_api import expect
+    from tests.test_monitor_cumulative_controls import browser_page
+    import developaid_contract_rds as rds
+    response_state = {}
+    captured = []
+    def snapshot():
+        listed = files.listing(PROJECT, ROW['id'], CUT)
+        listed['rds_comparison'] = rds.build(listed)
+        listed['gpr']['overlays'] = gpr.physical_overlays(listed, listed['rds_comparison'])
+        listed['gpr']['presentation'] = export.presentation(listed['gpr']['schedule'], listed['gpr']['overlays'], CUT)
+        listed['gpr_export'] = export.bind_snapshot(PROJECT, CUT, ROW['id'], listed, ROW)
+        listed['comparison_export'] = old_export.bind_snapshot(PROJECT, CUT, ROW['id'], listed, ROW)
+        response_state.clear()
+        response_state.update(ok=True, pending=False, **listed)
+        return copy.deepcopy(response_state)
+    def change_route(route):
+        body = route.request.post_data_json
+        captured.append(body)
+        gpr.save(PROJECT, ROW, CUT, body['source_sha256'], body['expected_guard'], body['action'], body['note'],
+                 'browser-owner', body.get('handover_date', ''), body.get('advance_date', ''))
+        route.fulfill(json=snapshot())
+    with browser_page(width) as (page, responses, errors):
+        responses.data['rows'] = [copy.deepcopy(ROW)]
+        page.route('**/monitor/contracts/documents', lambda route: route.fulfill(json=snapshot()))
+        page.route('**/monitor/contracts/gpr-change', change_route)
+        page.locator('#contractsTab').click()
+        page.locator(f'tr[data-contract-id="{ROW["id"]}"] .contract-open').click()
+        page.locator('#contractGpr > summary').click()
+        expect(page.locator('#contractGprHandover')).to_be_visible()
+        expect(page.locator('#contractGprBody')).to_contain_text('дата начала не указана')
+        # SVG defs contain a hatch sample; only direct plan rectangles are intervals.
+        intervals = page.locator('.contract-gpr-track svg > rect')
+        assert intervals.count() == 2, 'The two source intervals must remain separate.'
+        geometry = intervals.evaluate_all('(nodes)=>nodes.map(n=>({x:+n.getAttribute("x"),width:+n.getAttribute("width")}))')
+        assert geometry[0]['width'] > 0 and geometry[1]['width'] > 0
+        assert geometry[0]['x'] + geometry[0]['width'] < geometry[1]['x'], 'The source gap must remain a gap.'
+        assert page.locator('.contract-gpr-track rect[fill="#70AD47"]').count() == 0
+        page.locator('#contractGprHandover').fill('2026-02-02')
+        page.locator('#contractGprReference').fill('Учебный акт передачи, страница 1')
+        page.locator('#contractGprSave').click()
+        expect(page.locator('#contractGprBody')).to_contain_text('Не подтверждены: оплата аванса.')
+        expect(page.locator('.contract-gpr-name').filter(has_text='Учебная работа')).to_contain_text('дата начала не указана')
+        page.locator('#contractGprAdvance').fill('2026-02-06')
+        page.locator('#contractGprReference').fill('Учебный акт и платёжное поручение')
+        page.locator('#contractGprSave').click()
+        expect(page.locator('.contract-gpr-name').filter(has_text='Учебная работа')).to_contain_text('06.02.2026 — 26.02.2026')
+        assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['schedule']['joint_start'] == '2026-02-06'
+        assert not errors
+
+
+def _numbered_week_pdf(label, second):
+    import pymupdf
+    pdf = pymupdf.open()
+    page = pdf.new_page(width=600, height=260)
+    page.insert_font(fontname='test', fontfile='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+    def text(x, y, value):
+        page.insert_text((x, y), value, fontname='test', fontsize=7)
+    text(30, 30, 'ГРАФИК ПРОИЗВОДСТВА РАБОТ')
+    xs, ys = [30, 70, 280, 340, 390, 440, 490, 540], [70, 100, 125, 150, 175]
+    for x in xs:
+        page.draw_line((x, ys[0]), (x, ys[-1]))
+    for y in ys:
+        page.draw_line((xs[0], y), (xs[-1], y))
+    for x, value in [(40, label), (80, 'Наименование работ'), (286, 'Длительность')]:
+        text(x, 86, value)
+    for i in range(4):
+        text(350+i*50, 86, f'{i+1} неделя')
+    for y, code, name in [(115, '1', 'Первая работа'), (140, second, 'Вторая работа')]:
+        text(40, y, code)
+        text(80, y, name)
+        text(318, y, '2')
+    for rectangle in [(340, 100, 390, 125), (440, 100, 490, 125), (390, 125, 490, 150)]:
+        page.draw_rect(pymupdf.Rect(*rectangle), color=None, fill=(.3, .7, .4))
+    text(80, 165, 'Количество рабочих и ИТР')
+    for i in range(4):
+        text(362+i*50, 165, '8')
+    return pdf.tobytes()
+
+
+@pytest.mark.parametrize('label,second,valid', [('№ п/п', '2', True), ('№ п/п', '3', False), ('Кол-во', '2', False)])
+def test_bare_weekly_numbers_require_sequential_index(label, second, valid):
+    schedule = documents.read(_numbered_week_pdf(label, second))['schedule']
+    if valid:
+        assert [line['code'] for line in schedule['lines']] == ['1', '2']
+        assert schedule['lines'][1]['relative_segments'][0]['start_day'] == 8
+        assert schedule['resources'][0]['category'] == 'workers_and_itr'
+    else:
+        assert not (schedule or {}).get('lines')
+
+
+@pytest.mark.parametrize('changed', [True, False])
+def test_embedded_weekly_annex_refresh_requires_matching_amendment(tmp_path, changed):
+    import pymupdf
+    from tests.test_contract_full_six_columns import sample
+    pdf = pymupdf.open(stream=sample(title='', agreement=True, base=True), filetype='pdf')
+    pdf.insert_pdf(pymupdf.open(stream=_numbered_week_pdf('№ п/п', '2'), filetype='pdf'))
+    raw = pdf.tobytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    folder = tmp_path / ROW['id']
+    folder.mkdir()
+    (folder / (sha+'.pdf')).write_bytes(raw)
+    old = files._record(sha, 'agreement.pdf', raw, CUT)
+    assert old['agreement'] and old['contract'] and old['schedule'] and old['estimates']
+    old.update(schedule=None, estimates=[], warnings=[documents.MISSING_SCHEDULE])
+    import developaid_contract_relative_start as relative_start
+    for key in ('estimate_layout', relative_start.FIELD, relative_start.WITNESS_FIELD):
+        old.pop(key, None)
+    if changed:
+        old['agreement']['number'] = '999'
+    files._json(folder / (sha+'.json'), old)
+    fresh = files._reread(folder, sha, old, verified_bytes=raw, _stage=True)
+    assert fresh['schedule'] is None and fresh['estimates'] == []
+    assert (gpr.READ_OBSERVATION in fresh) == (not changed)
+    if not changed:
+        observation = fresh[gpr.READ_OBSERVATION]
+        assert len(observation['candidate']['schedule']['lines']) == 2
+        assert observation['financial_adoption'] is False
+        assert not files._requires_refresh(fresh)

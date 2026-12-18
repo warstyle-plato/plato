@@ -172,3 +172,22 @@ def test_links_and_removal_go_through_the_routes(api, card):
     assert wrong["ok"] is False and wrong["detail"].startswith("Строк 2 нет среди работ действующего графика")
     removed = _finished(api, api.post("/monitor/contracts/document-remove", json={**base, "sha256": card["fifth"]}))
     assert [d["filename"] for d in removed["removed"]] == ["ДС5.pdf"]
+
+
+def test_confirming_stage_preserves_its_scope_but_switching_work_drops_it():
+    from test_contract_positions_are_linked_to_schedule_lines import _line, _position
+    section = "Раздел 8. Станция охлаждения"
+    schedule = {"lines": [_line("9", section, "2026-03-01", "2026-03-10"),
+                          _line("11", "Испытания", "2026-03-15", "2026-03-18")]}
+    estimate = {"positions": [_position("1", "Насос", section)]}
+    proposal = links.propose(estimate, schedule)["positions"][0]
+    assert proposal["section_match"]
+    for selected in (None, ["9"], ["11"]):
+        decision = choices.decide(proposal, schedule, selected, None, NOW)
+        fresh = links.propose(estimate, schedule)
+        item = choices.apply(fresh, {proposal["key"]: decision}, schedule)["positions"][0]
+        assert item["status"] == "confirmed"
+        if selected == ["11"]:
+            assert not item.get("section_match") and not item["assumption"]
+        else:
+            assert item["section_match"] and item["assumption"] == proposal["assumption"]

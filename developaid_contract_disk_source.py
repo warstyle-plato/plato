@@ -451,6 +451,10 @@ def scan(project, source, cut, *, client=None, row_provider=None):
     source = source_url(source)
     coverage = {}
     candidates, files = (row_provider or rows)(project, cut), catalog(client or Client(), source,coverage=coverage)
+    return classify(project, source, cut, candidates, files, coverage, manual=True)
+
+
+def classify(project, source, cut, candidates, files, coverage, *, manual=False):
     hashes = native_hashes(project)
     with ns.locked(project):
         root = folder(project)
@@ -508,7 +512,8 @@ def scan(project, source, cut, *, client=None, row_provider=None):
         body = dict(schema=SCHEMA, project_scope=ns.project_scope(project), source=source, cut=cut, scope=coverage, entries=entries, issues=issues)
         revision = ns.digest(body)
         save(root/'catalogs'/(revision+'.json'), body)
-        save(root/'latest.json', dict(source=source, revision=revision, locations=files))
+        if manual:
+            save(root/'latest.json', dict(source=source, revision=revision, locations=files))
         return dict(revision=revision, scope=coverage, scope_notice=scope_notice(coverage), checked_at=dt.datetime.now(dt.timezone.utc).isoformat(), entries=entries, issues=issues,
                     missing_previous_files=[p for p in old if p not in {x['path'] for x in files}],
                     notice='Проверка каталога не меняет Монитор. Исчезнувшие файлы не удаляются из принятых источников.')

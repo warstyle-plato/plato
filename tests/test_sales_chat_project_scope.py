@@ -28,7 +28,7 @@ def test_two_reports_same_group_same_day(monkeypatch, tmp_path):
         return sales_store.load(where, project)['sources']['salesroom']['data']
     before = saved()
     assert len(before['messages']) == 2
-    for title in ['ЮГ', 'Неизвестный', 'Север Сити / Юг', 'Север Сити\nЮг']:
+    for title in ['???', '東京', 'ЮГ', 'Неизвестный', 'Север Сити / Юг', 'Север Сити\nЮг']:
         send(11, title, [])
         assert not bot.said
         assert saved() == before
@@ -59,3 +59,10 @@ def test_project_is_in_the_heading_not_visit_notes():
     assert not match('Юг\n' + text + '\nКлиент сравнивал Север', 'Север', 'Север')
     assert not match(text.replace(' г.', ' г. Юг'), 'Север', 'Север')
     assert not match(text.replace(' г.', ' г. Север 2'), 'Север', 'Север')
+
+
+def test_two_project_headers_after_flattening():
+    first = _report('11.10.2026', []).replace(' г.', ' г. Север')
+    second = _report('11.10.2026', []).replace(' г.', ' г. Юг')
+    for separator in ('\n', ' '):
+        assert not salesroom.report_in_scope(first + separator + second, 'Север', 'Север')

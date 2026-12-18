@@ -171,7 +171,7 @@ def append_review_sheet(book, discoveries, *, text, number, problem):
         for index, estimate in enumerate(discovery.get('estimates') or [], 1):
             annex = str(estimate.get('annex') or 'не указано')
             scope = {'full': 'полный состав', 'remaining': 'на завершение',
-                     'accepted': 'состав исходного снимка'}.get(estimate.get('scope'), 'состав не определён')
+                     'accepted': 'на выполненные и принятые работы по документу'}.get(estimate.get('scope'), 'состав не определён')
             caption = 'Приложение '+annex+' · '+scope+' · таблица '+str(index)
             row += 1
             put(row, 1, filename, 'SHA-256 исходника: '+source['sha256'])
