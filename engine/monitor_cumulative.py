@@ -831,7 +831,11 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 if operation=='disk-source-apply':
                     kwargs.update(document_commit=_monitor_contract_disk_document_commit,
                                   book_commit=_monitor_contract_disk_book_commit)
-                return {'ok': True, 'disk_source': function(**values, **kwargs)}
+                result = function(**values, **kwargs)
+                if operation == 'disk-source-scan':
+                    import developaid_contract_disk_weekly as weekly
+                    weekly.request_check(payload['project'], disk_source.source_url(values['source']))
+                return {'ok': True, 'disk_source': result}
         except (disk_source.DiskSourceProblem, ValueError) as exc:
             return {'ok': False, 'detail': str(exc)}
     """Only validated calculation inputs enter the background worker."""
@@ -1740,7 +1744,8 @@ def _start_monitor_disk_weekly():
     if 'pytest' in _sys.modules or not _monitor_disk_weekly_ready():
         return
     import developaid_contract_disk_weekly as weekly
-    weekly.start_worker(epoch=_monitor_disk_weekly_epoch, ready=_monitor_disk_weekly_ready)
+    weekly.start_worker(epoch=_monitor_disk_weekly_epoch, ready=_monitor_disk_weekly_ready,
+                        intake=(_monitor_contract_disk_rows, _monitor_contract_disk_document_commit))
 
 
 @app.on_event('shutdown')
