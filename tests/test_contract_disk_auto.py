@@ -213,3 +213,27 @@ def test_same_pdf_rechecked_once_after_source_confirmation(operational):
     assert weekly.run_due(now=now+weekly.INTERVAL, **worker) == {'checked': 1}
     assert client.downloads == [path]
     assert len(files._all_records(folders)) == 1
+
+
+def test_pending_pdf_cannot_follow_reassigned_owner(operational):
+    provider = main.core._monitor_contract_disk_rows
+    row, = provider(PROJECT, CUT)
+    folder = '/Юрист/Учебный исполнитель/SOURCE-B/Приложения/'
+    client = Client({folder+'base.pdf': b'baseline'})
+    now = dt.datetime.fromisoformat(CUT).replace(tzinfo=dt.timezone.utc).timestamp()
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    weekly.configure(PROJECT, URL, True, '', epoch=epoch, now=now-3*weekly.INTERVAL)
+    correction = row['source_correction']
+    stale = dict(correction, fresh=False, roles=dict(correction['roles'], documents_raw_id=operational['old']))
+    candidates = [dict(row, source_correction=stale, _disk_review_reason='Устарел источник цены')]
+    worker = dict(epoch=epoch, client_factory=lambda: client,
+                  intake=(lambda *args: candidates, main.core._monitor_contract_disk_document_commit))
+    assert weekly.run_due(now=now-2*weekly.INTERVAL, **worker) == {'checked': 1}
+    client.files[folder+'new.pdf'] = stamped(pdf_for(disk.native_owner(row), 'Приложение 1'))
+    assert weekly.run_due(now=now-weekly.INTERVAL, **worker) == {'checked': 1}
+    candidates[:] = [row]
+    assert weekly.run_due(now=now, **worker) == {'checked': 1}
+    assert any('вручную' in x.get('intake','') for x in weekly.view(PROJECT,epoch=epoch)['pending'])
+    assert not client.downloads
+    for owner in ('new', 'old'):
+        assert not files._all_records(files._folders(PROJECT, operational[owner]))
