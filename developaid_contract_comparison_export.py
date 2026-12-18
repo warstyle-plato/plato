@@ -61,6 +61,13 @@ def _sha(value) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
 
 
+def termination_notice(result, cut):
+    closure = (result.get('control') or {}).get('termination') or {}
+    day = closure.get('date')
+    if day and _date(day) <= _date(cut):
+        return 'Договор расторгнут с ' + _date(day).strftime('%d.%m.%Y') + '. Объёмы и сроки приведены для сверки. Окончательный расчёт проверяется отдельно.'
+
+
 def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label: dict) -> dict:
     """Called by the existing documents worker, after JSON encoding its result."""
     comparison = result.get("rds_comparison")
@@ -77,6 +84,8 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
                  for d in result.get("documents") or []]
     context = {"project": project, "cut": cut, "contract_id": contract_id,
                "label": label, "source_documents": documents}
+    if notice := termination_notice(result, cut):
+        context['termination_notice'] = notice
     discoveries = estimate_discovery.visible_previews(result)
     if discoveries:
         context['estimate_discoveries'] = discoveries
@@ -225,6 +234,158 @@ def _source_only_position_comment(meta, heading):
     return comment+'; исходный номер позиции '+str(heading.get('number') or 'не прочитан')+'.'
 
 
+def _completion_sheet(book, review):
+    if not review:
+        return
+    sheet = book.create_sheet('Сверка итогового акта')
+    sheet.merge_cells('A1:F1')
+    sheet['A1'] = _text(review['note'])
+    sheet['A1'].data_type = 's'
+    sheet['A1'].alignment = Alignment(wrap_text=True)
+    sheet.row_dimensions[1].height = 55
+    sheet.append(['№ РДС', 'Работа', 'Ед.', 'РДС', 'По КС', 'Что сверить'])
+    sheet.freeze_panes = 'C3'
+    for cell, width in zip(sheet[2], (12, 70, 12, 16, 16, 40)):
+        sheet.column_dimensions[cell.column_letter].width = width
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='1F4E78')
+    for i, row in enumerate(review['rows'], 3):
+        sheet.row_dimensions[i].height = 80
+        for col, key in enumerate(('number', 'name', 'unit', 'quantity', 'completed', 'reason'), 1):
+            value = row[key]
+            cell = sheet.cell(i, col, _number(value) if col in (4, 5) else _text(value))
+            if col not in (4, 5):
+                cell.data_type = 's'
+            cell.alignment = Alignment(wrap_text=True, vertical='center')
+    sheet.auto_filter.ref = f'A2:F{len(review["rows"])+2}'
+
+
+def _weekly_review_sheet(book, rows):
+    if not rows:
+        return
+    sheet = book.create_sheet('Сверка ДС по неделям')
+    sheet.append(['Для сверки. В расчёт не включено. Пусто — нет подтверждённых данных.'])
+    sheet.merge_cells('A1:J1')
+    sheet.append(['№ РДС', 'Работа', 'Ед.', 'Объём РДС', 'По КС-6а', 'Дата КС-6а', '№ ГПР',
+                  'Недели', 'Сверка', 'Файл ДС'])
+    sheet.freeze_panes = 'C3'
+    for cell, width in zip(sheet[2], (11, 57, 10, 16, 16, 16, 12, 12, 47, 35)):
+        sheet.column_dimensions[cell.column_letter].width = width
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='1F4E78')
+    for i, row in enumerate(rows, 3):
+        sheet.row_dimensions[i].height = 76
+        for col, key in enumerate(('number', 'work', 'unit', 'quantity', 'completed', 'snapshot',
+                                   'code', 'weeks', 'note', 'filename'), 1):
+            value = row[key]
+            cell = sheet.cell(i, col, _number(value) if col in (4, 5) else _text(value))
+            if col not in (4, 5):
+                cell.data_type = 's'
+            cell.alignment = Alignment(wrap_text=True, vertical='center')
+    sheet.auto_filter.ref = f'A2:J{len(rows)+2}'
+
+
+def _operation_sheet(book, rows):
+    items = [(r, op) for r in rows if not r.get('finish') for op in r.get('operation_review') or []]
+    if not items:
+        return
+    sheet = book.create_sheet('Сроки операций')
+    sheet.freeze_panes = 'C2'
+    sheet.append(['№ РДС', '№ ГПР', 'Операция', 'Начало', 'Окончание', 'Что уточнить'])
+    for cell, width in zip(sheet[1], (12, 12, 64, 16, 16, 52)):
+        sheet.column_dimensions[cell.column_letter].width = width
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='1F4E78')
+    for index, (row, op) in enumerate(items, 2):
+        sheet.row_dimensions[index].height = 82
+        for col, value in enumerate((row['number'], op['code'], op['name'], _date(op['start']),
+                                     _date(op['finish']), row['operation_note']), 1):
+            cell = sheet.cell(index, col, _text(value) if isinstance(value, str) else value)
+            if isinstance(value, str):
+                cell.data_type = 's'
+            if col in (4, 5):
+                cell.number_format = 'DD.MM.YYYY'
+            cell.alignment = Alignment(wrap_text=True, vertical='center')
+    sheet.auto_filter.ref = sheet.dimensions
+
+
+def _month_quantity_sheet(book, rows):
+    items = [r for r in rows if r.get('month_check') and not r.get('finish')]
+    if not items:
+        return
+    months = sorted({m for r in items for m in
+                     [*r['month_check']['months'], *r['month_check']['volumes']]})
+    sheet = book.create_sheet('ГПР и КС по месяцам')
+    sheet.freeze_panes = 'C2'
+    headers = ['Приложение', '№ РДС', 'Позиция', '№ ГПР', 'Месяцы ГПР (черновик)', 'Ед.', 'Объём по КС']
+    sheet.append(headers + ['КС '+m for m in months])
+    for cell, width in zip(sheet[1], [16, 12, 48, 12, 36, 16, 17]+[16]*len(months)):
+        sheet.column_dimensions[cell.column_letter].width = width
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='1F4E78')
+    for index, row in enumerate(items, 2):
+        check = row['month_check']
+        values = [str(check['annex']), row['number'], row['name'], str(check['code']),
+                  ', '.join(check['months']), row.get('unit'), _number(row.get('fact_quantity'))]
+        values.extend(_number(check['volumes'].get(month)) for month in months)
+        for col, value in enumerate(values, 1):
+            cell = sheet.cell(index, col, _text(value) if isinstance(value, str) else value)
+            if isinstance(value, str):
+                cell.data_type = 's'
+            cell.alignment = Alignment(vertical='top', wrap_text=True)
+        if row.get('month_review'):
+            sheet.cell(index, 5).comment = Comment(_text(row['month_review']), 'DevelopAid')
+    sheet.auto_filter.ref = sheet.dimensions
+    sheet.cell(len(items)+3, 1, 'Пусто — нет подтверждённого объёма за месяц. Месяц учёта в КС не определяет дату выполнения.')
+    sheet.merge_cells(start_row=len(items)+3, end_row=len(items)+3, start_column=1, end_column=7)
+
+
+def _pile_balance_sheet(book, data):
+    if not data:
+        return
+    sheet = book.create_sheet('Вдавливание свай')
+    for col, width in enumerate((17, 30, 27, 23, 17, 17, 17, 17), 1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+
+    def append(values, header=False):
+        sheet.append(values)
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.value = _text(cell.value)
+                cell.data_type = 's'
+            cell.alignment = Alignment(wrap_text=True, vertical='center')
+            if header:
+                cell.font = Font(bold=True, color='FFFFFF')
+                cell.fill = PatternFill('solid', fgColor='214766')
+        sheet.row_dimensions[sheet.max_row].height = 32
+
+    append(['Срез', 'План на дату, шт.', 'По КС, шт.', 'ГПР всего, шт.', 'РДС, шт.'], True)
+    append([data['cut'], data['planned'], data['fact'], data['scheduled'], data['quantity']])
+    append([data['note']])
+    sheet.merge_cells('A3:H3')
+    if len(data.get('buildings') or []) > 1:
+        append(['Корпус', 'План на дату, шт.', 'По КС, шт.', 'ГПР всего, шт.', 'РДС, шт.',
+                'РДС − ГПР, шт.', 'Групп с разницей РДС и ГПР'], True)
+        for b in data['buildings']:
+            append([b['building'], b['planned'], b['fact'], b['scheduled'], b['quantity'],
+                    b['quantity'] - b['scheduled'], b['differences']])
+            if b['differences']:
+                sheet.cell(sheet.max_row, 7).fill = PatternFill('solid', fgColor='FFF2CC')
+    append(['Месяц', 'План за месяц, шт.', 'КС за месяц, шт.'], True)
+    for m in data['months']:
+        append([m['month'], m['plan'], m['fact']])
+    append(['Корпус', 'Марки', 'Позиции РДС', 'Строка ГПР', 'РДС, шт.', 'ГПР всего, шт.',
+            'По КС, шт.', 'РДС − ГПР, шт.'], True)
+    first = sheet.max_row
+    for g in data['groups']:
+        append([g['building'], g['marks'], g['numbers'], g['code'], g['quantity'], g['scheduled'],
+                g['fact'], g['quantity'] - g['scheduled']])
+        if g['quantity'] != g['scheduled']:
+            sheet.cell(sheet.max_row, 8).fill = PatternFill('solid', fgColor='FFF2CC')
+    sheet.auto_filter.ref = f'A{first}:H{sheet.max_row}'
+    sheet.freeze_panes = 'A3'
+
+
 def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "", filter: str = "all") -> bytes:
     """One original RDS position per row; qualifications remain in cell comments."""
     if filter != 'all' or query.strip() or len(rows) > MAX_ROWS or rows != comparison.get('rows') or \
@@ -263,15 +424,41 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         sheet['A3'].value += '\n' + comparison['estimate_notice']
         sheet['A3'].alignment = Alignment(wrap_text=True)
         sheet.row_dimensions[3].height = 54
+    for notice in (meta.get('termination_notice'), comparison.get('later_scan_notice')):
+        if not notice:
+            continue
+        sheet['A3'].value += '\n' + notice
+        sheet['A3'].alignment = Alignment(wrap_text=True)
+        sheet.row_dimensions[3].height = (sheet.row_dimensions[3].height or 20) + 36
     sheet['A1'].font = Font(name='Calibri', size=15, bold=True)
     sheet.row_dimensions[2].height = 30
-    sheet['A3'].comment = Comment(_text('\n'.join(filter_none([
+    notes = filter_none([
         comparison.get('source_note'), comparison.get('confirmation', {}).get('message'),
         (comparison.get('ks_reporting') or {}).get('notice'),
         (comparison.get('schedule_reporting') or {}).get('notice'),
         'Пустая ячейка означает неизвестное значение; подтверждённый ноль записан числом 0.',
         'Файл содержит все позиции действующей РДС и не зависит от фильтров таблицы ГПР.',
-        *comparison.get('data_gaps', [])]))), 'DevelopAid')
+        *comparison.get('data_gaps', [])])
+    comment = '\n'.join(notes)
+    if len(comment) > 32767:
+        review = book.create_sheet('Пояснения к выполнению')
+        review.append(['№', 'Основания расчёта и замечания к данным'])
+        review.column_dimensions['A'].width = 10
+        review.column_dimensions['B'].width = 106
+        review.freeze_panes = 'B2'
+        for cell in review[1]:
+            cell.font = Font(bold=True, color='FFFFFF')
+            cell.fill = PatternFill('solid', fgColor='173551')
+        for index, note in enumerate(notes, 1):
+            for start in range(0, len(note), 1600):
+                review.append([index, _text(note[start:start+1600])])
+                cell = review.cell(review.max_row, 2)
+                cell.data_type = 's'
+                cell.alignment = Alignment(wrap_text=True, vertical='center')
+                review.row_dimensions[cell.row].height = min(405, 18*(2+len(cell.value)//85+cell.value.count('\n')))
+        review.auto_filter.ref = review.dimensions
+        comment = 'Основания расчёта и замечания приведены на листе «' + review.title + '».'
+    sheet['A3'].comment = Comment(_text(comment), 'DevelopAid')
     for first, last, title in ((1, 3, 'Работы РДС'), (4, 5, 'Сроки из ГПР'),
                                (6, 10, 'Физический объём работ'), (11, 13, 'Работы без материалов'),
                                (14, 16, 'Материалы отдельно'), (17, 19, 'Работы и материалы: полный итог'),
@@ -470,6 +657,13 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
         sheet.row_dimensions[excel_row].height=32
     sheet.print_area = f'A1:{get_column_letter(column_count)}{excel_row}'
     sheet.oddFooter.center.text = 'Страница &P из &N'
+    if not comparison.get('available') and meta.get('gpr_read_observations'):
+        _weekly_review_sheet(book, comparison.get('weekly_review'))
+    _completion_sheet(book, comparison.get('completion_review'))
+    _operation_sheet(book, rows)
+    _month_quantity_sheet(book, rows)
+    if not query and filter == 'all' and rows == comparison.get('rows'):
+        _pile_balance_sheet(book, comparison.get('pile_balance'))
     pending_export.append_review_sheet(book, meta.get('estimate_discoveries') or [],
         text=_text, number=_number, problem=ExportProblem)
     pending_export.append_gpr_review_sheet(book, meta.get('gpr_read_observations') or [],

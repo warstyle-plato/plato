@@ -449,3 +449,143 @@ def test_oversized_individual_text_cell_is_rejected_before_ledger_normalization(
     with pytest.raises(ledgers.LedgerProblem, match='длинная текстовая ячейка'):
         ledgers.parse_archive(archive([('Long.xlsx', raw.getvalue())]))
     assert not called
+
+
+def _two_month_sum(broken=None, *, slot=2, return_archive=False):
+    """Use cached numeric cells and simple same-row Excel formula evidence."""
+    import re
+    data = openpyxl.load_workbook(io.BytesIO(book()))
+    sheet = data.active
+    sheet['B4'] = dt.date(2025, 1, 1)
+    sheet['H7'] = 'Ноябрь 2025 г.'
+    sheet['K7'] = 'Февраль 2026 г.'
+    if slot != 2:
+        sheet['H9'], sheet['I9'] = 4, 400
+        sheet['K9'], sheet['L9'] = slot, 0
+    raw = io.BytesIO()
+    data.save(raw)
+    output = io.BytesIO()
+    with zipfile.ZipFile(raw) as before, zipfile.ZipFile(output, 'w') as after:
+        for name in before.namelist():
+            part = before.read(name)
+            if name == 'xl/worksheets/sheet1.xml':
+                for i in (9,10):
+                    for col,a,b in [('N','H','K'),('O','I','L')]:
+                        address = f'{col}{i}'
+                        formula = f'{a}{i}+{b}{i}' if address != broken else f'{b}{i}*2'
+                        part, count = re.subn(rb'(<c r="'+address.encode()+rb'"[^>]*>)<v>',
+                                              rb'\1<f>'+formula.encode()+b'</f><v>',part)
+                        assert count == 1
+            after.writestr(name,part)
+    zipped = archive([('journal.xlsx', output.getvalue())])
+    if return_archive:
+        return zipped
+    return ledgers.parse_archive(zipped)['ledgers'][0]
+
+
+@pytest.mark.parametrize('broken', [None,'N9','O9','O10'])
+def test_previous_year_needs_both_explicit_month_formulas_across_sheet(broken):
+    import developaid_monitor_contracts as contracts
+    ledger = _two_month_sum(broken)
+    first = ledger['items'][0]
+    def at(date):
+        return contracts._physical(first, ledger, date)
+    if broken:
+        assert 'cross_year_sum' not in ledger
+        assert at('2026-03-01')['completed_quantity'] is None
+        return
+    assert at('2026-03-01')['completed_quantity'] == 4
+    assert at('2026-03-01')['completed_amount'] == 400
+    assert at('2026-01-31')['completed_quantity'] == 2
+    assert at('2026-01-31')['completed_amount'] == 200
+    assert at('2026-02-13')['completed_quantity'] is None
+    assert at('2025-10-31')['completed_quantity'] is None
+
+
+@pytest.mark.parametrize('slot, count', [(None, 1), (0, 2)])
+def test_two_month_empty_slot_is_not_a_zero_event(slot, count):
+    import developaid_monitor_contracts as contracts
+    ledger = _two_month_sum(slot=slot)
+    first, second = ledger['items']
+    view = contracts._physical(first, ledger, '2026-03-01')
+    assert view['completed_quantity'] == 4 and len(view['periods']) == count
+    assert len(first['periods']) == 2 and first['periods'][1]['quantity'] == slot
+    assert len(contracts._physical(second, ledger, '2026-03-01')['periods']) == 2
+
+
+def test_two_month_old_manifest_uses_verified_archive_without_replacing_it(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path)
+    stored = ledgers.store_archive('Project', _two_month_sum(return_archive=True), '2026-03-01', 'Source.zip')
+    key = stored['snapshot_id']
+    root = ledgers._root('Project')
+    manifest = root / (key + '.json')
+    saved = json.loads(manifest.read_bytes())
+    for field in ('cross_year_sum', 'cross_year_checked'):
+        saved['ledgers'][0].pop(field)
+    original = json.dumps(saved).encode()
+    manifest.write_bytes(original)
+    for _ in range(2):
+        restored = ledgers.read_snapshot('Project', key)
+        assert restored['source_parse_state'] == 'refreshed'
+        assert restored['ledgers'][0]['cross_year_sum'][0][0] == '2025-11-01'
+        assert manifest.read_bytes() == original
+    (root / (key + '.zip')).unlink()
+    unavailable = ledgers.read_snapshot('Project', key)
+    assert 'cross_year_sum' not in unavailable['ledgers'][0]
+
+
+def _annual_zero_archive(formula, period):
+    # Use the actual XLSX reader with a saved Excel cache value.
+    source = book(actual=0)
+    wb = openpyxl.load_workbook(io.BytesIO(source))
+    sheet = wb.active
+    sheet['H9'], sheet['K9'] = period, None
+    if formula:
+        sheet['N9'] = formula
+    stream = io.BytesIO()
+    wb.save(stream)
+    output = io.BytesIO()
+    with zipfile.ZipFile(stream) as src, zipfile.ZipFile(output, 'w') as dest:
+        for path in src.namelist():
+            data = src.read(path)
+            if path == 'xl/worksheets/sheet1.xml' and formula:
+                assert b'</f><v></v>' in data
+                data = data.replace(b'</f><v></v>', b'</f><v>0</v>')
+            dest.writestr(path, data)
+    return archive([('test.xlsx', output.getvalue())])
+
+
+@pytest.mark.parametrize('formula,period,expected', [
+    ('=H9+K9', None, None),
+    ('=SUM($H$9,$K$9)', None, None),
+    ('=H9+K9', 0, 0),
+    (None, None, 0),
+    ('=H8+K8', None, 0),
+])
+def test_annual_zero_from_only_blank_work_periods(formula, period, expected):
+    parsed = ledgers.parse_archive(_annual_zero_archive(formula, period), 'test.zip')
+    row = parsed['ledgers'][0]['items'][0]
+    assert row['completed_quantity'] == expected
+    assert row['completed_amount'] == 400
+    assert row['periods'][0]['quantity'] == period
+
+
+def test_saved_blank_sum_rechecked_from_original_without_replacing_history(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path)
+    stored = ledgers.store_archive('Project', _annual_zero_archive('=H9+K9', None), '2026-03-01', 'Source.zip')
+    key = stored['snapshot_id']
+    manifest = ledgers._root('Project') / (key + '.json')
+    saved = json.loads(manifest.read_bytes())
+    ledger = saved['ledgers'][0]
+    ledger.pop('empty_sum_checked')
+    ledger['items'][0]['completed_quantity'] = 0
+    original = json.dumps(saved).encode()
+    manifest.write_bytes(original)
+    for _ in range(2):
+        restored = ledgers.read_snapshot('Project', key)
+        assert restored['source_parse_state'] == 'refreshed'
+        first, second = restored['ledgers'][0]['items']
+        assert first['completed_quantity'] is None and second['completed_quantity'] == 0
+        assert manifest.read_bytes() == original

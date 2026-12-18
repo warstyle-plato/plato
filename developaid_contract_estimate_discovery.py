@@ -28,7 +28,8 @@ def native_coverage(data, page_count, mentioned_pages, estimate_pages, estimate_
         'mentioned_pages': sorted(set(mentioned_pages)), 'estimate_pages': sorted(set(estimate_pages)),
         'state': 'recognized' if estimate_pages else 'mentioned_unread' if mentioned_pages else 'not_mentioned',
         'estimate_reader_version': estimate_reader, 'composition_reader_version': composition_reader,
-        'financial_coverage_complete': False}
+        'financial_coverage_complete': False, 'full_six_reader_version': 1,
+        'accepted_six_reader_version': 1, 'equipment_header_version': 1, 'subtotal_header_version': 1}
 
 
 def _version(marker, label):
@@ -70,6 +71,19 @@ def current(record, *, max_pages, estimate_reader, composition_reader):
             or layout.get('state') != ('recognized' if estimated else 'mentioned_unread' if mentioned else 'not_mentioned')
             or layout.get('financial_coverage_complete') is not False):
         raise DiscoveryProblem('Полнота или исходник компонента РДС не подтверждены; источник не изменён.')
+    for field, label in (('accepted_six_reader_version', 'РДС на принятые работы'),
+                         ('full_six_reader_version', 'шестиколоночной РДС'),
+                         ('subtotal_header_version', 'РДС с промежуточными итогами'),
+                         ('equipment_header_version', 'граф оборудования и СМР')):
+        if field in layout and (type(layout[field]) is not int or layout[field] != 1):
+            raise DiscoveryProblem(f'Версия чтения {label} не поддерживается.')
+    if layout['state'] == 'mentioned_unread' and not record.get('estimates'):
+        if 'subtotal_header_version' not in layout and layout['page_count'] == 1:
+            return False
+        if 'equipment_header_version' not in layout:
+            return False
+        if record.get('agreement') and not {'accepted_six_reader_version', 'full_six_reader_version'} <= layout.keys():
+            return False
     return layout.get('active_scope_sha256') == _digest(active_scope(record))
 
 

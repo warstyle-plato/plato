@@ -265,6 +265,15 @@
       "post_lock_proof": "Function-owned ExitStack document locks exit first; caller identity/binding/read seals are inside engine source-write scope."
     },
     {
+      "path": "developaid_contract_gpr.py",
+      "function": "confirm_day_one",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned ExitStack document locks exit first; caller identity/binding/read seals are inside engine source-write scope."
+    },
+    {
       "path": "developaid_contract_disk_source.py",
       "function": "apply",
       "project_position": 0,

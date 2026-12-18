@@ -282,3 +282,130 @@ def test_native_duplicate_indexed_operation_sources_do_not_create_individual_day
     assert result['rds_comparison']['rows'][0]['fact_quantity'] == 25
     assert all(row['day_deviation'] is None and row['forecast_finish'] is None
                for row in result['rds_comparison']['rows'])
+
+
+@pytest.mark.parametrize('bad', [None, 'amount', 'name', 'duplicate', 'date'])
+def test_reconciled_physical_work_before_first_price_never_reprices_history(bad):
+    current = edition(date='2026-03-01', no_schedule=True)
+    first, = current['estimates']
+    first.update(annex='1.1', edition=dict(number='1',date='2026-03-01'))
+    second = copy.deepcopy(first)
+    second['annex'] = '1.2'
+    second['positions'][0].update(number='2',name='Вывоз')
+    second['links'] = links.propose(second,None)
+    current['estimates'].append(second)
+    source = dict(filename='A.xlsx',file_sha256='e'*64,sheet='КС',row=6)
+    item = dict(position='1',name='Монтаж',unit='м2',source=source,plan_quantity=100,
+                completed_quantity=100,completed_amount=10000,periods=[
+                    dict(quantity=100,amount=10000,date_start='2026-01-01',date_end='2026-01-31',
+                         source=dict(source,quantity_cell='G6',amount_cell='H6'),label='Январь')])
+    if bad == 'amount':
+        item['completed_amount'] = 9999
+    if bad == 'name':
+        item['name'] = 'Другая работа'
+    if bad == 'date':
+        second['edition']['date'] = '2026-02-01'
+    found = fact.acts({'physical_items':[item, item] if bad == 'duplicate' else [item]})
+    result = card([current],found)
+    x = result['rds_comparison']['rows'][0]
+    assert x['fact_quantity'] == (None if bad else 100)
+    assert x['fact'] is None and result['fact']['review']
+    if not bad:
+        assert 'Нет РДС с ценами' in x['comments']['fact']
+        assert 'Известная часть' not in x['comments']['fact']
+
+
+def test_duplicate_annex_codes_need_unique_plan_quantity_and_money():
+    name = 'Эксплуатация оборудования'
+    estimates = [{'edition': {'number':'1','date':'2026-01-15'}, 'annex':annex, 'scope':'full',
+                  'positions':[dict(number='1', unit='машино-час', name=name, quantity=q,
+                                    amount={'total':q*10})]}
+                 for annex,q in [('1.1',2), ('1.2',3)]]
+    act = dict(name=name+' (6 месяцев)', unit='машино-час', number='1', quantity=1)
+    assert isinstance(fact.match(act, estimates), str)
+    assert fact.match(dict(act,annex_plan=(3,30)), estimates)[:2] == (1,0)
+    assert fact.match(dict(act,annex_plan=(2,20)), estimates)[:2] == (0,0)
+    assert isinstance(fact.match(dict(act,annex_plan=(2,30)), estimates), str)
+    estimates[0]['positions'][0]['name'] += ' другой модели'
+    assert isinstance(fact.match(dict(act,annex_plan=(3,30)), estimates), str)
+
+
+def test_confirmed_stage_dates_keep_stage_note_in_rds():
+    current = edition()
+    note = 'План по этапу ГПР. Отдельный срок позиции не указан.'
+    current['estimates'][0]['links']['positions'][0].update(section_match=True, assumption=note)
+    row, = card([current], statement())['rds_comparison']['rows']
+    assert row['start'] == '2026-01-01' and row['finish'] == '2026-12-31'
+    assert row['comments']['start'] == row['comments']['finish'] == note
+    assert row['fact_quantity'] == 15
+
+
+def test_equipment_shared_by_water_systems_only_offers_the_t3_period_for_review():
+    position = dict(number='9.5.7', name='Воздухоотводчик',
+                    group=dict(number='9.5', name='Оборудование Т3 и Т4'),
+                    section='Раздел 9. Монтаж системы внутреннего водоснабжения. Корпус 6')
+    dates = dict(start='2026-05-02', finish='2026-06-10')
+    line = dict(code='9.5', parent='9', name='Оборудование Т3 (Поставка и монтаж)', bar=dates, **dates)
+    op, = links._water_scope_review(position, dict(lines=[line]))
+    assert op['partial_system'] == 'Т3' and op['status'] == 'scope_review' and op['share'] is None
+    other = dict(line, code='9.6', name='Оборудование Т4 (Поставка и монтаж)')
+    assert not links._water_scope_review(position, dict(lines=[line, other]))
+    assert not links._water_scope_review(position, dict(lines=[dict(line, name='Оборудование В1 (Поставка и монтаж)')]))
+
+
+def test_shared_water_insulation_does_not_inherit_sewer_dates_or_become_extra():
+    dates = dict(start='2026-03-01', finish='2026-03-12')
+    position = dict(number='9.5.7', name='Изоляция из вспененного каучука',
+                    group=dict(number='9.5', name='Изоляция трубопроводов Т3 и Т4'),
+                    section='Раздел 9. Монтаж системы внутреннего водоснабжения. Корпус 6')
+    supply = dict(code='9.5', parent='9', name='Изоляция трубопроводов Т3 (Поставка и монтаж)', bar=dates, **dates)
+    sewer = dict(supply, code='8.5', parent='8', name='Изоляция трубопроводов К2 (Поставка и монтаж)')
+    for lines in ([supply], [supply, sewer]):
+        item, = links.propose(dict(positions=[position]), dict(lines=lines), agreement=True)['positions']
+        assert item['status'] == 'review' and not item['lines']
+        assert 'Т3 и Т4' in item['reason'] and '01.03.2026' in item['reason']
+        assert item['source_candidates'][0]['code'] == '9.5'
+        assert 'по отметкам диаграммы' not in item['reason']
+    marked = dict(supply, date_precision='chart_marks')
+    item, = links.propose(dict(positions=[position]), dict(lines=[marked]), agreement=True)['positions']
+    assert 'по отметкам диаграммы' in item['reason'] and item['status'] == 'review'
+    assert not item['lines'] and not item['suggested']
+
+
+def test_kit_review_survives_schedule_view_without_changing_plan_or_leaking_to_other_cut():
+    from tests.test_monitor_cumulative_controls import browser_page
+    cached = native_card()
+    binding = cached['plan']['editions'][0]['position_links'][0]
+    binding.update(status='review', lines=[], suggested=[], kit_review=True, reason='Шкаф <тест> входит в срок?')
+    data = rds.build(cached)
+    row = data['rows'][0]
+    assert row['kit_review'] and row['start'] is None and row['finish'] is None
+    with browser_page(390) as (page, _, errors):
+        page.evaluate("""data => {
+          document.body.innerHTML=contractComparisonShell();
+          const state={cut:data.cut,lines:[{code:'1',name:'Насос',planned:1,state:'unknown'}]};
+          renderContractComparison(state,{}, {},data);
+        }""", data)
+        assert page.locator('#contractComparisonRows [data-comparison-code="1"]').count() == 1
+        note = page.locator('.contract-kit-review')
+        assert binding['reason'] in note.text_content() and note.locator('тест').count() == 0
+        page.evaluate("data=>renderContractComparison({cut:'1999-01-01',lines:[]},{},{},data)", data)
+        assert note.count() == 0 and not errors
+
+
+def test_floor_windows_visible_in_schedule_mode_and_cleared_with_cut():
+    from tests.test_monitor_cumulative_controls import browser_page
+    op = dict(code='9.1', name='Стены <этаж>', start='2026-03-02', finish='2026-03-04')
+    row = dict(number='7', name='Стены', operation_note='Проверить доли', operation_review=[op, dict(op, code='9.2')])
+    data = dict(layout=rds.LAYOUT, available=True, cut='2026-03-15', rows=[row])
+    with browser_page(390) as (page, _, errors):
+        page.evaluate("()=>{document.body.innerHTML=contractComparisonShell()}")
+        render = "d=>renderContractComparison({cut:'2026-03-15',lines:[{planned:2,code:'9',name:'Этажи'}]}, {}, {}, d)"
+        page.evaluate(render, data)
+        box = page.locator('#contractExecution .contract-rds-operations')
+        assert 'РДС 7' in box.text_content() and box.locator('.contract-operation-dates p').count() == 2
+        assert '<этаж>' in box.text_content() and not box.locator('этаж').count()
+        for change in (dict(cut='2026-03-14'), dict(schedule_withdrawn=True)):
+            page.evaluate(render, dict(data, **change))
+            assert not box.count()
+        assert not errors

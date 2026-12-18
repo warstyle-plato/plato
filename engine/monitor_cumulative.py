@@ -174,6 +174,7 @@ class MonitorContractGprChange(MonitorContractDocuments):
     action: str = _CumulativeField(pattern=r'^(anchor|activate)$')
     handover_date: str = _CumulativeField(default='', max_length=10)
     advance_date: str = _CumulativeField(default='', max_length=10)
+    handover_is_day_one: bool = False
     counterparty_signed: bool = False
     note: str = _CumulativeField(min_length=5, max_length=1000)
 
@@ -1012,9 +1013,18 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 if owner_row is None:
                     raise contracts.ContractProblem('Договор не найден на выбранную дату.')
                 import developaid_contract_gpr as gpr
-                result = gpr.save(payload['project'], owner_row, payload['cut'], payload['source_sha256'],
-                                  payload['expected_guard'], payload['action'], payload['note'], payload['actor'],
-                                  payload['handover_date'], payload['advance_date'], payload['counterparty_signed'], acts)
+                if payload.get('handover_is_day_one'):
+                    if payload['action'] != 'anchor':
+                        raise contracts.ContractProblem('Подтвердите первый день только для действующего ГПР.')
+                    result = gpr.confirm_day_one(
+                        payload['project'], owner_row, payload['cut'], payload['source_sha256'],
+                        payload['expected_guard'], payload['note'], payload['actor'],
+                        payload['handover_date'], payload['advance_date'], acts)
+                else:
+                    gpr.validate_anchor_dates(payload['handover_date'], payload['advance_date'])
+                    result = gpr.save(payload['project'], owner_row, payload['cut'], payload['source_sha256'],
+                                      payload['expected_guard'], payload['action'], payload['note'], payload['actor'],
+                                      payload['handover_date'], payload['advance_date'], payload['counterparty_signed'], acts)
             else:
                 raise RuntimeError("unknown monitor operation")
             if operation != 'documents':
@@ -1088,6 +1098,14 @@ _CUMULATIVE_SOURCE_WRITES = frozenset({
 def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = b"") -> dict:
     if operation in _CUMULATIVE_SOURCE_WRITES:
         return _monitor_cumulative_source_write(payload['project'], operation, payload, archive)
+    if operation == 'documents':
+        import developaid_contract_files as files
+        before = files.observation_revision()
+        result = _monitor_cumulative_execute_scoped(operation, payload, archive)
+        if result.get('status') != 409 or before == files.observation_revision():
+            return result
+        # The derived read changed the roster seal. Rebuild once outside
+        # the previous ownership scope, including all normal guard checks.
     return _monitor_cumulative_execute_scoped(operation, payload, archive)
 
 
@@ -1404,6 +1422,7 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                     payload.update(contract_id=req.contract_id, source_sha256=req.source_sha256,
                                    expected_guard=req.expected_guard, action=req.action, handover_date=req.handover_date,
                                    advance_date=req.advance_date, counterparty_signed=req.counterparty_signed,
+                                   handover_is_day_one=getattr(req, 'handover_is_day_one', False),
                                    note=req.note, actor=owner)
                 elif operation == "term":
                     if req.deadline:

@@ -136,7 +136,22 @@ def test_formatted_hidden_zero_and_nonempty_merged_spans_are_never_empty_columns
         browser.close()
 
 
-@pytest.mark.parametrize('width', [320, 390])
+def comparison_book():
+    import io
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(representative_report_book()))
+    sheet = book['ОТЧЁТ']
+    sheet['B4'] = 'Длинное название статьи строительных расходов'
+    sheet['C3'], sheet['D3'], sheet['H3'] = 'Бюджет млн ₽', 'Отклонение млн ₽', 'Отклонение %'
+    sheet['C4'], sheet['D4'], sheet['H4'] = 1200, 50.4, .042
+    sheet['H4'].number_format = '0.0%'
+    out = io.BytesIO()
+    book.save(out)
+    book.close()
+    return out.getvalue()
+
+
+@pytest.mark.parametrize('width', [320, 360, 390, 430])
 def test_compact_full_shell_reaches_table_and_keeps_source_back_excel_controls(width):
     api, launcher = _browser()
     document = html.fromstring((ROOT / 'frontend_reports/executive.html').read_text())
@@ -147,7 +162,7 @@ def test_compact_full_shell_reaches_table_and_keeps_source_back_excel_controls(w
         document.get_element_by_id(identifier).attrib.pop('hidden', None)
     document.get_element_by_id('reportsBoot').set('hidden', '')
     html_source = html.tostring(document, encoding='unicode')
-    model = {'state': 'ok', 'html': report_table.render_report(report_table.saved_report(representative_report_book())),
+    model = {'state': 'ok', 'html': report_table.render_report(report_table.saved_report(comparison_book())),
              'source': {'file': 'Учебная финмодель.xlsx', 'data_date': '2026-12-01'}, 'download_available': True}
     code = ('const $ = id => document.getElementById(id); const sections = new Map(["report","gpr","budget","sales","market"].map(k => [k,[k,k]]));'
             'let section="budget",financeView=true,bundle={},activeRequest;let financePresentation={refresh(){},cleanup(){}};'
@@ -162,10 +177,31 @@ def test_compact_full_shell_reaches_table_and_keeps_source_back_excel_controls(w
         page = browser.new_page(viewport={'width': width, 'height': 844})
         page.set_content(html_source); page.add_script_tag(content=code)
         table = page.locator('.executive-finance-primary .executive-table-scroll')
-        assert table.bounding_box()['y'] <= 300
+        compact = page.locator('.finance-mobile-summary')
+        api.expect(compact).to_be_visible()
+        api.expect(table).to_be_hidden()
+        assert compact.bounding_box()['y'] <= 300
+        assert compact.evaluate('(v) => v.scrollWidth <= v.clientWidth && v.getBoundingClientRect().right <= innerWidth')
+        assert compact.locator('.finance-mobile-line').count() == 12
+        assert 'Длинное название' in compact.inner_text()
+        assert 'кв.м' not in compact.inner_text() and 'ТЭП' not in compact.inner_text()
+        first = compact.locator('.finance-mobile-line').nth(1)
+        for coordinate in ('E4', 'C4', 'D4', 'H4'):
+            value = table.locator(f'[data-source-cell="{coordinate}"]').text_content()
+            assert value and value in first.text_content()
+        assert compact.locator('span,strong').evaluate_all(
+            '(items) => items.every(n => n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().right <= innerWidth)')
+        compact.locator('button').click()
+        api.expect(table).to_be_visible()
+        assert 'Расшифровка статей' in table.inner_text()
         for selector in ('#reportsFinanceBack', '#reportsFinanceDownload', '.executive-finance-source-details > summary'):
             api.expect(page.locator(selector)).to_be_visible()
             assert page.locator(selector).bounding_box()['y'] < table.bounding_box()['y']
         page.locator('.executive-finance-source-details > summary').focus(); page.keyboard.press('Enter')
         api.expect(page.locator('#reportsFinanceSource')).to_be_visible()
+        compact.locator('button').click()
+        api.expect(table).to_be_hidden()
+        page.set_viewport_size({'width': 1200, 'height': 850})
+        api.expect(table).to_be_visible()
+        api.expect(compact).to_be_hidden()
         browser.close()
