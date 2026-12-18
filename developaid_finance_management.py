@@ -5,6 +5,8 @@ It applies one owner decision to TOTAL, FACT and PLAN of the same FM rows.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import copy
 import datetime as dt
 import hashlib
@@ -115,6 +117,7 @@ def view(project, cut=''):
             'basis': 'owner_instruction', 'money_changed': False, 'bank_sources_changed': False}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def apply(project, source_sha256, revision, item_ids, management_article, note, cut=''):
     if cut and cut != _now().date().isoformat():
         raise AllocationProblem('Решение сохраняется на текущую дату; исторический срез не изменяется.', 409)
@@ -192,5 +195,7 @@ def qualify(project, model, cut=''):
                                 management_policy_revision=event['revision'])
         return result
     except (OSError, ValueError, KeyError, TypeError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_management_history')
         return dict(model, management_allocation_problem=
                     'Управленческая статья АХР не применена: источник или история решений недоступны.')

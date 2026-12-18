@@ -6,6 +6,8 @@ document uploads. Every reader uses this projection before plan/fact linking.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import copy
 import datetime as dt
@@ -126,7 +128,7 @@ def _preflight_read_payload(candidate, coverage, record):
             page = line.get('page')
             if page is not None and (type(page) is not int or not 1 <= page <= count):
                 raise ReadObservationProblem('Страница строки нового ГПР не подтверждена.')
-            if (any(line.get(k) is not None and type(line[k]) is not str for k in ('code', 'name', 'unit'))
+            if (any(line.get(k) is not None and type(line[k]) is not str for k in ('code', 'name', 'unit', 'section'))
                     or line.get('quantity') is not None and type(line['quantity']) not in (int, float)
                     or any(line.get(k) is not None and (type(line[k]) is not str or day(line[k]) is None)
                            for k in ('start', 'finish'))):
@@ -412,6 +414,8 @@ def _latest_candidates(records, cut):
     if not eligible:
         return []
     latest = max(map(_edition, eligible))
+    if any(r.get('withdrawal_observed', '~') <= cut and _edition(r) == latest for r in eligible):
+        return []
     return sorted((record for record in eligible if _edition(record) == latest), key=lambda record: record['sha256'])
 
 
@@ -647,6 +651,19 @@ def require_current(binding, *, verify_pdf=False):
         if guard(folders) != binding['guard']:
             raise ContractFilesProblem('ГПР или дата его начала изменились. Откройте карточку заново.')
         source = binding.get('source')
+        if verify_pdf and binding.get('withdrawal_sources'):
+            import developaid_contract_identity_store as namespace
+            from developaid_contract_files import MAX_BYTES
+            for sha in binding['withdrawal_sources']:
+                if not re.fullmatch('[a-f0-9]{64}', sha):
+                    raise ContractFilesProblem('Обновите карточку для проверки источников ДС.')
+                paths = [folder / (sha+'.pdf') for folder in folders if (folder / (sha+'.pdf')).is_file()]
+                try:
+                    raw = namespace.read_bytes(paths[0], MAX_BYTES) if len(paths) == 1 else None
+                except namespace.IdentityProblem:
+                    raw = None
+                if not raw or hashlib.sha256(raw).hexdigest() != sha:
+                    raise ContractFilesProblem('Исходник ДС или РДС изменился. Откройте карточку заново.')
         if verify_pdf and source:
             found = [folder / (source['sha256']+'.pdf') for folder in folders
                      if (folder / (source['sha256']+'.pdf')).is_file()]
@@ -659,6 +676,7 @@ def require_current(binding, *, verify_pdf=False):
         raise ContractFilesProblem('Источники ГПР недоступны. Откройте карточку заново.') from None
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project, row, cut, source_sha256, expected_guard, action, note, actor,
          handover_date='', advance_date='', counterparty_signed=False, acts=None):
     from developaid_contract_files import (_folders, _all_records, _locked, _json, _now, _same_contract,

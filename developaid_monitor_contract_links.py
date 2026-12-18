@@ -6,6 +6,8 @@ Both Monitor and management reports use this resolver.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import copy
 import datetime
@@ -704,6 +706,7 @@ def enrich(project: str, register: dict, cut: str, start: str = "", *,
         return ownership.refresh(register, enriched)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def set_link(project: str, contract_id: str, evidence_id: str, cut: str,
              confirmed: bool = True) -> dict:
     """Confirm/remove an exact-source work link; never accepts client work text."""

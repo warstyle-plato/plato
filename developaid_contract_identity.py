@@ -5,6 +5,8 @@ separate append-only overlay. An absent overlay has no effect on readers.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import hashlib
 import os
@@ -384,6 +386,7 @@ def _binding_group_locks(project, groups):
         yield
 
 
+@after_source_write(project_position=0, project_keyword='project')
 @store.in_namespace
 def confirm(project, raw_ids, cut, *, expected_revision, inventory_sha256, source_tokens,
             anchor_id, canonical_number, note, actor):
@@ -416,6 +419,7 @@ def confirm(project, raw_ids, cut, *, expected_revision, inventory_sha256, sourc
                      'reviewed_archives': checked['reviewed_archives'], 'inventory_cut': checked['cut']})
 
 
+@after_source_write(project_position=0, project_keyword='project')
 @store.in_namespace
 def revoke(project, *, expected_revision, decision_id, note, actor):
     if not isinstance(decision_id, str) or not store.HASH.fullmatch(decision_id) or not isinstance(note, str) or not note.strip() or len(note) > 500:

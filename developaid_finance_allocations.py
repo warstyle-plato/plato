@@ -6,11 +6,14 @@ deficit. Append-only events have a global revision and historical cut fence.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import io
 import json
 import os
+import stat
 import re
 import tempfile
 import copy
@@ -63,10 +66,12 @@ def source_lock(project):
         raise AllocationProblem('Сохранение банковского отнесения недоступно в этой среде.', 503) from None
     folder = _folder(project)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(folder, 0o700)
+    if stat.S_IMODE(folder.stat().st_mode) != 0o700:
+        os.chmod(folder, 0o700)
     _sync_directory(folder.parent)
     with (folder / '.lock').open('a') as lock:
-        os.chmod(folder / '.lock', 0o600)
+        if stat.S_IMODE((folder / '.lock').stat().st_mode) != 0o600:
+            os.chmod(folder / '.lock', 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield folder
 
@@ -160,6 +165,7 @@ def view(project, cut=''):
             'basis': 'owner_instruction'}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def apply(project, source_sha256, revision, assignments, note, cut=''):
     if cut and cut != _now().date().isoformat():
         raise AllocationProblem('Решение сохраняется на текущую дату; исторический срез не изменяется.', 409)
@@ -219,6 +225,8 @@ def qualify(project, model, cut=''):
             return model
         raw = _source(project)
         if hashlib.sha256(raw).hexdigest() != sha:
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('finance_allocation_source')
             return dict(model, allocation_problem='Версия ФМ изменилась; решение владельца не применено.')
         fingerprint = hashlib.sha256(json.dumps(state['assignments'], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         unit = json.dumps(monitor.finance_baseline_meta(project).get('money_unit'), sort_keys=True)
@@ -232,4 +240,6 @@ def qualify(project, model, cut=''):
         result['owner_allocation_revision'] = state['revision']
         return result
     except (OSError, ValueError, KeyError, TypeError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('finance_allocation_history')
         return dict(model, allocation_problem='Решение владельца не применено: ФМ или история решений недоступны.')

@@ -68,9 +68,25 @@ def owner_binding(secret: str, session: str, profile: str) -> str:
 
 
 class Store:
-    def __init__(self, root: Path, *, context_validator: Callable[[dict | None], None] | None = None):
+    def __init__(self, root: Path, *, context_validator: Callable[[dict | None], None] | None = None,
+                 max_active: int | None = None, max_retained: int | None = None):
         self.root = root
         self.context_validator = context_validator
+        self._max_active = max_active
+        self._max_retained = max_retained
+        if (type(self.max_active) is not int or not 1 <= self.max_active <= MAX_ACTIVE
+                or type(self.max_retained) is not int or not 1 <= self.max_retained <= MAX_RETAINED):
+            raise ValueError('invalid server job capacity')
+
+    @property
+    def max_active(self) -> int:
+        # Legacy stores keep reading the current server policy at admission.
+        # Only an explicitly supplied per-store policy freezes this limit.
+        return MAX_ACTIVE if self._max_active is None else self._max_active
+
+    @property
+    def max_retained(self) -> int:
+        return MAX_RETAINED if self._max_retained is None else self._max_retained
 
     def _path(self, ticket: str, suffix: str) -> Path:
         if not TICKET.fullmatch(ticket):
@@ -151,7 +167,7 @@ class Store:
         # Active workers retain their lock/slot, even after the response TTL.
         # Never delete a lock held by another process and create a second inode.
         for meta in sorted(kept, key=lambda item: item["created"]):
-            if len(kept) < MAX_RETAINED:
+            if len(kept) < self.max_retained:
                 break
             if not self._busy(meta["ticket"]):
                 self._delete(meta)
@@ -261,6 +277,19 @@ class Store:
         import developaid_contract_document_delivery as delivery
         return self.poll(ticket, owner, delivery.PROFILE,
                          required_result_sha256=required_result_sha256, _document_metadata=True)
+
+    def context(self, ticket: str, owner: str, profile: str) -> dict | None:
+        """Capture small owner-bound server context; no full result decoding."""
+        with self._locked():
+            meta = self._meta(ticket)
+            if meta is None or not hmac.compare_digest(meta['owner'], owner) or meta['profile'] != profile:
+                raise JobProblem(404, MISSING)
+            # Capture even a failed job's small context: the outer caller must
+            # validate Source BEFORE choosing source_changed vs builder failure.
+            # No live Source validator or whole result work runs under this lock.
+            if time.time() - meta['created'] > TTL_SECONDS:
+                raise JobProblem(404, MISSING)
+            return meta.get('context')
 
     def poll_part(self, ticket: str, owner: str, profile: str, offset: int = 0, *,
                   accept_gzip: bool = False, required_result_revision: str = "") -> dict:
@@ -389,7 +418,7 @@ class Store:
                 if (meta["state"] == "pending" and meta["owner"] == owner and meta["profile"] == profile
                         and meta["request"] == fingerprint and now - meta["created"] <= TTL_SECONDS):
                     return self._state(meta, include_result=include_result)
-            if len(active) >= MAX_ACTIVE or len(entries) >= MAX_RETAINED:
+            if len(active) >= self.max_active or len(entries) >= self.max_retained:
                 raise JobProblem(429, "Сервер уже собирает сводки. Повторите запрос чуть позже.")
             ticket = ticket or secrets.token_hex(16)
             run_lock = self._open_lock(self._path(ticket, "run"))

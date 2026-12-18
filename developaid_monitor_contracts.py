@@ -7,6 +7,8 @@ Yearly book totals never become a full contract price. Authenticate first.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import importlib
@@ -1573,6 +1575,7 @@ def confirm_header_date(project: str, cut: str, snapshot_id: str, **fields) -> d
         raise ContractProblem(str(exc)) from None
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def set_term(project: str, contract_id: str, deadline: str, note: str = "", *, _locked_raw_row=None) -> dict:
     """Save one explicit contractual deadline, independently of GPR dates."""
     if not re.fullmatch(r"[0-9a-f]{64}", str(contract_id or "")):

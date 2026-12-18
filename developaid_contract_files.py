@@ -12,6 +12,8 @@ disk with the time of removal and can be returned. Authenticate first.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import copy
 import datetime as dt
@@ -166,9 +168,12 @@ def _named_in_scan(record: dict, row: dict) -> bool:
     return bool(expected) and expected in _contract_number((record.get("scan") or {}).get("text"))
 
 
-def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False) -> dict:
+def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False, revised_annex: bool = False) -> dict:
     try:
-        read = documents.read(content, native_only=True) if native_only else documents.read(content)
+        if revised_annex and native_only:
+            read = documents.read(content, native_only=True, revised_annex=True)
+        else:
+            read = documents.read(content, native_only=True) if native_only else documents.read(content)
         if native_only and (type(read) is not dict or read.get('scan') is not None or read.get('act') is not None):
             raise ContractFilesProblem('Новый разбор не является нативным документом без акта; прежний источник сохранён.')
         if native_only:
@@ -212,6 +217,7 @@ def _relative_start_native_patch(record, texts, coverage):
         raise _EstimateDiscoveryProblem(str(exc)) from None
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('already', False) or bool(result.get('restored', False)))
 def store(project: str, row: dict, filename: str, content: bytes, *, source_policy: dict | None = None) -> dict:
     """Keep a PDF; optional automatic intake preserves existing source lifecycles."""
     if source_policy is not None:
@@ -220,11 +226,13 @@ def store(project: str, row: dict, filename: str, content: bytes, *, source_poli
 
 
 def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow_restore=True, before_write=None) -> dict:
-    """Read and keep one PDF of the contract `row`; the same file twice is one file."""
+    """Keep one contract PDF or a validated disk act workbook; the same file twice is one file."""
     folder = _directory(project, row.get("id"))
     if not content or len(content) > MAX_BYTES:
         raise ContractFilesProblem("Выберите непустой PDF размером не больше 20 МБ.")
-    if not content.startswith(b"%PDF"):
+    workbook = before_write is not None and filename.lower().endswith('.xlsx') and content.startswith(b'PK')
+    extension = '.xlsx' if workbook else '.pdf'
+    if not workbook and not content.startswith(b"%PDF"):
         raise ContractFilesProblem("Файл не открылся как PDF. Сохраните документ в PDF заново, например выгрузкой из системы электронного документооборота, и загрузите ещё раз.")
     sha = hashlib.sha256(content).hexdigest()
     folder = _document_folder(project, row.get('id'), sha, {'document_source_ids': row.get('document_source_ids') or []})
@@ -232,7 +240,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
     # Identity inventory/CAS shares this native lock, including first upload.
     with _locked(folder):
         existing = folder / f"{sha}.json"
-        if existing.exists() and (folder / f"{sha}.pdf").exists():
+        if existing.exists() and (folder / (sha+extension)).exists():
             if not allow_restore:
                 record = _preserved_record(folder, sha)
                 return {**_summary(record), "already": True, "restored": False,
@@ -242,7 +250,11 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             if restored:
                 _json(existing, record)
             return {**_summary(record), "already": True, "restored": restored}
-        record = _record(sha, Path(str(filename or "")).name[:240] or "документ.pdf", content, _now())
+        if workbook:
+            import developaid_contract_act_xlsx as act_xlsx
+            record = act_xlsx.read(content, row, Path(filename).name, _now())
+        else:
+            record = _record(sha, Path(str(filename or "")).name[:240] or "документ.pdf", content, _now())
         import developaid_contract_relative_start as relative_start
         native_start_witness = relative_start.captured_native_witness(record)
         if record.get("scan"):
@@ -262,7 +274,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             before_write(record)
         if native_start_witness is not None:
             record.update(_relative_start_native_patch(record,native_start_witness['page_texts'],native_start_witness['coverage']))
-        _write(folder / f"{sha}.pdf", content)
+        _write(folder / (sha+extension), content)
         _json(existing, record)
         return {**_summary(record), "already": False, "restored": False}
 
@@ -297,12 +309,14 @@ def identity_store_digest(value):
 
 def _preserved_record(folder: Path, sha: str) -> dict:
     import developaid_contract_identity_store as namespace
-    raw = namespace.read_bytes(folder/(sha+'.pdf'), MAX_BYTES)
+    suffix = '.xlsx' if (folder/(sha+'.xlsx')).exists() else '.pdf'
+    raw = namespace.read_bytes(folder/(sha+suffix), MAX_BYTES)
     metadata = namespace.read_bytes(folder/(sha+'.json'), 16*1024*1024)
     if not raw or hashlib.sha256(raw).hexdigest() != sha or not metadata:
         raise ContractFilesProblem('Сохранённый исходник не совпал с отпечатком; автоматический приём остановлен.')
     record = namespace.strict_json(metadata)
-    if not isinstance(record, dict) or record.get('sha256') != sha:
+    if (not isinstance(record, dict) or record.get('sha256') != sha
+            or bool(record.get('act_workbook')) != (suffix == '.xlsx')):
         raise ContractFilesProblem('Сохранённая карточка исходника не подтверждена.')
     return record
 
@@ -317,7 +331,8 @@ def _store_preserving_sources(project, row, filename, content, expected):
             or expected.get('family') != family
             or any(not re.fullmatch(r'[0-9a-f]{64}', str(expected.get(key) or '')) for key in ('bindings_sha256','archive_revision','decision_head'))):
         raise ContractFilesProblem('Проверка исходников относится к другому составу карточек.')
-    if not content or len(content) > MAX_BYTES or not content.startswith(b'%PDF'):
+    workbook = filename.lower().endswith('.xlsx') and content and content.startswith(b'PK')
+    if not content or len(content) > MAX_BYTES or not (content.startswith(b'%PDF') or workbook):
         raise ContractFilesProblem('Выберите непустой PDF размером не больше 20 МБ.')
     sha = hashlib.sha256(content).hexdigest()
     # Identity/project lock is held by the caller. Acquire the complete family
@@ -330,7 +345,7 @@ def _store_preserving_sources(project, row, filename, content, expected):
     lock = contextlib.nullcontext() if wanted.issubset(held) else identity._binding_locks(project, family, correction=True)
     with lock:
         folder = _document_folder(project, row['id'], sha, row)
-        if (folder/(sha+'.json')).exists() or (folder/(sha+'.pdf')).exists():
+        if (folder/(sha+'.json')).exists() or (folder/(sha+('.xlsx' if workbook else '.pdf'))).exists():
             record = _preserved_record(folder, sha)
             return {**_summary(record), 'already': True, 'restored': False,
                     'preserved_removed': bool(record.get('removed_at')),
@@ -416,6 +431,10 @@ def _component_refresh_fields(record: dict) -> set[str]:
 
 
 def _requires_refresh(record: dict) -> bool:
+    if record.get('act_workbook'):
+        if not record.get('act') or record.get('schedule') or record.get('estimates'):
+            raise ContractFilesProblem('Сохранённая книга КС-2 требует повторной проверки.')
+        return False
     if record.get('scan') is not None:
         return False
     reader = record.get('reader')
@@ -434,6 +453,9 @@ def _current(folder: Path, sha: str) -> dict:
     """
     path = folder / f"{sha}.json"
     record = _stored(path)
+    if record.get('act_workbook'):
+        _requires_refresh(record)
+        return _preserved_record(folder, sha)
     # A scan is not recognised again by a newer reader of text: its confirmed header stays as confirmed.
     if not _requires_refresh(record):
         return record
@@ -819,6 +841,8 @@ def _content_role(record: dict) -> frozenset[str] | None:
 
 
 def _title(record: dict) -> str:
+    if (record.get("scan") or {}).get("kind") == "termination":
+        return "Соглашение о расторжении с " + _shown(record["scan"].get("termination_date"))
     agreement, contract, act = record.get("agreement"), record.get("contract"), record.get("act")
     if act:
         return f"Акт КС-2 № {act.get('number') or 'без номера'} от {_shown(act.get('date'))}"
@@ -872,6 +896,8 @@ def _in_force(records: list[dict]):
     for record in records:
         if (record.get("schedule") or {}).get("lines"):
             current = record
+        if record.get('schedule_withdrawal'):
+            current = None
         for index, estimate in enumerate(record.get("estimates") or []):
             yield record, index, estimate, current
 
@@ -929,6 +955,8 @@ def _editions(records: list[dict], chosen: dict) -> list[dict]:
         brings_schedule = bool((record.get("schedule") or {}).get("lines"))
         brings_estimate = (record['sha256'] not in suppressed and
                           any(e.get("scope") != "accepted" for e in record.get("estimates") or []))
+        if record.get('schedule_withdrawal'):
+            schedule = None
         schedule = record if brings_schedule else schedule
         cohort = cohorts.get(record['sha256'])
         source = cohort if cohort is not None else record if brings_estimate else source
@@ -1018,6 +1046,11 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     history = sorted((event for folder in folders for event in gpr.events(folder)),
                      key=lambda event: (event['recorded_at'], event['event_id']))
     records = gpr.project_records([r for r in every if not r.get("removed_at")], history)
+    from developaid_contract_withdrawal import amended_scope
+    if any(r.get('agreement') and r.get('pages') == 2 and (r.get('terms') or {}).get('changes_deadline') for r in records):
+        replaced = amended_scope(records, folders, cut, price.resolve(records, cut))
+        if replaced:
+            estimate_previews = [v for v in estimate_previews if v['source']['sha256'] != replaced]
     # Display notes below normalize old warning containers. Diagnose only the
     # retained list, before a malformed mapping can become a list of its keys.
     scan_table_limitation = _scan_table_limitation(records)
@@ -1068,11 +1101,33 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                           "fact": _fact(editions, planned["in_force"], acts, cut, performed),
                           "performed": performed, "scan_table_limitation": scan_table_limitation},
                          acts, cut)
+    closures = [r for r in records if (r.get('scan') or {}).get('kind') == 'termination'
+                and r['scan'].get('confirmed_at') and r['scan'].get('termination_date', '~') <= cut]
+    if len(closures) == 1:
+        closed = closures[0]
+        result['control']['termination'] = dict(date=closed['scan']['termination_date'],
+                                                sha256=closed['sha256'], contract=closed['contract'])
     result['gpr'] = gpr.view(project, contract_id, records, folders, cut)
+    from developaid_contract_withdrawal import review_amendment
+    review = review_amendment(records, folders, result['gpr'])
+    if review:
+        result['gpr']['withdrawal_review'] = review
+        for record in records:
+            if record['sha256'] == review['source']:
+                record['warnings'] = [review['note']] + [
+                    w for w in record['warnings']
+                    if w != 'График производства работ упомянут, но его таблица не найдена.']
+    for record in records:
+        if record.get('schedule_withdrawal'):
+            result['gpr']['withdrawal_sources'] = [record['schedule_withdrawal']['source'], record['sha256']]
     result['gpr']['read_observations'] = gpr_read_previews
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
+    from developaid_contract_physical_audit import performed_positions
+    count = performed_positions(result, cut)
+    if count:
+        result['control']['performed_positions'] = count
     return result
 
 
@@ -1111,6 +1166,7 @@ def _scan_notes(record: dict) -> list[str]:
             + (f"; исправлено вручную: {', '.join(changed)}." if changed else "; исправлений не было.")]
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def confirm_scan(project: str, row: dict, sha256: str, kind: str, values: dict, cut: str = "",
                  acts: dict | None = None) -> dict:
     """Take the checked header of a scan into the card: from now on it counts like a read document.
@@ -1121,13 +1177,19 @@ def confirm_scan(project: str, row: dict, sha256: str, kind: str, values: dict, 
     folder = _document_folder(project, row.get('id'), sha256, acts)
     if not re.fullmatch(r"[0-9a-f]{64}", str(sha256 or "")) or not (folder / f"{sha256}.json").exists():
         raise ContractFilesProblem("Документ не найден в карточке: обновите карточку.")
-    if kind not in ("contract", "agreement", "act"):
+    if kind not in ("contract", "agreement", "act", "termination"):
         raise ContractFilesProblem("Выберите, что это за документ: договор, дополнительное соглашение или акт КС-2.")
     text = lambda key: str(values.get(key) or "").strip()[:80]
     day = lambda key: _day(text(key))
     header = {"contract": {"number": documents._contract_number(text("contract_number")) or None,
                            "date": day("contract_date")}, "agreement": None, "act": None}
-    if kind == "agreement":
+    if kind == "termination":
+        effective = day("termination_date")
+        if (not effective or not header["contract"]["number"] or not row.get("contract_date")
+                or not row.get("contract") or header["contract"]["date"] != row["contract_date"]
+                or effective < row["contract_date"]):
+            raise ContractFilesProblem("Сверьте номер и дату договора и дату вступления расторжения в силу.")
+    elif kind == "agreement":
         header["agreement"] = {"number": text("agreement_number") or "б/н", "date": day("agreement_date")}
         if not header["agreement"]["date"]:
             raise ContractFilesProblem("Впишите дату дополнительного соглашения: по ней соглашение встаёт "
@@ -1155,6 +1217,9 @@ def confirm_scan(project: str, row: dict, sha256: str, kind: str, values: dict, 
             raise ContractFilesProblem("Этот документ прочитан из текста PDF, подтверждать его не нужно.")
         read = record["scan"].get("read") or {}
         record.update(header)
+        record["scan"].pop("termination_date", None)
+        if kind == "termination":
+            record["scan"]["termination_date"] = effective
         # What recognition missed is now filled in by the user; only the tables stay unread.
         record["warnings"] = [scan.TABLES_NOT_READ]
         record["scan"].update(confirmed_at=_now(), kind=kind, corrected=[
@@ -1230,6 +1295,8 @@ def _schedule_identity(records, cut):
     if not eligible:
         return None
     record = max(eligible, key=_edition)
+    if record.get('withdrawal_observed', '~') <= cut:
+        return None
     if sum(_edition(r) == _edition(record) for r in eligible) > 1:
         return None  # Conflicting documents of one edition need an explicit choice.
     return record
@@ -1289,13 +1356,30 @@ def _register_control_raw(project: str, register: dict, cut: str) -> dict:
             "whole_contract_finish": forecast.get("whole_contract_finish"),
             **{k: forecast.get(k) for k in ("finish", "deadline", "from_register", "done", "threat", "days_over",
                                             "days_early", "passed")}}
+        if found.get('performed_positions'):
+            row['schedule_control']['performed_positions'] = found['performed_positions']
         if listed.get('gpr'):
             row['schedule_control']['gpr_binding'] = {key: value for key, value in listed['gpr'].items()
                 if key in {'project', 'contract_id', 'guard', 'document_source_ids', 'source'}}
             from developaid_contract_register_display import schedule_reference
-            reference = schedule_reference(listed['gpr'])
+            state = listed['gpr']
+            # Only the verified amendment and its matching annex can retire a chart.
+            if (state.get('withdrawal_sources') and state.get('cut') == cut
+                    and state.get('project') == project
+                    and state.get('contract_id') == (row.get('_documents_raw_id') or row['id'])
+                    and not any(state.get(k) for k in ('source', 'preview', 'schedule', 'pending'))):
+                for record in listed['documents']:
+                    withdrawal = record.get('schedule_withdrawal') or {}
+                    if (withdrawal.get('note') and withdrawal.get('source') and record.get('sha256')
+                            and [withdrawal['source'], record['sha256']] == state['withdrawal_sources']):
+                        row['schedule_control'].update(schedule_withdrawn=True, note=withdrawal['note'])
+                        break
+            reference = schedule_reference(state)
             if reference:
                 row['schedule_control']['gpr_reference'] = reference
+        closure = found.get('termination')
+        if closure and not _same_contract(closure['contract'], row) and row.get('contract_date'):
+            row['schedule_control']['termination'] = closure
         if found.get('schedule_source'):
             row['schedule_control']['schedule_source'] = found['schedule_source']
     return register
@@ -1330,6 +1414,7 @@ def register_control(project: str, register: dict, cut: str) -> dict:
         return attach(result, cut)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save_links(project: str, contract_id: str, sha256: str, estimate: int, picked: list[dict],
                clear: bool = False, cut: str = "", acts: dict | None = None) -> dict:
     """Confirm, choose or clear links of positions of one estimate; all positions or none are saved."""
@@ -1366,6 +1451,7 @@ def save_links(project: str, contract_id: str, sha256: str, estimate: int, picke
     return listing(project, contract_id, cut, acts)
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def remove(project: str, contract_id: str, sha256: str, *, restore: bool = False, cut: str = "",
            acts: dict | None = None) -> dict:
     """Take a file out of the card, or return it; the file itself is kept."""

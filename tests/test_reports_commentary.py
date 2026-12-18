@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import time
 
 from fastapi.testclient import TestClient
@@ -42,10 +43,16 @@ def prepared(client,monkeypatch,tmp_path):
               'sections':{key:{'state':'ok','html':'<h2>Исходный результат</h2><p>Учтено 100 ₽. Источник от 01.10.2026.</p>'} for key in commentary.SOURCES if key!='finance'},
               'finance_model':{'state':'missing','html':'<p>Финмодель не подтверждена.</p>'},
               'finance_pin':finance.source_pin(project),'commentary_findings':{}}
-    identity=access.require(client.cookies.get(access.COOKIE))
-    store=jobs.Store(access.directory()/'jobs',context_validator=ledgers.validate_snapshot_job_context)
-    started=store.start(identity['owner'],executive.PROFILE,{},lambda:snapshot,context=ledgers.snapshot_job_context(project))
-    response=wait(client,'/reports/api/result',started['ticket'])
+    # Use the ordinary public CORE admission. A raw job with a synthetic full
+    # payload cannot bypass the saved-source/reference boundary.
+    monkeypatch.setattr(executive.management, 'build', lambda *args, **kwargs: {'built': {'at': snapshot['built_at']}})
+    monkeypatch.setattr(executive.presentation, 'sections', lambda report: {
+        key: value for key, value in snapshot['sections'].items() if key != 'market'})
+    monkeypatch.setattr(finance, 'snapshot', lambda *args, **kwargs: snapshot['finance_model'])
+    monkeypatch.setattr(commentary, 'native_findings', lambda report: snapshot['commentary_findings'])
+    started=client.post('/reports/api/snapshot',json={'project':project,'date':snapshot['date'],'period':snapshot['period']})
+    assert started.status_code==202,started.text
+    response=wait(client,'/reports/api/result',started.json()['ticket'])
     assert response.status_code==200
     return response.json()
 
@@ -143,16 +150,21 @@ def test_other_sessions_cannot_generate_or_poll_ones_commentary(client,prepared,
 
 def test_changed_fm_metadata_during_model_call_invalidates_commentary(client,prepared,monkeypatch):
     import main_registry
+    metadata_changed = threading.Event()
     def complete(payload):
         path=finance.dashboard._finance_file(prepared['project']).parent
         path.mkdir(parents=True,exist_ok=True)
         path.joinpath('finance_meta.json').write_text('{"money_unit":{"unit":"млн руб."}}')
+        metadata_changed.set()
         return {'output':[{'type':'message','content':[{'type':'output_text','text':json.dumps(ANSWER,ensure_ascii=False)}]}]}
     monkeypatch.setattr(main_registry.core,'_openai_responses_request',complete)
     started=client.post('/reports/api/commentary',json={'ticket':prepared['ticket']})
     assert started.status_code==202
+    # Check the completed change. A poll during publication can correctly
+    # fail closed because the saved source is temporarily unstable.
+    assert metadata_changed.wait(5), 'the model stub did not finish changing the source'
     response=wait(client,'/reports/api/commentary/result',started.json()['ticket'])
-    assert response.status_code==409 and response.json()['code']=='source_changed'
+    assert response.status_code==409 and response.json()['code']=='source_changed', response.text
     assert 'Проверить обеспечение' not in response.text
 
 

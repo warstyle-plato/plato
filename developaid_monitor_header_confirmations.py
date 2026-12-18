@@ -5,6 +5,8 @@ confirmation applies only to the exact archive/file/sheet/cell/raw value.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import contextlib
 import datetime as dt
 import fcntl
@@ -175,6 +177,7 @@ def apply(project: str, snapshot: dict, cut: str) -> dict:
     return result
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
 def confirm(project: str, snapshot: dict, *, filename: str, file_sha256: str,
             sheet: str, cell: str, raw: str, contract_date: str, note: str = '') -> dict:
     """Save, correct or revoke (empty date) one cell's date; history is kept."""
@@ -227,10 +230,16 @@ def confirm(project: str, snapshot: dict, *, filename: str, file_sha256: str,
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temporary, path)
+                _commit_header_confirmation(project, temporary, path)
             finally:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(temporary)
             return record
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+@after_source_write(project_position=0, project_keyword='project')
+def _commit_header_confirmation(project, temporary, path):
+    """Commit a changed header decision; confirm owns the journal lock scope."""
+    return os.replace(temporary, path)

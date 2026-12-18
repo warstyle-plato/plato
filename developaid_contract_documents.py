@@ -41,7 +41,7 @@ import developaid_contract_estimate_discovery as estimate_discovery
 READER_VERSION = 18
 # Schedule geometry has its own cache epoch; it cannot change the approved
 # contract/price/terms reader or its historical provenance witness.
-GPR_READER_VERSION = 2
+GPR_READER_VERSION = 3
 RELATIVE_GPR_READER_VERSION = 2
 ESTIMATE_READER_VERSION = 3
 ESTIMATE_LAYOUT_READER_VERSION = estimate_discovery.READER_VERSION
@@ -208,7 +208,7 @@ def _merge(values, tolerance=0.8):
     return out
 
 
-def _rules(page):
+def _rules(page, *, heavy=False):
     """Horizontal and vertical rules as segments, from lines and thin rectangles."""
     across, down = [], []
     for drawing in page.get_drawings():
@@ -221,7 +221,14 @@ def _rules(page):
                     down.append((a.x, min(a.y, b.y), max(a.y, b.y)))
             elif item[0] == 're':
                 r = item[1]
-                if r.height < 1.5 and r.width > 2:
+                # Some PDF spreadsheets use solid black fills for the outer
+                # border and subtotal rules. Only a failed RDS header retries.
+                black = heavy and drawing.get('fill') and max(drawing['fill']) == 0
+                if black and 1.5 <= r.height <= 2 and r.width > 20:
+                    across.append(((r.y0+r.y1)/2, r.x0, r.x1))
+                elif black and 1.5 <= r.width <= 2 and r.height > 20:
+                    down.append(((r.x0+r.x1)/2, r.y0, r.y1))
+                elif r.height < 1.5 and r.width > 2:
                     across.append(((r.y0+r.y1)/2, r.x0, r.x1))
                 elif r.width < 1.5 and r.height > 2:
                     down.append(((r.x0+r.x1)/2, r.y0, r.y1))
@@ -394,13 +401,13 @@ def _labels(cells):
             and low[2].startswith('ед') and low[3].startswith('кол'))
 
 
-def _estimate_grid(page, columns=None):
+def _estimate_grid(page, columns=None, *, heavy=False):
     """The ruled component supported by an estimate header, not a disjoint stamp.
 
     Colour and the page's leftmost line are not table ownership. A continuation
     uses the already established column boundaries instead of inventing labels.
     """
-    across, down = _rules(page)
+    across, down = _rules(page, heavy=True) if heavy else _rules(page)
     _estimate_layout_bound('segments', len(across)+len(down))
     _estimate_layout_bound('topology_work', len(across)*len(down))
     parent = list(range(len(across)+len(down)))
@@ -439,7 +446,7 @@ def _estimate_grid(page, columns=None):
     if len(candidates) > 1:
         return None  # Several independent labelled tables cannot be silently combined.
     return (_Grid(page, columns, rules=candidates[0], estimate_limits=True) if candidates else
-            _Grid(page, columns, estimate_limits=True))
+            _Grid(page, columns, rules=(across, down), estimate_limits=True))
 
 
 def _nine_estimate_header(grid, index):
@@ -1551,15 +1558,37 @@ def _weekly_page(page, page_number, schedule, layout=None):
         code, name = re.sub(r'\s+', '', row[0]).rstrip('.'), _space(row[1])
         if code.startswith('№') and name.lower().startswith('наименован'):
             continue  # A continuation can repeat the same labelled header.
-        if not code and not name:
-            continue
         if not code:
+            # A merged heading can start in the name or in the calendar.
+            # Its number must agree with the following work (checked below).
+            if layout.get('metadata') and any(row[2:]):
+                title = _space(' '.join(row[1:]))
+                heading = re.fullmatch(r'(?:Прил\s+\d+(?:\.\d+)*\s+)?Раздел\s+(\d+)\.\s+.+', title)
+                if not heading and not name:
+                    heading = re.fullmatch(r'(\d+)\.\s+.+:', title)
+                if heading:
+                    middle = sum(grid.band(index)) / 2
+                    divided = any(grid.columns[1]+1 < x < grid.columns[-1]-1 and y0 < middle < y1
+                                  for x, y0, y1 in grid.rules[1])
+                    if divided:
+                        layout.pop('section_prefix', None)
+                        schedule['section'] = None
+                    else:
+                        layout['section_prefix'] = heading[1] + '.'
+                        schedule['section'] = title
+                    continue
+            if not name:
+                continue
+            layout.pop('section_prefix', None)
             # A total closes its building: lines after it are not of that building until the next title.
             schedule['section'] = None if name.lower().startswith(_TOTALS) else name
             continue
         if not _CODE.match(code):
             warnings.append(f'Стр. {page_number}: у строки графика «{name[:80]}» нет номера.')
             continue
+        if 'section_prefix' in layout and not code.startswith(layout['section_prefix']):
+            layout.pop('section_prefix')
+            schedule['section'] = None
         bar = _bar(grid, index, fills, grid.columns, layout['dates'], first, body)
         if first == 2 and not bar and any(
                 re.sub(r'\s+', '', later[0]).startswith(code+'.') for later in grid.cells[index+1:]):
@@ -2117,7 +2146,7 @@ def _act(document, text):
 MAX_PAGES = 300
 
 
-def read(data: bytes, *, native_only: bool = False) -> dict:
+def read(data: bytes, *, native_only: bool = False, revised_annex: bool = False) -> dict:
     """Read a contract or agreement PDF. Unreadable documents raise ValueError."""
     import pymupdf
     try:
@@ -2129,10 +2158,12 @@ def read(data: bytes, *, native_only: bool = False) -> dict:
         if document.page_count > MAX_PAGES:
             raise ValueError(f'В документе страниц: {document.page_count}, а читается не больше {MAX_PAGES}. '
                              'Загрузите договор, соглашения и акты отдельными файлами.')
+        if revised_annex and native_only:
+            return _read(document, data, native_only=True, revised_annex=True)
         return _read(document, data, native_only=True) if native_only else _read(document, data)
 
 
-def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
+def _read(document, data: bytes = b'', *, native_only: bool = False, revised_annex: bool = False) -> dict:
     texts = [page.get_text() for page in document]
     if not any(_space(text) for text in texts):
         if native_only:
@@ -2174,6 +2205,16 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
         if _ESTIMATE_TITLE.search(text):
             grid = _estimate_grid(page)
             header, bounds, labelled = _estimate_header(grid) if grid is not None else (None, None, False)
+            recovered_border = False
+            if (revised_annex and grid is not None and header is None and len(grid.columns) == 10
+                    and out.get('agreement') and len(texts) > 1):
+                retry = _estimate_grid(page, heavy=True)
+                if retry is not None and len(retry.columns) == 11:
+                    index, edges, labels = _estimate_header(retry)
+                    if (index is not None and labels and len(edges) == 11
+                            and any(row == [str(i) for i in range(1, 11)] for row in retry.cells[:index+2])):
+                        grid, header, bounds, labelled = retry, index, edges, labels
+                        recovered_border = True
             if header is None or not labelled:
                 # A page of the contract text names the annex; only a ruled table is a broken estimate.
                 if grid is None:
@@ -2193,7 +2234,7 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
                            number, estimate, estimate['warnings'], retain_notes=len(bounds) == 10)
             continue
         if estimate is not None:
-            grid = _estimate_grid(page, layout)
+            grid = _estimate_grid(page, layout, heavy=True) if recovered_border else _estimate_grid(page, layout)
             if grid is not None and _continues(grid, layout):
                 estimate['pages'].append(number)
                 _estimate_rows(_estimate_cells(grid, layout), number, estimate, estimate['warnings'],

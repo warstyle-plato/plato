@@ -1,6 +1,8 @@
 """Source-bound readiness: one declared full scope, explicit weights, no archive union."""
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import hashlib
 import html
 import json
@@ -227,6 +229,7 @@ def _weight_check(profile, weights=None, *, require_total=True):
             raise ValueError(metric['reason'])
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project, configuration, *, expected_source_sha256, expected_source_revision,
          expected_revision, expected_profile_sha256, author=''):
     folder = monitor._project_dir(project)

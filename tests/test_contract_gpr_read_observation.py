@@ -133,7 +133,7 @@ def test_unrecognized_new_graph_is_not_empty_or_withdrawal(card,monkeypatch):
     assert files._requires_refresh(fresh)is False
 
 
-@pytest.mark.parametrize('field,value', [('reader_version',True),('reader_version',2),('gpr_reader',3),
+@pytest.mark.parametrize('field,value', [('reader_version',True),('reader_version',2),('gpr_reader',documents.GPR_READER_VERSION+1),
     ('financial_adoption',0),('candidate_sha256','f'*64),('active_schedule_sha256','e'*64),('coverage',None)])
 def test_invalid_observation_never_makes_parser_current(card,monkeypatch,field,value):
     folder,sha,raw,old,_,_=fixture_stage(card,monkeypatch)

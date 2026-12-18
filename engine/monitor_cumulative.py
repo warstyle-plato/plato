@@ -8,6 +8,8 @@ closures never retain the request's authentication credentials.
 
 import contextlib
 
+from developaid_reports_cache_events import after_source_write
+
 from pydantic import Field as _CumulativeField, field_validator as _CumulativeValidator
 
 
@@ -352,6 +354,7 @@ class MonitorContractDocumentRemove(MonitorContractDocuments):
 
 
 class MonitorContractScanHeader(BaseModel):
+    termination_date: str = _CumulativeField(default="", max_length=10)
     contract_number: str = _CumulativeField(default="", max_length=80)
     contract_date: str = _CumulativeField(default="", max_length=10)
     agreement_number: str = _CumulativeField(default="", max_length=80)
@@ -364,7 +367,7 @@ class MonitorContractScanHeader(BaseModel):
 
 class MonitorContractDocumentConfirm(MonitorContractDocuments):
     sha256: str = _CumulativeField(pattern=r"^[0-9a-f]{64}$")
-    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act)$")
+    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act|termination)$")
     values: MonitorContractScanHeader
 
 
@@ -1022,6 +1025,10 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                     # has sealed its successful native write. SourceHub's
                     # document-only acknowledgement deliberately stays an ack.
                     result['_refresh_document_scope'] = True
+            closure = (result.get('control') or {}).get('termination')
+            if closure and (not row or not row.get('contract_date') or not row.get('contract')
+                            or contract_files._same_contract(closure['contract'], row)):
+                result['control'].pop('termination')
             if correction_state:
                 result.update(contract_id=logical_id, documents_raw_id=documents_owner, source_correction=correction_state)
                 if result.get('gpr'):
@@ -1068,7 +1075,31 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 **({'parse_refresh_required': True} if isinstance(exc, contract_files.ParseRefreshRequired) else {})}
 
 
+_CUMULATIVE_SOURCE_WRITES = frozenset({
+    'upload', 'term', 'header-date', 'link',
+    'identity-confirm', 'identity-revoke', 'identity-correct-sources',
+    'identity-execution-book-confirm',
+    'document-upload', 'document-links', 'document-confirm', 'document-remove', 'document-gpr',
+    'disk-source-apply', 'pdf-initial-commit',
+    'finance-allocation-apply', 'finance-management-apply',
+})
+
+
 def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = b"") -> dict:
+    if operation in _CUMULATIVE_SOURCE_WRITES:
+        return _monitor_cumulative_source_write(payload['project'], operation, payload, archive)
+    return _monitor_cumulative_execute_scoped(operation, payload, archive)
+
+
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
+def _monitor_cumulative_source_write(project, operation, payload, archive):
+    # Only accepted inner domain commits enqueue changes. This outermost scope
+    # flushes them after every identity/binding/ownership lock has unwound,
+    # including a later presentation failure or exception after a saved write.
+    return _monitor_cumulative_execute_scoped(operation, payload, archive)
+
+
+def _monitor_cumulative_execute_scoped(operation: str, payload: dict, archive: bytes = b"") -> dict:
     import contextlib
     import developaid_contract_ownership as ownership
     import developaid_contract_identity as identity

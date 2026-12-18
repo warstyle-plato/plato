@@ -629,6 +629,8 @@ def _with_brief(view: dict[str, Any]) -> dict[str, Any]:
     try:
         schedule['brief'] = gpr_brief.build(view)
     except Exception as exc:  # the brief must not take the Monitor down with it
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('gpr_brief')
         _log.exception('GPR brief failed')
         schedule['brief'] = {'error': gpr_brief.FAILED + ' (' + type(exc).__name__ + ').'}
     return view

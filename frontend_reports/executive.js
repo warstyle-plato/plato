@@ -42,6 +42,8 @@
   let financeRevokeTimer;
   let financePresentation = {refresh() {}, cleanup() {}};
   let commentaryRequest;
+  let marketRequest;
+  let marketEpoch = 0;
   let commentaryEpoch = 0;
   let commentaryResult;
   let commentarySnapshotTicket;
@@ -98,6 +100,78 @@
         : $('reportBox').querySelector('[data-executive-finance-open]') || $('reportsFinanceOpen');
       target.focus({preventScroll: financeView});
     }
+    if (key === 'market' && bundle?.sections?.market?.state === 'loading') requestMarket();
+  }
+  function cancelMarket() {
+    marketEpoch += 1;
+    marketRequest?.abort();
+    marketRequest = undefined;
+  }
+  function renderMarket(item) {
+    const node = content('market');
+    node.innerHTML = typeof item?.html === 'string' ? item.html : '';
+    containReportTables(node);
+    node.dataset.state = item?.state || 'missing';
+    const note = document.createElement('p');
+    note.className = 'missing';
+    note.textContent = 'Даты рыночных источников указаны в отчёте. Если дата источника отсутствует, его актуальность не подтверждена.';
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.dataset.executiveMarketRefresh = '';
+    refresh.textContent = 'Обновить рыночные данные';
+    refresh.disabled = item?.state === 'loading';
+    node.append(note, refresh);
+  }
+  async function requestMarket() {
+    if (!authenticated || !authorized || !bundle || marketRequest) return;
+    cancelMarket();
+    const current = epoch;
+    const currentMarket = marketEpoch;
+    const currentBundle = bundle;
+    const controller = new AbortController();
+    marketRequest = controller;
+    const isCurrent = () => authenticated && authorized && epoch === current && marketEpoch === currentMarket
+      && bundle === currentBundle && !controller.signal.aborted;
+    renderMarket({state: 'loading', html: '<p class="missing">Загружаем рыночные данные. Сводка и финансовые расчёты доступны.</p>'});
+    const timer = setTimeout(() => controller.abort(), 45000);
+    let stop;
+    const interrupted = new Promise((resolve, reject) => {
+      stop = () => reject(new DOMException('Aborted', 'AbortError'));
+      controller.signal.addEventListener('abort', stop, {once: true});
+    });
+    try {
+      await Promise.race([interrupted, (async () => {
+        let data = await api('market', {body: {core_ticket: currentBundle.ticket}, signal: controller.signal});
+        if (!isCurrent()) return;
+        const ticket = data.ticket;
+        if (typeof ticket !== 'string' || data.core_ticket !== currentBundle.ticket) throw new Error('Рыночный отчёт относится к другой сводке. Откройте раздел заново.');
+        while (data.pending === true) {
+          await waitForResult(controller.signal);
+          if (!isCurrent()) return;
+          data = await api('market/result', {body: {ticket, core_ticket: currentBundle.ticket}, signal: controller.signal});
+          if (!isCurrent()) return;
+          if (data.ticket !== ticket || data.core_ticket !== currentBundle.ticket) throw new Error('Рыночный отчёт относится к другой сводке. Откройте раздел заново.');
+        }
+        if (!isCurrent()) return;
+        if (data.pending !== false || !data.market || typeof data.market.html !== 'string') throw new Error('Рыночный отчёт не получен. Повторите запрос.');
+        currentBundle.sections.market = data.market;
+        renderMarket(data.market);
+      })()]);
+    } catch (error) {
+      if (epoch !== current || marketEpoch !== currentMarket || bundle !== currentBundle) return;
+      if (handleAccessFailure(error)) return;
+      const message = controller.signal.aborted ? 'Источник рынка не ответил вовремя. Сводка и финансовые расчёты доступны.' : errorMessage(error);
+      const node = document.createElement('p');
+      node.className = 'missing';
+      node.textContent = message;
+      const item = {state: 'error', html: node.outerHTML};
+      currentBundle.sections.market = item;
+      renderMarket(item);
+    } finally {
+      clearTimeout(timer);
+      controller.signal.removeEventListener('abort', stop);
+      if (epoch === current && marketEpoch === currentMarket) marketRequest = undefined;
+    }
   }
   function cancelFinanceDownload() {
     financeRequestEpoch += 1;
@@ -140,11 +214,14 @@
     activeRequest = undefined;
     cancelFinanceDownload();
     cancelCommentary();
+    cancelMarket();
     return epoch;
   }
-  function setProgress(value) {
-    $('reportsProgress').value = value;
-    $('reportsProgressText').textContent = String(value) + '%';
+  function setProgress(value, label) {
+    // The server exposes readiness, not a measurable completion percentage.
+    if (value === null) $('reportsProgress').removeAttribute('value');
+    else $('reportsProgress').value = value;
+    $('reportsProgressText').textContent = label || String(value) + '%';
   }
   function clearResults() {
     financePresentation.cleanup();
@@ -173,7 +250,8 @@
     $('reportsProjectCurrent').hidden = true;
     $('reportsSectionHeading').hidden = true;
     $('reportsNavigation').hidden = true;
-    setProgress(0);
+    setProgress(null, 'Запрашиваем отчёт');
+    $('reportsLoadingElapsed').textContent = '';
     $('reportsResults').hidden = true;
     $('reportsLoading').hidden = true;
     $('reportsFailure').hidden = true;
@@ -280,18 +358,43 @@
     } else showLogin(error.message, true);
     return true;
   }
+  class ReportsTransportError extends Error {}
+  async function readResponseBody(response, format) {
+    try { return await response[format](); }
+    catch (error) {
+      if (error instanceof TypeError) throw new ReportsTransportError();
+      throw error;
+    }
+  }
   async function api(path, {body, signal, raw = false} = {}) {
-    const response = await fetch('/reports/api/' + path, {
+    const options = {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal,
       headers: body === undefined ? {Accept: 'application/json'} : {'Content-Type': 'application/json', Accept: raw ? 'application/octet-stream' : 'application/json'},
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
-    });
+    };
+    let response;
+    try { response = await fetch('/reports/api/' + path, options); }
+    catch (error) {
+      if (error instanceof TypeError) throw new ReportsTransportError();
+      throw error;
+    }
     if (response.ok && raw) return response;
-    const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
+    let data = {};
+    if (response.status !== 204) {
+      try { data = await readResponseBody(response, 'json'); }
+      catch (error) {
+        if (error.name === 'AbortError') throw error;
+        // A known HTTP error still carries its access/status meaning when its body is unreadable.
+        if (response.ok) {
+          if (error instanceof ReportsTransportError) throw error;
+          throw new Error('Сервер вернул некорректный ответ. Повторите загрузку.');
+        }
+      }
+    }
     if (!response.ok) {
-      const error = new Error(typeof data.detail === 'string' ? data.detail : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+      const error = new Error(typeof data?.detail === 'string' ? data.detail : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
       error.status = response.status;
-      error.code = data.code;
+      error.code = data?.code;
       throw error;
     }
     return data;
@@ -448,7 +551,8 @@
     });
   }
   function errorMessage(error) {
-    return error instanceof TypeError ? 'Нет связи с сервером. Проверьте подключение и повторите загрузку.' : error.message;
+    if (error instanceof ReportsTransportError) return 'Нет связи с сервером. Проверьте подключение и повторите загрузку.';
+    return error instanceof TypeError ? 'Не удалось отобразить данные. Повторите загрузку.' : error.message;
   }
   function expired() { showLogin('Срок входа истёк. Войдите через Telegram ещё раз.', true); }
   function startExpiry(expiresAt) {
@@ -727,10 +831,18 @@
         columns.forEach((column, index) => column.style.setProperty('--finance-column-width', String(widths.get(index) || numeric) + 'px'));
         for (const entry of entries) entry.cell.colSpan = mobile.matches ? Math.max(1, entry.remaining) : entry.span;
       };
-      updates.push(update); mobile.addEventListener('change', update);
+      updates.push(update);
+      let unlisten = () => {};
+      if (typeof mobile.addEventListener === 'function' && typeof mobile.removeEventListener === 'function') {
+        mobile.addEventListener('change', update);
+        unlisten = () => mobile.removeEventListener('change', update);
+      } else if (typeof mobile.addListener === 'function' && typeof mobile.removeListener === 'function') {
+        mobile.addListener(update);
+        unlisten = () => mobile.removeListener(update);
+      }
       let observer;
       if (viewport && typeof ResizeObserver !== 'undefined') { observer = new ResizeObserver(update); observer.observe(viewport); }
-      cleanups.push(() => { mobile.removeEventListener('change', update); observer?.disconnect(); });
+      cleanups.push(() => { unlisten(); observer?.disconnect(); });
       update();
     }
     return {refresh() { updates.forEach(update => update()); }, cleanup() { cleanups.forEach(cleanup => cleanup()); }};
@@ -797,7 +909,7 @@
     $('reportsFinanceDownloadLabel').textContent = 'Открываем файл…';
     try {
       const response = await api('finance/file', {body: {ticket: currentBundle.ticket}, signal: controller.signal, raw: true});
-      const blob = await response.blob();
+      const blob = await readResponseBody(response, 'blob');
       if (current !== epoch || downloadEpoch !== financeRequestEpoch || currentBundle !== bundle) return;
       const url = URL.createObjectURL(blob);
       financeBlobUrl = url;
@@ -897,7 +1009,15 @@
     activeRequest = controller;
     $('reportsContext').hidden = true;
     $('reportsLoading').hidden = false;
-    $('reportsLoadingMessage').textContent = 'Загружаем сводку, ГПР, бюджет, продажи и рынок.';
+    const started = Date.now();
+    const updateElapsed = () => {
+      if (current !== epoch || controller.signal.aborted) return;
+      const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+      $('reportsLoadingElapsed').textContent = 'Прошло ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    };
+    updateElapsed();
+    const elapsedTimer = setInterval(updateElapsed, 1000);
+    $('reportsLoadingMessage').textContent = 'Загружаем сохранённую сводку проекта. Рынок открывается отдельно.';
     $('reportsResults').setAttribute('aria-busy', 'true');
     const softDeadline = Date.now() + SNAPSHOT_SOFT_WAIT_MS;
     const deadline = Date.now() + SNAPSHOT_HARD_WAIT_MS;
@@ -907,7 +1027,7 @@
       if (current !== epoch || controller.signal.aborted) return;
       if (Date.now() >= softDeadline) {
         $('reportsLoadingMessage').textContent = accepted
-          ? 'Сводка ещё собирается. Все разделы появятся вместе. Можно продолжить ожидание или вернуться к параметрам.'
+          ? 'Отчёт ещё готовится на сервере. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.'
           : 'Сервер пока не подтвердил подготовку сводки. Можно продолжить ожидание или вернуться к параметрам.';
       } else if (typeof detail === 'string' && detail) $('reportsLoadingMessage').textContent = detail;
     };
@@ -931,7 +1051,7 @@
         const ticket = data.ticket;
         if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
         accepted = true;
-        setProgress(25);
+        setProgress(null, 'Сервер готовит отчёт');
         while (data.pending === true) {
           updateWaitingMessage(data.detail);
           await waitForResult(controller.signal);
@@ -942,10 +1062,10 @@
           if (data.ticket !== ticket) throw new Error('Сборка не соответствует выбранному запросу. Повторите загрузку.');
         }
         if (data.pending !== false || data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
-          || !Array.from(sections.keys()).every((key) => Object.hasOwn(data.sections, key))) {
+          || !Array.from(sections.keys()).every((key) => Object.prototype.hasOwnProperty.call(data.sections, key))) {
           throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
         }
-        setProgress(75);
+        setProgress(null, 'Отображаем отчёт');
         renderBundle(data);
       })()]);
     } catch (error) {
@@ -957,6 +1077,7 @@
     } finally {
       clearTimeout(softTimer);
       clearTimeout(timer);
+      clearInterval(elapsedTimer);
       controller.signal.removeEventListener('abort', stop);
       if (current === epoch) { activeRequest = undefined; $('reportsResults').removeAttribute('aria-busy'); }
     }
@@ -982,6 +1103,11 @@
   $('reportsHome').addEventListener('click', (event) => { if (authenticated && authorized) { event.preventDefault(); selectSection('report', {history: true, scroll: true}); } });
   $('reportsChangeProject').addEventListener('click', () => { invalidate(); requestedContext = undefined; clearResults(); selectSection('report', {history: true, scroll: true}); $('reportsProject').focus(); });
   $('reportsResults').addEventListener('click', (event) => {
+    if (event.target.closest('[data-executive-market-refresh]')) {
+      event.preventDefault();
+      requestMarket();
+      return;
+    }
     const finance = event.target.closest('[data-executive-finance-open]');
     if (finance && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
