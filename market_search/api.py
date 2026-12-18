@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from urllib.parse import parse_qs, quote, unquote
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -30,7 +30,7 @@ from . import bnmap
 from . import bnmap_ui
 from . import salesroom
 from . import cabinet as cabinet_module
-from . import sales_store, chessboard, secondary_sales
+from . import sales_store, chessboard, pulse_upload, secondary_sales
 from .geocoder import GeocodingError
 from .http import RemoteServiceError
 from .service_v6 import MarketDiscoveryService
@@ -191,6 +191,8 @@ class _PrivateSalesRoute(APIRoute):
     registration is still supported. Keep this policy on the two source routes.
     """
 
+    source_error = "Не удалось получить отчёт о продажах. Повторите запрос; если ошибка сохраняется, сообщите время и действие."
+
     @staticmethod
     def _uncached(response: Response) -> Response:
         response.headers["Cache-Control"] = "private, no-store"
@@ -218,12 +220,15 @@ class _PrivateSalesRoute(APIRoute):
                 response = await http_exception_handler(request, exc)
             except Exception as exc:
                 # Never include bodies, credentials, source values or exception text.
-                logging.getLogger(__name__).warning("sales source request failed (%s)", type(exc).__name__)
-                response = JSONResponse(status_code=500, content={
-                    "detail": "Не удалось получить отчёт о продажах. Повторите запрос; если ошибка сохраняется, сообщите время и действие."})
+                logging.getLogger(__name__).warning("private source request failed (%s)", type(exc).__name__)
+                response = JSONResponse(status_code=500, content={"detail": self.source_error})
             return self._uncached(response)
 
         return private_response
+
+
+class _PrivatePulseRoute(_PrivateSalesRoute):
+    source_error = "Не удалось обработать книгу «Пульса». Проверьте состояние импорта перед повтором."
 
 
 def install(app: FastAPI) -> MarketDiscoveryService:
@@ -236,6 +241,44 @@ def install(app: FastAPI) -> MarketDiscoveryService:
     app.state.market_discovery_service = service
 
     private_sources = APIRouter(route_class=_PrivateSalesRoute)
+    private_pulse = APIRouter(route_class=_PrivatePulseRoute)
+    pulse_imports = pulse_upload.Imports(data_dir, service.dynamics.last_month)
+    market_snapshot = pulse_upload.SnapshotReader(service, pulse_imports)
+
+    def require_pulse_import(request: Request) -> None:
+        cabinet_module.require_cabinet(request)
+        core = cabinet_module._engine_core()
+        allowed = getattr(core, "admin_key_allowed", None)
+        # Shared market access is for reading. Writes are reserved for administrators.
+        key = request.headers.get(getattr(core, "ADMIN_KEY_HEADER", "x-developaid-admin-key"), "")
+        if not cabinet_module.authorised(request) or not key or not callable(allowed) or not allowed(key):
+            raise HTTPException(403, "Для импорта нужен ключ администратора DevelopAid.")
+
+    @private_pulse.post("/cabinet/market/pulse-import")
+    async def pulse_start(request: Request, month: str, size: int):
+        require_pulse_import(request)
+        return await run_in_threadpool(pulse_imports.start, month, size)
+
+    @private_pulse.get("/cabinet/market/pulse-import/{token}")
+    async def pulse_status(request: Request, token: str):
+        require_pulse_import(request)
+        return await run_in_threadpool(pulse_imports.status, token)
+
+    @private_pulse.delete("/cabinet/market/pulse-import/{token}")
+    async def pulse_cancel(request: Request, token: str):
+        require_pulse_import(request)
+        return await run_in_threadpool(pulse_imports.cancel, token)
+
+    @private_pulse.put("/cabinet/market/pulse-import/{token}")
+    async def pulse_chunk(request: Request, token: str, offset: int, tasks: BackgroundTasks):
+        require_pulse_import(request)
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise HTTPException(415, "Ожидается часть файла Excel.")
+        data = await pulse_upload.read_chunk(request)
+        state = await run_in_threadpool(pulse_imports.chunk, token, offset, data)
+        if state["status"] == "processing":
+            tasks.add_task(pulse_imports.process, token)
+        return state
 
     # Недельный свод рынка по регионам из кабинета «Пульса». Поток только
     # проверяет срок раз в час; сбор идёт раз в 7 дней и берёт замок-файл,
@@ -260,7 +303,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         одно нажатие кнопки останавливало половину сайта.
         """
         try:
-            return service.price_hint(
+            return market_snapshot.get().price_hint(
                 address=req.address,
                 latitude=req.latitude,
                 longitude=req.longitude,
@@ -295,7 +338,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         """Расшифровка ориентира: конкретные проекты доступны только кабинету."""
         cabinet_module.require_cabinet(request)
         try:
-            return service.price_hint(
+            return market_snapshot.get().price_hint(
                 address=req.address,
                 latitude=req.latitude,
                 longitude=req.longitude,
@@ -343,7 +386,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         if refused:
             return HTMLResponse(enhance_reports(refused[1], reports_section),
                                 status_code=refused[0], headers={'Cache-Control': 'private, no-store'})
-        return HTMLResponse(enhance_reports(cabinet_module.cabinet_page(view), reports_section),
+        return HTMLResponse(enhance_reports(cabinet_module.cabinet_page(view, allow_pulse_import=cabinet_module.authorised(request)), reports_section),
                             headers={"Cache-Control": "private, no-store, must-revalidate"})
 
     @app.get("/cabinet/sales", response_class=HTMLResponse)
@@ -598,7 +641,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
             seen = set(pulse.errors)
             page = pulse.project_page(cid, refresh=refresh)
             dates = pulse.project_dates(cid)
-            card = service.cards.card(cid)
+            card = market_snapshot.get().cards.card(cid)
             return {
                 "complex_id": cid,
                 "picked": picked,
@@ -781,7 +824,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         if not service.pulse.available:
             raise HTTPException(status_code=502, detail="Источник выключен")
         try:
-            return service.peer_row(complex_id, latitude=latitude, longitude=longitude)
+            return market_snapshot.get().peer_row(complex_id, latitude=latitude, longitude=longitude)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1049,8 +1092,9 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         # двигает не только наш прайс — без второй половины предложение по
         # акции строится на одной. Считает это свод рассрочек, экран только
         # печатает; охват и правило отбора соседей едут вместе с числами.
-        got["market_terms"] = service.installments.district_terms(
-            got.get("project") or "", service.registry)
+        market_data = market_snapshot.get()
+        got["market_terms"] = market_data.installments.district_terms(
+            got.get("project") or "", market_data.registry)
         got["conclusions"] = contracting.conclusions(got)
         # План продаж и отчёт правлению едут отсюда же: у них была своя кнопка
         # загрузки, то есть свой файл и своя дата рядом с общим складом.
@@ -1205,8 +1249,9 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         """
         cabinet_module.require_cabinet(request)
         try:
-            return service.build_report(
-                req.query,
+            active = await run_in_threadpool(market_snapshot.get)
+            return await run_in_threadpool(
+                active.build_report, req.query,
                 codes=req.codes,
                 radius_km=req.radius_km,
                 peers_limit=req.peers_limit,
@@ -1229,7 +1274,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
     @app.post("/market/discovery")
     async def market_discovery(req: MarketDiscoveryRequest) -> dict[str, Any]:
         try:
-            return service.discover(
+            return market_snapshot.get().discover(
                 address=req.address,
                 latitude=req.latitude,
                 longitude=req.longitude,
@@ -1246,4 +1291,5 @@ def install(app: FastAPI) -> MarketDiscoveryService:
             raise HTTPException(status_code=500, detail=detail) from exc
 
     app.include_router(private_sources)
+    app.include_router(private_pulse)
     return service

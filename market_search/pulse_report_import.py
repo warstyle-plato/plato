@@ -39,6 +39,11 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import mmap
+import tempfile
+from array import array
+from contextlib import contextmanager
+from contextvars import ContextVar
 import re
 import zipfile
 from pathlib import Path
@@ -60,6 +65,10 @@ SHEET_UNMEASURED = "Нельзя измерить"
 # второй счёт той же величины.
 WHOLE_PROJECT = "все"
 
+
+class PulseWorkbookRejected(ValueError):
+    """Validation failure with a user-safe explanation."""
+
 _COLUMN = re.compile(r"[A-Z]+")
 
 
@@ -68,17 +77,76 @@ def _column(ref: str) -> str:
     return found.group(0) if found else ""
 
 
+def _strings_iter(book: zipfile.ZipFile) -> Iterator[str]:
+    with book.open("xl/sharedStrings.xml") as stream:
+        events = iterparse(stream, ("start", "end"))
+        _, root = next(events)
+        for event, element in events:
+            if event == "end" and element.tag == NS + "si":
+                yield "".join(node.text or "" for node in element.iter(NS + "t"))
+                root.clear()
+
+
 def _shared_strings(book: zipfile.ZipFile) -> list[str]:
     if "xl/sharedStrings.xml" not in book.namelist():
         return []
-    out: list[str] = []
-    with book.open("xl/sharedStrings.xml") as stream:
-        for _, element in iterparse(stream, ("end",)):
-            if element.tag != NS + "si":
-                continue
-            out.append("".join(node.text or "" for node in element.iter(NS + "t")))
-            element.clear()
-    return out
+    return list(_strings_iter(book))
+
+
+class _LargeStrings:
+    """Disk-backed UTF-8 pool. Offsets, not millions of Python strings, stay in RAM."""
+    def __init__(self, book: zipfile.ZipFile, parent: Path):
+        self.offsets = array("Q", [0])
+        self.file = tempfile.TemporaryFile(dir=parent)
+        try:
+            self.data = self._build(book)
+        except BaseException:
+            self.file.close()
+            raise
+
+    def _build(self, book):
+        size = 0
+        for word in _strings_iter(book):
+            data = word.encode("utf-8")
+            self.file.write(data)
+            size += len(data)
+            self.offsets.append(size)
+        self.file.flush()
+        return mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ) if size else None
+
+    def __getitem__(self, position: int) -> str:
+        if not 0 <= position < len(self.offsets) - 1:
+            raise IndexError(position)
+        if self.data is None:
+            return ""
+        return self.data[self.offsets[position]:self.offsets[position + 1]].decode("utf-8")
+
+    def close(self):
+        if self.data is not None:
+            self.data.close()
+        self.file.close()
+
+
+_STRING_POOL: ContextVar[tuple[Path, _LargeStrings] | None] = ContextVar("pulse_strings", default=None)
+
+
+@contextmanager
+def _large_string_pool(path: Path):
+    with zipfile.ZipFile(path) as book:
+        try:
+            size = book.getinfo("xl/sharedStrings.xml").file_size
+        except KeyError:
+            size = 0
+        index = _LargeStrings(book, path.parent) if size > 32 * 1024**2 else None
+    if index is None:
+        yield
+        return
+    token = _STRING_POOL.set((path, index))
+    try:
+        yield
+    finally:
+        _STRING_POOL.reset(token)
+        index.close()
 
 
 def _sheet_paths(book: zipfile.ZipFile) -> dict[str, str]:
@@ -97,46 +165,46 @@ def _sheet_paths(book: zipfile.ZipFile) -> dict[str, str]:
 
 def rows(path: Path, sheet: str) -> Iterator[dict[str, Any]]:
     """Строки листа словарём по букве колонки. Пустая ячейка не приходит вовсе."""
-    book = zipfile.ZipFile(path)
-    paths = _sheet_paths(book)
-    if sheet not in paths:
-        raise KeyError(f"в книге нет листа «{sheet}»: есть {', '.join(paths)}")
-    strings = _shared_strings(book)
-    with book.open(paths[sheet]) as stream:
-        for _, element in iterparse(stream, ("end",)):
-            if element.tag != NS + "row":
-                continue
-            row: dict[str, Any] = {}
-            for cell in element.iter(NS + "c"):
-                letter = _column(cell.get("r") or "")
-                if not letter:
+    with zipfile.ZipFile(path) as book:
+        paths = _sheet_paths(book)
+        if sheet not in paths:
+            raise KeyError(f"в книге нет листа «{sheet}»: есть {', '.join(paths)}")
+        pool = _STRING_POOL.get()
+        strings = pool[1] if pool is not None and pool[0] == path else _shared_strings(book)
+        with book.open(paths[sheet]) as stream:
+            for _, element in iterparse(stream, ("end",)):
+                if element.tag != NS + "row":
                     continue
-                kind = cell.get("t")
-                if kind == "inlineStr":
-                    inline = cell.find(NS + "is")
-                    value: Any = (
-                        "".join(node.text or "" for node in inline.iter(NS + "t"))
-                        if inline is not None
-                        else None
-                    )
-                else:
-                    node = cell.find(NS + "v")
-                    if node is None:
+                row: dict[str, Any] = {}
+                for cell in element.iter(NS + "c"):
+                    letter = _column(cell.get("r") or "")
+                    if not letter:
                         continue
-                    raw = node.text
-                    if kind == "s":
-                        try:
-                            value = strings[int(raw)]
-                        except (TypeError, ValueError, IndexError):
-                            value = None
+                    kind = cell.get("t")
+                    if kind == "inlineStr":
+                        inline = cell.find(NS + "is")
+                        value: Any = (
+                            "".join(node.text or "" for node in inline.iter(NS + "t"))
+                            if inline is not None
+                            else None
+                        )
                     else:
-                        value = raw
-                if value not in (None, ""):
-                    row[letter] = value
-            element.clear()
-            if row:
-                yield row
-
+                        node = cell.find(NS + "v")
+                        if node is None:
+                            continue
+                        raw = node.text
+                        if kind == "s":
+                            try:
+                                value = strings[int(raw)]
+                            except (TypeError, ValueError, IndexError):
+                                value = None
+                        else:
+                            value = raw
+                    if value not in (None, ""):
+                        row[letter] = value
+                element.clear()
+                if row:
+                    yield row
 
 def month_of(value: Any) -> str | None:
     """Месяц отчёта из числа Excel. `46235` — это 2026-08, а не количество."""
@@ -849,8 +917,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--label", default="", help="подпись источника")
     parser.add_argument("--deal-months", type=int, default=12, help="глубина свода выписок")
     parser.add_argument("--skip-deals", action="store_true", help="не читать лист выписок")
+    parser.add_argument("--expected-moscow-month", default="")
     args = parser.parse_args(argv)
 
+    if args.expected_moscow_month:
+        with _large_string_pool(args.book):
+            return _import(args)
+    return _import(args)
+
+
+def _import(args: argparse.Namespace) -> int:
     passport, series = read_report(args.book)
     seen = sorted({month for by_month in series.values() for month in by_month})
     if not seen:
@@ -858,6 +934,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     months = seen[-args.months :]
     last = months[-1]
+    if args.expected_moscow_month:
+        if last != args.expected_moscow_month:
+            raise PulseWorkbookRejected(f"В книге последний месяц {last}, а выбран {args.expected_moscow_month}.")
+        last_projects = {key for key, values in series.items() if last in values}
+        districts = {passport[key].get("okrug") for key in last_projects}
+        if "ЦАО" not in districts or len(districts - {None, "НАО", "ТАО", "ТиНАО"}) < 3:
+            raise PulseWorkbookRejected("Выгрузка не распознана как «Москва старая» за выбранный месяц.")
+        if not any((series[key][last].get("sold") or 0) > 0 for key in last_projects):
+            raise PulseWorkbookRejected("В выбранном месяце не найдено ни одной продажи.")
     label = args.label or f"Пульс Продаж Новостроек, отчёт «Москва старая» за {last}"
 
     args.out.mkdir(parents=True, exist_ok=True)
@@ -879,7 +964,7 @@ def main(argv: list[str] | None = None) -> int:
         f"карточки: старт продаж {sales_start_known}/{len(cards)}, "
         f"плановый ввод {commissioning_known}/{len(cards)}"
     )
-    if cards and commissioning_known == 0:
+    if (cards or args.expected_moscow_month) and commissioning_known == 0:
         print(
             "в «Справочнике по ЖК» не разобрана ни одна дата планового ввода — "
             "останавливаю импорт, чтобы не выпустить пустую стадийную модель"
@@ -906,6 +991,12 @@ def main(argv: list[str] | None = None) -> int:
         summary = build_deals(deals, series, months=window)
         written.append((args.out / f"moscow-deals-{last}.json", {"source": label, **summary}))
         check = summary["check"]
+        if args.expected_moscow_month:
+            current_check = build_deals(deals, series, months=[last])["check"]
+            if not current_check["matched"] or current_check["matched"] / current_check["compared"] < 0.9:
+                raise PulseWorkbookRejected(
+                    "За выбранный месяц с выписками должно сходиться не менее 90% сверенных проектов."
+                )
         print(
             f"сверка выписок с отчётом: сошлось {check['matched']} из {check['compared']} "
             f"пар «проект — месяц»"
@@ -913,7 +1004,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for path, payload in written:
         path.write_text(
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8"
         )
         print(f"{path}  {path.stat().st_size / 1024:.0f} КБ")
     print(

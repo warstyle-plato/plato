@@ -582,6 +582,7 @@ __DEVELOPAID_MANAGEMENT_NAVIGATION__
     <b>Отчёт о рынке</b>
     <span class="muted">соседи, цена метра, темп продаж, класс — собирается по запросу</span>
   </summary>
+  __PULSE_IMPORT_FORM__
   <div class="card" id="form">
     <div class="row">
       <div style="flex:2 1 380px;position:relative">
@@ -5315,7 +5316,7 @@ def _cut(page: str, keep: set[str]) -> str:
     return page
 
 
-def cabinet_page(view: str = "home") -> str:
+def cabinet_page(view: str = "home", *, allow_pulse_import: bool = False) -> str:
     # Контур объявлен один раз и подставляется, как подвал и версия: копии
     # негде обновлять, а поверхность без входа в контур не найти.
     import management_contour
@@ -5334,6 +5335,7 @@ def cabinet_page(view: str = "home") -> str:
     page = (
         _cut(CABINET_PAGE, _KEEP[view])
         .replace("__SECTIONS__", _sections_markup())
+        .replace("__PULSE_IMPORT_FORM__", PULSE_IMPORT_FORM if allow_pulse_import else "")
         .replace("__DEVELOPAID_ROOMS__", management_contour.rooms())
         .replace(plato_question.PLACEHOLDER, plato_question.script())
         .replace(plato_question.DRAWER_CSS_PLACEHOLDER, _drawer_css)
@@ -5372,3 +5374,78 @@ def login_page(error: str = "") -> str:
 
 def diagnostics() -> dict[str, Any]:
     return {"cabinet_key_set": bool(cabinet_key())}
+
+
+PULSE_IMPORT_FORM = r"""
+<details class="card noprint" id="pulse-import-card">
+  <summary><b>Загрузить Excel из «Пульса»</b></summary>
+  <p class="muted">Месячный отчёт «Москва старая» (.xlsx). Предыдущие месяцы сохранятся.
+    Если файл не пройдёт проверку, данные отчёта не изменятся.</p>
+  <form id="pulse-import-form">
+    <div class="row">
+      <label class="f">Месяц отчёта <input required type="month" name="month"></label>
+      <label class="f">Файл .xlsx <input required type="file" name="book" accept=".xlsx"></label>
+      <label class="f">Ключ администратора <input required type="password" name="admin" autocomplete="off"></label>
+    </div>
+    <p><button class="go" type="submit">Проверить и загрузить</button></p>
+  </form>
+  <p id="pulse-import-status" role="status" aria-live="polite"></p>
+</details>
+<script>
+(() => {
+  const form=document.querySelector('#pulse-import-form');
+  const status=document.querySelector('#pulse-import-status');
+  const root='/cabinet/market/pulse-import';
+  form.addEventListener('submit',async(event)=>{
+    event.preventDefault();
+    const file=form.elements.book.files[0], month=form.elements.month.value;
+    const key=form.elements.admin.value.trim();
+    const submit=form.querySelector('button');
+    if(!file || !/\.xlsx$/i.test(file.name)){status.textContent='Выбери книгу .xlsx.';return;}
+    submit.disabled=true;
+    form.elements.admin.value='';
+    let job=null, allSent=false;
+    const request=async(url,opts={})=>{
+      const output=await fetch(url,{...opts,headers:{
+        'X-DevelopAid-Admin-Key':key,...opts.headers
+      }});
+      const result=await output.json().catch(()=>({}));
+      if(!output.ok)throw Error(typeof result.detail==='string' ? result.detail : 'Сервер не принял запрос.');
+      return result;
+    };
+    try{
+      status.textContent='Подготавливаю загрузку…';
+      job=await request(root+'?'+new URLSearchParams({month,size:file.size}),{method:'POST'});
+      const path=root+'/'+job.id;
+      const chunkSize=8*1024*1024;
+      for(let offset=0;offset<file.size;offset+=chunkSize){
+        const body=file.slice(offset,offset+chunkSize);
+        const query=path+'?'+new URLSearchParams({offset});
+        const options={method:'PUT',body,headers:{'Content-Type':'application/octet-stream'}};
+        try{ job=await request(query,options); }
+        catch(error){
+          job=await request(path);
+          if(job.received===offset && job.status==='uploading')job=await request(query,options);
+          else if(job.received!==offset+body.size)throw error;
+        }
+        status.textContent='Загружено '+Math.round(100*job.received/file.size)+'%.';
+      }
+      allSent=true;
+      status.textContent='Файл получен. Проверяю месяц, данные и выписки…';
+      while(job.status==='processing'){
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        job=await request(path);
+      }
+      if(job.status!=='ready')throw Error(job.error||'Книга не загружена; действующие данные не изменились.');
+      status.textContent='В отчёте доступен месяц '+job.month+'. Нажми «Собрать отчёт», чтобы увидеть новые данные.';
+      form.elements.book.value='';
+    }catch(error){
+      if(job && !allSent) await request(root+'/'+job.id,{method:'DELETE'}).catch(()=>{});
+      status.textContent=allSent && job.status==='processing'
+        ? 'Связь прервалась во время проверки. Сервер продолжает обработку; не загружай файл повторно.'
+        : (error.message||'Не удалось загрузить книгу.');
+    }finally{submit.disabled=false;}
+  });
+})();
+</script>
+"""
