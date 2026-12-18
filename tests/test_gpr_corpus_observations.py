@@ -206,8 +206,12 @@ def test_confirmed_measurement_after_seventh_plan_revision(api, site, change):
         raw = changed(site['raw'], [('ГПР', 'A1', str(revision))])
         assert approve_next(raw, '2026-11-14')['revision'] == revision
     site['parent'] = monitor._working_baseline_state(PROJECT)
+    site['cfg']['full_source_sha256'] = site['parent']['source_sha256']
+    save_profile(site)
     pending = upload(client, site, DEC, workbook(site))
     apply(client, request(pending['review'], DEC))
+    historical = monitor.build(PROJECT, DEC)['schedule']['readiness']
+    assert historical['project']['progress'] == pytest.approx(.575)
     cut = '2026-12-18'
     site['clock'][0] = dt.datetime.fromisoformat(cut + 'T09:00:00+00:00')
     wb = load_workbook(io.BytesIO(raw))
@@ -225,6 +229,9 @@ def test_confirmed_measurement_after_seventh_plan_revision(api, site, change):
     stream = io.BytesIO()
     wb.save(stream)
     assert approve_next(stream.getvalue(), cut)['revision'] == 8
+    assert monitor.build(PROJECT, DEC)['schedule']['readiness'] == historical
+    assert report.build(PROJECT, 'week', DEC)['gantt']['readiness'] == historical
+    assert monitor._working_baseline_state(PROJECT)['revision'] == 8
     points = forecast.history(PROJECT, dt.date.fromisoformat(cut))
     assert points['corpus:ГПР!I6'][-1] == (dt.date.fromisoformat(DEC), 0, 'weekly_gpr')
     if change == 'moved':

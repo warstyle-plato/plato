@@ -35,6 +35,25 @@ def _events(root):
     return events
 
 
+def historical_plan(project, day, current):
+    """Read a confirmed historical observation with its own plan and weights."""
+    historical = monitor._baseline_state(project, day)
+    approved = historical.get('approved_at') or ''
+    if not approved or approved[:10] > day:
+        return current
+    events = _events(monitor._project_dir(project))
+    if not any(e['visible_from'] <= day and e['revision'] == historical['revision']
+               and e['plan'] == historical['source_sha256'] for e in events):
+        return current
+    from developaid_readiness_date_carry import DateCarryProblem, parent_facts
+    try:
+        # Keep the existing verified date-only projection when available.
+        parent_facts(project, current['source_sha256'], day)
+    except DateCarryProblem:
+        return historical
+    return current
+
+
 def _targets(root, version):
     """Only explicit, unique pairs from the exact journaled workbook."""
     sha = version['source_sha256']
@@ -176,7 +195,7 @@ def review_source(project, source, state, fact_day):
 def review_upload(project, result):
     """Enrich only the HTTP response, after the source writer has committed."""
     day = result['taken_at']
-    active = monitor._working_baseline_state(project, day)
+    active = monitor._working_baseline_state(project)
     if not active.get('path') or not active.get('taken_at') or day < active['taken_at']:
         return result
     source = result['corpus_gpr']

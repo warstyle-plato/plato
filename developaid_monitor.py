@@ -450,7 +450,13 @@ def _baseline_file(project: str, cut: Any = "") -> Path | None:
 def _working_baseline_state(project: str, cut: Any = '') -> dict[str, Any]:
     """One active remaining plan; factual origin still uses _baseline_state."""
     current = _baseline_state(project)
-    return current if current.get('baseline_scope') == 'remaining_work' else _baseline_state(project, cut)
+    if current.get('baseline_scope') != 'remaining_work':
+        return _baseline_state(project, cut)
+    day = _iso(cut)
+    if day and _APPROVED_SCHEDULE_READ.get() is not None and current['taken_at'] > day:
+        from developaid_corpus_facts import historical_plan
+        return historical_plan(project, day, current)
+    return current
 
 
 def _working_baseline_file(project: str, cut: Any = '') -> Path | None:
