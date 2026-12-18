@@ -126,7 +126,8 @@ class ProjectRegistry:
         paths: list[Path] = []
         for directory in directories:
             try:
-                paths.extend(sorted(Path(directory).glob("*.json")))
+                entry = Path(directory)
+                paths.extend([entry] if entry.is_file() else sorted(entry.glob("*.json")))
             except OSError:
                 continue
         for path in paths:
