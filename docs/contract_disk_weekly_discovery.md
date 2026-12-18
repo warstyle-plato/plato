@@ -2,9 +2,17 @@
 
 The Monitor can save one canonical public Yandex Disk folder per project and
 check its catalog every seven days after enabling or the last successful check.
-It discovers paths, names, SHA-256 values and sizes only. It never downloads,
-checks, stages or imports documents, chooses financial sources, changes accepted
-source pins, or confirms signatures, prices, terms or schedules.
+A successful manual scan of the enabled URI also requests an early worker pass.
+The metadata child has no download capability. After publication a separate
+native step checks newly discovered and changed content in the same scope.
+The first catalog and coverage changes establish a baseline without backfill.
+The worker checks PDF ownership and visible EDO approval marks before using
+the normal document upload path. Visible marks do not verify a certificate.
+Books, scans without verified requisites, unsigned documents and ambiguous
+matches need review. The card retains its existing source and schedule guards.
+Automatic additions are visible from the worker's UTC processing date.
+Unfinished downloads remain due for an hourly retry. Rechecking uses the
+current catalog and native hashes. Acknowledgement cannot authorize intake.
 
 The settings and metadata observations are private project data under
 `.contract_disk_sources/weekly/`, with directories 0700 and files 0600. A single
