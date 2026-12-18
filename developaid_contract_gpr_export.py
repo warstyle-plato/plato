@@ -102,6 +102,12 @@ def _export_source(project, cut, contract_id, result):
 
 
 def bind_snapshot(project, cut, contract_id, result, label):
+    # A corrected card may have a schedule but no comparison label. Reuse
+    # only the label already bound to this same schedule and source cut.
+    prior = result.get('gpr_export') or {}
+    if (not label and result.get('source_correction') and prior.get('available')
+            and (prior.get('project'), prior.get('cut'), prior.get('contract_id')) == (project, cut, contract_id)):
+        label = prior.get('label') or {}
     state = result.get('gpr') or {}
     try:
         mode, source, schedule, candidate = _export_source(project, cut, contract_id, result)
