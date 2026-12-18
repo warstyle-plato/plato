@@ -294,5 +294,98 @@ def test_native_page_and_excel_show_source_ranges_and_separate_starts(monkeypatc
         comment=large_book['ГПР']['A1'].comment.text
         assert stored['sha256'] in comment and gpr.digest(evidence) in comment and 'наблюдений: 71' in comment
         assert len(comment)<=32767 and anchored==before
+        expect(page.locator('#contractGprDayOne')).not_to_be_checked()
+        page.locator('#contractGprDayOne').check()
+        page.locator('#contractGprAdvance').fill('')
+        page.locator('#contractGprReference').fill('Учебный акт передачи')
+        page.route('**/monitor/contracts/**/gpr-change',lambda route:route.fulfill(
+            json={'ok':True,'pending':False,'ticket':route.request.post_data_json['ticket'],**snapshot()}))
+        with page.expect_request('**/monitor/contracts/**/gpr-change',timeout=5000) as request:
+            page.locator('#contractGprSave').click()
+        sent = request.value.post_data_json
+        assert sent['handover_is_day_one'] is True and not sent['advance_date']
+        gpr.confirm_day_one(PROJECT,ROW,CUT,stored['sha256'],anchored['gpr']['guard'],
+                            sent['note'],'synthetic-owner',sent['handover_date'])
+        current = snapshot()
+        state = current['gpr']
+        assert state['schedule']['calendar_state'] == 'partial'
+        assert not state['presentation']['rows'][0]['bars']
+        book = load_workbook(io.BytesIO(export.workbook(current['gpr_export'],current)))
+        procurement, = [r for r in book['ГПР'].iter_rows()
+                        if r[0].value=='1' and r[1].value==state['schedule']['lines'][0]['name']]
+        assert not procurement[2].value and not procurement[3].value
+        assert not any(cell.fill.patternType for cell in procurement[6:])
+        assert state['schedule']['lines'][2]['finish'] == '2026-02-26'
+        page.evaluate('(s)=>renderContractGpr(s)',state)
+        expect(page.locator('#contractGprDayOne')).to_be_checked()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        gpr.save(PROJECT,ROW,CUT,stored['sha256'],state['guard'],'anchor',
+                 'Учебная отмена','synthetic-owner')
+        cleared = snapshot()['gpr']['schedule']
+        assert cleared['calendar_state']=='origin_unknown'
+        assert all(not line['start'] for line in cleared['lines'])
         assert errors==[]
 
+
+
+def test_day_one_choice_separates_procurement_and_never_leaks_to_a_new_edition():
+    source = schedule()
+    original = copy.deepcopy(source)
+    record = dict(sha256='a'*64,reader=18,contract=dict(number='12-ТСТ',date='2026-02-01'),
+                  agreement=None,schedule=source,filename='Учебный.pdf',title='Основной договор',
+                  uploaded_at='2026-02-01T10:00:00+00:00',estimates=[])
+    event = dict(action='anchor',source=dict(sha256='a'*64),handover_date='2026-02-02',
+                 advance_date='2026-02-06',handover_is_day_one=True)
+    result = gpr.project_records([record],[event])[0]['schedule']
+    assert result['calendar_state']=='anchored'
+    assert result['lines'][0]['start']=='2026-02-06'
+    assert result['columns'][0]['start']=='2026-02-02'
+    assert result['lines'][2]['finish']=='2026-02-26'
+    other = gpr.project_records([dict(record,sha256='b'*64)],[event])[0]['schedule']
+    assert other['calendar_state']=='origin_unknown'
+    assert all(not line['start'] for line in other['lines'])
+    assert source==original
+
+
+def test_day_one_only_commits_current_signed_source_and_notifies_after_unlock(monkeypatch, tmp_path):
+    import fcntl
+    import developaid_reports_cache_events as events
+    from tests.test_contract_relative_gpr_calendar import ROW, PROJECT, CUT
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    sha = files.store(PROJECT, ROW, 'Учебный.pdf', pdf())['sha256']
+    folder, = files._folders(PROJECT, ROW['id'], None)
+    def guard():
+        return files.listing(PROJECT, ROW['id'], CUT)['gpr']['guard']
+    def confirm(token, date='2026-02-02', actor='synthetic-owner'):
+        return gpr.confirm_day_one(PROJECT, ROW, CUT, sha, token, 'Учебная передача', actor, date)
+    from tests.test_contract_gpr_preview_export import pending_card
+    pending_card((folder, sha, None))
+    pending = guard()
+    assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['source'] is None
+    with pytest.raises(files.ContractFilesProblem):
+        confirm(pending)
+    assert not gpr.events(folder)
+    gpr.save(PROJECT, ROW, CUT, sha, pending, 'activate', 'Учебная подпись', 'synthetic-owner',
+             counterparty_signed=True)
+    current = guard()
+    before = gpr.events(folder)
+    seen = []
+    def notify(project):
+        with (folder/'.lock').open('rb') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            seen.append((project, gpr.events(folder)[-1]['handover_is_day_one']))
+    monkeypatch.setattr(events, 'notify_source_changed', notify)
+    for args in ((pending,), (current, ''), (current, '2026-02-30'), (current, '2026-02-02', '')):
+        with pytest.raises(files.ContractFilesProblem):
+            confirm(*args)
+    for start, advance in [('9999-12-31', ''), ('2026-02-02', '9999-12-31')]:
+        with pytest.raises(files.ContractFilesProblem, match='дату'):
+            gpr.confirm_day_one(PROJECT, ROW, CUT, sha, current, 'Учебная передача',
+                                'synthetic-owner', start, advance)
+        assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['guard'] == current
+    assert not seen and gpr.events(folder) == before
+    confirm(current)
+    with pytest.raises(files.ContractFilesProblem):
+        confirm(current)
+    assert seen == [(PROJECT, True)]
+    assert gpr.events(folder)[:-1] == before

@@ -156,3 +156,107 @@ def amended_scope(records, folders, cut, price):
              f"Дата утверждения по отметкам ЭДО — {'.'.join(reversed(approved.split('-')))}. "
              "Отставание по прежнему графику не рассчитывается.")
     return sha
+
+
+def original_scope(records, folders, cut, price):
+    """Only one original chart and one dated amendment with its own full RDS."""
+    active = [r for r in records if not r.get('removed_at') and not r.get('act')]
+    charts = [r for r in active if (r.get('schedule') or {}).get('lines')]
+    amendments = [r for r in active if r.get('agreement')]
+    if len(charts) != 1 or len(amendments) != 2:
+        return
+    chart = charts[0]
+    body, annex = sorted(amendments, key=lambda r: bool(r.get('estimates')))
+    contract = chart.get('contract') or {}
+    agreement = body['agreement']
+    if (not namespace.day(cut) or chart.get('gpr_status') != 'accepted'
+            or price.get('state') != 'known' or not price.get('amount')
+            or (price.get('source') or {}).get('sha256') != body['sha256']
+            or not namespace.day(contract.get('date')) or not namespace.day(agreement.get('date'))
+            or chart.get('agreement') or not contract.get('number') or not contract.get('date')
+            or any(r.get('scan') is not None or r.get('contract') != contract for r in amendments + charts)
+            or agreement != annex['agreement'] or not agreement.get('number')
+            or not agreement.get('date') or body.get('pages') != 1 or body.get('estimates')
+            or [e.get('scope') for e in annex.get('estimates') or []] != ['full']):
+        return
+    approved = _approved(body)
+    if not approved or approved != _approved(annex) or not contract['date'] < agreement['date'] <= approved <= cut:
+        return
+    estimate, = annex['estimates']
+    totals = [t for t in estimate.get('totals') or [] if t.get('kind') == 'overall']
+    if (estimate.get('annex') != '1' or estimate.get('additional_only') or annex.get('estimate_composition')
+            or len(totals) != 1 or totals[0].get('checked') is not True
+            or totals[0].get('amount') != price['amount']):
+        return
+    date = '.'.join(reversed(contract['date'].split('-')))
+    name = 'Приложение № 2 «График производства работ»'
+    clause = (f'Стороны пришли к соглашению {name} исключить из состава приложений к Договору, '
+              f'при этом, {name} в редакции от {date} утрачивает силу с даты подписания настоящего Соглашения.')
+    text = _page(body, folders)
+    label = 'Приложение № 1 «Расчет договорной стоимости»'
+    replacement = (f'Стороны пришли к соглашению {label} к Договору изменить и изложить в новой редакции, '
+                   f'прилагаемой к настоящему Соглашению, при этом, {label} в редакции от {date} '
+                   'утрачивает силу с даты подписания настоящего Соглашения.')
+    if text.count(replacement) != 1:
+        return
+    match = re.search(r'(?:^| )(\d+)\. ' + re.escape(clause) + r'(?= |$)', text)
+    if not match or text.count('График производства работ') != 2:
+        return
+    header = f"Приложение № 2 к Договору подряда № {contract['number']} от {date}"
+    if not re.search(re.escape(header) + r'(?= |$)', _page(chart, folders)) or not _page(annex, folders):
+        return
+    chart['withdrawal_observed'] = approved
+    annex['schedule_withdrawal'] = {
+        'source': body['sha256'], 'page': 1, 'quote': match[0].strip(), 'approved': approved,
+        'note': f"Пункт {match[1]} ДС № {agreement['number']} (стр. 1) исключает ГПР от {date}. "
+                "Его даты не перенесены в новую РДС. Основание проверки — видимые отметки ЭДО, "
+                "электронные подписи не проверены."}
+
+
+def completion_review(records, folders, plan, cut):
+    """A dated full-scope statement can qualify a balance, never replace KS evidence."""
+    from developaid_contract_documents import _date, _shown
+    editions = [e for e in plan.get('editions') or [] if e.get('in_force')]
+    if len(editions) != 1 or plan.get('cut') != cut:
+        return
+    edition = editions[0]
+    estimates = [r for r in records if r.get('sha256') == edition.get('estimate_sha256')]
+    if len(estimates) != 1 or estimates[0].get('removed_at') or not estimates[0].get('estimates'):
+        return
+    contract = estimates[0].get('contract') or {}
+    if not contract.get('number') or not contract.get('date'):
+        return
+    candidates = [r for r in records if r.get('contract') == contract and not r.get('removed_at')
+                  and r.get('pages') == 1 and not any(r.get(k) for k in
+                  ('scan', 'estimates', 'act', 'agreement', 'schedule')) and _approved(r)]
+    found = []
+    for record in candidates:
+        approved = _approved(record)
+        if approved > cut:
+            continue
+        try:
+            text = _page(record, folders)
+        except (ValueError, RuntimeError, OSError):
+            continue
+        title = re.match(r'Договор подряда № (\S+) от (\d{2}\.\d{2}\.\d{4}) ИТОГОВЫЙ АКТ '
+                         r'г\. .{1,60}? «(\d{1,2})» ([а-я]+ \d{4}) года 1\. ', text)
+        if (not title or title[1] != contract['number'] or _date(title[2]) != contract['date']
+                or text.count('ИТОГОВЫЙ АКТ') != 1 or text.count('Фактические сроки окончания работ') != 1
+                or 'Подрядчик выполнил в полном объеме Работы, а именно:' not in text
+                or 'Фактические сроки окончания работ' not in text
+                or 'Замечания отсутствуют 2. Настоящий Итоговый Акт' not in text):
+            continue
+        dates = re.findall(r'\b\d{1,2} [а-я]+ \d{4} года', text.split('Фактические сроки окончания работ', 1)[1]
+                           .split('Замечания отсутствуют', 1)[0])
+        day = _date(title[3]+' '+title[4])
+        if (not day or len(dates) != 1 or _date(dates[0][:-5]) != day
+                or not max(contract['date'], edition.get('date') or '', edition.get('start') or '') <= day <= approved):
+            continue
+        if any(day < ((other.get('agreement') or {}).get('date') or '') <= cut
+               for other in records if not other.get('removed_at') and other.get('contract') == contract):
+            continue
+        note = (f"В итоговом акте от {_shown(day)} указано полное выполнение. "
+                "Расхождения РДС и КС сами по себе не определяют остаток работ.")
+        found.append(dict(source=record['sha256'], page=1, date=day, approved=approved, note=note))
+    if len(found) == 1:
+        return found[0]
