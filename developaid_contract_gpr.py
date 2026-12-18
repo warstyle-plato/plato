@@ -809,6 +809,16 @@ def save(project, row, cut, source_sha256, expected_guard, action, note, actor,
         return listing(project, row['id'], cut, acts)
 
 
+def validate_anchor_dates(handover_date, advance_date):
+    """Leave calendar headroom for relative intervals and forecast dates."""
+    from developaid_contract_files import ContractFilesProblem
+    for value in (handover_date, advance_date):
+        if value:
+            parsed = day(value)
+            if not parsed or not 1900 <= parsed.year <= 2200:
+                raise ContractFilesProblem('Укажите дату передачи или аванса с 1900 по 2200 год в формате ГГГГ-ММ-ДД.')
+
+
 @after_source_write(project_position=0, project_keyword='project')
 def confirm_day_one(project, row, cut, source_sha256, expected_guard, note, actor,
                     handover_date, advance_date='', acts=None):
@@ -819,9 +829,7 @@ def confirm_day_one(project, row, cut, source_sha256, expected_guard, note, acto
         raise ContractFilesProblem('Не удалось установить автора изменения ГПР.')
     if not isinstance(note, str) or not 5 <= len(note.strip()) <= 1000:
         raise ContractFilesProblem('Укажите основание изменения ГПР: документ или проверенный источник.')
-    for value in (handover_date, advance_date):
-        if value and not day(value):
-            raise ContractFilesProblem('Укажите корректную дату в формате ГГГГ-ММ-ДД.')
+    validate_anchor_dates(handover_date, advance_date)
     folders = _folders(project, row['id'], acts)
     with contextlib.ExitStack() as locks:
         for folder in sorted(folders):

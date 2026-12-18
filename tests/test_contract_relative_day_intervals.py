@@ -378,6 +378,11 @@ def test_day_one_only_commits_current_signed_source_and_notifies_after_unlock(mo
     for args in ((pending,), (current, ''), (current, '2026-02-30'), (current, '2026-02-02', '')):
         with pytest.raises(files.ContractFilesProblem):
             confirm(*args)
+    for start, advance in [('9999-12-31', ''), ('2026-02-02', '9999-12-31')]:
+        with pytest.raises(files.ContractFilesProblem, match='дату'):
+            gpr.confirm_day_one(PROJECT, ROW, CUT, sha, current, 'Учебная передача',
+                                'synthetic-owner', start, advance)
+        assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['guard'] == current
     assert not seen and gpr.events(folder) == before
     confirm(current)
     with pytest.raises(files.ContractFilesProblem):

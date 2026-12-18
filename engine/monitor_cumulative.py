@@ -1021,6 +1021,7 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                         payload['expected_guard'], payload['note'], payload['actor'],
                         payload['handover_date'], payload['advance_date'], acts)
                 else:
+                    gpr.validate_anchor_dates(payload['handover_date'], payload['advance_date'])
                     result = gpr.save(payload['project'], owner_row, payload['cut'], payload['source_sha256'],
                                       payload['expected_guard'], payload['action'], payload['note'], payload['actor'],
                                       payload['handover_date'], payload['advance_date'], payload['counterparty_signed'], acts)
