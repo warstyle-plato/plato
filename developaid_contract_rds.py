@@ -5,9 +5,10 @@ import datetime as dt
 import math
 import re
 from collections import Counter
+from decimal import Decimal
 
 import developaid_contract_plan as plan
-from developaid_contract_fact import _money
+from developaid_contract_fact import _money, _printed_unit_pair
 from developaid_monitor_statement_union import _unit
 
 LAYOUT = 'rds-plan-fact-v3'
@@ -151,7 +152,8 @@ def _ks6_reporting(row, fact, identity, sources, *, group, unread, observed):
             or not (annual or lifetime)
             or reference.get('source_date') != item.get('snapshot_date')
             or not _numeric(quantity) or quantity != 0
-            or _unit(item.get('unit')) != _unit(row['unit'])
+            or (_unit(item.get('unit')) != _unit(row['unit'])
+                and not _printed_unit_pair(item.get('unit'), row['unit']))
             or accepted.get('match_status') != 'linked' or accepted.get('conversion') != '1:1'
             or accepted.get('reported_work_quantity') != 0 or accepted.get('snapshot_date') != item.get('snapshot_date')
             or source != accepted.get('source')
@@ -505,11 +507,880 @@ def _schedule_reporting(row, cut, *, full_schedule_link):
             'current': current, 'finish': ending, 'delay': delay}
 
 
+def _month_preview(gpr, documents, document, current):
+    """Take a single draft from the same agreement edition for display only."""
+    preview = gpr.get('preview') or {}
+    pending = gpr.get('pending') or []
+    source = preview.get('source') or {}
+    schedule = preview.get('schedule') or {}
+    if (gpr.get('source') or gpr.get('schedule') or current.get('schedule_sha256')
+            or current.get('estimate_composition') or len(pending) != 1
+            or pending[0].get('state') != 'pending_signed_confirmation' or pending[0].get('choice_required')
+            or source != pending[0].get('source') or source != schedule.get('source_identity')
+            or schedule.get('calendar_basis') != 'month_review'):
+        return
+    record = documents.get(source.get('sha256')) or {}
+    agreement = document.get('agreement') or {}
+    contract = document.get('contract') or {}
+    if (record.get('removed_at') or document.get('removed_at') or document.get('schedule_withdrawal')
+            or gpr.get('withdrawal_review') or not contract.get('number') or not contract.get('date') or not agreement.get('number')
+            or not agreement.get('date') or contract != source.get('contract')
+            or record.get('contract') != contract or record.get('agreement') != agreement
+            or source.get('edition') != dict(agreement, kind='agreement') or record.get('schedule') != schedule):
+        return
+    return schedule
+
+
+def _month_quantities(audit, total):
+    events = audit.get('accepted_events') or []
+    if audit.get('state') != 'confirmed_quantity' or not events or not _numeric(total):
+        return {}
+    seen, amounts = set(), {}
+    for event in events:
+        start, end = _day(event.get('start')), _day(event.get('end'))
+        value, key = event.get('work_quantity'), event.get('id')
+        if (not key or key in seen or event.get('date_basis') != 'reported_period'
+                or event.get('quantity_kind') != 'increment' or event.get('preliminary')
+                or not start or not end or start > end or (start.year, start.month) != (end.year, end.month)
+                or not _numeric(value) or value <= 0):
+            return {}
+        seen.add(key)
+        amounts.setdefault(end.isoformat()[:7], []).append(value)
+    result = {m: math.fsum(amounts[m]) for m in sorted(amounts)}
+    return result if math.isclose(math.fsum(result.values()), total, rel_tol=0, abs_tol=1e-8) else {}
+
+
+def _month_scope(position, schedule, estimate, volumes, detail):
+    if not schedule or estimate.get('scope') != 'full' or not estimate.get('annex') or estimate.get('edition') != {k:schedule['source_identity']['edition'][k]
+                                                   for k in ('number', 'date')}:
+        return
+    group = position.get('group') or {}
+    code = group.get('number') if isinstance(group, dict) else None
+    if not code or not str(position.get('number')).startswith(str(code)+'.'):
+        return
+    matches = [line for line in schedule.get('lines') or [] if line.get('code') == code]
+    if len(matches) != 1:
+        return
+    line = matches[0]
+    cells = line.get('month_cells') or []
+    months = [c.get('month') for c in cells]
+    if (not cells or not group.get('name') or group['name'] != line.get('name')
+            or line.get('date_precision') != 'month' or line.get('corrected') or line.get('parent')
+            or any(m not in schedule.get('month_columns', []) or not _day(str(m)+'-01') for m in months)
+            or months != sorted(set(months))):
+        return
+    labels = [str(c.get('label') or '').strip().lower() for c in cells]
+    if any(labels):
+        action = (position.get('name') or '').lower().split(' ', 1)[0]
+        if action not in ('монтаж', 'демонтаж') or labels.count(action) != 1:
+            return
+        months = [months[labels.index(action)]]
+    detail.update(volumes=volumes, annex=estimate['annex'], code=code, months=months)
+    label = action.capitalize() if any(labels) else 'Общий период группы'
+    note = (f"РДС, приложение № {estimate['annex']}. Черновик ГПР, строка {code} «{line['name']}». "
+            f"{label} по отметкам графика — {', '.join(months)}. ")
+    if len(cells) != line.get('duration_printed'):
+        note += f"В строке указано {line['duration_printed']} мес., отмечено {len(cells)}. "
+    if volumes:
+        reported = sorted(volumes)
+        note += 'Месяцы учёта объёма по КС: '+', '.join(reported)+'. '
+        outside = [m for m in reported if m not in months]
+        if outside:
+            note += ('В КС за '+', '.join(outside)+' учтён объём вне отметок ГПР. '
+                     'Месяц учёта сам по себе не доказывает отставание. ')
+    return note+'Точные даты позиции не установлены.'
+
+
+def _pile_groups(positions, schedule, counts, nonleaf):
+    """Compare piece counts only when the printed marks partition a building unambiguously."""
+    if schedule.get('unfit') or schedule.get('repeats'):
+        return []
+    work = 'Вдавливание свай '
+    mark = r'С(\d{2,4})(\.\d+-(?:Св\.)?\d+)'
+    def pieces(n):
+        return _numeric(n) and n > 0 and n == int(n)
+
+    by_building, operations, blocked = {}, {}, set()
+    for index, position in enumerate(positions):
+        name = position.get('name') or ''
+        if not name.startswith(work):
+            continue
+        group = (position.get('group') or {}).get('name') or ''
+        building = re.fullmatch(r'Вдавливание свай\. Корпус №?\s*(\d+)', group)
+        if not building:
+            return []
+        key = building[1]
+        match = re.match(work + '(' + mark + r') (ГОСТ \d+-\d{4})(?:,|$)', name)
+        if (not match or position.get('unit') != 'шт' or not pieces(position.get('quantity'))
+                or not position.get('number') or (0, index) in nonleaf):
+            blocked.add(key)
+            continue
+        by_building.setdefault(key, []).append((index, match[1], match[4]))
+    for line in schedule.get('lines') or []:
+        name = line.get('name') or ''
+        if not name.startswith(work):
+            continue
+        building = re.fullmatch(r'Вдавливание свай Корпус *№?\s*(\d+)', line.get('section') or '')
+        if not building:
+            return []
+        key = building[1]
+        match = re.match(work + r'(.+?) (ГОСТ \d+-\d{4}),? в т\.ч ', name)
+        daily = line.get('daily_plan')
+        if (not match or line.get('unit') not in ('шт', 'шт.') or counts[line['code']] != 1
+                or not pieces(line.get('quantity')) or not isinstance(daily, dict) or not daily
+                or not all(map(pieces, daily.values())) or sum(daily.values()) != line['quantity']):
+            blocked.add(key)
+            continue
+        marks = match[1].split(', ')
+        if '…' in match[1]:
+            span = re.fullmatch(mark + '…' + mark, match[1])
+            if not span or span[2] != span[4] or not 0 < int(span[3])-int(span[1]) <= 200 or (
+                    int(span[3])-int(span[1])) % 10:
+                blocked.add(key)
+                continue
+            marks = [f'С{n}{span[2]}' for n in range(int(span[1]), int(span[3])+1, 10)]
+        if any(not re.fullmatch(mark, m) for m in marks) or len(set(marks)) != len(marks):
+            blocked.add(key)
+            continue
+        operations.setdefault(key, []).append((line, match[1], {(m, match[2]) for m in marks}))
+
+    groups_out = []
+    for key, items in by_building.items():
+        groups = operations.get(key, [])
+        expected = Counter(m for _, _, marks in groups for m in marks)
+        numbers = [positions[i]['number'] for i, _, _ in items]
+        if (key in blocked or len(set(numbers)) != len(numbers)
+                or expected != Counter({(m, standard) for _, m, standard in items})):
+            continue
+        for line, label, marks in groups:
+            ids = [i for i, m, standard in items if (m, standard) in marks]
+            groups_out.append((key, label, line, ids))
+    return groups_out
+
+
+def _pile_balance(groups, rows, schedule, cut):
+    # Compare the entire installation scope without allocating plan days to individual marks.
+    if not groups:
+        return
+    expected = {i for i, row in enumerate(rows) if (row.get('name') or '').casefold().startswith('вдавливание свай ')}
+    codes = [line['code'] for line in schedule['lines']
+             if (line.get('name') or '').casefold().startswith('вдавливание свай ')]
+    if (Counter(i for _, _, _, ids in groups for i in ids) != Counter(expected)
+            or Counter(line['code'] for _, _, line, _ in groups) != Counter(codes)):
+        return
+    plan, actual = Counter(), Counter()
+    cells, sources, details = set(), set(), []
+    for building, marks, line, ids in groups:
+        daily = line['daily_plan']
+        if (min(daily) != line.get('start') or max(daily) != line.get('finish')
+                or not all(_day(d) and _day(d).isoformat() == d for d in daily)):
+            return
+        for date, qty in daily.items():
+            if date <= cut:
+                plan[date[:7]] += int(qty)
+        numbers, quantity, fact = [], 0, 0
+        for index in ids:
+            row = rows[index]
+            proof = row.get('physical_audit') or {}
+            events = proof.get('accepted_events') or []
+            if (proof.get('state') not in ('confirmed_quantity', 'confirmed_zero') or not events
+                    or not _numeric(row.get('fact_quantity')) or row['fact_quantity'] < 0
+                    or not _numeric(row.get('contract_quantity')) or row['contract_quantity'] <= 0
+                    or row['contract_quantity'] % 1 or row.get('unit') != 'шт'):
+                return
+            net = 0
+            for event in events:
+                src = event.get('source') or {}
+                ref = (src.get('file_sha256'), src.get('sheet'), src.get('quantity_cell'))
+                value = event.get('work_quantity')
+                begin, end = _day(event.get('start')), _day(event.get('end'))
+                if (not all(ref) or ref in cells or not re.fullmatch(r"[a-f0-9]{64}", ref[0]) or not _numeric(value) or value % 1
+                        or event.get('quantity_kind') != 'increment' or event.get('preliminary') is not False
+                        or event.get('date_basis') != 'reported_period'
+                        or event.get('physical_quantity_basis') != 'explicit_quantity'
+                        or not begin or not end or begin > end or end.isoformat() > cut):
+                    return
+                cells.add(ref)
+                sources.add(ref[:2])
+                actual[end.isoformat()[:7]] += int(value)
+                net += int(value)
+            if net != row['fact_quantity']:
+                return
+            numbers.append(row['number'])
+            quantity += int(row['contract_quantity'])
+            fact += net
+        details.append(dict(building=building, marks=marks, code=line['code'], numbers=', '.join(numbers),
+                            quantity=quantity, scheduled=int(line['quantity']), fact=fact))
+    if len(sources) != 1:
+        return
+    buildings = {}
+    for group in details:
+        totals = buildings.setdefault(group['building'], dict(
+            building=group['building'], scheduled=0, quantity=0, fact=0, planned=0, differences=0))
+        for key in ('scheduled', 'quantity', 'fact'):
+            totals[key] += group[key]
+        totals['differences'] += int(group['quantity'] != group['scheduled'])
+    for building, _, line, _ in groups:
+        buildings[building]['planned'] += sum(
+            int(qty) for date, qty in line['daily_plan'].items() if date <= cut)
+    return dict(groups=details, buildings=list(buildings.values()), scheduled=sum(g['scheduled'] for g in details),
+                quantity=sum(g['quantity'] for g in details), fact=sum(actual.values()),
+                planned=sum(plan.values()), cut=cut,
+                months=[dict(month=m, plan=plan.get(m), fact=actual.get(m)) for m in sorted(plan.keys() | actual.keys())],
+                note='Вдавливание без поставки и пробных свай. КС учтены по окончанию периода. '
+                     'Прочерк означает отсутствие записи. Разница с планом не доказывает просрочку.')
+
+
+def _base_weekly_schedule(card, estimate_sha):
+    """Match two original annexes within the same base contract, without activating either."""
+    state = card.get('gpr') or {}
+    preview = state.get('preview') or {}
+    pending = state.get('pending') or []
+    source = preview.get('source') or {}
+    schedule = preview.get('schedule') or {}
+    contract = source.get('contract') or {}
+    if (state.get('withdrawal_review') or state.get('withdrawal_sources') or card.get('estimate_discoveries')
+            or schedule.get('relative_unit') != 'week' or schedule.get('calendar_basis') != 'relative'
+            or state.get('schedule') or state.get('source') or preview.get('activation_hold')
+            or len(pending) != 1 or pending[0].get('state') != 'pending_signed_confirmation'
+            or pending[0].get('choice_required') or pending[0].get('source') != source
+            or source != schedule.get('source_identity') or not contract.get('number') or not contract.get('date')
+            or source.get('edition') != dict(contract, kind='contract')
+            or schedule.get('calendar_state') != 'relative' or schedule.get('anchor') or schedule.get('repeats')):
+        return {}
+    for sha in {estimate_sha, source.get('sha256')}:
+        docs = [x for x in card.get('documents') or [] if x.get('sha256') == sha and not x.get('removed_at')]
+        if (not sha or len(docs) != 1 or docs[0].get('contract') != contract or docs[0].get('agreement')
+                or sha == source['sha256'] and docs[0].get('schedule') != schedule):
+            return {}
+    lines = schedule.get('lines') or []
+    if any(x.get('start') or x.get('finish') or x.get('relative_unit') != 'week' for x in lines):
+        return {}
+    return schedule
+
+
+def _separate_weekly_reviews(card, estimate_sha, estimate):
+    if estimate.get('scope') != 'full' or estimate.get('edition'):
+        return {}
+    schedule = _base_weekly_schedule(card, estimate_sha)
+    if not schedule or schedule['source_identity']['sha256'] == estimate_sha:
+        return {}
+    positions = estimate.get('positions') or []
+    counts = Counter(x.get('code') for x in schedule['lines'])
+    numbers = Counter(x.get('number') for x in positions)
+    facts = (card.get('fact') or {}).get('physical_source_rows') or []
+    ks = {x.get('position'): x for x in facts}
+    if not facts or len(ks) != len(facts) or len(positions) != len(facts):
+        return {}
+    result = {}
+    for index, position in enumerate(positions):
+        number = position.get('number')
+        fact = ks.get(number)
+        if (not number or not fact or fact.get('is_duplicate') or fact.get('is_group') or numbers[number] != 1
+                or any(not position.get(k) or position[k] != fact.get(k) for k in ('name','unit'))
+                or not _numeric(position.get('quantity')) or not _numeric(fact.get('plan_quantity'))
+                or not math.isclose(position['quantity'], fact['plan_quantity'], rel_tol=0, abs_tol=1e-6)):
+            continue
+        review = _weekly_electrical_review(position, schedule, counts)
+        if review:
+            result[index] = 'Предварительный ГПР из отдельного приложения. '+review[0]
+    return result
+
+
+def _platform_scope_review(position, schedule, positions):
+    """Show installation and inspection separately from shaft handover and commissioning."""
+    number = re.fullmatch(r'([1-9]\d*)\.1', position.get('number') or '')
+    if (not number or position.get('unit') not in ('комплекс', 'комплект')
+            or position.get('quantity') != 1
+            or not (position.get('name') or '').startswith(
+                'Устройством шахты из сэндвич панелей, монтаж, пуско-наладочных работ, '
+                'полного технического освидетельствования платформы подъемной для МГН')
+            or sum('платформы подъемной' in (p.get('name') or '').lower() for p in positions) != 1):
+        return []
+    group = number[1]
+    unfit = schedule.get('unfit') or {}
+    if not isinstance(unfit, dict) or any(not re.match(r'^\d+\.', k) or k.startswith(group + '.') for k in unfit):
+        return []
+    lines = schedule.get('lines') or []
+    commissioning = 'Подписание акта ввода платформы в эксплуатацию и Акта о завершении работ'
+    if sum('ввода платформы' in (l.get('name') or '').lower() for l in lines) != 1:
+        return []
+    result = []
+    for suffix, title in (
+            ('1', 'Подготовка и передача лифтовой шахты'),
+            ('7', commissioning),
+            ('5', 'Монтаж оборудования'),
+            ('6', 'Выполнение пуско-наладочных работ, полного технического освидетельствования '
+                  'инженерным центром из реестра Ростехнадзора')):
+        code = group + '.' + suffix
+        found = [l for l in lines if l.get('code') == code or l.get('printed') == code
+                 or (l.get('parent') == group and l.get('name') == title)]
+        if len(found) != 1:
+            return []
+        line = found[0]
+        if (line.get('code') != code or line.get('printed', code) != code or line.get('parent') != group
+                or line.get('name') != title or line.get('section') and 'платформ' not in line['section'].lower()):
+            return []
+        if suffix in ('1', '7'):
+            continue
+        if (not _day(line.get('start')) or not _day(line.get('finish')) or line['start'] > line['finish']
+                or line.get('bar') != dict(start=line['start'], finish=line['finish'])
+                or line.get('date_precision') != 'chart_marks' or line.get('corrected')
+                or (line.get('segments') and line['segments'] != [line.get('bar')])):
+            return []
+        result.append(dict(code=code, name=title, start=line['start'], finish=line['finish'],
+                           share=None, status='scope_review', platform_review=True))
+    return result
+
+
+def _lift_scope_review(position, schedule):
+    """Show distinct installation milestones without allocating a composite price."""
+    number = re.fullmatch(r'(\d+)(?:\.1)?', position.get('number') or '')
+    lift = re.match(r'Монтаж, пуско-наладочных работ, полного технического освидетельствования и '
+                    r'получение декларации соответствия пассажирского лифта (\(Л(\d+)\.\d+\) в Корпусе \2):',
+                    position.get('name') or '')
+    if not number or not lift or position.get('unit') not in ('комплекс', 'комплект'):
+        return []
+    group, label = number[1], lift[1]
+    # An unrelated repeated row must not hide valid bars in other sections.
+    unfit = schedule.get('unfit') or {}
+    if not isinstance(unfit, dict) or any(not re.match(r'^\d+\.', key) for key in unfit):
+        return []
+    result = []
+    lines = schedule.get('lines') or []
+    conflicts = {key for key in unfit if key.startswith(group + '.')}
+    partial = position['number'] == group
+    if partial:
+        # A bare group number is usable for review only when the duplicate
+        # installation code is explicit and the other milestones name this lift.
+        install = group + '.5'
+        repeat = install + ', повтор'
+        duplicates = [l for l in lines if l.get('printed', l.get('code')) == install]
+        if (conflicts != {repeat} or len(duplicates) != 2
+                or not any(l.get('code') == repeat and l.get('parent') == group
+                           and (l.get('name') or '').startswith('Монтаж оборудования ')
+                           and not any(l.get(k) for k in ('start','finish','bar','segments')) for l in duplicates)
+                or not any(l.get('code') == install and l.get('parent') == group
+                           and (l.get('name') or '').endswith('лифт ' + label) for l in duplicates)):
+            return []
+    elif conflicts:
+        return []
+    for suffix, prefix in (
+            ('5', r'Сборка каркаса кабины в шахте, монтаж направля?ющих противовесов лифт'),
+            ('6.1', r'Пуск лифта в режиме "Ревизия"\s*лифт'),
+            ('6.2', 'Выполнение пуско-наладочных работ лифта'),
+            ('7', 'Выполнение полного технического освидетельствования и получение декларации соответствия лифта')):
+        if partial and suffix == '5':
+            continue
+        code = group + '.' + suffix
+        targets = [x for x in lines if x.get('code') == code or x.get('printed') == code
+                   or re.fullmatch(prefix + ' ' + re.escape(label), x.get('name') or '')]
+        if len(targets) != 1:
+            return []
+        line = targets[0]
+        if (line.get('code') != code or line.get('printed', code) != code
+                or not re.fullmatch(prefix + ' ' + re.escape(label), line.get('name') or '')
+                or line.get('section') and line['section'] != f'{group}. Монтаж пассажирского лифта {label}:'
+                or not _day(line.get('start')) or not _day(line.get('finish')) or line['start'] > line['finish']
+                or line.get('bar') != {'start': line['start'], 'finish': line['finish']}
+                or line.get('corrected') or (line.get('segments') and line['segments'] != [line.get('bar')])):
+            return []
+        if (line.get('date_precision') != 'chart_marks'
+                        or line.get('parent') != (group + '.6' if suffix.startswith('6.') else group)):
+            return []
+        result.append(dict(code=code, share=None, status='scope_review', name=line['name'],
+                           start=line['start'], finish=line['finish'], lift=label,
+                           **({'installation_conflict': group + '.5'} if partial else {})))
+    return result
+
+
+def _operation_question(position, steps, schedule):
+    number = position['number']
+    first = steps[0]
+    if first.get('platform_review'):
+        return (f"ГПР {number} — подготовка и передача шахты. Когда по плану строят саму шахту "
+                "из сэндвич-панелей? Укажите начало и окончание. Как распределить 100% позиции "
+                f"РДС {number} между устройством шахты, монтажом и пусконаладкой с освидетельствованием?")
+    conflict = first.get('installation_conflict')
+    if conflict:
+        line = next(x for x in schedule['lines'] if x.get('code') == conflict)
+        start, finish = _day(line.get('start')), _day(line.get('finish'))
+        period = ''
+        if (start and finish and start <= finish and not line.get('corrected')
+                and line.get('date_precision') == 'chart_marks'
+                and line.get('bar') == dict(start=line['start'], finish=line['finish'])
+                and line.get('segments') in (None, [], [line['bar']])
+                and line['name'].startswith('Сборка каркаса кабины в шахте,')):
+            period = f" Для сборки каркаса указано {start:%d.%m.%Y}–{finish:%d.%m.%Y}."
+        return (f"Лифт {first['lift']}. В ГПР две строки {conflict}.{period} "
+                "Когда по плану начинается и заканчивается монтаж оборудования целиком? "
+                "Укажите даты или пункт исправленного графика.")
+    codes = ', '.join(op['code'] for op in steps)
+    return (f"Как распределить 100% позиции РДС {number} по операциям ГПР {codes}? "
+            "Укажите долю каждой операции в процентах.")
+
+
+def _duct_review(position, schedule, preview):
+    """Show both occupied intervals without inferring the route of a duct."""
+    section = re.fullmatch(r'Раздел (\d+)\. Монтаж системы вентиляции и противодымной защиты\. Корпус (\d+)',
+                           position.get('section') or '')
+    if (not section or not (position.get('name') or '').startswith('Воздуховоды из оцинкованной стали ')
+            or position.get('unit') != 'пог. м' or schedule.get('unfit') or schedule.get('repeats')
+            or not re.fullmatch(section[1] + r'\.\d+\.\d+', position.get('number') or '')):
+        return []
+    parent, building = section.groups()
+    title = f'{parent}. Монтаж систем вентиляции и противодымной защиты в Корпусе {building}:'
+    result = []
+    lines = schedule.get('lines') or []
+    for route in ('вертикали', 'кровля'):
+        name = f'Прокладка воздуховодов в изоляции ({route})'
+        found = [x for x in lines if x.get('parent') == parent and x.get('name') == name]
+        if len(found) != 1:
+            return []
+        line = found[0]
+        code = line['code']
+        if (not re.fullmatch(parent + r'\.\d+', code) or line.get('printed', code) != code
+                or sum(x.get('printed', x.get('code')) == code for x in lines) != 1
+                or line.get('corrected') or not _day(line.get('start')) or not _day(line.get('finish'))
+                or line['start'] > line['finish'] or (line.get('segments') and line['segments'] != [line.get('bar')])
+                or line.get('bar') != {'start':line['start'], 'finish':line['finish']}):
+            return []
+        if not line.get('section'):
+            # Older reads lack headings. Use only a heading from the same PDF
+            # when the active row, page and both dates agree independently.
+            matches = [x for x in preview if x.get('code') == code]
+            if (not line.get('page') or len(matches) != 1 or matches[0].get('section') != title
+                    or any(matches[0].get(k) != line.get(k) for k in ('name','parent','page','start','finish','bar'))):
+                return []
+        elif line['section'] != title:
+            return []
+        result.append(dict(code=code, name=name, start=line['start'], finish=line['finish'],
+                           share=None, status='scope_review', duct_route=route))
+    return result
+
+
+def _balance_unit(value, unit):
+    if unit != 'смен':
+        return 'шт.' if unit == 'шт' else unit
+    if value % 1:
+        return 'смены'
+    if 11 <= value % 100 <= 14:
+        return 'смен'
+    if value % 10 == 1:
+        return 'смена'
+    return 'смены' if 2 <= value % 10 <= 4 else 'смен'
+
+
+def _unlinked_quantity(row, cut):
+    """Uncredited quantities in the current full RDS, never a site inspection or a due date."""
+    audit = row.get('physical_audit') or {}
+    binding = audit.get('gpr_binding') or {}
+    total, credited = row.get('contract_quantity'), row.get('fact_quantity')
+    if (row.get('start') or row.get('finish')
+            or row.get('unit') not in ('шт', 'шт.', 'м', 'пог. м', 'м2', 'м²', 'м3', 'м³', 'т', 'смен')
+            or not all(_numeric(q) for q in (total, credited))
+            or not 0 < credited < total or audit.get('cut') != cut
+            or audit.get('state') != 'confirmed_quantity' or audit.get('conversion') != '1:1'
+            or audit.get('rds_quantity') != total or audit.get('rds_unit') != row['unit']
+            or audit.get('accepted_work_quantity') != credited or audit.get('accounted_work_quantity') != credited
+            or audit.get('rds_position') != [row['estimate'], row['index']]
+            or not row.get('number') or audit.get('rds_number') != row['number']
+            or not row.get('source_sha256') or audit.get('estimate_sha256') != row['source_sha256']
+            or binding.get('status') != 'review' or binding.get('lines') or binding.get('carry')
+            or binding.get('fix') or binding.get('chosen')):
+        return None
+    planned, actual = Decimal(str(total)), Decimal(str(credited))
+    if row['unit'] in ('шт', 'шт.'):
+        if not all(float(q).is_integer() for q in (total, credited)):
+            return None
+        return int(planned - actual)
+    # Match the comparison screen's three decimal places without rounding away small balances.
+    if any(q.normalize().as_tuple().exponent < -3 for q in (planned, actual)):
+        return None
+    return float(planned - actual)
+
+
+def _duct_questions(rows, candidates, cut):
+    """Group only accepted, unsplit KS quantities. Never infer a route from an act date."""
+    counts = Counter(row['number'] for row in rows)
+    groups = {}
+    for row in rows:
+        number = row['number']
+        if counts[number] != 1 or number not in candidates:
+            continue
+        audit = row.get('physical_audit') or {}
+        quantity = row.get('fact_quantity')
+        if (row.get('start') or row.get('finish') or row.get('unit') != 'пог. м'
+                or not _numeric(quantity) or quantity <= 0 or audit.get('cut') != cut
+                or audit.get('state') != 'confirmed_quantity'
+                or audit.get('accepted_work_quantity') != quantity
+                or audit.get('accounted_work_quantity') != quantity):
+            continue
+        building, routes = candidates[number]
+        key = (building, tuple((r['code'], r['start'], r['finish']) for r in routes))
+        group = groups.setdefault(key, dict(building=building, routes=routes, positions=[]))
+        group['positions'].append(dict(number=number, quantity=quantity, name=row['name']))
+    for group in groups.values():
+        group['quantity'] = math.fsum(p['quantity'] for p in group['positions'])
+    return list(groups.values())
+
+
+def _weekly_electrical_review(position, schedule, counts):
+    """Compare printed scope and bar only. Never allocate a group plan to its members."""
+    if schedule.get('calendar_basis') != 'relative' or schedule.get('relative_unit') != 'week':
+        return None
+
+    def title(value):
+        text = ' '.join((value or '').lower().split())
+        text = re.sub(r'(?<=\d) +кв\b', 'кв', text)
+        return text.replace('монтаж кабельных линий ', 'монтаж кл ')
+
+    group = title((position.get('group') or {}).get('name'))
+    if group == 'монтаж электрооборудования':
+        # Match installation itself, never ancillary foundations, fencing or grounding.
+        work = title(position.get('name'))
+        model = re.fullmatch(r'монтаж (ктпн-(\d+)-\d+/\d+,\d+|крун-\d+кв)(?: (\d+) ква с силовым трансформатором)?', work)
+        assembly = re.fullmatch(r'монтаж сборок (шв|ивру)-(?:р-)?\d+(?:…\d+)?(?: \([^()]+\)| распределительные)* с заземлением', work)
+        if model and (not model[3] or model[2] == model[3]):
+            prefix, token = 'монтаж оборудования ', model[1]
+        elif assembly:
+            prefix, token = 'монтаж сборок ', assembly[1]
+        else:
+            return None
+        names = set()
+        for candidate in schedule.get('lines') or []:
+            text = title(candidate.get('name'))
+            if text.startswith(prefix):
+                members = re.split(r', +| и ', text[len(prefix):])
+                if members.count(token) == 1:
+                    names.add(text)
+    elif group in {'монтаж кл 6кв', 'монтаж кл 0,4кв', 'разработка траншеи под кл 6кв/0,4кв',
+                   'пуско-наладочные работы'}:
+        names = {group}
+    else:
+        return None
+    matches = [line for line in schedule.get('lines') or [] if title(line.get('name')) in names]
+    if len(matches) != 1:
+        return None
+    return _weekly_span_review(matches[0], schedule, counts)
+
+
+def _weekly_span_review(line, schedule, counts):
+    spans = line.get('relative_segments') or []
+    code = line.get('code')
+    duration = line.get('duration_printed')
+    if (not code or line.get('corrected') or counts[code] != 1 or len(spans) != 1 or line.get('parent')
+            or not _numeric(duration) or not 0 < duration < 1000):
+        return None
+    begin, end = (spans[0].get(k) for k in ('start_offset', 'end_offset'))
+    if not all(_numeric(v) for v in (begin, end)) or not 0 <= begin < end:
+        return None
+    first, last = math.floor(begin/7)+1, math.ceil(end/7)
+    if last > len(schedule.get('columns') or []):
+        return None
+    tail = ' (последняя неделя закрашена частично)' if end % 7 else ''
+    conflict = ' Длительность и полоса расходятся.' if abs(end-begin-duration*7) > .5 else ''
+    note = (f"Для сверки с ГПР № {code} «{line['name']}». По графе длительности — {duration:g} нед. "
+            f"Полоса охватывает недели {first}–{last}{tail}.{conflict} "
+            "Срок отдельной позиции и распределение объёма не подтверждены.")
+    section = dict(code=code, title=line['name'], first=first, last=last, page=line.get('page'),
+                   unit='week', duration=duration, partial=bool(end % 7), conflict=bool(conflict))
+    return note, section
+
+
+def _completion_differences(card, rows, cut):
+    """A final act is a review reference, never a quantity, date or status override."""
+    control = card.get('control') or {}
+    act = control.get('completion_review') or {}
+    fact = card.get('fact') or {}
+    if (not act or control.get('termination') or control.get('performed_positions')
+            or fact.get('source') != 'ks6a' or fact.get('cut') != cut or fact.get('preliminary') or fact.get('note')
+            or not _day(act.get('date')) or not _day(act.get('approved')) or not act['date'] <= act['approved'] <= cut
+            or not act.get('note') or not act.get('source')
+            or len([d for d in card.get('documents') or [] if d.get('sha256') == act['source']
+                    and not d.get('removed_at')]) != 1):
+        return None
+    differences = []
+    for row in rows:
+        q, done = row.get('contract_quantity'), row.get('fact_quantity')
+        if not _numeric(q) or q <= 0 or not row.get('unit'):
+            return None
+        if done is None:
+            reason = 'Нет подтверждённого объёма по периодам'
+        elif not _numeric(done):
+            return None
+        elif math.isclose(q, done, abs_tol=1e-6, rel_tol=0):
+            continue
+        else:
+            reason = 'В КС меньше' if done < q else 'В КС больше'
+        differences.append(dict(number=row['number'], name=row['name'], unit=row['unit'],
+                                quantity=q, completed=done, reason=reason))
+    if not differences:
+        return None
+    return dict(source=act['source'], note=act['note'], rows=differences,
+                unknown=sum(r['completed'] is None for r in differences))
+
+
+def _earlier_chart_notice(card, current, document, cut):
+    """Explain a retained base preview alongside an amended remaining-work estimate."""
+    state = card.get('gpr') or {}
+    preview = state.get('preview') or {}
+    source = preview.get('source') or {}
+    schedule = preview.get('schedule') or {}
+    contract = source.get('contract') or {}
+    edition = document.get('agreement') or {}
+    pending = state.get('pending') or []
+    estimates = document.get('estimates') or []
+    if (current.get('schedule_sha256') or current.get('estimate_composition') or document.get('schedule_withdrawal')
+            or state.get('source') or state.get('schedule') or state.get('withdrawal_sources')
+            or state.get('withdrawal_review') or state.get('read_observations') or preview.get('activation_hold')
+            or len(pending) != 1 or pending[0].get('source') != source or pending[0].get('choice_required')
+            or pending[0].get('state') != 'pending_signed_confirmation'
+            or not source.get('sha256') or source != schedule.get('source_identity')
+            or not contract.get('number') or document.get('contract') != contract
+            or source.get('edition') != dict(contract, kind='contract')
+            or not edition.get('number') or not _day(edition.get('date')) or not _day(contract.get('date'))
+            or not contract['date'] < edition['date'] == current.get('date') <= cut
+            or current.get('estimate_sha256') != document.get('sha256') or not document.get('sha256')
+            or len(estimates) != 1 or estimates[0].get('scope') != 'remaining' or estimates[0].get('edition') != edition
+            or not estimates[0].get('positions') or not schedule.get('lines')):
+        return None
+    docs = [d for d in card.get('documents') or [] if d.get('sha256') == source['sha256'] and not d.get('removed_at')]
+    if (len(docs) != 1 or docs[0].get('agreement') or docs[0].get('contract') != contract
+            or docs[0].get('schedule') != schedule):
+        return None
+    return (f"ГПР из договора от {_day(contract['date']):%d.%m.%Y} доступен для сверки. "
+            f"РДС на завершение работ обновлена по ДС № {edition['number']} от {_day(edition['date']):%d.%m.%Y}. "
+            "График для этих работ не выбран. Сверьте состав и сроки с приложениями к ДС.")
+
+
+def _statement_cells(row, start, cut, matches):
+    """Require one complete, dated and traceable set of work cells."""
+    if len(matches) != 1:
+        return None
+    item, = matches
+    ref = item.get('source') or {}
+    if (item.get('position') != row['number'] or item.get('name') != row['name']
+            or item.get('unit') != row['unit'] or item.get('quantity_cut') != cut
+            or item.get('is_duplicate') or item.get('is_group') or item.get('undated_periods')
+            or item.get('future_periods_excluded') or item.get('period_year') is not None
+            or not _day(item.get('snapshot_date')) or item['snapshot_date'] != ref.get('source_date')
+            or not start.isoformat() <= item['snapshot_date'] <= cut
+            or not ref.get('sheet') or not ref.get('snapshot_id') or type(ref.get('row')) is not int or ref['row'] <= 0
+            or not re.fullmatch('[0-9a-f]{64}', str(ref.get('file_sha256')))
+            or not _numeric(item.get('completed_quantity'))):
+        return None
+    events, cells, previous = [], set(), None
+    for p in item.get('periods') or []:
+        begin, end = _day(p.get('date_start')), _day(p.get('date_end'))
+        src = p.get('source') or {}
+        cell = src.get('quantity_cell')
+        if (not begin or not end or begin > end or previous and begin <= previous or end > _day(cut)
+                or any(src.get(k) != ref[k] for k in ('sheet','file_sha256','snapshot_id','row','source_date'))
+                or not isinstance(cell, str) or not re.fullmatch(r'[A-Z]{1,3}'+str(ref['row']), cell) or cell in cells
+                or p.get('material_quantity') is not None):
+            return None
+        previous = end
+        cells.add(cell)
+        q = p.get('quantity')
+        if q is None:
+            continue
+        if not _numeric(q) or q <= 0:
+            return None
+        events.append((q, end, cell))
+    return events
+
+
+def _remaining_period_note(row, fact, estimate, start, cut, matches):
+    """Explain a cumulative total without assigning earlier work to the remaining scope."""
+    audit = row.get('physical_audit') or {}
+    if (estimate.get('scope') != 'remaining' or fact.get('source') != 'ks6a'
+            or fact.get('cut') != cut or fact.get('preliminary') or fact.get('note')
+            or row.get('ks_reporting') or not all(row.get(k) for k in ('number','name','unit'))
+            or audit.get('state') not in ('confirmed_quantity', 'known_source_value_unaccepted')):
+        return None
+    events = _statement_cells(row, start, cut, matches)
+    if not events:
+        return None
+    item, = matches
+    total = item['completed_quantity']
+    if (item.get('reported_completed_quantity') not in (None, total)
+            or not math.isclose(math.fsum(q for q, _, _ in events), total, abs_tol=1e-6, rel_tol=0)):
+        return None
+    earlier = [(q, cell) for q, end, cell in events if end < start]
+    current = [(q, end.isoformat(), cell) for q, end, cell in events if end >= start]
+    if not earlier:
+        return None
+    accepted = [(e.get('work_quantity'), e.get('end'), (e.get('source') or {}).get('quantity_cell'))
+                for e in audit.get('accepted_events') or []]
+    if accepted != current:
+        return None
+    quantity = row.get('fact_quantity')
+    if current:
+        if (audit['state'] != 'confirmed_quantity' or not _numeric(quantity)
+                or not math.isclose(math.fsum(q for q, _, _ in current), quantity, abs_tol=1e-6, rel_tol=0)):
+            return None
+    elif quantity is not None or audit['state'] != 'known_source_value_unaccepted':
+        return None
+
+    def show(value):
+        return f"{value:.6f}".rstrip('0').rstrip('.').replace('.', ',') + ' ' + row['unit']
+
+    before = math.fsum(q for q, _ in earlier)
+    cells = ', '.join(cell for _, cell in earlier)
+    detail = (f"В КС-6а всего {show(total)}. Из них {show(before)} за периоды, завершённые до "
+              f"{start:%d.%m.%Y} (лист «{item['source']['sheet']}», {cells}). "
+              "Эти объёмы исключены из расчёта по РДС на остаток.")
+    return detail + (f" По остатку учтено {show(quantity)}." if current else
+                     " Выполнение по остатку не подтверждено.")
+
+
+def _prior_period_review(row, fact, estimate, start, cut, matches):
+    """One matching historical cell is evidence for review only, never current completion."""
+    if (not start or estimate.get('scope') != 'remaining' or (estimate.get('edition') or {}).get('date') != start.isoformat()
+            or fact.get('source') != 'ks6a' or fact.get('cut') != cut or fact.get('preliminary') or fact.get('note')
+            or row.get('fact_quantity') is not None or row.get('ks_reporting')
+            or (row.get('physical_audit') or {}).get('state') != 'known_source_value_unaccepted'
+            or not row.get('number') or not row.get('unit') or not row.get('name')
+            or not _numeric(row.get('contract_quantity')) or row['contract_quantity'] <= 0):
+        return None
+    events = _statement_cells(row, start, cut, matches)
+    if not events or events[-1][1] >= start:
+        return None
+    item, = matches
+    ref = item['source']
+    if item['completed_quantity'] != item.get('plan_quantity'):
+        return None
+    if (events[-1][0] != row['contract_quantity']
+            or not math.isclose(math.fsum(x[0] for x in events), item['completed_quantity'], abs_tol=1e-6, rel_tol=0)
+            or sum(x[0] == row['contract_quantity'] for x in events) != 1):
+        return None
+    q, end, cell = events[-1]
+    quantity = format(q, ',').replace(',', ' ').replace('.', ',')
+    return (f"КС-6а до новой РДС · {quantity} {row['unit']} за период по {end:%d.%m.%Y} "
+            f"(лист «{ref['sheet']}», {cell}). Объём совпадает с позицией РДС от {start:%d.%m.%Y}. "
+            "Проверьте, входит ли он в эту редакцию. В расчёт выполнения по ней не включён.")
+
+
+def _pending_weekly_review(card):
+    """Compare one embedded amendment with its statement. Never produce active links."""
+    state, fact = card.get('gpr') or {}, card.get('fact') or {}
+    cut = (card.get('plan') or {}).get('cut')
+    if (not cut or fact.get('source') != 'ks6a' or fact.get('preliminary') or fact.get('cut') != cut
+            or state.get('withdrawal_sources') or state.get('withdrawal_review')):
+        return []
+    observations = state.get('read_observations') or []
+    eligible = [o for o in observations if (o.get('candidate', {}).get('schedule') or {}).get('relative_unit') == 'week']
+    if len(eligible) != 1:
+        return []
+    obs, = eligible
+    sha = obs.get('source_pdf_sha256')
+    candidates = [x for x in card.get('estimate_discoveries') or [] if x.get('source', {}).get('sha256') == sha]
+    if (not sha or obs.get('source', {}).get('sha256') != sha or len(candidates) != 1
+            or obs.get('state') != 'pending_source_review' or candidates[0].get('state') != 'pending'
+            or any(o.get('financial_adoption') is not False or o.get('excluded_from_active_calculation') is not True
+                   for o in (obs, candidates[0]))):
+        return []
+    estimates = candidates[0].get('estimates') or []
+    source = obs['candidate']
+    schedule = source['schedule']
+    docs = [d for d in card.get('documents') or [] if d.get('sha256') == sha and not d.get('removed_at')]
+    if (len(docs) != 1 or not source.get('contract') or docs[0].get('contract') != source['contract']
+            or docs[0].get('agreement') != source.get('agreement') or docs[0].get('schedule')
+            or docs[0].get('estimates') or docs[0].get('schedule_withdrawal')):
+        return []
+    if (len(estimates) != 1 or estimates[0].get('scope') != 'full' or not source.get('agreement')
+            or estimates[0].get('edition') != source['agreement'] or schedule.get('calendar_basis') != 'relative'
+            or schedule.get('anchor') or schedule.get('repeats')):
+        return []
+    positions = estimates[0].get('positions') or []
+    facts = fact.get('physical_source_rows') or []
+    ks = {x.get('position'): x for x in facts}
+    if (not positions or len(positions) != len(facts) or len(ks) != len(facts)
+            or len({p.get('number') for p in positions}) != len(positions)):
+        return []
+
+    def title(row):
+        return re.sub(r'(?<=\d) +мм\b', 'мм', ' '.join((row.get('name') or '').casefold().split()).replace('( ', '('))
+
+    lines = schedule.get('lines') or []
+    codes = Counter(l.get('code') for l in lines)
+    names = Counter(title(l) for l in lines)
+    requested = Counter(title(p) for p in positions)
+    unique = {title(l): i for i, l in enumerate(lines) if names[title(l)] == requested[title(l)] == 1}
+    reviews = [_weekly_span_review(l, schedule, codes) if l.get('page') and l.get('relative_unit') == 'week'
+               and not l.get('start') and not l.get('finish') else None for l in lines]
+    rows = []
+    for i, pos in enumerate(positions):
+        number, key = pos.get('number'), title(pos)
+        f = ks.get(number)
+        if (not number or not key or not f or f.get('is_duplicate') or f.get('is_group') or key != title(f)
+                or not pos.get('unit') or pos['unit'] != f.get('unit') or not _numeric(pos.get('quantity'))
+                or not _numeric(f.get('plan_quantity')) or pos['quantity'] != f['plan_quantity']
+                or not f.get('snapshot_date') or f['snapshot_date'] > cut):
+            return []
+        j = unique.get(key)
+        note = 'Совпало название работы.'
+        if (j is None and names[key] == requested[key] == 2 and i+1 < len(positions)
+                and re.fullmatch(r'устройство песчаного основания t=\d+мм под укладку дорожных плит', key)
+                and pos['unit'] == 'м2' and (pos.get('group') or {}).get('number')):
+            slab = positions[i+1]
+            k = unique.get(title(slab))
+            if (k and slab.get('number') and slab.get('group') == pos['group'] and re.match(r'укладка дорожных плит (паг-|пдп )', title(slab))
+                    and title(lines[k-1]) == key and lines[k-1].get('page') == lines[k].get('page')
+                    and lines[k-1].get('relative_segments') == lines[k].get('relative_segments')
+                    and reviews[k] and not reviews[k][1]['conflict']):
+                j = k-1
+                note = f"Проверьте по следующей позиции {slab['number']}. У плит и основания совпадают недели."
+        part = reviews[j][1] if j is not None and reviews[j] else None
+        if not part:
+            note = 'Нет однозначного совпадения с ГПР. Сверьте описание работы.'
+        elif part['conflict']:
+            note = f"Указано {part['duration']:g} нед. Длительность расходится с полосой ГПР."
+        value = f.get('completed_quantity')
+        rows.append(dict(number=number, work=pos['name'], unit=pos['unit'], quantity=pos['quantity'],
+                         completed=value if _numeric(value) else None, snapshot=f['snapshot_date'],
+                         code=part['code'] if part else None, weeks=f"{part['first']}–{part['last']}" if part else None,
+                         note=note, filename=obs['source'].get('filename')))
+    return rows
+
+
+def _later_scan_notice(listed, document, cut):
+    """Unread tables only justify a review, never a change to the effective plan."""
+    contract = document.get('contract') or {}
+    agreement = document.get('agreement') or {}
+    base = _day(agreement.get('date') if agreement else contract.get('date'))
+    limitation = listed.get('scan_table_limitation') or {}
+    if (not base or not contract.get('number') or not _day(contract.get('date'))
+            or limitation.get('code') != 'TABLES_NOT_READ'):
+        return
+    unread = {s['sha256'] for s in limitation.get('sources') or [] if s.get('sha256')}
+    candidates = []
+    for item in listed.get('documents') or []:
+        scan = item.get('scan') or {}
+        amendment = item.get('agreement') or {}
+        day = _day(amendment.get('date'))
+        if (item.get('sha256') in unread and item.get('contract') == contract
+                and not item.get('removed_at') and not item.get('estimates')
+                and scan.get('card_number_found') and scan.get('kind') in (None, 'agreement')
+                and day and base < day <= cut):
+            candidates.append((day, str(amendment.get('number') or '')))
+    if candidates:
+        day, number = max(candidates)
+        source = 'ДС №' + str(agreement['number']) if agreement.get('number') else (
+            'ДС' if agreement else 'договора')
+        label = 'ДС №' + number if number else 'ДС'
+        return (f'Показана РДС из {source} от {base:%d.%m.%Y}. '
+                f'В скане {label} от {day:%d.%m.%Y} таблицы не прочитаны. Проверьте, изменились ли объёмы.')
+
+
 def build(listed: dict) -> dict:
     current = next((item for item in listed.get('plan', {}).get('editions', []) if item.get('in_force')), None)
     unavailable = {'layout': LAYOUT, 'available': False, 'rows': [],
                    'detail': 'Для выгрузки нужна действующая РДС с подтверждённым источником.'}
     if not current or not current.get('estimate_sha256'):
+        if review := _pending_weekly_review(listed):
+            unavailable['weekly_review'] = review
         return unavailable
     documents = {item['sha256']: item for item in listed.get('documents', [])}
     import developaid_contract_estimate_composition as composition
@@ -542,6 +1413,10 @@ def build(listed: dict) -> dict:
                    _code(other.get('number')).startswith(_code(position['number'])+'.')
                    for other in estimate.get('positions') or []))}
     schedule = (documents.get(current.get('schedule_sha256')) or {}).get('schedule') or {}
+    previews = [o for o in (listed.get('gpr') or {}).get('read_observations') or []
+                if current.get('schedule_sha256') and o.get('source_pdf_sha256') == current['schedule_sha256']
+                and o.get('candidate_state') == 'recognized' and o.get('state') == 'pending_source_review']
+    preview_lines = (((previews[0].get('candidate') or {}).get('schedule') or {}).get('lines') or []) if len(previews) == 1 else []
     source_codes = Counter(line['code'] for line in schedule.get('lines') or [])
     scheduled = {line['code']: line for line in schedule.get('lines') or []}
     usage = Counter(line['code'] for item in current['position_links'] if item['status'] in ('confirmed', 'proposed')
@@ -550,10 +1425,19 @@ def build(listed: dict) -> dict:
     controls = {line['code']: line for line in listed.get('control', {}).get('lines') or []}
     from developaid_contract_physical_audit import prepare
     audit_position = prepare({**current, 'estimates':document['estimates']}, fact, cut)
+    from developaid_contract_schedule_links import NO_SCHEDULE_REASON
+    earlier_chart = _earlier_chart_notice(listed, current, document, cut)
+    monthly = _month_preview(listed.get('gpr') or {}, documents, document, current)
     rows, headings = [], []
+    duct_candidates = {}
     for estimate_index, estimate in enumerate(document['estimates']):
         if estimate.get('scope') == 'accepted':
             continue
+        week_notes = {}
+        if (not current.get('schedule_sha256') and not current.get('estimate_composition')
+                and len(document['estimates']) == 1 and not document.get('schedule_withdrawal')
+                and fact.get('source') == 'ks6a' and not fact.get('preliminary') and fact.get('cut') == cut):
+            week_notes = _separate_weekly_reviews(listed, source_shas[estimate_index], estimate)
         offset = len(rows)
         for heading in estimate.get('structure') or []:
             presented = {**heading, 'before_position': offset+heading['before_position']}
@@ -596,10 +1480,53 @@ def build(listed: dict) -> dict:
                 if len(targets) == 1:
                     source_line = scheduled[targets[0]['code']]
                     row.update(start=source_line['start'], finish=source_line['finish'])
+                    if binding.get('section_match') and binding.get('assumption'):
+                        comments['start'] = comments['finish'] = binding['assumption']
                 else:
-                    comments['start'] = comments['finish'] = 'Позиция распределена между несколькими строками ГПР: единый срок не указан.'
+                    note = 'Позиция распределена между несколькими строками ГПР: единый срок не указан.'
+                    if binding.get('floor_range') and not binding.get('chosen'):
+                        stages = [scheduled[t['code']] for t in targets]
+                        row['operation_review'] = [{k: s[k] for k in ('code', 'name', 'start', 'finish')} for s in stages]
+                        row['operation_note'] = ('Проверьте распределение по этажам. ' if binding['status'] == 'proposed' else '') + (binding.get('assumption') or '')
+                        windows = [f"{s['code']} {s['name']} ({_day(s['start']):%d.%m.%Y}–{_day(s['finish']):%d.%m.%Y})"
+                                   for s in stages]
+                        note += ' ' + '. '.join(windows) + '. ' + (binding.get('assumption') or '')
+                        if binding.get('carry'):
+                            note += ' ' + binding['carry']
+                    comments['start'] = comments['finish'] = note
             else:
                 reason = (binding or {}).get('reason') or 'Нет принятой связи этой позиции с датированной строкой ГПР.'
+                if (earlier_chart and binding and binding.get('status') == 'review'
+                        and not any(binding.get(k) for k in ('carry', 'lines', 'fix', 'suggested'))
+                        and reason == NO_SCHEDULE_REASON):
+                    reason = earlier_chart
+                elif index in week_notes and not targets and not (binding or {}).get('fix'):
+                    reason = week_notes[index]
+                elif (identity not in nonleaf and binding and binding.get('status') == 'review'
+                      and not any(binding.get(k) for k in ('carry', 'lines', 'fix', 'suggested'))
+                      and not start and not document.get('schedule_withdrawal')
+                      and not (listed.get('gpr') or {}).get('withdrawal_review')
+                      and (routes := _duct_review(position, schedule, preview_lines))):
+                    duct_candidates[position['number']] = (position['section'].split()[-1], routes)
+                    windows = [f"{op['duct_route']} (ГПР {op['code']}) "
+                               f"{_day(op['start']):%d.%m.%Y}–{_day(op['finish']):%d.%m.%Y}" for op in routes]
+                    reason = (f"Позиция {position['number']}. Сколько погонных метров относится к каждому участку? "
+                              + ', '.join(windows) + '. Срок позиции до распределения объёма не определён.')
+                elif (identity not in nonleaf and binding and binding.get('status') == 'review'
+                      and not any(binding.get(k) for k in ('carry', 'lines', 'fix', 'suggested'))
+                      and not start and not document.get('schedule_withdrawal')
+                      and not (listed.get('gpr') or {}).get('withdrawal_review')
+                      and (steps := _lift_scope_review(position, schedule)
+                           or _platform_scope_review(position, schedule, estimate['positions']))):
+                    windows = [f"{op['code']} {op['name']} — {_day(op['start']):%d.%m.%Y}–{_day(op['finish']):%d.%m.%Y}"
+                               for op in steps]
+                    row['operation_note'] = _operation_question(position, steps, schedule)
+                    reason = row['operation_note'] + ' ' + '. '.join(windows)
+                    row['operation_review'] = steps
+                if (binding and binding.get('kit_review') and reason == binding.get('reason')
+                        and not document.get('schedule_withdrawal')
+                        and not (listed.get('gpr') or {}).get('withdrawal_review')):
+                    row['kit_review'] = True
                 for field in ('start', 'finish', 'plan_quantity', 'planned'):
                     comments[field] = reason
             if row['plan_quantity'] is None:
@@ -613,10 +1540,10 @@ def build(listed: dict) -> dict:
                     comments['fact_quantity'] = 'Подтверждена поставка материалов; выполненный объём работ не указан.'
                 row['fact'] = observed.get('amount')
                 pricing = 'Факт по ценам РДС периода выполнения: ' + '; '.join(observed.get('priced_editions') or []) + '.'
-                comments['fact'] = pricing
+                comments['fact'] = pricing if observed.get('priced_editions') else ''
                 if row['fact'] is None:
                     comments['fact'] += ' Полная стоимость работ и поставки неизвестна. ' + ' '.join(observed.get('reasons') or [])
-                    if observed.get('known_amount') is not None:
+                    if observed.get('known_amount') is not None and (observed['known_amount'] or not observed.get('unpriced_prior_period')):
                         comments['fact'] += ' Известная часть по РДС: '+_money(observed['known_amount'])+'; это не полный факт.'
                 if row['fact_quantity'] is None:
                     comments.setdefault('fact_quantity', 'Объём работ не подтверждён в выбранном источнике. ' +
@@ -746,8 +1673,61 @@ def build(listed: dict) -> dict:
                 observation_conflict=observation_counts[identity] > 1)
             row['schedule_reporting'] = _schedule_reporting(row, cut, full_schedule_link=(
                 len(targets) == 1 and targets[0].get('share') == 1 and source_codes[targets[0]['code']] == 1))
+            if (monthly and binding and binding.get('status') == 'review' and not binding.get('lines')
+                    and not binding.get('chosen') and not binding.get('fix') and identity not in nonleaf
+                    and not row.get('start') and not row.get('finish')):
+                detail = {}
+                volumes = (_month_quantities(row.get('physical_audit') or {}, row.get('fact_quantity'))
+                           if fact.get('source') == 'ks6a' else {})
+                note = _month_scope(position, monthly, estimate, volumes, detail)
+                if note:
+                    row['month_check'] = detail
+                    row['month_review'] = comments['start'] = comments['finish'] = note
+            if (start and len(document['estimates']) == 1 and not position.get('is_group')
+                    and not position.get('group_row') and position.get('kind') not in {'heading','section','group'}
+                    and (note := _prior_period_review(row, fact, estimate, start, cut, ks6_sources.get(identity, ()))
+                         or _remaining_period_note(row, fact, estimate, start, cut, ks6_sources.get(identity, ())))):
+                if identity in nonleaf:
+                    note += ' Есть вложенные позиции. Не суммируйте их с этой строкой без сверки.'
+                row['prior_period_note'] = comments['fact_quantity'] = note
+            if (identity not in nonleaf and not start and current.get('schedule_sha256') and schedule.get('lines')
+                    and estimate.get('scope') == 'full' and not document.get('schedule_withdrawal')
+                    and not (listed.get('gpr') or {}).get('withdrawal_review')
+                    and fact.get('source') == 'ks6a' and not fact.get('preliminary') and not fact.get('note')
+                    and fact.get('cut') == cut and (balance := _unlinked_quantity(row, cut))):
+                row['unlinked_quantity'] = balance
+                row['unlinked_unit'] = _balance_unit(balance, row['unit'])
+                def display(q):
+                    return f"{q:.3f}".rstrip('0').rstrip('.').replace('.', ',') + ' ' + _balance_unit(q, row['unit'])
+                message = (f"По РДС {display(row['contract_quantity'])}, по КС-6а учтено {display(row['fact_quantity'])}. "
+                           f"Остаток по КС-6а — {display(balance)}. Срок по ГПР не определён.")
+                for field in ('start', 'finish'):
+                    comments[field] = (message + ' ' + comments.get(field, '')).strip()
             rows.append(row)
+    ducts = (_duct_questions(rows, duct_candidates, cut)
+             if duct_candidates and fact.get('source') == 'ks6a' and fact.get('cut') == cut
+             and not fact.get('preliminary') and not fact.get('note') else [])
+    piles = None
+    if (fact.get('source') == 'ks6a' and not fact.get('note') and not start
+            and not document.get('schedule_withdrawal') and not (listed.get('gpr') or {}).get('withdrawal_review')
+            and current.get('schedule_sha256') == document['sha256']
+            and len(document['estimates']) == 1 and document['estimates'][0].get('scope') == 'full'):
+        positions = document['estimates'][0].get('positions') or []
+        if len(positions) == len(rows) and all(row['index'] == i for i, row in enumerate(rows)):
+            groups = _pile_groups(positions, schedule, source_codes, nonleaf)
+            piles = _pile_balance(groups, rows, schedule, cut)
+    completion = _completion_differences(listed, rows, cut)
+    later_scan = _later_scan_notice(listed, document, day)
     return {'layout': LAYOUT, 'available': True, 'cut': cut, 'rows': rows, 'headings': headings,
+            **({'later_scan_notice': later_scan} if later_scan else {}),
+            **({'completion_review': completion} if completion else {}),
+            **({'earlier_chart_notice': earlier_chart, 'estimate_notice': earlier_chart} if earlier_chart else {}),
+            **({'duct_questions': ducts} if ducts else {}),
+            **({'pile_balance': piles} if piles else {}),
+            **({'schedule_withdrawn': True, 'estimate_notice': document['schedule_withdrawal']['note']}
+               if document.get('schedule_withdrawal') and not current.get('schedule_sha256') else {}),
+            **({'estimate_notice': listed['gpr']['withdrawal_review']['note']}
+               if (listed.get('gpr') or {}).get('withdrawal_review') else {}),
             'estimate_title': document.get('title') or '', 'estimate_sha256': document['sha256'],
             **({'estimate_composition':current['estimate_composition']} if current.get('estimate_composition') else {}),
             'source': fact.get('source'), 'source_note': fact.get('source_note') or '',

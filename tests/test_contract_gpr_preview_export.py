@@ -297,3 +297,53 @@ def test_native_old_completed_preview_cache_cannot_reenter_and_fresh_current_non
     assert {suffix: store._path(old_ticket, suffix).read_bytes() for suffix in old_bytes} == old_bytes
     assert {p.name: p.read_bytes() for p in card[0].iterdir() if p.is_file()} == source_bytes
     assert gpr.events(card[0]) == []
+
+
+def test_month_schedule_stays_preview_even_with_signature_confirmation(card):
+    folder, sha = pending_card(card)
+    value = files._stored(folder/(sha+'.json'))
+    schedule = value['schedule']
+    schedule.update(calendar_basis='month_review', month_columns=['2026-01', '2026-02'])
+    for line in schedule['lines']:
+        line.update(start=None, finish=None, date_precision='month', duration_printed=1,
+                    month_cells=[{'month': '2026-01', 'label': ''}])
+    complete_source_setup(value)
+    files._json(folder/(sha+'.json'), value)
+    state = files.listing(PROJECT, ROW['id'], CUT)['gpr']
+    assert state['preview'] and not state['source'] and not state['pending'][0]['can_activate']
+    assert not gpr.accepted(dict(value, gpr_pending=False), [])
+    with pytest.raises(files.ContractFilesProblem, match='последней допустимой'):
+        gpr.save(PROJECT, ROW, CUT, sha, state['guard'], 'activate',
+                 'Подтверждена подпись', 'test', counterparty_signed=True)
+    assert files.listing(PROJECT, ROW['id'], CUT)['gpr']['source'] is None
+
+
+def test_joint_start_preview_keeps_source_identity_and_warning_order(card):
+    from tests.test_contract_relative_gpr_calendar import _set_joint_terms
+    source = _set_joint_terms(card)
+    source['gpr_pending'] = True
+    schedule = source['schedule']
+    schedule['warnings'] = [schedule['assumption'], 'Проверить строку']
+    complete_source_setup(source)
+    files._json(card[0]/(card[1]+'.json'), source)
+    result = snapshot(card)
+    preview = result['gpr']['preview']['schedule']
+    assert preview['joint_start'] is None
+    assert 'аванса' in preview['assumption']
+    assert preview['warnings'] == [preview['assumption'], 'Проверить строку']
+    meta = export.select_snapshot(result, PROJECT, CUT, ROW['id'], result['gpr_export']['revision'])
+    assert meta['draft'] and export.workbook(meta, result)
+    saved = next(x for x in result['documents'] if x['sha256'] == card[1])
+    assert gpr._candidate(saved) == gpr._candidate(source)
+    saved['schedule']['warnings'].reverse()
+    assert gpr._candidate(saved) != gpr._candidate(source)
+
+
+def test_termination_visible_alongside_preview_warning(card):
+    result = snapshot(card)
+    result['control']['termination'] = {'date': CUT}
+    meta = export.bind_snapshot(PROJECT, CUT, ROW['id'], result, ROW)
+    book = load_workbook(io.BytesIO(export.workbook(meta, result)))
+    assert export.DRAFT_NOTICE in book['ГПР']['A1'].value
+    assert any('Договор расторгнут с' in str(cell.value) for cell in book['ГПР']['A'][:10])
+    assert 'Договор расторгнут с' in book['Выполнение']['A3'].value

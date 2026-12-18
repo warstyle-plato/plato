@@ -148,8 +148,14 @@ def for_project(project, cut=""):
         projection = source_reader.capture_saved_snapshot(project, runtime={})
         return _projection_model(projection, str(cut))
     except source_reader.SourceProblem as exc:
+        if exc.code not in {'source_missing', 'sheet_missing', 'columns_missing',
+                            'columns_ambiguous', 'codes_ambiguous', 'rows_missing'}:
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('ahr_source')
         return unavailable(_source_reason(exc.code))
     except Exception:
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('ahr_source')
         return unavailable('Строки АХР в сохранённой финмодели не прочитаны.')
 
 

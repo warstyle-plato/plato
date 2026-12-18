@@ -6,6 +6,8 @@ ledger amounts are explicitly distinct from whole-contract amounts.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import calendar
 import contextlib
 from collections import OrderedDict
@@ -973,6 +975,51 @@ def _merged_cost_column(rows, hi: int, qi: int, plan_col: int, first_period: int
     return next(iter(populated)) if not proven and len(populated) == 1 and not unknown else None
 
 
+def _cross_year_sum(rows, items, columns, year, quantity_col, money_col):
+    """Prove two explicit months contribute to both totals, without reclassifying the ledger."""
+    formulas = getattr(rows, 'formulas', {})
+    if len(columns) != 2 or not formulas:
+        return
+    dates = None
+    for item in items:
+        if item.get('is_group'):
+            continue
+        periods = item['periods']
+        if len(periods) != 2 or item.get('quantity_kind') != 'work_quantity':
+            return
+        index = item['source']['row']
+        values = rows[index-1]
+        bounds = []
+        for col, period in zip(columns, periods):
+            start, end = period['date_start'], period['date_end']
+            if (not start or not end or start[:7] != end[:7] or start > end
+                    or re.findall(r'(?<![0-9])20[0-9]{2}(?![0-9])', period['label']) != [start[:4]]
+                    or period.get('invalid_fields') or col+1 >= len(values)):
+                return
+            bounds.append((start, end))
+            if period['quantity'] is None and (values[col] not in ('', None)
+                                               or (index, col) in formulas or period['amount'] != 0):
+                return
+            if period['amount'] is None:
+                return
+        if (dates and bounds != dates or int(bounds[0][0][:4]) != year-1
+                or int(bounds[1][0][:4]) != year):
+            return
+        dates = bounds
+        for offset, target, key, tolerance in ((0, quantity_col, 'quantity', 1e-6),
+                                               (1, money_col, 'amount', .005)):
+            refs = [_cell(c+offset+1, index) for c in columns]
+            formula = str(formulas.get((index, target), '')).upper()
+            total = item['completed_'+key]
+            if (not re.fullmatch(r'=[\$]?[A-Z]+[\$]?\d+\+[\$]?[A-Z]+[\$]?\d+', formula)
+                    or formula.replace('$', '') not in ('='+'+'.join(refs), '='+'+'.join(reversed(refs)))
+                    or total is None or not math.isclose(sum(p[key] or 0 for p in periods), total,
+                                                         rel_tol=0, abs_tol=tolerance)):
+                return
+    if dates:
+        return [list(pair) for pair in dates]
+
+
 def _ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | None:
     from developaid_monitor_ledger_lifetime import parse
     lifetime = parse(filename, sheet, rows)
@@ -1160,6 +1207,19 @@ def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | N
             continue
         plan, actual = _number(at(plan_col)), _number(at(actual_col))
         item_warnings = []
+        # A cached sum of wholly empty period cells is not a reported zero.
+        # Restrict this to direct references to the work quantity columns.
+        empty_sum = False
+        if actual == 0 and period_cols:
+            formulas = getattr(rows, 'formulas', {})
+            formula = formulas.get((ri, actual_col))
+            if formula:
+                work_cols = {col + int(split) for col in period_cols}
+                if (_formula_columns(formula, ri, '+') == work_cols
+                        and all(at(col) is None and (ri, col) not in formulas for col in work_cols)):
+                    actual = None
+                    empty_sum = True
+                    item_warnings.append('Все объёмы по периодам пусты. Ноль в формуле итога не подтверждает выполнение.')
         if not unit_known:
             item_warnings.append('Единица измерения не подтверждена; строка сохранена для проверки состава ведомости.')
         if plan is None:
@@ -1167,7 +1227,7 @@ def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | N
             if not _text(at(plan_col)):
                 warnings.append(f'Строка {ri}: нет сохранённого планового количества.')
             item_warnings.append('Полное количество позиции не подтверждено; строка сохранена, процент не рассчитан.')
-        if actual is None:
+        if actual is None and not empty_sum:
             item_warnings.append('Нет сохранённого выполненного количества: требуется пересчёт и сохранение книги в Excel.')
         if actual is not None and (actual < -1e-6 or (plan is not None and plan >= 0 and actual > plan + max(1e-6, abs(plan)*1e-7))):
             item_warnings.append('Выполненное количество выходит за границы планового. Проверьте объём или состав работ.')
@@ -1346,7 +1406,11 @@ def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | N
     incomplete = sum(not item.get('unit') or any(_number(item.get(field)) is None for field in
                         ('plan_quantity', 'completed_quantity', 'planned_amount', 'completed_amount'))
                      for item in aggregation_members(items))
-    return {**meta, 'document_form': declared_form, 'period_year': int(year_label[:4]), 'items': items,
+    proof = None
+    if not incomplete and not split and not errors and not verified_duplicate_sources(items):
+        proof = _cross_year_sum(rows, items, period_cols, int(year_label[:4]), actual_col, amount_col)
+    return {**meta, 'empty_sum_checked': True, 'cross_year_checked': True, **({'cross_year_sum': proof} if proof else {}),
+            'document_form': declared_form, 'period_year': int(year_label[:4]), 'items': items,
             'source_complete': incomplete == 0, 'incomplete_rows_count': incomplete,
             'duplicate_rows_count': len(verified_duplicate_sources(items)),
             'unread_rows_count': 0,
@@ -1941,6 +2005,7 @@ def snapshot_inventory(project: str) -> dict:
                               for s in snapshots], 'revision': token,
                 'active_snapshot_id': next((s['snapshot_id'] for s in snapshots if s['snapshot_id'] not in removed), None)}
 
+@after_source_write(project_position=0, project_keyword='project')
 def change_snapshot_activity(project: str, snapshot_id: str, expected_revision: str, *, restore: bool = False) -> dict:
     """Remove/restore one exact import under namespace and project locks, never its bytes."""
     if not isinstance(expected_revision, str) or not re.fullmatch('[0-9a-f]{64}', expected_revision) or type(restore) is not bool:
@@ -2077,6 +2142,7 @@ def _history_file_hashes(project: str, root: Path, incoming: bytes) -> set[str]:
     return seen
 
 
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('duplicate', False))
 def store_archive(project: str, data: bytes, taken_at: Any, filename: str = '', *, source_policy: dict | None = None) -> dict:
     day = _iso(taken_at)
     digest = hashlib.sha256(data).hexdigest()
@@ -2149,6 +2215,32 @@ def list_snapshots(project: str, *, include_removed: bool = False) -> list[dict]
             raise LedgerProblem('Сохранённый архив не читается. Обратитесь к администратору.') from None
         out.append(_brief(snapshot))
     return out
+
+
+def _needs_empty_sum_review(ledger):
+    if ledger.get('empty_sum_checked') or ledger.get('period_scope') == 'construction_lifetime':
+        return False
+    return any(item.get('completed_quantity') == 0 and len(item.get('periods') or []) >= 2
+               and all(p.get('quantity') is None for p in item['periods'])
+               for item in ledger.get('items') or [])
+
+
+def _needs_month_review(ledger):
+    # Older schema-7 archives never checked both printed total formulas.
+    # A negative check is also final. Never infer a sum from month labels.
+    year = ledger.get('period_year')
+    if (ledger.get('cross_year_checked') is True or type(year) is not int
+            or ledger.get('source_complete') is not True):
+        return False
+    for item in ledger.get('items') or []:
+        if item.get('is_group'):
+            continue
+        periods = item.get('periods') or []
+        if len(periods) == 2 and all(
+                str(period.get('date_start') or '').startswith(f'{expected}-')
+                for period, expected in zip(periods, (year-1, year))):
+            return True
+    return False
 
 
 def basis_metadata_current(snapshot: dict) -> bool:
@@ -2343,7 +2435,8 @@ def read_snapshot(project: str, snapshot_id: str) -> dict:
         snapshot = _read_manifest(path)
     except (OSError, ValueError):
         raise LedgerProblem('Сохранённый архив не читается. Обратитесь к администратору.') from None
-    if not basis_metadata_current(snapshot):
+    if not basis_metadata_current(snapshot) or any(_needs_month_review(ledger) or _needs_empty_sum_review(ledger)
+                                                   for ledger in snapshot.get("ledgers") or []):
         parsed = verified_archive(project, snapshot_id, snapshot.get('filename') or '')
         if parsed is not None:
             parsed = _preserve_source_indices(snapshot, parsed)

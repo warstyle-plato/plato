@@ -8,6 +8,8 @@ closures never retain the request's authentication credentials.
 
 import contextlib
 
+from developaid_reports_cache_events import after_source_write
+
 from pydantic import Field as _CumulativeField, field_validator as _CumulativeValidator
 
 
@@ -172,6 +174,7 @@ class MonitorContractGprChange(MonitorContractDocuments):
     action: str = _CumulativeField(pattern=r'^(anchor|activate)$')
     handover_date: str = _CumulativeField(default='', max_length=10)
     advance_date: str = _CumulativeField(default='', max_length=10)
+    handover_is_day_one: bool = False
     counterparty_signed: bool = False
     note: str = _CumulativeField(min_length=5, max_length=1000)
 
@@ -352,6 +355,7 @@ class MonitorContractDocumentRemove(MonitorContractDocuments):
 
 
 class MonitorContractScanHeader(BaseModel):
+    termination_date: str = _CumulativeField(default="", max_length=10)
     contract_number: str = _CumulativeField(default="", max_length=80)
     contract_date: str = _CumulativeField(default="", max_length=10)
     agreement_number: str = _CumulativeField(default="", max_length=80)
@@ -364,7 +368,7 @@ class MonitorContractScanHeader(BaseModel):
 
 class MonitorContractDocumentConfirm(MonitorContractDocuments):
     sha256: str = _CumulativeField(pattern=r"^[0-9a-f]{64}$")
-    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act)$")
+    kind: str = _CumulativeField(pattern=r"^(contract|agreement|act|termination)$")
     values: MonitorContractScanHeader
 
 
@@ -827,7 +831,11 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 if operation=='disk-source-apply':
                     kwargs.update(document_commit=_monitor_contract_disk_document_commit,
                                   book_commit=_monitor_contract_disk_book_commit)
-                return {'ok': True, 'disk_source': function(**values, **kwargs)}
+                result = function(**values, **kwargs)
+                if operation == 'disk-source-scan':
+                    import developaid_contract_disk_weekly as weekly
+                    weekly.request_check(payload['project'], disk_source.source_url(values['source']))
+                return {'ok': True, 'disk_source': result}
         except (disk_source.DiskSourceProblem, ValueError) as exc:
             return {'ok': False, 'detail': str(exc)}
     """Only validated calculation inputs enter the background worker."""
@@ -1009,9 +1017,18 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 if owner_row is None:
                     raise contracts.ContractProblem('Договор не найден на выбранную дату.')
                 import developaid_contract_gpr as gpr
-                result = gpr.save(payload['project'], owner_row, payload['cut'], payload['source_sha256'],
-                                  payload['expected_guard'], payload['action'], payload['note'], payload['actor'],
-                                  payload['handover_date'], payload['advance_date'], payload['counterparty_signed'], acts)
+                if payload.get('handover_is_day_one'):
+                    if payload['action'] != 'anchor':
+                        raise contracts.ContractProblem('Подтвердите первый день только для действующего ГПР.')
+                    result = gpr.confirm_day_one(
+                        payload['project'], owner_row, payload['cut'], payload['source_sha256'],
+                        payload['expected_guard'], payload['note'], payload['actor'],
+                        payload['handover_date'], payload['advance_date'], acts)
+                else:
+                    gpr.validate_anchor_dates(payload['handover_date'], payload['advance_date'])
+                    result = gpr.save(payload['project'], owner_row, payload['cut'], payload['source_sha256'],
+                                      payload['expected_guard'], payload['action'], payload['note'], payload['actor'],
+                                      payload['handover_date'], payload['advance_date'], payload['counterparty_signed'], acts)
             else:
                 raise RuntimeError("unknown monitor operation")
             if operation != 'documents':
@@ -1022,6 +1039,10 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                     # has sealed its successful native write. SourceHub's
                     # document-only acknowledgement deliberately stays an ack.
                     result['_refresh_document_scope'] = True
+            closure = (result.get('control') or {}).get('termination')
+            if closure and (not row or not row.get('contract_date') or not row.get('contract')
+                            or contract_files._same_contract(closure['contract'], row)):
+                result['control'].pop('termination')
             if correction_state:
                 result.update(contract_id=logical_id, documents_raw_id=documents_owner, source_correction=correction_state)
                 if result.get('gpr'):
@@ -1068,7 +1089,39 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 **({'parse_refresh_required': True} if isinstance(exc, contract_files.ParseRefreshRequired) else {})}
 
 
+_CUMULATIVE_SOURCE_WRITES = frozenset({
+    'upload', 'term', 'header-date', 'link',
+    'identity-confirm', 'identity-revoke', 'identity-correct-sources',
+    'identity-execution-book-confirm',
+    'document-upload', 'document-links', 'document-confirm', 'document-remove', 'document-gpr',
+    'disk-source-apply', 'pdf-initial-commit',
+    'finance-allocation-apply', 'finance-management-apply',
+})
+
+
 def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = b"") -> dict:
+    if operation in _CUMULATIVE_SOURCE_WRITES:
+        return _monitor_cumulative_source_write(payload['project'], operation, payload, archive)
+    if operation == 'documents':
+        import developaid_contract_files as files
+        before = files.observation_revision()
+        result = _monitor_cumulative_execute_scoped(operation, payload, archive)
+        if result.get('status') != 409 or before == files.observation_revision():
+            return result
+        # The derived read changed the roster seal. Rebuild once outside
+        # the previous ownership scope, including all normal guard checks.
+    return _monitor_cumulative_execute_scoped(operation, payload, archive)
+
+
+@after_source_write(project_position=0, project_keyword='project', success=lambda result: False)
+def _monitor_cumulative_source_write(project, operation, payload, archive):
+    # Only accepted inner domain commits enqueue changes. This outermost scope
+    # flushes them after every identity/binding/ownership lock has unwound,
+    # including a later presentation failure or exception after a saved write.
+    return _monitor_cumulative_execute_scoped(operation, payload, archive)
+
+
+def _monitor_cumulative_execute_scoped(operation: str, payload: dict, archive: bytes = b"") -> dict:
     import contextlib
     import developaid_contract_ownership as ownership
     import developaid_contract_identity as identity
@@ -1373,6 +1426,7 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                     payload.update(contract_id=req.contract_id, source_sha256=req.source_sha256,
                                    expected_guard=req.expected_guard, action=req.action, handover_date=req.handover_date,
                                    advance_date=req.advance_date, counterparty_signed=req.counterparty_signed,
+                                   handover_is_day_one=getattr(req, 'handover_is_day_one', False),
                                    note=req.note, actor=owner)
                 elif operation == "term":
                     if req.deadline:
@@ -1690,7 +1744,8 @@ def _start_monitor_disk_weekly():
     if 'pytest' in _sys.modules or not _monitor_disk_weekly_ready():
         return
     import developaid_contract_disk_weekly as weekly
-    weekly.start_worker(epoch=_monitor_disk_weekly_epoch, ready=_monitor_disk_weekly_ready)
+    weekly.start_worker(epoch=_monitor_disk_weekly_epoch, ready=_monitor_disk_weekly_ready,
+                        intake=(_monitor_contract_disk_rows, _monitor_contract_disk_document_commit))
 
 
 @app.on_event('shutdown')

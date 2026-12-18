@@ -310,6 +310,8 @@ class ReadContext:
             resolved = identity.resolve(self.project, observed[0], self.cut,
                                         _read=self.resolver_metadata.inventory())
         except identity.IdentityProblem:
+            import developaid_reports_build_state as build_state
+            build_state.technical_failure('contract_identity_resolution')
             resolved = {'status':'source_conflict', 'logical_id':None,
                         'member_ids':list(pair), 'reason':'Сохранённые версии уточнения не подтверждены.'}
         bindings = resolved.get('bindings')

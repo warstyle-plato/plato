@@ -31,6 +31,7 @@ Design and the next steps: docs/contract_schedule_control.md.
 from __future__ import annotations
 
 import bisect
+import math
 import datetime as dt
 import re
 import hashlib
@@ -41,7 +42,8 @@ import developaid_contract_estimate_discovery as estimate_discovery
 READER_VERSION = 18
 # Schedule geometry has its own cache epoch; it cannot change the approved
 # contract/price/terms reader or its historical provenance witness.
-GPR_READER_VERSION = 2
+GPR_READER_VERSION = 3
+MISSING_SCHEDULE = 'График производства работ упомянут, но его таблица не найдена.'
 RELATIVE_GPR_READER_VERSION = 2
 ESTIMATE_READER_VERSION = 3
 ESTIMATE_LAYOUT_READER_VERSION = estimate_discovery.READER_VERSION
@@ -53,7 +55,7 @@ _GENITIVE = {'января': 1, 'февраля': 2, 'марта': 3, 'апре�
              'августа': 8, 'сентября': 9, 'октября': 10, 'ноября': 11, 'декабря': 12}
 # A date in figures (16.03.2026) or in words («16» марта 2026 г.).
 _WHEN = (r'(?:\d\d\.\d\d\.\d{4}|[«"“]?\d{1,2}[»"”]?\s+(?:' + '|'.join(_GENITIVE) + r')\s+\d{4})')
-_CONTRACT_HEADER = r'Договор\w*\s+подряда\s+№'
+_CONTRACT_HEADER = r'Договор\w*\s+(?:генерального\s+)?подряда\s+№'
 # An undated running header must not borrow a later annex's dated reference.
 # Keep searching for a complete reference instead of joining two headings.
 _CONTRACT = re.compile(_CONTRACT_HEADER + r'\s*((?:(?!' + _CONTRACT_HEADER +
@@ -192,6 +194,20 @@ def identity(text):
     if contract:
         _check_skipped_contract_headers(text, contract)
     contract_date = _date(contract[2]) if contract and contract[2] else contract and _dated(text, contract.end())
+    if not contract and not agreement:
+        # A running header alone is not enough to identify a supply contract.
+        lift = r'на поставку и монтаж лифтового оборудования № (\S+)'
+        title = re.match(r'Договор № (\S+) от ('+_WHEN+r').{0,250}?Договор '+lift+
+                         r' г\. Москва ('+_WHEN+r')', text, re.I)
+        annexes = list(re.finditer(r'Приложение № \d+(?:\.\d+)?\.? к Договору '+lift+
+                                   r' от ('+_WHEN+r')', text, re.I))
+        refs = [(m[1], _date(m[2])) for m in annexes]
+        if title:
+            refs.extend([(title[1], _date(title[2])), (title[3], _date(title[4]))])
+        if refs and all(day for _, day in refs):
+            if len(set(refs)) != 1:
+                raise ContractHeaderAmbiguity('Реквизиты поставки и монтажа в заголовках различаются.')
+            return {'contract': {'number': _contract_number(refs[0][0]), 'date': refs[0][1]}, 'agreement': None}
     agreement_date = None
     if agreement:
         own = agreement[2] and _date(agreement[2])
@@ -208,7 +224,7 @@ def _merge(values, tolerance=0.8):
     return out
 
 
-def _rules(page):
+def _rules(page, *, heavy=False):
     """Horizontal and vertical rules as segments, from lines and thin rectangles."""
     across, down = [], []
     for drawing in page.get_drawings():
@@ -221,7 +237,14 @@ def _rules(page):
                     down.append((a.x, min(a.y, b.y), max(a.y, b.y)))
             elif item[0] == 're':
                 r = item[1]
-                if r.height < 1.5 and r.width > 2:
+                # Some PDF spreadsheets use solid black fills for the outer
+                # border and subtotal rules. Only a failed RDS header retries.
+                black = heavy and drawing.get('fill') and max(drawing['fill']) == 0
+                if black and 1.5 <= r.height <= 2 and r.width > 20:
+                    across.append(((r.y0+r.y1)/2, r.x0, r.x1))
+                elif black and 1.5 <= r.width <= 2 and r.height > 20:
+                    down.append(((r.x0+r.x1)/2, r.y0, r.y1))
+                elif r.height < 1.5 and r.width > 2:
                     across.append(((r.y0+r.y1)/2, r.x0, r.x1))
                 elif r.width < 1.5 and r.height > 2:
                     down.append(((r.x0+r.x1)/2, r.y0, r.y1))
@@ -394,13 +417,13 @@ def _labels(cells):
             and low[2].startswith('ед') and low[3].startswith('кол'))
 
 
-def _estimate_grid(page, columns=None):
+def _estimate_grid(page, columns=None, *, heavy=False):
     """The ruled component supported by an estimate header, not a disjoint stamp.
 
     Colour and the page's leftmost line are not table ownership. A continuation
     uses the already established column boundaries instead of inventing labels.
     """
-    across, down = _rules(page)
+    across, down = _rules(page, heavy=True) if heavy else _rules(page)
     _estimate_layout_bound('segments', len(across)+len(down))
     _estimate_layout_bound('topology_work', len(across)*len(down))
     parent = list(range(len(across)+len(down)))
@@ -439,7 +462,7 @@ def _estimate_grid(page, columns=None):
     if len(candidates) > 1:
         return None  # Several independent labelled tables cannot be silently combined.
     return (_Grid(page, columns, rules=candidates[0], estimate_limits=True) if candidates else
-            _Grid(page, columns, estimate_limits=True))
+            _Grid(page, columns, rules=(across, down), estimate_limits=True))
 
 
 def _nine_estimate_header(grid, index):
@@ -475,6 +498,93 @@ def _nine_estimate_header(grid, index):
     return True
 
 
+def _subtotal_annex(grid):
+    """Single-page, amount-only annex. Require a fully reconciled tree."""
+    if len(grid.columns) != 8 or not grid.cells or any(r[0].strip() or r[-1].strip() for r in grid.cells):
+        return None
+    if [_space(v).lower() for v in grid.cells[0][1:-1]] != [
+            'номер по расчету', 'наименование работ', 'ед. изм.', 'кол-во', 'стоимость всего, руб., в т.ч. ндс']:
+        return None
+    rows, amounts, children = [], {}, {'': []}
+    total = None
+    for raw in grid.cells[1:]:
+        number, name, unit, qty, amount = map(_space, raw[1:-1])
+        code = number.rstrip('.')
+        value = _amount(amount)
+        if not number and name.lower().startswith('в том числе'):
+            pass
+        elif not number and name.lower() == 'всего по объекту' and not unit and not qty:
+            if total is not None or value is None or not math.isfinite(value):
+                return None
+            total = value
+        else:
+            parent = code.rpartition('.')[0]
+            if (total is not None or not _CODE.fullmatch(number) or code in amounts or not name
+                    or value is None or not math.isfinite(value) or parent not in children
+                    or (qty and (_amount(qty) is None or not math.isfinite(_amount(qty))))):
+                return None
+            amounts[code] = value
+            children[parent].append(code)
+            children[code] = []
+        rows.append([number, name, unit, qty, '', '', '', '', '', amount])
+    if total is None or not any(children[k] for k in amounts):
+        return None
+    for key, group in children.items():
+        if group and abs(sum(amounts[k] for k in group) - (amounts[key] if key else total)) > .010001:
+            return None
+    result, subtotals = [], []
+    for row in rows:
+        code = row[0].rstrip('.')
+        if code and children[code]:
+            # Preserve the printed subtotal as evidence, never as a second position.
+            result.append(row[:9] + [''])
+            subtotals.append(row)
+        elif code and (not row[2] or _amount(row[3]) is None):
+            return None
+        else:
+            result.append(row)
+    return result, subtotals
+
+
+def _six_header(grid, scope, agreement, *, contract_annex=False):
+    """Only explicit total-only headers, with their original scope."""
+    if len(grid.columns) != 7:
+        return None
+    for index, row in enumerate(grid.cells):
+        cells = [_space(cell).lower() for cell in row]
+        if cells[:4] != ['№ п/п', 'наименование работ и затрат', 'ед. изм.', 'кол-во']:
+            continue
+        if (scope == 'accepted' and agreement and cells[4:] == [
+                'цена за ед. изм., руб., в т. ч. ндс', 'стоимость, руб., в т. ч. ндс']):
+            return index
+        if (scope == 'full' and contract_annex and cells[4:] == [
+                'цена за ед. изм., руб. в т. ч. ндс', 'стоимость., руб., в т. ч. ндс']):
+            return index
+        if (scope == 'full' and agreement and cells[4:] == [
+                'цена за единицу измерения, руб., с ндс', 'общая стоимость, руб., с ндс']):
+            return index
+        if (scope == 'full' and agreement and cells[4] in ('цена за ед. изм., руб., с ндс', 'цена ед. изм., руб., с ндс')
+                and cells[5] == 'стоимость, руб., с ндс'):
+            return index
+    return None
+
+
+def _six_rows(grid, first):
+    result = []
+    for index in range(first, len(grid.cells)):
+        row = list(grid.cells[index])
+        top, bottom = grid.band(index)
+        # Reunite a printed group caption only across missing dividers.
+        if not any(abs(x-bound) <= .8 and max(a, top+.8) < min(b, bottom-.8)
+                   for bound in grid.columns[2:] for x, a, b in grid.rules[1]):
+            if not any(_amount(cell) is not None for cell in row[3:]):
+                row[1:] = [_space(' '.join(row[1:])), '', '', '', '']
+        if not any(cell.strip() for cell in row[:4]) and _amount(row[4]) is None:
+            row[1], row[4] = row[4], ''
+        result.append(row[:4] + ['', '', row[4], '', '', row[5]])
+    return result
+
+
 def _estimate_cells(grid, bounds, first=0):
     """Nine printed roles, preserving physical merged captions and a blank total price.
 
@@ -482,6 +592,8 @@ def _estimate_cells(grid, bounds, first=0):
     merged span. Numeric roles never concatenate into an invented quantity or
     price. Even a partial interior rule is evidence against merging across it.
     """
+    if len(bounds) == 7:
+        return _six_rows(grid, first)
     if len(bounds) != 10:
         return grid.cells[first:]
     result = []
@@ -509,6 +621,46 @@ def _estimate_cells(grid, bounds, first=0):
     return result
 
 
+def _equipment_estimate_bounds(grid, index):
+    """Use only the ruled header for the equipment / construction and commissioning layout."""
+    if not grid.cells[index][0].strip().startswith('№'):
+        return None
+    top, bottom = grid.band(index)
+    across, down = grid.rules
+    splits = [y for y, left, right in across if top+1 < y < bottom-1 and left > grid.columns[0]+1]
+    if len(splits) != 1:
+        return None
+    split, = splits
+    def edges(y):
+        return _merge([x for x, a, b in down if a <= y <= b])
+    bounds = edges((split+bottom)/2)
+    if len(bounds) != 10 or bounds[0] != grid.columns[0]:
+        return None
+    upper = edges((top+split)/2)
+    if len(upper) != 7 or any(abs(x-bounds[i]) > .8 for x, i in zip(upper, (0, 1, 2, 3, 4, 6, 9))):
+        return None
+    if not any(y == split and abs(left-bounds[4]) <= .8 and abs(right-bounds[9]) <= .8
+               for y, left, right in across):
+        return None
+    def label(first, last, start, end):
+        words = [w for w in grid.words if start <= (w[1]+w[3])/2 < end
+                 and bounds[first] <= (w[0]+w[2])/2 < bounds[last]]
+        return ' '.join(w[4].lower() for w in sorted(words, key=lambda w: (round(w[1]), w[0])))
+    if [label(i, i+1, top, bottom) for i in range(4)] != [
+            '№ п/п', 'наименование работ и затрат', 'ед. изм.', 'кол-во']:
+        return None
+    prices = label(4, 6, top, split)
+    costs = label(6, 9, top, split)
+    prefix = 'цена за ед. изм., руб., с ндс'
+    if not re.fullmatch(re.escape(prefix) + r' \(\d{1,2}%\)', prices) or (
+            costs != 'стоимость всего, руб., с ндс' + prices[len(prefix):]):
+        return None
+    roles = ['материалы/ оборудование', 'смр, пнр']
+    if [label(i, i+1, split, bottom) for i in range(4, 9)] != roles*2 + ['всего']:
+        return None
+    return bounds
+
+
 def _estimate_header(grid):
     """Row of the column numbers 1…10, or else of the column names, and the rules bounding those ten columns.
 
@@ -530,6 +682,9 @@ def _estimate_header(grid):
     for index, _ in rows:
         if _nine_estimate_header(grid, index):
             return index, list(grid.columns), True
+        equipment = _equipment_estimate_bounds(grid, index)
+        if equipment:
+            return index, equipment, True
     return None, None, False
 
 
@@ -982,6 +1137,208 @@ def _sums(grid, header, rows, first, page_number, warnings):
                     'разложен по дням строк равномерно.')
 
 
+def _month_grid(page, number, schedule):
+    """Retain the printed month cells for review. A coloured month supplies no day."""
+    grid = _Grid(page)
+    if len(grid.cells) < 3 or len(grid.cells) > 250 or len(grid.columns) < 7:
+        return False
+    header = grid.cells[0]
+    duration = re.fullmatch(r'Длительность, месяц \((20\d\d)\s*-\s*(20\d\d)\)', header[3], re.I)
+    if not duration or header[:3] != ['№ п/п', 'Наименование работ', '']:
+        return False
+    labels = [word.lower() for word in header[4:]]
+    while labels and not labels[-1]:
+        labels.pop()
+    months = [MONTHS.get(word) for word in labels]
+    if (not all(months) or not 2 <= len(months) <= 12
+            or any(b != a % 12 + 1 for a,b in zip(months, months[1:]))
+            or int(duration[2]) != int(duration[1]) + int(months[-1] < months[0])):
+        return False
+    periods = [f'{int(duration[1]) + int(m < months[0])}-{m:02d}' for m in months]
+    last = 4 + len(periods)
+    if 'Количество рабочих и ИТР' not in grid.cells[-1][:4]:
+        return False
+    fills = [(color, rect) for color, rect in _fills(page) if max(color)-min(color) > .15]
+    if not fills or len(fills) > 2000:
+        return False
+    lines, warnings, colors = [], [], set()
+    for i, row in enumerate(grid.cells[1:-1], 1):
+        name = _space(' '.join(row[1:3]))
+        if (row[0].rstrip('.') != str(i) or not name or not re.fullmatch('[1-9][0-9]?', row[3])
+                or any(row[last:])):
+            return False
+        top, bottom = grid.band(i)
+        marked = []
+        for j, period in enumerate(periods, 4):
+            left, right = grid.columns[j:j+2]
+            hits = [(color, rect) for color, rect in fills
+                    if rect.x0 < (left+right)/2 < rect.x1 and rect.y0 < (top+bottom)/2 < rect.y1]
+            if not hits and not row[j]:
+                continue
+            if len(hits) != 1:
+                return False
+            color, rect = hits[0]
+            if rect.x0 > left+1 or rect.x1 < right-1 or rect.y0 > top+1 or rect.y1 < bottom-1:
+                return False
+            colors.add(color)
+            marked.append({'month': period, 'label': row[j]})
+        if not marked or len(colors) > 1:
+            return False
+        line = dict(code=str(i), name=name, page=number, level=1, parent=None,
+                    start=None, finish=None, bar=None, corrected=False,
+                    cells={'start': None, 'finish': None}, dates_from={})
+        line.update(month_cells=marked, duration_printed=int(row[3]), date_precision='month')
+        lines.append(line)
+        if len(marked) != int(row[3]):
+            warnings.append(f'Строка {i}. Длительность по таблице — {row[3]} мес., '
+                            f'выделено месяцев — {len(marked)}. Проверьте исходную полосу.')
+    schedule.update(lines=lines, calendar_basis='month_review', month_columns=periods,
+                    assumption='Показаны выделенные месяцы. Дни начала и окончания не указаны.')
+    schedule['warnings'].extend(warnings)
+    return True
+
+
+def _daily_plan_page(page, page_number, schedule, contract, agreement):
+    """Unnumbered operations with a day/month and a consecutive day index per column."""
+    if not contract or not agreement or not contract.get('date') or not agreement.get('date'):
+        return False
+    grid = _Grid(page)
+    if not grid.cells or len(grid.rows) < 2:
+        return False
+    edge = grid.rows[1] - 1
+    bounds = _merge([x for x, top, bottom in grid.rules[1] if top < edge <= bottom])
+    if not 6 <= len(bounds) <= 370:
+        return False
+    grid = _Grid(page, bounds, rules=grid.rules)
+    if not grid.cells or grid.cells[0][:3] != ['Наименование работ', 'Ед.', 'Кол-во']:
+        return False
+    source = identity(page.get_text())
+    if source['contract'] != contract or source['agreement'] != agreement:
+        return False
+    # The year is absent. Accept only a continuous axis anchored by the
+    # contract's own date, including its printed day and month in column one.
+    first = dt.date.fromisoformat(contract['date'])
+    if not 0 <= (dt.date.fromisoformat(agreement['date']) - first).days < 365:
+        return False
+    if (dt.date.max - first).days < len(bounds)-5:
+        return False
+    dates = []
+    for i, label in enumerate(grid.cells[0][3:]):
+        day = first + dt.timedelta(days=i)
+        if label != f'{day.day}.{day.month} {i+1}':
+            return False
+        dates.append(day)
+    from decimal import Decimal
+    lines, warnings, section = [], [], None
+    def number(text):
+        return Decimal(text.replace(',', '.')) if re.fullmatch(r'\d{1,12}(?:[.,]\d{1,8})?', text) else None
+
+    for index, row in enumerate(grid.cells[1:], 1):
+        name, unit, quantity = row[:3]
+        if index == len(grid.cells)-1 and name.startswith('Генподрядчик Директор') and not unit and number(quantity) is None:
+            break
+        if name and not any(row[1:]):
+            section = name
+            continue
+        volume = number(quantity)
+        entries = [(day, number(text)) for day, text in zip(dates, row[3:]) if text]
+        if not name or not unit or volume is None or any(value is None for _, value in entries):
+            return False
+        segments, previous = [], None
+        for day, value in entries:
+            if not value:
+                continue
+            if previous and day == previous + dt.timedelta(days=1):
+                segments[-1]['finish'] = day.isoformat()
+            else:
+                segments.append({'start': day.isoformat(), 'finish': day.isoformat()})
+            previous = day
+        code = f'стр. {page_number}, ряд {index}'
+        if sum(value for _, value in entries) != volume:
+            warnings.append(f'{code}: сумма дневных значений отличается от графы количества. '
+                            'Проверьте распределение по дням.')
+        lines.append({'code': code, 'name': name, 'section': section, 'page': page_number,
+                      'level': 1, 'parent': None, 'unit': unit, 'quantity': float(volume),
+                      'start': segments[0]['start'] if segments else None,
+                      'finish': segments[-1]['finish'] if segments else None,
+                      'segments': segments, 'bar': None, 'corrected': False,
+                      'daily_plan': {day.isoformat(): float(value) for day, value in entries},
+                      'dates_from': {'start': 'daily_plan', 'finish': 'daily_plan'},
+                      'cells': {'start': None, 'finish': None}})
+    if not lines:
+        return False
+    schedule['lines'].extend(lines)
+    schedule['warnings'].extend(warnings)
+    schedule['warnings'].append(f'Стр. {page_number}: сроки взяты по дням с положительным плановым объёмом. '
+                                'Год определён по совпадению первого дня с датой договора. '
+                                'У работ нет номеров, указаны ряды таблицы.')
+    return True
+
+
+def _dated_line(code, name, page_number, start_text, finish_text, bar=None):
+    start, finish = _date(start_text), _date(finish_text)
+    line = {'code': code, 'name': name, 'start': start, 'finish': finish,
+            'dates_from': {'start': 'cells', 'finish': 'cells'},
+            'cells': {'start': start, 'finish': finish}, 'corrected': False,
+            'bar': {'start': bar[0], 'finish': bar[1]} if bar else None,
+            'level': code.count('.')+1, 'parent': code.rsplit('.', 1)[0] if '.' in code else None,
+            'page': page_number}
+    # A printed date the reader cannot take (a year of two figures) is kept as printed, never dropped.
+    unread = {key: _space(text) for key, text, value in (('start', start_text, start), ('finish', finish_text, finish))
+              if _space(text) and value is None}
+    if unread:
+        line['unread'] = unread
+    return line
+
+
+_DATED_COLUMNS = ['№ п/п', 'наименование работ', 'ед. изм', 'кол-во',
+                  'срок начала работ', 'срок окончания работ']
+
+
+def _quantity_schedule(page, page_number, schedule, previous=None):
+    """Six explicit columns, no calendar. Footer rules need not belong to the table."""
+    grid = _Grid(page)
+    if len(grid.rows) < 2 or not grid.cells:
+        return None
+    edge = grid.rows[1] - 1
+    bounds = _merge([x for x, top, bottom in grid.rules[1] if top < edge <= bottom])
+    if len(bounds) != 7 or (previous and any(abs(a-b) > 2 for a, b in zip(previous, bounds))):
+        return None
+    grid = _Grid(page, bounds, rules=grid.rules)
+    rows = grid.cells
+    if not rows:
+        return None
+    if [_space(x).lower().rstrip('.') for x in rows[0]] == _DATED_COLUMNS:
+        rows = rows[1:]
+        if rows and rows[0] == list('123456'):
+            rows = rows[1:]
+    elif not previous or not _CODE.fullmatch(rows[0][0]) or not any(
+            _date(row[4]) or _date(row[5]) for row in rows):
+        return None
+    else:
+        # The printed page number can straddle the top border. A number
+        # printed wholly inside the work name is part of the name.
+        prefix = str(page_number) + ' '
+        if rows[0][1].startswith(prefix) and any(
+                w[4] == str(page_number) and w[1] < grid.rows[0] <= (w[1]+w[3])/2
+                and bounds[1] < (w[0]+w[2])/2 < bounds[2] for w in grid.words):
+            rows[0][1] = rows[0][1][len(prefix):]
+    for number, name, unit, quantity, start, finish in rows:
+        code = number.strip().rstrip('.')
+        if not _CODE.fullmatch(code) or not name:
+            schedule['warnings'].append(f'Стр. {page_number}: строка графика без номера или названия пропущена.')
+            continue
+        line = _dated_line(code, _space(name), page_number, start, finish)
+        line.update(unit=_space(unit) or None, quantity=_amount(quantity))
+        if quantity and line['quantity'] is None:
+            line['quantity_text'] = quantity
+            schedule['warnings'].append(f'Стр. {page_number}: у строки {code} количество «{quantity}» не прочитано.')
+        if line['start'] and line['finish'] and line['finish'] < line['start']:
+            schedule['warnings'].append(f'Стр. {page_number}: у строки {code} окончание раньше начала.')
+        schedule['lines'].append(line)
+    return bounds
+
+
 def _schedule_page(page, page_number, schedule):
     lines, warnings = schedule['lines'], schedule['warnings']
     grid = _Grid(page)
@@ -1211,6 +1568,26 @@ def _relative_page(page, page_number, schedule):
         bounds = [first, *bounds, last]
     codes = sorted((w for w in words if _CODE.fullmatch(w[4]) and (intervals or w[4].endswith('.'))
                     and w[2] < first and w[1] >= header_bottom), key=lambda w: w[1])
+    if not codes and not intervals and unit == 'week':
+        # Bare row numbers are ambiguous with quantities and durations.
+        # Require a labelled, physically separated index column.
+        header = sorted((w for w in words if top <= (w[1]+w[3])/2 <= header_bottom
+                         and w[2] <= first), key=lambda w: w[0])
+        if [w[4].lower() for w in header[:4]] == ['№', 'п/п', 'наименование', 'работ']:
+            borders = [x for x, y0, y1 in down if header[1][2] <= x < header[2][0]
+                       and y0 <= header[0][1] and y1 >= header[0][3]]
+            if borders and any(w[4].lower().startswith('длительн') for w in header):
+                left, right = header[0][0]-2, min(borders)
+                candidates = sorted((w for w in words if w[1] >= header_bottom
+                                     and left <= w[0] and w[2] < right and w[4].isdigit()),
+                                    key=lambda w: w[1])
+                if len(candidates) >= 2 and all(w[4] == str(i) for i, w in enumerate(candidates, 1)):
+                    codes = candidates
+                    # A thick bottom border above the personnel row may be
+                    # a black rectangle rather than a stroked horizontal rule.
+                    across = [*across, *((rect.y0, rect.x0, rect.x1) for colour, rect in _fills(page)
+                              if max(colour) == 0 and rect.height <= 3 and rect.x0 <= left
+                              and rect.x1 >= centers[-1])]
     if not codes:
         return False
     code_x = min(w[0] for w in codes)
@@ -1406,9 +1783,19 @@ def _dated_bar_page(page, page_number, schedule):
         bounds = [physical[i] for i,_ in labelled[:first]] + [x for x in physical if x >= calendar_left]
         grid = _Grid(page, bounds)
         row = grid.cells[header]
+        # A narrow duration header can wrap inside a word. Never skip
+        # an unnamed column, even when every other date is readable.
+        if (dated and first == 2 and len(row) >= 5
+                and re.sub(r"\s+", "", row[2]).lower() == "длительность,недель"):
+            first = 3
         calendar = list(range(first,len(bounds)-1))
         assumption = CHART_DATES_ASSUMPTION if dated else CHART_INTERVALS_ASSUMPTION
         if dated:
+            # Keep the physical notes column for alignment on continuation pages.
+            # Only an explicitly labelled final column can be outside the calendar.
+            notes = len(calendar) > 1 and _space(row[-1]).lower() == 'примечание'
+            if notes:
+                calendar.pop()
             marks = [_CHART_DATE.findall(_space(row[i])) for i in calendar]
             dates, problem = {}, None
             previous = None
@@ -1437,6 +1824,12 @@ def _dated_bar_page(page, page_number, schedule):
                   'page': page_number, 'body_row': header+1,
                   'assumption': assumption, 'date_precision': 'chart_marks' if dated else 'chart_intervals',
                   'metadata': metadata}
+        if dated and notes and header+1 < len(grid.cells):
+            # A notes column may retain its old ordinal after columns were hidden.
+            ordinal = grid.cells[header+1]
+            if (re.fullmatch(r'\d{1,5}', _space(ordinal[-1])) and int(_space(ordinal[-1])) >= len(ordinal)
+                    and all(_space(cell) == str(i+1) for i, cell in enumerate(ordinal[:-1]))):
+                layout['body_row'] += 1
         return _weekly_page(page, page_number, schedule, layout)
     return None
 
@@ -1551,15 +1944,37 @@ def _weekly_page(page, page_number, schedule, layout=None):
         code, name = re.sub(r'\s+', '', row[0]).rstrip('.'), _space(row[1])
         if code.startswith('№') and name.lower().startswith('наименован'):
             continue  # A continuation can repeat the same labelled header.
-        if not code and not name:
-            continue
         if not code:
+            # A merged heading can start in the name or in the calendar.
+            # Its number must agree with the following work (checked below).
+            if layout.get('metadata') and any(row[2:]):
+                title = _space(' '.join(row[1:]))
+                heading = re.fullmatch(r'(?:Прил\s+\d+(?:\.\d+)*\s+)?Раздел\s+(\d+)\.\s+.+', title)
+                if not heading and not name:
+                    heading = re.fullmatch(r'(\d+)\.\s+.+:', title)
+                if heading:
+                    middle = sum(grid.band(index)) / 2
+                    divided = any(grid.columns[1]+1 < x < grid.columns[-1]-1 and y0 < middle < y1
+                                  for x, y0, y1 in grid.rules[1])
+                    if divided:
+                        layout.pop('section_prefix', None)
+                        schedule['section'] = None
+                    else:
+                        layout['section_prefix'] = heading[1] + '.'
+                        schedule['section'] = title
+                    continue
+            if not name:
+                continue
+            layout.pop('section_prefix', None)
             # A total closes its building: lines after it are not of that building until the next title.
             schedule['section'] = None if name.lower().startswith(_TOTALS) else name
             continue
         if not _CODE.match(code):
             warnings.append(f'Стр. {page_number}: у строки графика «{name[:80]}» нет номера.')
             continue
+        if 'section_prefix' in layout and not code.startswith(layout['section_prefix']):
+            layout.pop('section_prefix')
+            schedule['section'] = None
         bar = _bar(grid, index, fills, grid.columns, layout['dates'], first, body)
         if first == 2 and not bar and any(
                 re.sub(r'\s+', '', later[0]).startswith(code+'.') for later in grid.cells[index+1:]):
@@ -1771,7 +2186,7 @@ def _check_schedule(schedule):
             if line.get('unread') and not (line['start'] and line['finish']):
                 warnings.append(f'Стр. {line["page"]}: у строки {line["code"]} «{line["name"][:60]}» '
                                 f'{_unread(line["unread"])}, а полосы на диаграмме нет: срок взять неоткуда.')
-            elif not (line['start'] and line['finish']):
+            elif not (line['start'] and line['finish']) and not line.get('month_cells'):
                 warnings.append(f'Стр. {line["page"]}: у строки {line["code"]} «{line["name"][:80]}» '
                                 'нет дат начала и окончания.')
             continue
@@ -1866,7 +2281,16 @@ def _act_layout(cells):
         material = next((n for n in counts if 'материал' in low[n]), None)
         if len(counts) == 1:
             work, material = counts[0], None
-        if work is None or len(money) not in (2, 3, 4):
+        if len(money) == 5 and counts == [material, work]:
+            # Sometimes the first words are printed above the horizontal header rule.
+            previous = cells[index-1] if index else []
+            labels = [_space((previous[n] if n < len(previous) else '') + ' ' + row[n]).lower()
+                      for n in money]
+            if labels != ['цена материалов за ед. изм., с ндс, руб.', 'цена смр за ед. изм., с ндс, руб.',
+                          'стоимость материалов, с ндс, руб.', 'стоимость смр, с ндс, руб.',
+                          'общая стоимость, с ндс, руб.']:
+                return index, None
+        elif work is None or len(money) not in (2, 3, 4):
             return index, None
         return index, {'order': order, 'number': place, 'name': list(range(place+1, unit)), 'unit': unit,
                        'work': work, 'material': material, 'money': money}
@@ -1905,6 +2329,8 @@ def _act_rows(cells, columns, page_number, act, state):
     """Positions of the act: a row with its number by order, unit, volume and cost; headings name their section."""
     money = columns['money']
     costs = money[len(money)//2:] if len(money) != 3 else money[2:]
+    if len(money) == 5:
+        costs = money[-1:]
     for row in cells:
         if len(row) <= money[-1] or not any(cell.strip() for cell in row):
             continue
@@ -1940,6 +2366,18 @@ def _act_rows(cells, columns, page_number, act, state):
             parts = [v for v in values[:2] if v is not None]
             price = {'material': values[0], 'work': values[1], 'total': fsum(parts) if parts else None}
             amount = {'material': None, 'work': None, 'total': values[2]}
+        elif len(values) == 5:
+            price = {'material': values[0], 'work': values[1], 'total': None}
+            amount = {'material': values[2], 'work': values[3], 'total': values[4]}
+            if (any(v is not None for v in values[2:]) and
+                    (None in values[2:] or abs(fsum(values[2:4])-values[4]) > 0.010001)):
+                warning = (f'Стр. {page_number}: строка № {order} акта. Проверьте общую стоимость '
+                           'и её разбивку на материалы и СМР.')
+                act['warnings'].append(warning)
+                act.setdefault('unread_positions', []).append({
+                    'number': number, 'name': name, 'unit': unit, 'page': page_number,
+                    'row': int(order), 'warning': warning, 'kind': 'incomplete_position'})
+                continue
         else:
             parts = [v for v in values[2:] if v is not None]
             price = {'material': values[0], 'work': values[1], 'total': None}
@@ -2117,7 +2555,7 @@ def _act(document, text):
 MAX_PAGES = 300
 
 
-def read(data: bytes, *, native_only: bool = False) -> dict:
+def read(data: bytes, *, native_only: bool = False, revised_annex: bool = False) -> dict:
     """Read a contract or agreement PDF. Unreadable documents raise ValueError."""
     import pymupdf
     try:
@@ -2129,10 +2567,12 @@ def read(data: bytes, *, native_only: bool = False) -> dict:
         if document.page_count > MAX_PAGES:
             raise ValueError(f'В документе страниц: {document.page_count}, а читается не больше {MAX_PAGES}. '
                              'Загрузите договор, соглашения и акты отдельными файлами.')
+        if revised_annex and native_only:
+            return _read(document, data, native_only=True, revised_annex=True)
         return _read(document, data, native_only=True) if native_only else _read(document, data)
 
 
-def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
+def _read(document, data: bytes = b'', *, native_only: bool = False, revised_annex: bool = False) -> dict:
     texts = [page.get_text() for page in document]
     if not any(_space(text) for text in texts):
         if native_only:
@@ -2148,8 +2588,15 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
     import developaid_contract_price as price
     out = dict(identity(texts[0]), estimates=[], schedule=None, warnings=[], pages=len(texts))
     estimate, layout, weekly, mentioned = None, None, None, set()
+    quantity_bounds = None
     for index, page in enumerate(document):
         number, text = index+1, texts[index]
+        if quantity_bounds and not _SCHEDULE_TITLE.search(text):
+            quantity_bounds = _quantity_schedule(page, number, out['schedule'], quantity_bounds)
+            if quantity_bounds:
+                out['schedule']['pages'].append(number)
+                continue
+        quantity_bounds = None
         if weekly is not None and not _SCHEDULE_TITLE.search(text) and _continues(_Grid(page), weekly['bounds']):
             _weekly_page(page, number, out['schedule'], weekly)
             out['schedule']['pages'].append(number)
@@ -2157,7 +2604,9 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
         weekly = None
         if _SCHEDULE_TITLE.search(text):
             schedule = out['schedule'] or {'pages': [], 'lines': [], 'warnings': [], 'corrections': []}
-            if _schedule_page(page, number, schedule):
+            quantity_bounds = _quantity_schedule(page, number, schedule)
+            if (quantity_bounds or _daily_plan_page(page, number, schedule, out.get("contract"), out.get("agreement"))
+                    or _schedule_page(page, number, schedule)):
                 estimate, out['schedule'] = None, schedule
                 schedule['pages'].append(number)
                 continue
@@ -2170,10 +2619,37 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
                 estimate, out['schedule'] = None, schedule
                 schedule['pages'].append(number)
                 continue
+            if len(texts) == 1 and _month_grid(page, number, schedule):
+                out['schedule'] = schedule
+                schedule['pages'].append(number)
+                continue
             mentioned.add('schedule')
         if _ESTIMATE_TITLE.search(text):
             grid = _estimate_grid(page)
             header, bounds, labelled = _estimate_header(grid) if grid is not None else (None, None, False)
+            subtotal_rows = None
+            if (header is None and grid is not None and len(texts) == 1 and out.get('agreement')
+                    and _estimate_meta(text)['scope'] in ('accepted', 'remaining')):
+                subtotal_rows = _subtotal_annex(grid)
+                if subtotal_rows:
+                    header, bounds, labelled = 0, list(grid.columns), True
+            recovered_border = False
+            if (revised_annex and grid is not None and header is None and len(grid.columns) == 10
+                    and out.get('agreement') and len(texts) > 1):
+                retry = _estimate_grid(page, heavy=True)
+                if retry is not None and len(retry.columns) == 11:
+                    index, edges, labels = _estimate_header(retry)
+                    if (index is not None and labels and len(edges) == 11
+                            and any(row == [str(i) for i in range(1, 11)] for row in retry.cells[:index+2])):
+                        grid, header, bounds, labelled = retry, index, edges, labels
+                        recovered_border = True
+            if header is None and grid is not None and len(grid.columns) == 7:
+                meta = _estimate_meta(text)
+                if sum(phrase in _space(text).lower() for phrase, _ in _SCOPES) <= 1:
+                    header = _six_header(grid, meta['scope'], out.get('agreement'),
+                                         contract_annex=bool(out.get('contract') and meta['annex']))
+                if header is not None:
+                    bounds, labelled = list(grid.columns), True
             if header is None or not labelled:
                 # A page of the contract text names the annex; only a ruled table is a broken estimate.
                 if grid is None:
@@ -2189,15 +2665,22 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
                             section=None, group=None, headings={}, untitled=None)
             out['estimates'].append(estimate)
             layout = bounds
+            if subtotal_rows:
+                cells, subtotals = subtotal_rows
+                _estimate_rows(cells, number, estimate, estimate['warnings'], retain_notes=True)
+                for row in subtotals:
+                    estimate.setdefault('source_notes', []).append({'page': number, 'quote': _space(' '.join(row)),
+                        'cells': row, 'state': 'untyped_source_note'})
+                continue
             _estimate_rows(_estimate_cells(_Grid(page, bounds, rules=grid.rules, estimate_limits=True), bounds, header+1),
-                           number, estimate, estimate['warnings'], retain_notes=len(bounds) == 10)
+                           number, estimate, estimate['warnings'], retain_notes=len(bounds) in (7, 10))
             continue
         if estimate is not None:
-            grid = _estimate_grid(page, layout)
+            grid = _estimate_grid(page, layout, heavy=True) if recovered_border else _estimate_grid(page, layout)
             if grid is not None and _continues(grid, layout):
                 estimate['pages'].append(number)
                 _estimate_rows(_estimate_cells(grid, layout), number, estimate, estimate['warnings'],
-                               retain_notes=len(layout) == 10)
+                               retain_notes=len(layout) in (7, 10))
                 continue
             if grid is None:
                 out['warnings'].append(f'Стр. {number}: несколько отдельных таблиц могут продолжать РДС. '
@@ -2231,7 +2714,7 @@ def _read(document, data: bytes = b'', *, native_only: bool = False) -> dict:
     if 'estimate' in mentioned and not out['estimates']:
         out['warnings'].append('Расчёт договорной стоимости упомянут, но его таблица не найдена.')
     if 'schedule' in mentioned and not out['schedule']:
-        out['warnings'].append('График производства работ упомянут, но его таблица не найдена.')
+        out['warnings'].append(MISSING_SCHEDULE)
     # A PDF's text stream may print an entire date column after its heading.
     # Dates inside the recognised GPR/RDS are work rows, not legal clauses.
     # Keep contract paragraphs outside the table, including on the same page.

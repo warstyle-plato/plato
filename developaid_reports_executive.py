@@ -23,6 +23,13 @@ import developaid_reports_access as access
 import developaid_reports_results as presentation
 import developaid_reports_finance as finance
 import developaid_reports_commentary as commentary
+import developaid_reports_cache_events as cache_events
+import developaid_reports_saved as saved
+import developaid_reports_saved_transport as saved_transport
+import developaid_reports_source as saved_source
+import developaid_reports_market_jobs as market_jobs
+import developaid_reports_build_state as build_state
+import developaid_reports_timing as timing
 from request_body import json_object
 
 PRIVATE = {'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
@@ -34,16 +41,20 @@ _MARKET_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_
 _LOG = logging.getLogger(__name__)
 
 
-def _start_market(builder, project):
+def _start_market(builder, project, *, lease_root=None):
     # A slow upstream market request may outlive the snapshot. Do not queue
     # more requests or hold an executive snapshot slot for it.
     if not _MARKET_SLOTS.acquire(blocking=False):
         return None
     try:
-        future = _MARKET_POOL.submit(builder, project)
+        future = (_MARKET_POOL.submit(builder, project) if lease_root is None else
+                  market_jobs.submit(_MARKET_POOL, builder, project, lease_root))
     except BaseException:
         _MARKET_SLOTS.release()
         raise
+    if future is None:
+        _MARKET_SLOTS.release()
+        return None
     future.add_done_callback(lambda _: _MARKET_SLOTS.release())
     return future
 
@@ -56,7 +67,7 @@ def _market_section(future, deadline):
             future.cancel()
     _LOG.warning('Executive snapshot: market deadline or capacity reached')
     return {'state': 'error', 'html': '<p class="missing">Источник рынка не ответил вовремя. '
-            'Остальные отчёты готовы. Чтобы повторить запрос рынка, обновите сводку позже.</p>'}
+            'Остальные отчёты готовы. Повторите запрос в разделе рынка.</p>'}
 
 
 def today() -> str:
@@ -92,7 +103,11 @@ class PrivateRoute(APIRoute):
             except jobs.JobProblem as exc:
                 detail = (jobs.SOURCE_CHANGED_DETAIL if exc.code == 'source_changed' else
                           'Подготовка результатов прервалась. Обновите данные проекта.')
-                response = JSONResponse({'detail': detail, 'code': exc.code}, status_code=exc.status)
+                # A worker can record Source invalidation before this poll.
+                # Its generic stored-job status remains 500, but the public
+                # Source result consistently asks the viewer to refresh.
+                status = 409 if exc.code == 'source_changed' else exc.status
+                response = JSONResponse({'detail': detail, 'code': exc.code}, status_code=status)
             except HTTPException as exc:
                 response = JSONResponse({'detail': exc.detail}, status_code=exc.status_code)
             except OSError:
@@ -134,8 +149,27 @@ def install(app, core) -> None:
                           selected_project=selected if selected in {p['project'] for p in projects} else '')
             actor(request)
         return result
+    import developaid_monitor as monitor
+    import developaid_contract_identity_store as identity_store
+    import developaid_legal_cases as legal
+    from market_search import sales_store
+    sources = saved_source.Sources(core, monitor=monitor, identity=identity_store,
+                                   ledgers=ledgers, finance=finance, management=management,
+                                   sales_store=sales_store, legal=legal)
+    def build_saved(params):
+        context = ledgers.snapshot_job_context(params['project'])
+        return build_snapshot(params['project'], params['date'], params['period'], context,
+                              finance_absent=sources.finance_absent(params))
+    saved_core = saved.Cache(access.directory() / 'saved-core', capture=sources.capture,
+                             normalize=sources.normalize, build=build_saved)
     def store():
-        return jobs.Store(access.directory() / 'jobs', context_validator=ledgers.validate_snapshot_job_context)
+        # Executive jobs contain tiny references only. Namespace/ledger checks
+        # run in the closed wrapper outside the shared jobs lock, before and
+        # after owner/context/ref recapture. Other native profiles keep their
+        # original Store validator behavior.
+        native = jobs.Store(access.directory() / 'jobs')
+        return saved_transport.Store(native, saved_core, sources,
+                                     context_validator=ledgers.validate_snapshot_job_context)
 
     @router.get('/api/session', include_in_schema=False)
     def session(request: Request):
@@ -212,20 +246,34 @@ def install(app, core) -> None:
             normalize = lambda text: ''.join(str(text).casefold().split())
             if not own.get('project_id') or normalize(own.get('project_name')) != normalize(project):
                 return {'state': 'missing', 'html': '<p class="missing">Для выбранного проекта не подтверждён соответствующий объект рыночного источника.</p>'}
-            return {'state': 'ok', 'html': presentation.market(data)}
+            # Provider fetch time is not a Source date. Preserve its original
+            # dated disclosures; an absent Source revision stays explicitly
+            # unknown. No ready-market cross-request cache is enabled yet.
+            return {'state': 'ok', 'html': presentation.market(data),
+                    'source_as_of': {'city': (data.get('city') or {}).get('observed_at')},
+                    'freshness': 'provider_dates_or_unknown'}
         except Exception:
             # Provider failures can carry credentials or response payloads.
             return {'state': 'error', 'html': '<p class="missing">Рыночный отчёт не удалось получить. Другие результаты проекта доступны; попробуйте обновить данные позже.</p>'}
 
-    def build_snapshot(project, date, period, context):
+    def build_snapshot(project, date, period, context, *, finance_absent=False):
+        with build_state.capture() as failures:
+            return build_snapshot_value(project, date, period, context, failures, finance_absent)
+
+    def build_snapshot_value(project, date, period, context, cache_failures, finance_absent):
         ledgers.validate_snapshot_job_context(context)
         finance_pin = finance.source_pin(project)
         started = time.monotonic()
-        market_future = _start_market(market_result, project)
-        report = management.build(project, period, date, executive_photos=True)
+        report = management.build(project, period, date, executive_photos=True,
+                                  cache_failures=cache_failures)
+        cash_errors = ((report.get('admin_expenses_cash') or {}).get('coverage') or {}).get('source_errors') or {}
+        if finance_absent and set(cash_errors) == {'fm'}:
+            # This exact absence was proven by the closed manifest. A generic
+            # error/None pin or exists() check is not an absence decision.
+            cache_failures[:] = [label for label in cache_failures if label != 'admin_cash_sources']
         sections = presentation.sections(report)
         _LOG.info('Executive snapshot: project sections ready in %.1fs', time.monotonic() - started)
-        sections['market'] = _market_section(market_future, started + MARKET_WAIT_SECONDS)
+        sections['market'] = {'state': 'loading', 'html': '<p class="missing">Рыночные данные загружаются отдельно при открытии раздела. Сводка и финансовые расчёты уже готовы.</p>'}
         try:
             finance_model = finance.snapshot(project, date, report, expected_pin=finance_pin)
         except jobs.JobProblem:
@@ -234,14 +282,77 @@ def install(app, core) -> None:
             # A workbook failure must not disclose source payloads or suppress
             # the other prepared sections. The absent FM remains explicit.
             finance_model = finance.missing('Свод финмодели сейчас недоступен. Остальные результаты проекта доступны.')
+            cache_failures.append('finance_snapshot')
         if finance.source_pin(project) != finance_pin:
             raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
         ledgers.validate_snapshot_job_context(context)
         _LOG.info('Executive snapshot: all sections ready in %.1fs', time.monotonic() - started)
-        return jsonable_encoder({'project': project, 'date': date, 'period': period,
+        value = jsonable_encoder({'project': project, 'date': date, 'period': period,
                                  'built_at': report['built']['at'], 'sections': sections,
                                  'finance_model': finance_model, 'finance_pin': finance_pin,
                                  'commentary_findings': commentary.native_findings(report)})
+        # Preserve the useful ordinary response and all existing missing/error
+        # qualifiers. The shared cache never adopts it as reusable ready. Each
+        # later snapshot request retries the builder; only exact owner tickets
+        # may read this bounded transient artifact during their normal TTL.
+        timing.event('cache_eligibility', cacheable=not cache_failures, failures=cache_failures)
+        return saved.Uncacheable(value) if cache_failures else value
+
+    market_profile = 'executive-market-v1'
+    def market_store():
+        return jobs.Store(access.directory() / 'market-jobs', max_retained=market_jobs.MAX_RETAINED)
+
+    def market_core(ticket, owner):
+        return store().reference(ticket, owner, PROFILE)
+
+    def market_envelope(value, core_ticket, binding):
+        if value.get('pending'):
+            return {**value, 'core_ticket': core_ticket}
+        if value.get('_core_binding') != binding or value.get('core_ticket') != core_ticket:
+            raise jobs.JobProblem(409, 'Сводка проекта изменилась. Откройте рынок заново.', code='source_changed')
+        return {key: item for key, item in value.items() if key != '_core_binding'}
+
+    @router.post('/api/market', include_in_schema=False)
+    async def market_start(request: Request):
+        same_origin(request)
+        identity = actor(request)
+        value = await payload(request, {'core_ticket'})
+        ticket = value['core_ticket']
+        if type(ticket) is not str:
+            raise HTTPException(422, 'Выберите готовую сводку проекта.')
+        binding = await run_in_threadpool(market_core, ticket, identity['owner'])
+        project = binding['params']['project']
+        def build_market():
+            if market_core(ticket, identity['owner']) != binding:
+                raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+            started = time.monotonic()
+            future = _start_market(market_result, project, lease_root=access.directory() / 'market-slots')
+            section = _market_section(future, started + MARKET_WAIT_SECONDS)
+            if market_core(ticket, identity['owner']) != binding:
+                raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+            return jsonable_encoder({'core_ticket': ticket, '_core_binding': binding, 'market': section})
+        result = await run_in_threadpool(lambda: market_store().start(
+            identity['owner'], market_profile, {'core_ticket': ticket, 'binding': binding},
+            build_market, result_limit_bytes=market_jobs.MAX_RESULT_BYTES))
+        if await run_in_threadpool(market_core, ticket, identity['owner']) != binding:
+            raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+        actor(request)
+        return JSONResponse(market_envelope(result, ticket, binding), status_code=202 if result['pending'] else 200)
+
+    @router.post('/api/market/result', include_in_schema=False)
+    async def market_poll(request: Request):
+        same_origin(request)
+        identity = actor(request)
+        value = await payload(request, {'ticket', 'core_ticket'})
+        if any(type(value[key]) is not str for key in value):
+            raise HTTPException(422, 'Откройте рынок заново.')
+        binding = await run_in_threadpool(market_core, value['core_ticket'], identity['owner'])
+        result = await run_in_threadpool(market_store().poll, value['ticket'], identity['owner'], market_profile)
+        if await run_in_threadpool(market_core, value['core_ticket'], identity['owner']) != binding:
+            raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+        actor(request)
+        return JSONResponse(market_envelope(result, value['core_ticket'], binding),
+                            status_code=202 if result['pending'] else 200)
 
     @router.post('/api/snapshot', include_in_schema=False)
     async def snapshot(request: Request):
@@ -302,6 +413,31 @@ def install(app, core) -> None:
         raise HTTPException(410, 'Доступ к приложению выдаётся аккаунтам в разделе «Администрирование».')
 
     commentary.install(router, core, actor, store, payload, same_origin, PROFILE)
+    def source_changed(project):
+        # A Source write refreshes already requested reports, never admits an
+        # unrelated cold project. Building an unsolicited report can initialize
+        # authoritative read-side folders while another native consumer holds
+        # a strict Source pin. First viewer/startup retain their own admission.
+        saved_core.changed(project)
+    cache_events.install(source_changed)
+    # Resume persisted dirty hot contexts after a worker restart. No periodic
+    # scan, external timer or unbounded historical prebuilding is installed.
+    try:
+        recent = saved_core.resume(producer=sources.producer())
+        warmed = set()
+        for previous in recent:
+            try:
+                current = sources.params({'project': previous['project'], 'date': today(), 'period': 'week'},
+                                         existing_only=True)
+                if current['namespace'] not in warmed:
+                    saved_core.admit(current)
+                    warmed.add(current['namespace'])
+            except Exception:
+                _LOG.warning('Saved executive report recent-project refresh unavailable')
+    except Exception:
+        # Derived cache trouble must not stop the ordinary site/legacy APIs at
+        # startup. Reads remain closed; no old artifact becomes current.
+        _LOG.warning('Saved executive report startup refresh unavailable')
     app.include_router(router)
     # Conditional routes work before and after the shared core starts, and
     # before the cabinet routes are attached later by the registry. Ordinary

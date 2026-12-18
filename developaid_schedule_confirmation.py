@@ -6,6 +6,8 @@ historical cuts never see a confirmation recorded after their date.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import json
@@ -69,6 +71,7 @@ def view(project: str, cut: str = '', *, source_sha256: str | None = None) -> di
             'cut': day.isoformat(), 'can_edit': bool(sha) and day == _today()}
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def save(project: str, source_sha256: str, revision: int, calendar_basis: str,
          rnv_chain_complete: bool, note: str) -> dict:
     try:
@@ -116,6 +119,8 @@ def qualify(project: str, pm: dict, cut: str) -> dict:
     try:
         state = view(project, cut, source_sha256=pm.get('source_sha256', ''))
     except (OSError, ValueError, KeyError, TypeError):
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('schedule_confirmation_history')
         return dict(pm, calendar_confirmed=False, rnv_chain_complete=False, confirmation={},
                     validation_issues=list(pm.get('validation_issues') or []) + [
                         'Историю проверок исходного графика не удалось прочитать. '

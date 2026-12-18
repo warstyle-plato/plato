@@ -7,6 +7,8 @@ Yearly book totals never become a full contract price. Authenticate first.
 """
 from __future__ import annotations
 
+from developaid_reports_cache_events import after_source_write
+
 import datetime as dt
 import hashlib
 import importlib
@@ -585,11 +587,29 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
         and not int(period['date_start'][:4]) <= period_year <= int(period['date_end'][:4])
         and any((_number(period.get(field)) or 0) != 0 for field in ('quantity', 'material_quantity', 'amount'))
         for period in periods)
+    month_sum = (len(periods) == 2 and ledger.get('source_complete') is True
+                 and ledger.get('cross_year_checked') is True
+                 and ledger.get('cross_year_sum') == [[p.get('date_start'), p.get('date_end')] for p in periods])
+    if year_conflict and month_sum:
+        year_conflict = False
+        result["warnings"].append("Заголовок итога указывает один год. Формулы объёма и суммы "
+                                  "складывают два месяца разных лет. Использованы даты месяцев.")
     included = [p for p in periods if not future_year and _date(p.get("date_end"))
                 and _date(p["date_end"]) <= cut
                 and (not _date(p.get("date_start"))
                      or _date(p["date_start"]) <= _date(p["date_end"]))]
     # A period ending after cut is never returned as a fact for the cut.
+    # The second slot may be blank on a line fully accounted for by the
+    # other month. Leave the immutable source intact, including explicit zeros.
+    if month_sum and len(included) == 2:
+        for missing, actual in (included, included[::-1]):
+            if (missing.get('quantity') is None and missing.get('amount') == 0
+                    and not missing.get('invalid_fields') and not missing.get('amount_split')
+                    and all(missing.get(k) is None for k in ('work_amount', 'material_amount', 'material_quantity'))
+                    and all((_number(actual.get(k)) or 0) > 0
+                            and actual[k] == item.get('completed_'+k) for k in ('quantity', 'amount'))):
+                included = [actual]
+                break
     result["periods"] = included
     # Periods named by an act only («КС-2 № 2»): the contract card may date them by the act itself.
     result["undated_periods"] = [] if future_year else [p for p in periods if not _date(p.get("date_end"))]
@@ -1573,6 +1593,7 @@ def confirm_header_date(project: str, cut: str, snapshot_id: str, **fields) -> d
         raise ContractProblem(str(exc)) from None
 
 
+@after_source_write(project_position=0, project_keyword='project')
 def set_term(project: str, contract_id: str, deadline: str, note: str = "", *, _locked_raw_row=None) -> dict:
     """Save one explicit contractual deadline, independently of GPR dates."""
     if not re.fullmatch(r"[0-9a-f]{64}", str(contract_id or "")):

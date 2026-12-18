@@ -377,3 +377,39 @@ def test_a_numbered_position_printed_with_another_name_is_summed_by_its_number_a
     assert walls["quantity"] == 3.0 and walls["name"] == "Устройство стен"
     assert got["warnings"] == ["У позиции 1.1 в актах разное название: «Устройство стен» — № 1; «Устройство стены» "
                                "— № 2. Объёмы сложены по номеру позиции по смете; проверьте, одна ли это работа."]
+
+
+@pytest.mark.parametrize('split', [True, False])
+@pytest.mark.parametrize('printed', ['50', '51', ''])
+def test_separate_work_and_material_columns_with_a_printed_total(split, printed):
+    import pymupdf
+    from tests.test_contract_documents_are_read_from_their_tables import _table, _font
+
+    header = ['по порядку', 'позиции по смете', 'Наименование работ', 'Ед. изм.',
+              'Кол-во материалов', 'Кол-во СМР', 'Цена материалов за ед. изм., с НДС, руб.',
+              'Цена СМР за ед. изм., с НДС, руб.', 'Стоимость материалов, с НДС, руб.',
+              'Стоимость СМР, с НДС, руб.', 'Общая стоимость, с НДС, руб.']
+    above = ['', 'Номер'] + [''] * 9
+    if split:
+        for index, label in [(6, 'Цена материалов'), (8, 'Стоимость'), (10, 'Общая')]:
+            above[index] = label
+            header[index] = header[index][len(label):].strip()
+    line = ['1', '7.1', 'Монтаж', 'шт', '3', '2', '10', '10', '30', '20', printed]
+    closing = ['', '', 'ИТОГО'] + [''] * 5 + ['30', '20', '50']
+    act = dict(positions=[], warnings=[], unread_positions=[])
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=1300, height=550)
+        page.insert_font(fontname='cyr', fontfile=_font())
+        _table(page, [above, header, line, closing], 120,
+               columns=[20, 75, 155, 250, 305, 392, 466, 630, 789, 948, 1100, 1250])
+        documents._act_positions(doc, act)
+    assert act['table_total'] == 50
+    if printed != '50':
+        assert not act['positions'] and act['unread_positions'][0]['number'] == '7.1'
+        return
+    assert not act['warnings']
+    position, = act['positions']
+    assert position['quantity'] == 2 and position['quantity_material'] == 3
+    assert position['amount'] == dict(work=20, material=30, total=50)
+    header[-1] = 'НДС'
+    assert documents._act_layout([above, header]) == (1, None)

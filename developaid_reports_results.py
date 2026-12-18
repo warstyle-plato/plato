@@ -100,6 +100,52 @@ def _label_funding_tables(root) -> None:
                 cell.append(value)
 
 
+def _overview_photos(root) -> None:
+    """One period preview; keep the other original figures in native details."""
+    for gallery in root.xpath('.//section[@data-executive-block="photos"]'
+                              '/div[contains(concat(" ",normalize-space(@class)," ")," photos ")]'):
+        figures = gallery.xpath('./figure')
+        if len(figures) <= 3:
+            continue
+        note = html.Element('p', {'class': 'note executive-photo-count'})
+        note.text = f'В обзоре показаны 3 из {len(figures)} фотографий за выбранный период.'
+        gallery.addprevious(note)
+        details = html.Element('details', {'class': 'executive-topic executive-photos-all'})
+        summary = etree.SubElement(details, 'summary'); summary.text = 'Все фотографии'
+        remaining = etree.SubElement(details, 'div', {'class': 'photos'})
+        for figure in figures[3:]:
+            remaining.append(figure)
+        gallery.addnext(details)
+
+
+def _overview_funding(root, report) -> None:
+    """Lead with the native financing result; retain AHR as a later detail."""
+    limit = (report.get('funding') or {}).get('limit') or {}
+    reconciliation = limit.get('reconciliation') or (limit.get('own_money') or {}).get('reconciliation') or {}
+    admin = reconciliation.get('admin_expenses') or {}
+    article = admin.get('management_article')
+    title = 'АХР' + (f' · управленческая статья {article}' if article else '') + ' в составе бюджета'
+    for section in root.xpath('.//section[@data-executive-block="funding"]'):
+        parts = section.xpath('./section[contains(concat(" ",normalize-space(@class)," ")," admin-expenses-cash ")]')
+        # This is the exact heading produced by the shared renderer for this
+        # source object. If its shape changes, leave it readable in place.
+        if admin.get('rows'):
+            for heading in section.xpath('./h4'):
+                if heading.text_content() != title:
+                    continue
+                table = heading.getnext()
+                note = table.getnext() if table is not None else None
+                if table is not None and table.tag == 'table' and note is not None and note.tag == 'p':
+                    parts.extend([heading, table, note])
+        if not parts:
+            continue
+        details = html.Element('details', {'class': 'executive-topic executive-funding-admin'})
+        summary = etree.SubElement(details, 'summary'); summary.text = 'Административные расходы'
+        for part in parts:
+            details.append(part)
+        section.append(details)
+
+
 def sections(report: dict, *, finance_link: bool = True) -> dict:
     """Split the one native renderer by explicit presentation boundaries."""
     source = html.fragment_fromstring(report_renderer.render_html(report), create_parent='div')
@@ -151,6 +197,8 @@ def sections(report: dict, *, finance_link: bool = True) -> dict:
                             'aria-label': 'Открыть утверждённую финмодель'})
                         link.text, values[0].text = values[0].text, None
             if key == 'report':
+                _overview_photos(node)
+                _overview_funding(node, report)
                 _label_funding_tables(node)
             content = ''.join(html.tostring(n, encoding='unicode') for n in node)
         if key == 'report':

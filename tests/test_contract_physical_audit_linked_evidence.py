@@ -122,3 +122,12 @@ def test_native_rds_and_audit_sheet_show_linked_reason_and_keep_all_rejections()
     assert 'нет принятой датированной записи'in sheet.cell(index,15).value
     assert '"match_status": "rejected"'in sheet.cell(index,6).comment.text
     assert 'Чужой раздел'in sheet.cell(index,6).comment.text
+
+
+def test_known_volume_and_empty_line_remain_separate_without_total():
+    extra = source(value=None)
+    extra['source']['row'] += 1
+    result = projection([source(value=0.5), extra])
+    assert result['state'] == 'known_source_value_unaccepted'
+    assert '0,5' in result['reason'] and 'объём не указан' in result['reason']
+    assert 'Общий объём не подтверждён' in result['reason']

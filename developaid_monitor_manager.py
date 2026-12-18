@@ -226,6 +226,8 @@ def _baseline_status(project: str, upto: str = "") -> dict[str, dict[str, Any]]:
     try:
         baseline = monitor._read_working_baseline_gpr(project, upto)
     except Exception:
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('baseline_status')
         return {}
     rows = list(baseline.get("works") or [])
     cut = _as_date(upto) if upto else datetime.datetime.now(datetime.timezone.utc).date()
@@ -326,6 +328,8 @@ def _seed_rebaselines(project: str, schedule: dict[str, Any]) -> None:
     try:
         rebaselines = schedule_graph._rebaselines(project)
     except Exception:
+        import developaid_reports_build_state as build_state
+        build_state.technical_failure('baseline_history')
         return
     if not rebaselines:
         return
