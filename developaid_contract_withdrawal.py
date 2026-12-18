@@ -211,6 +211,17 @@ def original_scope(records, folders, cut, price):
         'note': f"Пункт {match[1]} ДС № {agreement['number']} (стр. 1) исключает ГПР от {date}. "
                 "Его даты не перенесены в новую РДС. Основание проверки — видимые отметки ЭДО, "
                 "электронные подписи не проверены."}
+    # Display evidence only. Never project contract dates onto schedule rows.
+    intervals = re.findall(
+        r'«2\.4\. Сроки выполнения Работ: - начало Работ [–—-] (\d{2}\.\d{2}\.\d{4}); '
+        r'- окончание Работ [–—-] (\d{2}\.\d{2}\.\d{4})\.', text, re.I)
+    if len(intervals) == 1:
+        start, finish = ('-'.join(reversed(value.split('.'))) for value in intervals[0])
+        deadline = (body.get('terms') or {}).get('deadline') or {}
+        if (namespace.day(start) and namespace.day(finish) and start <= finish
+                and deadline.get('value') == finish and deadline.get('clause') == '2.4'):
+            annex['schedule_withdrawal']['contract_period'] = dict(start=start, finish=finish, clause='2.4')
+
 
 
 def completion_review(records, folders, plan, cut):
