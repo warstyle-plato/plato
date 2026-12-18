@@ -276,6 +276,9 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             before_write(record)
         if native_start_witness is not None:
             record.update(_relative_start_native_patch(record,native_start_witness['page_texts'],native_start_witness['coverage']))
+        from developaid_contract_disk_auto import visible_from
+        if visible_from.get():
+            record['disk_visible_from'] = visible_from.get()
         _write(folder / (sha+extension), content)
         _json(existing, record)
         return {**_summary(record), "already": False, "restored": False}
@@ -507,6 +510,8 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
             raise ContractFilesProblem('Исходный PDF не соответствует сохранённому SHA256; разбор не использован.')
         parsed = _record(sha, record.get("filename", ""), raw, record.get("uploaded_at", ""), native_only=cache_only)
         fresh = parsed
+        if record.get('disk_visible_from'):
+            fresh['disk_visible_from'] = record['disk_visible_from']
         import developaid_contract_relative_start as relative_start
         native_start_witness = relative_start.captured_native_witness(parsed) if not cache_only else None
         if cache_only:
@@ -904,11 +909,12 @@ def _folders(project: str, contract_id: str, found: dict | None = None) -> list[
     return [_directory(project, identifier) for identifier in dict.fromkeys(identifiers)]
 
 
-def _all_records(folders: list[Path]) -> list[dict]:
+def _all_records(folders: list[Path], cut=None) -> list[dict]:
     records = {}
     for folder in reversed(folders):
         records.update({record['sha256']: record for record in _records(folder)})
-    return sorted(records.values(), key=lambda r: (_edition(r), r.get('uploaded_at', ''), r['sha256']))
+    visible = (r for r in records.values() if not cut or r.get('disk_visible_from', '') <= cut)
+    return sorted(visible, key=lambda r: (_edition(r), r.get('uploaded_at', ''), r['sha256']))
 
 
 def _document_folder(project: str, contract_id: str, sha: str, found: dict | None = None) -> Path:
@@ -1045,7 +1051,7 @@ def _choices(folder: Path) -> dict:
 
 def document_terms(project: str, contract_id: str, cut: str, source_ids: list[str] | None = None) -> dict:
     """Source-bound conditions, read from the same saved PDFs as the card."""
-    records = _all_records(_folders(project, contract_id, {'document_source_ids': source_ids or []}))
+    records = _all_records(_folders(project, contract_id, {'document_source_ids': source_ids or []}), cut)
     result = terms.resolve(records, cut)
     import developaid_contract_term_admission as admission
     admission.capture(project, contract_id, cut, source_ids, records, result)
@@ -1054,7 +1060,7 @@ def document_terms(project: str, contract_id: str, cut: str, source_ids: list[st
 
 def document_prices(project: str, contract_id: str, cut: str, source_ids: list[str] | None = None) -> dict:
     """Explicit full price from saved clauses; never an estimate's maximum total."""
-    return price.resolve(_all_records(_folders(project, contract_id, {'document_source_ids': source_ids or []})), cut)
+    return price.resolve(_all_records(_folders(project, contract_id, {'document_source_ids': source_ids or []}), cut), cut)
 
 
 @stage_profile.stage('card_listing')
@@ -1083,7 +1089,7 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                               "estimate_discoveries": [],
                               "plan": plan.build([], cut), "fact": _fact([], None, acts, cut, performed),
                               "performed": performed}, acts, cut)
-    every = _all_records(folders)
+    every = _all_records(folders, cut)
     import developaid_contract_gpr as gpr
     import developaid_contract_relative_start as relative_start
     try:

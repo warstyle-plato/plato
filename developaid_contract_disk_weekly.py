@@ -1,4 +1,4 @@
-"""Opt-in weekly public metadata discovery, isolated from native financial intake."""
+"""Weekly public metadata discovery with optional native admission of changes."""
 from __future__ import annotations
 
 import contextlib
@@ -253,7 +253,10 @@ def _new_state():
 
 def _due(bundle):
     c, s = bundle['config'], bundle['state']
-    return max(c['enabled_at'], s.get('last_success') or 0) + INTERVAL
+    if s.get('requested'):
+        return s['requested']
+    interval = RETRY if any(not x['result'] for x in s.get('intake', {}).values()) else INTERVAL
+    return max(c['enabled_at'], s.get('last_success') or 0) + interval
 
 
 def _load_manifest(folder, digest):
@@ -272,9 +275,13 @@ def _view(folder, bundle, *, service_ready):
                 'last_success_at': None, 'last_attempt_at': None, 'next_check_at': None,
                 'scope': None, 'scope_notice': '', 'error': '', 'deferred': '', 'baseline': 'none',
                 'running': False, 'status': 'not_configured',
-                'notice': 'Это наблюдения каталога. Файлы не проверены и не переданы в Монитор.'}
+                'notice': 'Первый обход создаёт опись. Результат приёма изменений указан у каждого файла.'}
     c, s = bundle['config'], bundle['state']
-    pending = list(s['pending'].values())
+    pending = copy.deepcopy(list(s['pending'].values()))
+    for event in pending:
+        outcome = s.get('intake', {}).get(event['path'])
+        if event.get('current') and outcome and outcome['sha256'] == event['sha256']:
+            event['intake'] = outcome['result'] or 'Загрузка не завершена. Повтор при следующей проверке.'
     latest = _load_manifest(folder, s['latest_manifest']) if s.get('latest_manifest') else None
     next_check = max(_due(bundle), s.get('retry_after') or 0) if c['enabled'] else None
     status = ('service_off' if not service_ready else 'auth_paused' if s.get('auth_paused') else
@@ -289,7 +296,7 @@ def _view(folder, bundle, *, service_ready):
             'status': status, 'error': ERRORS.get(s.get('error'), '') or (_service_error if c['enabled'] else ''),
             'deferred': s.get('deferred', ''),
             'baseline': s.get('baseline', 'none'), 'running': bool(s.get('running')),
-            'notice': 'Это наблюдения каталога. Файлы не проверены и не переданы в Монитор.'}
+            'notice': 'Первый обход создаёт опись. Результат приёма изменений указан у каждого файла.'}
 
 
 def view(project, *, epoch, service_ready=True):
@@ -328,7 +335,8 @@ def configure(project, source, enabled, expected_revision, *, epoch, now=None, s
         if not c['auth_epoch']:
             raise WeeklyProblem('auth', 403)
         if changed_source:
-            state.update(last_success=None, latest_manifest=None, baseline='none')
+            state.pop('requested', None)
+            state.update(last_success=None, latest_manifest=None, baseline='none', intake={})
         state.update(auth_paused=False, error='', retry_after=None, running=None)
         bundle = {'schema': SCHEMA, 'project': project.strip(), 'project_scope': ns.project_scope(project),
                   'config': c, 'state': state}
@@ -471,9 +479,16 @@ def _merge(bundle, previous, manifest, now):
     old = {x['path']: x for x in previous['files']} if comparable else {}
     current = {x['path']: x for x in manifest['files']}
     events = []
+    prior = state.get('intake', {}) if comparable else {}
+    state['intake'] = {}
+    state.pop('requested', None)
     for path, item in current.items():
         kind = ('baseline' if not comparable else 'discovered' if path not in old else
                 'modified' if old[path]['sha256'] != item['sha256'] else '')
+        if kind in ('discovered', 'modified'):
+            state['intake'][path] = {'sha256': item['sha256'], 'result': ''}
+        elif path in prior:
+            state['intake'][path] = prior[path]
         if kind:
             events.append((kind, item))
     if comparable:
@@ -583,8 +598,48 @@ def _connections(epoch):
     return sorted(result)
 
 
-def run_due(*, epoch, now=None, clock=time.time, client_factory=None, stop=None, ready=lambda: True):
-    """At most one metadata traversal per pass; no native jobs/financial reads."""
+def request_check(project, source):
+    """A successful manual check can wake only the same enabled connection."""
+    with _locked(project) as folder:
+        bundle = _read(folder, project) if folder.exists() else None
+        if (bundle and bundle['config']['enabled'] and bundle['config']['source'] == source
+                and not bundle['state'].get('auth_paused')):
+            bundle['state']['requested'] = _now()
+            _write(folder/'connection.json', bundle)
+
+
+def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, client_factory, intake):
+    import developaid_contract_disk_auto as auto
+
+    @contextlib.contextmanager
+    def guard():
+        with _locked(project, storage=storage) as folder:
+            bundle = _read(folder, project)
+            if bundle and not _auth(bundle, project, epoch):
+                _write(folder/'connection.json', bundle)
+                raise Deferred('auth')
+            if (not bundle or revision != _revision(bundle) or not bundle['config']['enabled']
+                    or _cancelled(stop) or not ready()
+                    or manual_active() or bundle['state']['latest_manifest'] != ns.digest(manifest)):
+                raise Deferred('changed')
+            yield folder, bundle
+
+    with guard() as (_, bundle):
+        pending = {path for path, item in bundle['state']['intake'].items() if not item['result']}
+    if not pending:
+        return
+    with ns.namespace(project):
+        cut = dt.datetime.fromtimestamp(clock(), dt.timezone.utc).date().isoformat()
+        results = auto.process(project, manifest, pending, (client_factory or disk.Client)(), intake, cut, guard)
+    with guard() as (folder, bundle):
+        state = bundle['state']
+        for path, reason in results.items():
+            state['intake'][path]['result'] = reason[:600]
+        _write(folder/'connection.json', bundle)
+
+
+def run_due(*, epoch, intake=None, now=None, clock=time.time, client_factory=None, stop=None, ready=lambda: True):
+    """Publish metadata first, then admit eligible changes under the same run lock."""
     clock = (lambda: _now(now)) if now is not None else clock
     instant = _now(clock())
     if not ready():
@@ -652,6 +707,17 @@ def run_due(*, epoch, now=None, clock=time.time, client_factory=None, stop=None,
                     raise WeeklyProblem('invalid')
                 published = _complete(project, revision, run_id, epoch=epoch, storage=storage, manifest=manifest,
                                       now=clock(), stop=stop, ready=ready)
+                if published and intake:
+                    if rpc is not None:
+                        rpc.close()
+                        rpc = None
+                    try:
+                        _receive(project, storage, revision, manifest, epoch, ready, stop, clock, client_factory, intake)
+                    except Deferred:
+                        return {'checked': 1, 'deferred': True}
+                    except Exception:
+                        # Unfinished entries remain due even after a process restart.
+                        return {'checked': 1, 'error': 'intake'}
                 return {'checked': int(bool(published))}
             except Deferred as exc:
                 _complete(project, revision, run_id, epoch=epoch, storage=storage, deferred=str(exc), now=clock())
@@ -671,7 +737,7 @@ _worker_stop = None
 _service_error = ''
 
 
-def start_worker(*, epoch, ready, client_factory=None, interval=DEFER):
+def start_worker(*, epoch, ready, intake=None, client_factory=None, interval=DEFER):
     global _worker_thread, _worker_stop
     if not ready():
         return False
@@ -684,7 +750,7 @@ def start_worker(*, epoch, ready, client_factory=None, interval=DEFER):
             while not event.is_set():
                 try:
                     if ready():
-                        run_due(epoch=epoch, client_factory=client_factory, stop=event, ready=ready)
+                        run_due(epoch=epoch, client_factory=client_factory, stop=event, ready=ready, intake=intake)
                     _service_error = ''
                 except Exception as exc:
                     _service_error = ERRORS.get(exc.code, ERRORS['storage']) if isinstance(exc, WeeklyProblem) else ERRORS['storage']
