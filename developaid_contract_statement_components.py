@@ -96,6 +96,11 @@ def event_id(act):
     period=['label',label] if label else None
     if period is None:
         return None
+    increment = source.get('reconciled_increment_cell')
+    if increment is not None:
+        if not isinstance(increment, str) or increment != source.get('quantity_cell'):
+            return None
+        period.extend(['reconciled_increment', increment])
     value = [source['file_sha256'],source['sheet'],source['row'],period,'work_and_material_components']
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
 

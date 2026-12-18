@@ -229,6 +229,69 @@ def _deferred_act_view(view):
     return True
 
 
+def _increment_columns(records, candidates):
+    """Split repeated month captions only for a single reconciled native sheet row."""
+    if (not any(len(group) > len(records) for group in candidates.values())
+            or len({r['provenance']['file_sha256'] for r in records}) != 1
+            or len({_place(r['view'])[1:] for r in records}) != 1):
+        return None
+    expected = None
+    for record in records:
+        raw = record.get('native')
+        if (not raw or raw.get('is_group') or raw.get('completed_amount_derivation')
+                or raw.get('undated_periods') or record['view'].get('future_periods_excluded')):
+            return None
+        row = _place(raw)[2]
+        used = set()
+        def cells(source, fields):
+            for field in fields:
+                cell = source.get(field)
+                if (not isinstance(cell, str) or not re.fullmatch(r'[A-Z]{1,3}' + str(row), cell)
+                        or cell in used):
+                    return False
+                used.add(cell)
+            return True
+        if not isinstance(row, int) or row <= 0 or not cells(
+                raw['source'], ('completed_quantity_cell', 'completed_amount_cell')):
+            return None
+        native = {}
+        for p in raw.get('periods') or []:
+            if all(p.get(k) is None for k in _FACTS):
+                continue
+            src = p.get('source') or {}
+            if (_place(p) != _place(raw) or not cells(src, ('quantity_cell', 'amount_cell'))
+                    or p.get('invalid_fields') or p.get('amount_split')
+                    or any(p.get(k) is not None for k in ('material_quantity', 'work_amount', 'material_amount'))
+                    or any((_number(p.get(k)) or 0) <= 0 for k in ('quantity', 'amount'))):
+                return None
+            native[src['quantity_cell']] = (src['amount_cell'], _period_key(p), _period_value(p))
+        for field in ('quantity', 'amount'):
+            total = _number(raw.get('completed_' + field))
+            if total is None or total != _number(record['view'].get('completed_' + field)):
+                return None
+            if abs(math.fsum(_number(v[2][_FACTS.index(field)]) for v in native.values()) - total) > 1e-6:
+                return None
+        visible = {}
+        for key, group in candidates.items():
+            for source, period in group:
+                if source is not record:
+                    continue
+                src = period.get('source') or {}
+                col = src.get('quantity_cell')
+                if (not isinstance(col, str) or col in visible or _place(period) != _place(raw) or period.get('amount_split') or period.get('invalid_fields')
+                        or native.get(col) != (src.get('amount_cell'), _period_key(period), _period_value(period))):
+                    return None
+                visible[col] = key
+        if native.keys() != visible.keys() or (expected is not None and expected != native):
+            return None
+        expected = native
+    split = {}
+    for key, group in candidates.items():
+        for record, period in group:
+            split.setdefault((*key, period['source']['quantity_cell']), []).append((record, period))
+    return split
+
+
 def _prepare_period(original, view):
     period = copy.deepcopy(original)
     # A positive component price and its explicit zero amount attest zero
@@ -319,6 +382,7 @@ def _source(ledger, view, originals):
               'identity': _identity(ledger, view)}
     # Tax qualifiers are source metadata, never a replacement for dated facts.
     if len(originals) == 1:
+        record['native'] = originals[0]
         for field in ('planned_amount_basis', 'completed_amount_basis'):
             record['view'].setdefault(field, originals[0].get(field, 'unspecified'))
     for field in _SCOPES:
@@ -488,7 +552,8 @@ def _project(records, cut, identity, identity_valid):
             problem('undated')
     result['undated_periods'] = undated
     selected = []
-    for key, observations in sorted(candidates.items()):
+    increments = _increment_columns(records, candidates) if not problems else None
+    for key, observations in sorted((increments or candidates).items()):
         days = [record['provenance']['source_date'] for record, _ in observations]
         if all(_day(day) for day in days):
             latest = max(days)
@@ -499,6 +564,10 @@ def _project(records, cut, identity, identity_valid):
             problem('provenance')
         values = {_period_value(period) for _, period in current}
         period = copy.deepcopy(current[0][1])
+        if increments and len(candidates[key[:3]]) > len(records):
+            # Preserve the reconciled column distinction through downstream
+            # statement deduplication. Never annotate a raw history source.
+            period['source']['reconciled_increment_cell'] = key[3]
         period['history_sources'] = _unique([
             dict(copy.deepcopy(record['provenance']), period=copy.deepcopy(observation))
             for record, observation in observations])
@@ -509,11 +578,15 @@ def _project(records, cut, identity, identity_valid):
             period['selected_source'] = None
         else:
             period['selected_source'] = copy.deepcopy(current[0][0]['provenance'])
-        if _number(period.get('amount')) is None or _number(period.get('quantity')) is None:
-            problem('period')
+        if _number(period.get("amount")) is None or _number(period.get("quantity")) is None:
+            problem("period")
         selected.append(period)
     last_end = None
+    prior_key = None
     for period in selected:  # candidates are already sorted by start/end/label.
+        if increments and _period_key(period) == prior_key:
+            continue
+        prior_key = _period_key(period)
         if last_end is not None and period['date_start'] <= last_end:
             problem('overlap')
         last_end = max(last_end or period['date_end'], period['date_end'])

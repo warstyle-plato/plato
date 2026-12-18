@@ -141,3 +141,31 @@ def test_the_card_plan_follows_confirmations_a_new_schedule_and_removal(card):
     assert current["planned"] == pytest.approx(4000 + 4000 + 3000 * 1 / 2)
     back = files.remove("Учебный", CONTRACT, sixth, cut="2026-02-04")["plan"]
     assert back["in_force"] == card and len(back["editions"]) == 1
+
+
+def test_daily_quantities_survive_confirmation_and_drive_the_edition_plan():
+    from tests.test_contract_documents_are_read_from_their_tables import _daily_chart
+
+    chart = _daily_chart()
+    work = chart["lines"][0]
+    position = dict(number="1", name=work["name"], quantity=2, unit=work["unit"],
+                    section=work["section"], amount=dict(total=100))
+    estimate = dict(positions=[position], scope="full")
+    proposed = links.propose(estimate, chart)
+    item, = proposed["positions"]
+    choice = choices.decide(item, chart, [work["code"]], None, "2025-08-31T00:00:00+00:00")
+    estimate["links"] = choices.apply(proposed, {item["key"]: choice}, chart)
+    result = plan.build([_edition("a", "2025-08-31", [estimate], schedule=chart)], "2025-09-02")
+    current, = result["editions"]
+    assert current["planned"] == 25 and current["months"][0]["planned"] == 100
+    assert result["assumption"] == plan.DAILY_SPLIT
+    line, = current["lines"]
+    for source in [work, line]:
+        assert [plan.done(source, D(f"2025-09-0{n}")) for n in (1, 2, 3)] == [.25, .25, 1]
+        assert plan.done(source, D("2025-09-02"), D("2025-09-02")) == 0
+        assert plan.done(source, D("2025-09-03"), D("2025-09-02")) == 1
+        assert plan.done(source, D("2025-09-03"), D("2025-09-04")) == 0
+        assert plan.done(source, D("2025-09-04"), D("2025-09-04")) == 1
+    for malformed in ({"quantity": 3}, {"daily_plan": {"2025-09-02": 1, "2025-09-03": 1}},
+                      {"daily_plan": {"2025-09-01": -1, "2025-09-03": 3}}):
+        assert plan.done({**line, **malformed}, D("2025-09-01")) == .5
