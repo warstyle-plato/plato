@@ -230,6 +230,11 @@ def test_fixed_official_transport_is_stubbed_and_not_reconstructed(tmp_path, mon
         status = 200
         headers = {'Content-Length':str(len(payload))}
         fp = SimpleNamespace(raw=SimpleNamespace(_sock=SimpleNamespace(settimeout=timeouts.append)))
+        def isclosed(self):
+            return self.tell() == len(payload)
+        def read1(self, size):
+            assert not self.isclosed()
+            return super().read1(size)
     def open(request, timeout):
         calls.append((request.full_url, timeout)); return Response(payload)
     monkeypatch.setattr(installer.urllib.request, 'build_opener',
