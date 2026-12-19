@@ -234,9 +234,11 @@ def _plan(project, cut, context, groups, read, source_context, selected_document
         raise PreparationChanged('Выбранный исходник не найден в действующем составе проекта.')
     if len(stale) > identity.MAX_FILES:
         raise files.ContractFilesProblem('Число документов превышает предел отдельного обновления.')
+    import developaid_contract_spreadsheet_acts as spreadsheet_acts
     guard = store.digest({'project_scope': store.project_scope(project), 'cut': cut,
         'reader': documents.READER_VERSION, 'gpr_reader': documents.GPR_READER_VERSION,
         'document_scope_version':contracts.DOCUMENT_SCOPE_VERSION,
+        'spreadsheet_act_reader': spreadsheet_acts.READER_VERSION,
         'relative_gpr_reader':documents.RELATIVE_GPR_READER_VERSION, 'decision_head': context.head,
         'gpr_read_observation_schema': gpr.READ_SCHEMA, 'gpr_read_observation_reader': gpr.READ_VERSION,
         'relative_start_condition_schema': relative_start.SCHEMA, 'relative_start_condition_reader': relative_start.VERSION,

@@ -399,14 +399,15 @@ class _Inventory:
                     for name in self._entries(card):
                         stem, suffix = os.path.splitext(name)
                         special = name in {'links.json', 'gpr-events.json'}
-                        if not special and suffix not in {'.json', '.pdf'}:
+                        if not special and suffix not in {'.json', '.pdf', '.xls', '.xlsx'}:
                             continue
                         if not special and not _HASH.fullmatch(stem):
                             _deny('unsupported_source_name', 409)
-                        cap = 4 * 1024 * 1024 if special else 20 * 1024 * 1024 if suffix == '.pdf' else 16 * 1024 * 1024
+                        is_original = suffix in {'.pdf', '.xls', '.xlsx'}
+                        cap = 4 * 1024 * 1024 if special else 20 * 1024 * 1024 if is_original else 16 * 1024 * 1024
                         self._file('project', card_path + '/' + name,
-                                   'document_binding' if special else 'document_original' if suffix == '.pdf' else 'document_record',
-                                   cap, card, name, name_sha=stem if suffix == '.pdf' else None)
+                                   'document_binding' if special else 'document_original' if is_original else 'document_record',
+                                   cap, card, name, name_sha=stem if is_original else None)
         self.members.sort(key=lambda member: (member.root, member.path))
         self.presence.sort(key=lambda entry: entry['path'])
         self.absent.sort(key=lambda entry: (entry['root'], entry['path']))
