@@ -515,10 +515,13 @@ class Publications:
 
     def prepare_due(self, projects, namespace_resolver, builder, now=None):
         """Called by the existing engine loop; installs no timer or thread."""
-        if not isinstance(projects, (list, tuple)) or len(projects) > self.max_selectors // 2:
-            raise PublishedProblem('capacity')
+        if not isinstance(projects, (list, tuple)):
+            raise PublishedProblem('invalid_context')
         if any(type(project) is not str or not project for project in projects):
             raise PublishedProblem('invalid_context')
+        # A long project list must not block existing selectors or projects
+        # that still fit. prepare() enforces the real limit under the metadata
+        # lock for each (project, period, namespace), including across workers.
         if now is None:
             now = dt.datetime.fromtimestamp(self._now(), ZoneInfo('Europe/Moscow'))
         slot, cut = weekly_slot(now)
