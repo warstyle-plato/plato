@@ -22,6 +22,9 @@ from zoneinfo import ZoneInfo
 
 SCHEMA = 'executive-publication-v1'
 MAX_ARTIFACT = 64 * 1024 * 1024
+# Committed retained bytes. Atomic replacement may temporarily retain one new
+# MAX_ARTIFACT-sized body in addition; it never deletes a referenced old body
+# before the replacement index is durable.
 MAX_BYTES = 256 * 1024 * 1024
 MAX_SELECTORS = 64
 MAX_ARTIFACTS = 256
@@ -257,17 +260,20 @@ class Publications:
         match = _SLOT.fullmatch(value) if type(value) is str else None
         return bool(match and _day(match[1]) and dt.date.fromisoformat(match[1]).weekday() == 0)
 
-    def _prune(self, data, now, reserve, *, new_artifact=True):
+    def _prune(self, data, now, reserve, *, new_artifact=True, protect=()):
+        """Plan a bounded retention transaction without deleting any files."""
         artifacts = data['artifacts']
         latest = {item[key] for item in data['selectors'].values()
                   for key in ('latest', 'last_complete') if item[key]}
-        protected = latest | {name for name, item in artifacts.items() if item['pinned_until'] > now}
+        protected = latest | set(protect) | {
+            name for name, item in artifacts.items() if item['pinned_until'] > now}
         with os.scandir(self.root) as iterator:
             files = []
             for entry in iterator:
                 files.append(entry)
                 if len(files) > 4096:
                     raise PublishedProblem('capacity')
+        orphans = []
         for item in files:
             basename = item.name.removesuffix('.published')
             artifact = item.name.endswith('.published') and _HASH.fullmatch(basename)
@@ -277,7 +283,7 @@ class Publications:
             if item.name.startswith('.write-') or (artifact and basename not in artifacts):
                 if not item.is_file(follow_symlinks=False):
                     raise PublishedProblem('storage_failed')
-                Path(item.path).unlink()
+                orphans.append(item.name)
         sizes = {}
         for name in artifacts:
             try:
@@ -291,14 +297,17 @@ class Publications:
         total = sum(sizes.values())
         candidates = sorted((name for name in artifacts if name not in protected),
                             key=lambda name: (artifacts[name]['used'], name))
+        retired = []
         for name in candidates:
-            if total + reserve <= self.max_bytes and len(artifacts) + int(new_artifact) <= MAX_ARTIFACTS:
+            if (total + reserve <= self.max_bytes
+                    and len(artifacts) - len(retired) + int(new_artifact) <= MAX_ARTIFACTS):
                 break
             total -= sizes[name]
-            (self.root / (name + '.published')).unlink(missing_ok=True)
-            del artifacts[name]
-        if total + reserve > self.max_bytes or len(artifacts) + int(new_artifact) > MAX_ARTIFACTS:
+            retired.append(name)
+        if (total + reserve > self.max_bytes
+                or len(artifacts) - len(retired) + int(new_artifact) > MAX_ARTIFACTS):
             raise PublishedProblem('capacity')
+        return retired, orphans
 
     def publish(self, params, value, *, quality='complete', failures=(), _slot=None):
         params = dict(self._params(params))
@@ -336,8 +345,15 @@ class Publications:
             previous = data['selectors'].get(key)
             if previous and previous['latest'] and now < data['artifacts'][previous['latest']]['created']:
                 raise PublishedProblem('clock_changed')
-            self._prune(data, now, 0 if sha in data['artifacts'] else len(raw),
-                        new_artifact=sha not in data['artifacts'])
+            retired, orphans = self._prune(
+                data, now, 0 if sha in data['artifacts'] else len(raw),
+                new_artifact=sha not in data['artifacts'], protect={sha})
+            # Only bodies already absent from the durable index are safe to
+            # remove before commit. This bounds scratch after a previous crash.
+            for name in orphans:
+                (self.root / name).unlink(missing_ok=True)
+            for name in retired:
+                del data['artifacts'][name]
             self._atomic(sha + '.published', raw)
             before = data['artifacts'].get(sha) or {}
             data['artifacts'][sha] = {'ref': ref, 'bytes': len(raw), 'created': now,
@@ -352,6 +368,14 @@ class Publications:
             if _slot is not None:
                 item.update(last_slot=_slot, last_error='')
             self._save(data)
+            # The index no longer names these unpinned historical bodies. A
+            # cleanup failure leaves only orphans, never dangling references;
+            # they must be removed before the next body allocation.
+            for name in retired:
+                try:
+                    (self.root / (name + '.published')).unlink(missing_ok=True)
+                except OSError:
+                    pass
         return ref
 
     def latest(self, project, period, namespace, date=None):
@@ -442,7 +466,11 @@ class Publications:
                     if item and item['latest']:
                         current = data['artifacts'][item['latest']]['ref']
                         scheduled_cut = (dt.date.fromisoformat(slot[7:]) - dt.timedelta(days=1)).isoformat()
-                        if item['last_slot'] >= slot or current['date'] >= scheduled_cut:
+                        scheduled_at = dt.datetime.combine(
+                            dt.date.fromisoformat(slot[7:]), dt.time(9),
+                            ZoneInfo('Europe/Moscow')).timestamp()
+                        if item['last_slot'] >= slot or (current['date'] >= scheduled_cut
+                                                        and current['built_at'] >= scheduled_at):
                             # A newer manual/catch-up output covers this slot;
                             # do not replace it with an older scheduled cut.
                             item['last_slot'] = max(item['last_slot'], slot)

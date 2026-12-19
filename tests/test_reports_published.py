@@ -221,6 +221,31 @@ def test_newer_manual_report_covers_old_weekly_slot_without_builder(publication)
     assert all(item['last_slot'] == 'weekly-2026-12-14' for item in data['selectors'].values())
 
 
+def test_sunday_manual_output_does_not_cover_monday_schedule_before_it_existed(publication):
+    store, clock = publication
+    sunday = dt.datetime(2026, 12, 20, 12, tzinfo=ZoneInfo('Europe/Moscow'))
+    monday = dt.datetime(2026, 12, 21, 9, 5, tzinfo=ZoneInfo('Europe/Moscow'))
+    clock[0] = sunday.timestamp()
+    for period in ('week', 'month'):
+        p = params(date='2026-12-20', period=period)
+        store.publish(p, value(p, 1))
+    # More Source can arrive late Sunday. A same-cut manual report built at
+    # Sunday noon must not suppress the scheduled Monday calculation.
+    clock[0] = monday.timestamp()
+    calls = []
+    def build(request):
+        calls.append(request)
+        return prepared(request, revision=2)
+    store.prepare_due(['Example'], lambda _: 'namespace-a', build, now=monday)
+    assert len(calls) == 2 and {item['date'] for item in calls} == {'2026-12-20'}
+    for period in ('week', 'month'):
+        ref = store.latest('Example', period, 'namespace-a')
+        assert ref['built_at'] == monday.timestamp()
+        assert store.read(ref, 'namespace-a')['revision'] == 2
+    store.prepare_due(['Example'], lambda _: 'namespace-a', build, now=monday)
+    assert len(calls) == 2
+
+
 def test_partial_is_explicit_and_finishes_slot_without_endless_retry(publication):
     store, _ = publication
     calls = []
@@ -303,6 +328,89 @@ def test_actual_corrupt_file_growth_counts_towards_disk_budget(publication):
         store.publish(params(), value(params(), 2))
     assert failure.value.code == 'capacity'
     assert store.latest('Example', 'week', 'namespace-a') == old
+
+
+def _pruning_case(tmp_path):
+    clock = [10000.]
+    store = Publications(tmp_path / 'pruning', clock=lambda: clock[0],
+                         max_artifact=4096, max_bytes=1000)
+    def minimal(day, blob=''):
+        p = params(project='Guard synthetic', date=day, namespace='guard-ns', producer='guard-producer')
+        return p, {key: p[key] for key in ('project', 'date', 'period')} | {'sections': {}, 'blob': blob}
+    old_params, old_value = minimal('2026-12-17')
+    old = store.publish(old_params, old_value)
+    clock[0] = 14000.
+    p, v = minimal('2026-12-18')
+    latest = store.publish(p, v)
+    clock[0] = 18000.
+    return store, clock, old, latest, minimal
+
+
+def test_capacity_refusal_never_deletes_history_named_by_unchanged_index(tmp_path):
+    store, _, old, latest, minimal = _pruning_case(tmp_path)
+    before_index = (store.root / 'index.json').read_bytes()
+    before_bodies = {path.name: path.read_bytes() for path in store.root.glob('*.published')}
+    p, v = minimal('2026-12-19', 'x' * 700)
+    with pytest.raises(PublishedProblem) as failure:
+        store.publish(p, v)
+    assert failure.value.code == 'capacity'
+    assert (store.root / 'index.json').read_bytes() == before_index
+    assert {path.name: path.read_bytes() for path in store.root.glob('*.published')} == before_bodies
+    assert store.latest('Guard synthetic', 'week', 'guard-ns') == latest
+    assert store.read(old, 'guard-ns')['date'] == '2026-12-17'
+
+
+def test_failed_pruning_index_commit_preserves_every_previous_reference(tmp_path, monkeypatch):
+    store, clock, old, latest, minimal = _pruning_case(tmp_path)
+    one = (store.root / (old['artifact'] + '.published')).stat().st_size
+    store.max_bytes = one * 2 + 200
+    before_index = (store.root / 'index.json').read_bytes()
+    before_bodies = {path.name: path.read_bytes() for path in store.root.glob('*.published')}
+    atomic = store._atomic
+    def refuse_pointer(name, raw):
+        if name == 'index.json':
+            assert old['artifact'] not in json.loads(raw)['artifacts']
+            raise OSError('synthetic pointer failure after retention was planned')
+        atomic(name, raw)
+    p, v = minimal('2026-12-19', 'x' * 100)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, '_atomic', refuse_pointer)
+        with pytest.raises(OSError):
+            store.publish(p, v)
+    assert (store.root / 'index.json').read_bytes() == before_index
+    for name, body in before_bodies.items():
+        assert (store.root / name).read_bytes() == body
+    assert store.latest('Guard synthetic', 'week', 'guard-ns') == latest
+    assert store.read(old, 'guard-ns')['date'] == '2026-12-17'
+    # One new unreferenced body is bounded scratch, not a dangling old reference.
+    assert len(list(store.root.glob('*.published'))) == 3
+
+
+def test_successful_pruning_commits_new_index_before_unlinking_old_history(tmp_path, monkeypatch):
+    store, _, old, latest, minimal = _pruning_case(tmp_path)
+    one = (store.root / (old['artifact'] + '.published')).stat().st_size
+    store.max_bytes = one * 2 + 200
+    atomic = store._atomic
+    ordering = []
+    def check_pointer(name, raw):
+        if name == 'index.json':
+            assert (store.root / (old['artifact'] + '.published')).exists()
+            assert old['artifact'] not in json.loads(raw)['artifacts']
+            ordering.append('planned-before-commit')
+        atomic(name, raw)
+        if name == 'index.json':
+            assert old['artifact'] not in json.loads((store.root / name).read_bytes())['artifacts']
+            assert (store.root / (old['artifact'] + '.published')).exists()
+            ordering.append('committed-before-unlink')
+    p, v = minimal('2026-12-19', 'x' * 100)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, '_atomic', check_pointer)
+        current = store.publish(p, v)
+    assert ordering == ['planned-before-commit', 'committed-before-unlink']
+    assert not (store.root / (old['artifact'] + '.published')).exists()
+    assert store.latest('Guard synthetic', 'week', 'guard-ns') == current
+    assert store.read(current, 'guard-ns')['blob'] == 'x' * 100
+    assert store.read(latest, 'guard-ns')['date'] == '2026-12-18'
 
 
 def test_oversized_or_nonfinite_output_does_not_move_latest(publication):
