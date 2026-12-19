@@ -254,7 +254,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post('/reports/api/snapshot', headers={'Origin': 'https://foreign.invalid'},
             json={'project': 'Generated', 'date': '2026-12-15', 'period': 'week'}).status_code, 403)
 
-    def test_cold_source_event_waits_for_viewer_then_refreshes_known_hot_project(self):
+    def test_source_event_fences_legacy_cache_without_automatic_rebuild(self):
         before = {str(path.relative_to(self.monitor_root)): path.read_bytes()
                   for path in self.monitor_root.rglob('*') if path.is_file()}
         events.notify_source_changed('generated')
@@ -265,17 +265,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.calls, 0)
         self.assertEqual({str(path.relative_to(self.monitor_root)): path.read_bytes()
                           for path in self.monitor_root.rglob('*') if path.is_file()}, before)
-        self.ready()
+        first = self.ready()
         self.assertEqual(self.calls, 1)
         (self.roots['Generated'] / 'baseline' / 'finance.xlsx').write_bytes(b'changed generated workbook')
         events.notify_source_changed('generated')
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            data = json.loads(index.read_text()) if index.exists() else {}
-            if self.calls == 2 and all(entry['state'] == 'ready' for entry in data.get('hot', {}).values()):
-                break
-            threading.Event().wait(.01)
-        self.assertEqual(self.calls, 2)
+        data = json.loads(index.read_text())
+        self.assertTrue(all(entry['state'] == 'error' for entry in data['hot'].values()))
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(self.client.post('/reports/api/result', json={'ticket': first['ticket']}).status_code, 409)
         self.ready()
         self.assertEqual(self.calls, 2)
 

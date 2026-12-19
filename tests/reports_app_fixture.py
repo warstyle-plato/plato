@@ -16,6 +16,7 @@ import developaid_reports_cache_events as events
 import developaid_reports_executive as executive
 import developaid_reports_market_jobs as market
 import developaid_reports_saved as saved
+from developaid_reports_preparation import WeeklyWorker
 
 
 @contextlib.contextmanager
@@ -25,6 +26,7 @@ def installed_reports_client(app, core, monkeypatch):
     routes = list(app.router.routes)
     absent = object()
     installed = getattr(app.state, '_reports_executive_installed', absent)
+    previous_weekly = getattr(app.state, '_reports_prepare_due', absent)
     previous_handler = events._handler, events._handler_pid
     workers, futures = [], []
     guard = threading.Lock()
@@ -36,7 +38,7 @@ def installed_reports_client(app, core, monkeypatch):
 
     def track_thread(worker, *args, **kwargs):
         owner = getattr(getattr(worker, '_target', None), '__self__', None)
-        if isinstance(owner, (saved.Cache, jobs.Store)) and owned_path(owner.root):
+        if isinstance(owner, (saved.Cache, jobs.Store, WeeklyWorker)) and owned_path(owner.root):
             # Record before another thread can observe a partially started worker.
             with guard:
                 result = start_thread(worker, *args, **kwargs)
@@ -109,4 +111,9 @@ def installed_reports_client(app, core, monkeypatch):
                     del app.state._reports_executive_installed
                 else:
                     app.state._reports_executive_installed = installed
+                if previous_weekly is absent:
+                    if hasattr(app.state, '_reports_prepare_due'):
+                        del app.state._reports_prepare_due
+                else:
+                    app.state._reports_prepare_due = previous_weekly
                 events._handler, events._handler_pid = previous_handler
