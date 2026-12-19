@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime as dt
+import json
 import logging
 import threading
 import time
@@ -30,6 +31,9 @@ import developaid_reports_source as saved_source
 import developaid_reports_market_jobs as market_jobs
 import developaid_reports_build_state as build_state
 import developaid_reports_timing as timing
+import developaid_reports_published as published
+import developaid_reports_published_transport as published_transport
+import developaid_reports_preparation as preparation
 from request_body import json_object
 
 PRIVATE = {'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
@@ -39,6 +43,23 @@ MARKET_WAIT_SECONDS = 40
 _MARKET_SLOTS = threading.BoundedSemaphore(2)
 _MARKET_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='reports-market')
 _LOG = logging.getLogger(__name__)
+
+
+class SnapshotStores:
+    """Reserved published tickets never fall back from live freshness errors."""
+    def __init__(self, live, publications):
+        self.live, self.publications = live, publications
+
+    def start(self, *args, **kwargs):
+        return self.live.start(*args, **kwargs)
+
+    def poll(self, ticket, owner, profile):
+        target = self.publications if ticket.startswith(published_transport.PREFIX) else self.live
+        return target.poll(ticket, owner, profile)
+
+    def reference(self, ticket, owner, profile):
+        target = self.publications if ticket.startswith(published_transport.PREFIX) else self.live
+        return target.reference(ticket, owner, profile)
 
 
 def _start_market(builder, project, *, lease_root=None):
@@ -102,6 +123,10 @@ class PrivateRoute(APIRoute):
                 response = JSONResponse({'detail': exc.detail, 'code': exc.code}, status_code=exc.status)
             except jobs.JobProblem as exc:
                 detail = (jobs.SOURCE_CHANGED_DETAIL if exc.code == 'source_changed' else
+                          'Сохранённый отчёт ещё не подготовлен. Его можно сформировать кнопкой обновления.'
+                          if exc.code == 'not_prepared' else
+                          'Отчёт уже обновляется. Сохранённый отчёт можно открыть.'
+                          if exc.code == 'refresh_busy' else
                           'Подготовка результатов прервалась. Обновите данные проекта.')
                 # A worker can record Source invalidation before this poll.
                 # Its generic stored-job status remains 500, but the public
@@ -162,14 +187,39 @@ def install(app, core) -> None:
                               finance_absent=sources.finance_absent(params))
     saved_core = saved.Cache(access.directory() / 'saved-core', capture=sources.capture,
                              normalize=sources.normalize, build=build_saved)
+    publications = published.Publications(access.directory() / 'published')
+
+    def publication_namespace(project):
+        try:
+            with identity_store.namespace(project):
+                root = identity_store.project_root(project)
+                if not root.is_dir():
+                    raise saved_source.Ineligible('source project removed')
+                return json.dumps(sources._identity(root), separators=(',', ':'))
+        except (identity_store.IdentityProblem, saved_source.Ineligible, OSError):
+            raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed') from None
+
+    def prepare_publication(value):
+        return preparation.build(sources, build_saved, value)
+
+    def publication_store():
+        return published_transport.Store(jobs.Store(access.directory() / 'published-jobs'),
+                                         publications, publication_namespace, prepare_publication)
+
+    weekly = preparation.WeeklyWorker(publications,
+                                    lambda: [item['project'] for item in project_list()],
+                                    publication_namespace, prepare_publication)
+    app.state._reports_prepare_due = weekly.tick
+
     def store():
         # Executive jobs contain tiny references only. Namespace/ledger checks
         # run in the closed wrapper outside the shared jobs lock, before and
         # after owner/context/ref recapture. Other native profiles keep their
         # original Store validator behavior.
         native = jobs.Store(access.directory() / 'jobs')
-        return saved_transport.Store(native, saved_core, sources,
+        live = saved_transport.Store(native, saved_core, sources,
                                      context_validator=ledgers.validate_snapshot_job_context)
+        return SnapshotStores(live, publication_store())
 
     @router.get('/api/session', include_in_schema=False)
     def session(request: Request):
@@ -354,6 +404,47 @@ def install(app, core) -> None:
         return JSONResponse(market_envelope(result, value['core_ticket'], binding),
                             status_code=202 if result['pending'] else 200)
 
+    def selected_project(project):
+        if type(project) is not str or project not in {item['project'] for item in project_list()}:
+            raise HTTPException(422, 'Выберите существующий проект Монитора.')
+
+    def selected_period(period):
+        if type(period) is not str or period not in {'week', 'month'}:
+            raise HTTPException(422, 'Выберите период сводки.')
+
+    @router.post('/api/prepared', include_in_schema=False)
+    async def prepared(request: Request):
+        same_origin(request)
+        identity = actor(request)
+        value = await payload(request, {'project', 'period'})
+        selected_project(value['project'])
+        selected_period(value['period'])
+        await run_in_threadpool(access.remember_project, identity, value['project'])
+        result = await run_in_threadpool(publication_store().open, identity['owner'],
+                                        value['project'], value['period'])
+        actor(request)
+        return JSONResponse(result, status_code=202 if result['pending'] else 200)
+
+    @router.post('/api/refresh', include_in_schema=False)
+    async def refresh_publication(request: Request):
+        same_origin(request)
+        identity = actor(request)
+        value = await payload(request, {'project', 'date', 'period'})
+        selected_project(value['project'])
+        selected_period(value['period'])
+        date = value['date']
+        if type(date) is not str:
+            raise HTTPException(422, 'Выберите дату обновления.')
+        try:
+            if dt.date.fromisoformat(date).isoformat() != date or date > today():
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(422, 'Выберите существующую дату не позднее сегодняшней.') from None
+        await run_in_threadpool(access.remember_project, identity, value['project'])
+        result = await run_in_threadpool(publication_store().refresh, identity['owner'], value)
+        actor(request)
+        return JSONResponse(result, status_code=202 if result['pending'] else 200)
+
     @router.post('/api/snapshot', include_in_schema=False)
     async def snapshot(request: Request):
         same_origin(request)
@@ -414,30 +505,16 @@ def install(app, core) -> None:
 
     commentary.install(router, core, actor, store, payload, same_origin, PROFILE)
     def source_changed(project):
-        # A Source write refreshes already requested reports, never admits an
-        # unrelated cold project. Building an unsolicited report can initialize
-        # authoritative read-side folders while another native consumer holds
-        # a strict Source pin. First viewer/startup retain their own admission.
-        saved_core.changed(project)
+        # Weekly publication owns background preparation. Legacy references
+        # are fenced here; only an explicit legacy request may rebuild them.
+        saved_core.invalidate(project)
     cache_events.install(source_changed)
-    # Resume persisted dirty hot contexts after a worker restart. No periodic
-    # scan, external timer or unbounded historical prebuilding is installed.
+    # Retire idle/orphaned work without warming every old viewer context.
+    # Published reports survive restarts independently of the live cache.
     try:
-        recent = saved_core.resume(producer=sources.producer())
-        warmed = set()
-        for previous in recent:
-            try:
-                current = sources.params({'project': previous['project'], 'date': today(), 'period': 'week'},
-                                         existing_only=True)
-                if current['namespace'] not in warmed:
-                    saved_core.admit(current)
-                    warmed.add(current['namespace'])
-            except Exception:
-                _LOG.warning('Saved executive report recent-project refresh unavailable')
+        saved_core.invalidate()
     except Exception:
-        # Derived cache trouble must not stop the ordinary site/legacy APIs at
-        # startup. Reads remain closed; no old artifact becomes current.
-        _LOG.warning('Saved executive report startup refresh unavailable')
+        _LOG.warning('Legacy executive report cache startup fencing unavailable')
     app.include_router(router)
     # Conditional routes work before and after the shared core starts, and
     # before the cabinet routes are attached later by the registry. Ordinary

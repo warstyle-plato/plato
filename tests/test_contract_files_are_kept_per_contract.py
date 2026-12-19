@@ -110,7 +110,7 @@ def test_a_scan_without_recognition_is_refused_with_the_reason(store, monkeypatc
     document.new_page().draw_rect(pymupdf.Rect(40, 40, 400, 400), fill=(0.5, 0.5, 0.5))
     with pytest.raises(files.ContractFilesProblem, match="скан"):
         files.store("Учебный", ROW, "скан.pdf", document.tobytes())
-    with pytest.raises(files.ContractFilesProblem, match="PDF"):
+    with pytest.raises(files.ContractFilesProblem, match="ZIP не читается или повреждён"):
         files.store("Учебный", ROW, "таблица.xlsx", b"PK\x03\x04")
 
 

@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 import developaid_management_report_jobs as jobs
 import developaid_monitor as monitor
 import developaid_monitor_ledgers as ledgers
+from developaid_reports_published_transport import is_ticket as published_ticket
 import developaid_reports_access as access
 import developaid_reports_finance as finance
 
@@ -144,7 +145,7 @@ def validate_context(context):
     keys = {'project', 'native', 'finance'}
     if (not isinstance(context, dict) or set(context) not in (keys, keys | {'snapshot_ticket'})
             or 'snapshot_ticket' in context and (type(context['snapshot_ticket']) is not str
-                or not jobs.TICKET.fullmatch(context['snapshot_ticket']))
+                or not (jobs.TICKET.fullmatch(context['snapshot_ticket']) or published_ticket(context['snapshot_ticket'])))
             or type(context['project']) is not str
             or not isinstance(context['native'], dict)
             or monitor._resolved_slug(context['project']) != (context.get('native') or {}).get('namespace')):

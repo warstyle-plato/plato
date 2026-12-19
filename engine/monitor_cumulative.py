@@ -112,6 +112,9 @@ class MonitorContractRegisterBuild(MonitorContractsBuild):
 class MonitorContractParseRefresh(MonitorContractsBuild):
     model_config = {'extra': 'forbid', 'strict': True}
     expected_guard: str = _CumulativeField(default='', pattern=r'^([0-9a-f]{64})?$')
+    raw_id: str = _CumulativeField(default='', pattern=r'^([0-9a-f]{64})?$')
+    document_sha256: str = _CumulativeField(default='', pattern=r'^([0-9a-f]{64})?$')
+    retry_scan_body: bool = _CumulativeField(default=False, strict=True)
 
 
 class MonitorContractsTerm(MonitorContractsBuild):
@@ -873,6 +876,8 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
     import developaid_contract_files as contract_files
     import developaid_contract_identity as contract_identity
     import developaid_contract_workforce as workforce
+    import pdf_ocr
+    import document_processing
     document_change_saved = False
     try:
         if operation.startswith('identity-'):
@@ -1076,12 +1081,19 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
             encoded["comparison_export"] = comparison_export.bind_snapshot(
                 payload["project"], payload["cut"], encoded.get("contract_id") or payload["contract_id"], encoded,
                 {key: (row or {}).get(key) or "" for key in ("contract", "contractor", "contract_date")})
+            import developaid_contract_scan_quote_export as scan_quote_export
+            encoded['source_review_export'] = scan_quote_export.bindings(
+                payload['project'], payload['cut'], encoded.get('contract_id') or payload['contract_id'],
+                encoded, {key: (row or {}).get(key) or '' for key in ('contract', 'contractor', 'contract_date')})
         return {"ok": True, **encoded}
     except workforce.SourceChanged as exc:
         return {'ok': False, 'status': 409, 'detail': ('Изменения сохранены. ' if document_change_saved else '')+str(exc),
                 **({'document_change_saved': True} if document_change_saved else {})}
     except ledgers.LedgerProblem as exc:
         return {"ok": False, "detail": str(exc), "files": exc.files}
+    except (pdf_ocr.BoundExceeded, document_processing.Expired) as exc:
+        return {'ok': False, 'status': 413 if isinstance(exc, pdf_ocr.BoundExceeded) else 504,
+                'detail': exc.public_message}
     except (contracts.ContractProblem, links.LinkProblem, contract_files.ContractFilesProblem,
             contract_identity.IdentityProblem) as exc:
         # These exception classes contain deliberate user-facing diagnostics.
@@ -1101,7 +1113,22 @@ _CUMULATIVE_SOURCE_WRITES = frozenset({
 
 def _monitor_cumulative_execute(operation: str, payload: dict, archive: bytes = b"") -> dict:
     if operation in _CUMULATIVE_SOURCE_WRITES:
-        return _monitor_cumulative_source_write(payload['project'], operation, payload, archive)
+        result = _monitor_cumulative_source_write(payload['project'], operation, payload, archive)
+        # Bind supplemental downloads to the sealed response, after source locks
+        # and notifications. No new read or change to the committed documents.
+        if (result.get('ok') and result.get('source_correction')
+                and result.get('gpr_export') and not result.get('comparison_export')):
+            import developaid_contract_gpr_export as gpr_export
+            result['gpr_export'] = gpr_export.bind_snapshot(
+                payload['project'], payload['cut'], result['contract_id'], result,
+                result['gpr_export'].get('label') or {})
+        if result.get('ok') and result.get('source_correction') and result.get('source_review_export'):
+            import developaid_contract_scan_quote_export as scan_quote_export
+            review = next(iter(result['source_review_export'].values()), {})
+            label = review.get('label') or (result.get('comparison_export') or {}).get('label') or {}
+            result['source_review_export'] = scan_quote_export.bindings(
+                payload['project'], payload['cut'], result['contract_id'], result, label)
+        return result
     if operation == 'documents':
         import developaid_contract_files as files
         before = files.observation_revision()
@@ -1409,6 +1436,8 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                         payload['actor'] = owner
                 elif operation == 'parse-refresh':
                     payload['expected_guard'] = req.expected_guard
+                    payload.update(raw_id=req.raw_id, document_sha256=req.document_sha256,
+                                   retry_scan_body=req.retry_scan_body)
                 elif operation == "documents":
                     payload["contract_id"] = req.contract_id
                 elif operation == "document-links":
@@ -1932,7 +1961,8 @@ def _monitor_contract_gpr_workbook(req, cached, private, *, card_seal=None):
     # Check after generation as well: an anchor/source change in another
     # worker cannot return an Excel of an obsolete card.
     comparison_export.require_current_sources(meta)
-    gpr_export.require_current_workforce(cached, req.project.strip())
+    if meta.get('mode') != 'source_review':
+        gpr_export.require_current_workforce(cached, req.project.strip())
     _monitor_contract_export_current(cached, card_seal)
     return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     headers={**private, 'Content-Disposition':
@@ -1983,7 +2013,7 @@ def _monitor_contract_comparison_xlsx(req, *, card_delivery=False):
             _monitor_contract_export_current(cached, seal)
             return Response(raw, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             headers={**private, "Content-Disposition":
-                                     f'attachment; filename="contract-plan-fact-{cut}.xlsx"'})
+                                     f'attachment; filename="contract-{"source-review" if meta.get("mode") == "source_review" else "plan-fact"}-{cut}.xlsx"'})
     except comparison_export.ExportProblem as exc:
         raise HTTPException(exc.status, str(exc), headers=private) from None
     except jobs.JobProblem as exc:

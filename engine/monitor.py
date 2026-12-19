@@ -1926,6 +1926,12 @@ def _mailing_loop() -> None:
         else:
             _MAILING_STATE["error"] = ""
         _MAILING_STATE["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            prepare_reports = getattr(app.state, '_reports_prepare_due', None)
+            if prepare_reports is not None:
+                prepare_reports()
+        except Exception:
+            logging.warning('Cannot enqueue scheduled executive publications')
         _time.sleep(120)
 
 

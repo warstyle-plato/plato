@@ -188,7 +188,7 @@ def test_plan_descriptors_reuse_exact_held_metadata_only(card,monkeypatch):
     monkeypatch.setattr(preparation.identity,'metadata_inventory',lambda *a,**k:inventory)
     context=SimpleNamespace(head='e'*64,active_events={pair:{'action':'correct_sources','payload':{
         'roles':{'price_raw_id':ROW['id']},'price_document_evidence':{'document_sha256':sha}}}})
-    guard,stale,_,details=preparation._plan(PROJECT,CUT,context,[(pair,True)],Held(),{'OWNED':'context'})
+    guard,stale,_,details=preparation._plan(PROJECT,CUT,context,[(pair,True,'correction')],Held(),{'OWNED':'context'})
     assert len(reads)==len(stale)==1 and len(guard)==64
     descriptor,=details['documents']
     assert descriptor['metadata_sha256']==pin and descriptor['reader']==18
