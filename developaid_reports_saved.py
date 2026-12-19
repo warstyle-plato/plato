@@ -300,6 +300,29 @@ class Cache:
             self._save(data)
             self._kick_locked()
 
+    def invalidate(self, project=None):
+        """Fence legacy references without scheduling an unsolicited rebuild.
+
+        Published reports have their own weekly preparation. An explicitly
+        running legacy build keeps its original invalidation/retry lifecycle;
+        idle contexts, including work orphaned by a restart, stay stopped until
+        another explicit legacy admission.
+        """
+        if not (self.root / 'index.json').is_file():
+            return
+        with self._locked():
+            lease = self._claim_run_locked()
+            try:
+                data = self._load()
+                for entry in data['hot'].values():
+                    entry['epoch'] += 1
+                    if entry['state'] != 'building' or lease is not None:
+                        entry.update(state='error', failure='source_changed', completed=entry['epoch'])
+                self._save(data)
+            finally:
+                if lease is not None:
+                    lease.close()
+
     def resume(self, *, producer=None):
         """Native startup continuation. A kernel lease, never a TTL, owns work."""
         with self._locked():

@@ -36,6 +36,7 @@
   let activeRequest;
   let expiryTimer;
   let requestedContext;
+  let lastLoadRefresh = false;
   let financeRequest;
   let financeRequestEpoch = 0;
   let financeBlobUrl;
@@ -596,10 +597,11 @@
       const option = document.createElement('option'); option.value = item.project; option.textContent = item.project;
       $('reportsProject').append(option);
     }
+    $('reportsDate').max = data.today;
     if (reuse) $('reportsProject').value = previousProject;
     else {
       $('reportsProject').value = typeof data.selected_project === 'string' && projects.some((item) => item.project === data.selected_project) ? data.selected_project : '';
-      $('reportsDate').value = ''; $('reportsDate').max = data.today; $('reportsPeriod').value = 'week';
+      $('reportsDate').value = data.today; $('reportsDate').max = data.today; $('reportsPeriod').value = 'week';
     }
     $('reportsBoot').hidden = true;
     $('reportsLogin').hidden = true;
@@ -614,6 +616,7 @@
     selectSection(section, {finance: financeView});
     scheduleHeartbeat();
     $('reportsLoad').disabled = !projects.length;
+    $('reportsRebuild').disabled = !projects.length;
     if (!projects.length) { $('reportsContextMessage').textContent = 'Пока нет доступных проектов для просмотра.'; return; }
   }
   async function checkSession({block = false, explicit = false} = {}) {
@@ -1067,7 +1070,13 @@
       $('reportsPanel-budget').querySelector('#budget-section-overview:not(:disabled)')?.click();
     }
     const built = typeof data.built_at === 'number' ? new Date(data.built_at < 1e12 ? data.built_at * 1000 : data.built_at) : new Date(data.built_at);
-    $('reportsFreshness').textContent = Number.isFinite(built.getTime()) ? 'Собрано ' + new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'}).format(built) + ' · Москва' : 'Результаты загружены';
+    const stored = bundle.publication;
+    const cut = /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date.split('-').reverse().join('.') : '';
+    const builtText = Number.isFinite(built.getTime()) ? 'Собрано ' + new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'}).format(built) + ' · Москва' : 'Результаты загружены';
+    $('reportsFreshness').textContent = stored
+      ? 'Сохранённый отчёт на ' + cut + '. ' + builtText + '. Для новых данных нажмите «Обновить на сегодня».'
+        + (stored.quality === 'partial' ? ' Часть данных не удалось подготовить. Ограничения указаны в разделах.' : '')
+      : builtText;
     setProgress(100);
     $('reportsLoading').hidden = true;
     $('reportsSectionHeading').hidden = false;
@@ -1077,25 +1086,68 @@
     $('reportsCommentaryButton').disabled = false;
     selectSection(section, {finance: financeView});
   }
-  async function loadCurrent(force = true) {
+  function replaceBundle(data) {
+    if (!bundle) { clearResults(); renderBundle(data); return; }
+    // Keep the actual old nodes and their listeners until the new view has
+    // rendered successfully. Cloning HTML would discard the working controls.
+    const previous = {bundle, section, financeView, financePresentation,
+      commentaryResult, commentarySnapshotTicket, title: document.title,
+      classes: document.documentElement.className};
+    const contents = new Set([...sections.keys()].map(content).concat([
+      $('reportsFinanceContent'), $('reportsFinanceSource'), $('reportsCommentaryItems'),
+    ]));
+    const saved = [];
+    const remember = (node) => {
+      saved.push({node, attributes: [...node.attributes].map(a => [a.name, a.value]), children: [...node.childNodes]});
+      if (!contents.has(node)) [...node.children].forEach(remember);
+    };
+    remember($('reportsWorkspace'));
+    remember($('reportsNavigation'));
+    for (const node of contents) node.replaceChildren();
+    financePresentation = {refresh() {}, cleanup() {}};
+    try {
+      clearResults();
+      renderBundle(data);
+    } catch (error) {
+      try { financePresentation.cleanup(); } catch (_) { /* Restore the old view even if cleanup failed. */ }
+      for (const {node, attributes, children} of saved) {
+        for (const attribute of [...node.attributes]) node.removeAttribute(attribute.name);
+        for (const [name, value] of attributes) node.setAttribute(name, value);
+        node.replaceChildren(...children);
+      }
+      ({bundle, section, financeView, financePresentation, commentaryResult, commentarySnapshotTicket} = previous);
+      document.title = previous.title;
+      document.documentElement.className = previous.classes;
+      throw error;
+    }
+    // The new view is committed. A retired observer cannot turn it back into
+    // an apparent refresh failure or discard the newly displayed report.
+    try { previous.financePresentation.cleanup(); } catch (_) { /* Retired view only. */ }
+  }
+  async function loadCurrent(refresh = false) {
     if (!authenticated || !authorized) return;
     const project = $('reportsProject').value;
     const date = $('reportsDate').value;
     const period = $('reportsPeriod').value;
-    const context = JSON.stringify([project, date, period]);
-    if (!force && requestedContext === context) return;
-    requestedContext = context;
+    const keepResults = refresh && bundle?.project === project && bundle?.period === period;
+    requestedContext = JSON.stringify([project, refresh ? date : 'published', period]);
+    lastLoadRefresh = refresh;
     const current = invalidate();
-    clearResults();
+    if (!keepResults) clearResults();
     $('reportsContextMessage').textContent = '';
-    if (!project || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !['week', 'month'].includes(period)) {
-      $('reportsContextMessage').textContent = 'Выберите проект, дату и период сводки.';
+    $('reportsContextMessage').classList.remove('is-notice');
+    if (!project || !['week', 'month'].includes(period) || (refresh && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+      $('reportsContextMessage').textContent = refresh ? 'Выберите проект, дату обновления и период сводки.' : 'Выберите проект и период сводки.';
       return;
     }
     const controller = new AbortController();
     activeRequest = controller;
     $('reportsContext').hidden = true;
     $('reportsLoading').hidden = false;
+    $('reportsLoadingTitle').textContent = refresh ? 'Обновляем отчёты проекта' : 'Открываем сохранённый отчёт';
+    $('reportsCancelLoading').textContent = keepResults ? 'Остаться в сохранённом отчёте' : 'Вернуться к параметрам';
+    $('reportsRefresh').disabled = true;
+    setProgress(null, refresh ? 'Запрашиваем обновление' : 'Открываем сохранённый отчёт');
     const started = Date.now();
     const updateElapsed = () => {
       if (current !== epoch || controller.signal.aborted) return;
@@ -1104,22 +1156,26 @@
     };
     updateElapsed();
     const elapsedTimer = setInterval(updateElapsed, 1000);
-    $('reportsLoadingMessage').textContent = 'Загружаем сохранённую сводку проекта. Рынок открывается отдельно.';
-    $('reportsResults').setAttribute('aria-busy', 'true');
+    $('reportsLoadingMessage').textContent = refresh
+      ? (keepResults ? 'Новая версия готовится отдельно. Сохранённый отчёт остаётся доступен.' : 'Сервер готовит новую версию отчёта на выбранную дату.')
+      : 'Новая сборка не запускается. Открываем готовую версию с её датой и источниками.';
+    const hardWait = refresh ? SNAPSHOT_HARD_WAIT_MS : 30000;
     const softDeadline = Date.now() + SNAPSHOT_SOFT_WAIT_MS;
-    const deadline = Date.now() + SNAPSHOT_HARD_WAIT_MS;
-    const timeoutMessage = 'Не удалось получить полную сводку за десять минут. Повторите загрузку позже или выберите другой период.';
+    const deadline = Date.now() + hardWait;
+    const timeoutMessage = refresh
+      ? 'Не удалось получить обновлённый отчёт за десять минут. Сохранённую версию можно открыть отдельно.'
+      : 'Не удалось открыть сохранённый отчёт. Повторите открытие; обновление автоматически не запускается.';
     let accepted = false;
     const updateWaitingMessage = (detail) => {
       if (current !== epoch || controller.signal.aborted) return;
-      if (Date.now() >= softDeadline) {
+      if (refresh && Date.now() >= softDeadline) {
         $('reportsLoadingMessage').textContent = accepted
-          ? 'Отчёт ещё готовится на сервере. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.'
-          : 'Сервер пока не подтвердил подготовку сводки. Можно продолжить ожидание или вернуться к параметрам.';
+          ? 'Новая версия ещё готовится на сервере. Сохранённый отчёт можно открыть, не дожидаясь обновления.'
+          : 'Сервер пока не подтвердил обновление. Сохранённый отчёт можно открыть отдельно.';
       } else if (typeof detail === 'string' && detail) $('reportsLoadingMessage').textContent = detail;
     };
-    const softTimer = setTimeout(updateWaitingMessage, SNAPSHOT_SOFT_WAIT_MS);
-    const timer = setTimeout(() => controller.abort(), SNAPSHOT_HARD_WAIT_MS);
+    const softTimer = refresh ? setTimeout(updateWaitingMessage, SNAPSHOT_SOFT_WAIT_MS) : undefined;
+    const timer = setTimeout(() => controller.abort(), hardWait);
     let stop;
     const interrupted = new Promise((resolve, reject) => {
       stop = () => reject(new DOMException('Aborted', 'AbortError'));
@@ -1129,16 +1185,15 @@
       if (Date.now() >= deadline || controller.signal.aborted) throw new Error(timeoutMessage);
     };
     try {
-      // Cancellation and the hard limit also settle an unresponsive transport.
-      // A late response still passes the epoch, deadline and completeness gates.
       await Promise.race([interrupted, (async () => {
-        let data = await api('snapshot', {body: {project, date, period}, signal: controller.signal});
+        const body = refresh ? {project, date, period} : {project, period};
+        let data = await api(refresh ? 'refresh' : 'prepared', {body, signal: controller.signal});
         if (current !== epoch) return;
         checkDeadline();
         const ticket = data.ticket;
-        if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил сборку отчётов. Повторите загрузку.');
+        if (typeof ticket !== 'string' || !ticket) throw new Error('Сервер не подтвердил запрос отчёта. Повторите открытие.');
         accepted = true;
-        setProgress(null, 'Сервер готовит отчёт');
+        setProgress(null, refresh ? 'Сервер готовит новую версию' : 'Открываем сохранённый отчёт');
         while (data.pending === true) {
           updateWaitingMessage(data.detail);
           await waitForResult(controller.signal);
@@ -1146,38 +1201,70 @@
           data = await api('result', {body: {ticket}, signal: controller.signal});
           if (current !== epoch) return;
           checkDeadline();
-          if (data.ticket !== ticket) throw new Error('Сборка не соответствует выбранному запросу. Повторите загрузку.');
+          if (data.ticket !== ticket) throw new Error('Отчёт не соответствует выбранному запросу. Повторите открытие.');
         }
-        if (data.pending !== false || data.ticket !== ticket || data.project !== project || data.date !== date || data.period !== period || !data.sections
-          || !Array.from(sections.keys()).every((key) => Object.prototype.hasOwnProperty.call(data.sections, key))) {
-          throw new Error('Сборка не соответствует выбранному проекту и дате. Повторите загрузку.');
+        const publication = data.publication;
+        if (data.pending !== false || data.ticket !== ticket || data.project !== project || data.period !== period
+          || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || (refresh && data.date !== date)
+          || !publication || Array.isArray(publication)
+          || !['date', 'built_at', 'quality', 'failures'].every((key) => Object.prototype.hasOwnProperty.call(publication, key))
+          || publication.date !== data.date || !['complete', 'partial'].includes(publication.quality)
+          || typeof publication.built_at !== 'number' || !Number.isFinite(publication.built_at)
+          || !data.sections || !Array.from(sections.keys()).every((key) => Object.prototype.hasOwnProperty.call(data.sections, key))) {
+          throw new Error('Отчёт не соответствует выбранному проекту, периоду или сохранённой дате. Повторите открытие.');
         }
         setProgress(null, 'Отображаем отчёт');
-        renderBundle(data);
+        cancelMarket();
+        replaceBundle(data);
       })()]);
     } catch (error) {
       if (current !== epoch) return;
       if (handleAccessFailure(error)) return;
-      clearResults();
-      $('reportsFailureMessage').textContent = controller.signal.aborted ? timeoutMessage : errorMessage(error);
-      $('reportsFailure').hidden = false;
+      const message = controller.signal.aborted ? timeoutMessage : errorMessage(error);
+      if (keepResults && bundle) {
+        $('reportsLoading').hidden = true;
+        $('reportsContextMessage').textContent = 'Обновление не завершено. Показан сохранённый отчёт. ' + message;
+      } else {
+        clearResults();
+        if (error.code === 'not_prepared') {
+          $('reportsContextMessage').classList.add('is-notice');
+          $('reportsContextMessage').textContent = 'Сохранённый отчёт ещё не подготовлен. Можно обновить его на выбранную дату.';
+        } else {
+          $('reportsFailureMessage').textContent = message;
+          $('reportsFailure').hidden = false;
+        }
+      }
     } finally {
       clearTimeout(softTimer);
       clearTimeout(timer);
       clearInterval(elapsedTimer);
       controller.signal.removeEventListener('abort', stop);
-      if (current === epoch) { activeRequest = undefined; $('reportsResults').removeAttribute('aria-busy'); }
+      if (current === epoch) {
+        activeRequest = undefined;
+        $('reportsResults').removeAttribute('aria-busy');
+        $('reportsRefresh').disabled = false;
+      }
     }
   }
-  $('reportsContext').addEventListener('submit', (event) => { event.preventDefault(); loadCurrent(); });
-  $('reportsRefresh').addEventListener('click', loadCurrent);
-  $('reportsRetry').addEventListener('click', loadCurrent);
+  $('reportsContext').addEventListener('submit', (event) => { event.preventDefault(); loadCurrent(false); });
+  $('reportsRebuild').addEventListener('click', () => loadCurrent(true));
+  $('reportsRefresh').querySelector('span').textContent = 'Обновить на сегодня';
+  $('reportsRefresh').setAttribute('aria-label', 'Обновить все отчёты проекта на сегодня');
+  $('reportsRefresh').addEventListener('click', () => { $('reportsDate').value = $('reportsDate').max; loadCurrent(true); });
+  $('reportsRetry').addEventListener('click', () => loadCurrent(lastLoadRefresh));
   $('reportsCancelLoading').addEventListener('click', () => {
     invalidate();
     requestedContext = undefined;
-    clearResults();
+    if (bundle) {
+      $('reportsLoading').hidden = true;
+      $('reportsContextMessage').textContent = 'Показан сохранённый отчёт. Новую версию можно открыть позднее.';
+      $('reportsContextMessage').classList.add('is-notice');
+      $('reportsRefresh').disabled = false;
+    } else {
+      clearResults();
+      $('reportsProject').focus();
+    }
     $('reportsResults').removeAttribute('aria-busy');
-    $('reportsProject').focus();
   });
   $('reportsCommentaryButton').addEventListener('click', requestCommentary);
   $('reportsCommentaryRetry').addEventListener('click', requestCommentary);

@@ -168,14 +168,14 @@ def _load_reports(page, expect, date, *, project=None, blank=True):
     expect(page.locator('#reportsResults')).to_be_hidden()
     expect(page.locator('#reportsNavigation')).to_be_hidden()
     if blank:
-        expect(page.locator('#reportsDate')).to_have_value('')
+        expect(page.locator('#reportsDate')).to_have_value('2026-10-18')
     chooser = page.locator('#reportsProject')
     if project:
         chooser.select_option(project)
     elif not chooser.input_value():
         chooser.select_option(index=1)
     page.locator('#reportsDate').fill(date)
-    page.get_by_role('button',name='Загрузить',exact=True).click()
+    page.get_by_role('button',name='Обновить на выбранную дату',exact=True).click()
     expect(page.locator('#reportsResults')).to_be_visible(timeout=20000)
     expect(page.locator('#reportsContext')).to_be_hidden()
     expect(page.locator('#reportsProgressText')).to_have_text('100%')
@@ -503,24 +503,24 @@ def test_mobile_pending_snapshot_can_be_cancelled_and_times_out(snapshot_app):
         page = browser.new_page(viewport={'width': 390, 'height': 844})
         _sign_in(page, base, expect)
         page.get_by_role('button', name='Сменить параметры', exact=True).click()
-        page.route('**/reports/api/snapshot', lambda route: route.fulfill(
+        page.route('**/reports/api/refresh', lambda route: route.fulfill(
             status=202, json={'pending': True, 'ticket': 'test-ticket'}))
         page.route('**/reports/api/result', lambda route: route.fulfill(
             status=202, json={'pending': True, 'ticket': 'test-ticket'}))
 
-        page.get_by_role('button', name='Загрузить', exact=True).click()
-        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
+        page.get_by_role('button', name='Обновить на выбранную дату', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит новую версию')
         page.get_by_role('button', name='Вернуться к параметрам', exact=True).click()
         expect(page.locator('#reportsContext')).to_be_visible()
         expect(page.locator('#reportsLoading')).to_be_hidden()
         expect(page.locator('#reportsNavigation')).to_be_hidden()
 
         page.clock.install()
-        page.get_by_role('button', name='Загрузить', exact=True).click()
-        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит отчёт')
+        page.get_by_role('button', name='Обновить на выбранную дату', exact=True).click()
+        expect(page.locator('#reportsProgressText')).to_have_text('Сервер готовит новую версию')
         page.clock.fast_forward(120001)
         expect(page.locator('#reportsLoadingMessage')).to_have_text(
-            'Отчёт ещё готовится на сервере. Сводка, ГПР, бюджет и продажи появятся вместе; рынок открывается отдельно.')
+            'Новая версия ещё готовится на сервере. Сохранённый отчёт можно открыть, не дожидаясь обновления.')
         expect(page.locator('#reportsFailure')).to_be_hidden()
         expect(page.locator('#reportsCancelLoading')).to_be_visible()
         page.clock.fast_forward(480000)

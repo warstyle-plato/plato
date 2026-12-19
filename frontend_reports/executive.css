@@ -68,8 +68,11 @@
 .executive-access-pending .executive-auth-actions { margin-top: 28px; }
 .executive-message { max-width: 650px; margin: 12px 0 0; color: #8d3528; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
 .executive-message:empty { display: none; }
+#reportsContextMessage.is-notice { color: var(--executive-muted); }
 .executive-context { display: grid; grid-template-columns: minmax(0, 1fr) 170px 180px; align-items: end; gap: 24px; margin: 0; padding: 28px 0; border-bottom: 1px solid var(--executive-line); }
 .executive-context > div { min-width: 0; }
+.executive-context .executive-context-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+.executive-context-note { grid-column: 1 / -1; margin: 0; color: var(--executive-muted); font-size: 12px; line-height: 1.7; }
 .executive-context .executive-project-field select { font-size: 18px; }
 .executive-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 40px 0 28px; }
 .executive-section-heading > div:first-child { min-width: 0; flex: 1; }
