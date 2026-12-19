@@ -29,6 +29,11 @@ _SECTIONS = frozenset({'report', 'gpr', 'budget', 'sales', 'market'})
 _PUBLIC_TICKET = re.compile(r'^p_([0-9a-f]{32})$')
 
 
+def is_ticket(value):
+    """Recognise the reserved selector shape; this never grants access."""
+    return type(value) is str and _PUBLIC_TICKET.fullmatch(value) is not None
+
+
 class NotPrepared(jobs.JobProblem):
     def __init__(self):
         super().__init__(404, 'Сохранённый отчёт ещё не подготовлен. Можно обновить его вручную.')
