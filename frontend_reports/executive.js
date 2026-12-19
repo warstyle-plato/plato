@@ -1086,6 +1086,44 @@
     $('reportsCommentaryButton').disabled = false;
     selectSection(section, {finance: financeView});
   }
+  function replaceBundle(data) {
+    if (!bundle) { clearResults(); renderBundle(data); return; }
+    // Keep the actual old nodes and their listeners until the new view has
+    // rendered successfully. Cloning HTML would discard the working controls.
+    const previous = {bundle, section, financeView, financePresentation,
+      commentaryResult, commentarySnapshotTicket, title: document.title,
+      classes: document.documentElement.className};
+    const contents = new Set([...sections.keys()].map(content).concat([
+      $('reportsFinanceContent'), $('reportsFinanceSource'), $('reportsCommentaryItems'),
+    ]));
+    const saved = [];
+    const remember = (node) => {
+      saved.push({node, attributes: [...node.attributes].map(a => [a.name, a.value]), children: [...node.childNodes]});
+      if (!contents.has(node)) [...node.children].forEach(remember);
+    };
+    remember($('reportsWorkspace'));
+    remember($('reportsNavigation'));
+    for (const node of contents) node.replaceChildren();
+    financePresentation = {refresh() {}, cleanup() {}};
+    try {
+      clearResults();
+      renderBundle(data);
+    } catch (error) {
+      try { financePresentation.cleanup(); } catch (_) { /* Restore the old view even if cleanup failed. */ }
+      for (const {node, attributes, children} of saved) {
+        for (const attribute of [...node.attributes]) node.removeAttribute(attribute.name);
+        for (const [name, value] of attributes) node.setAttribute(name, value);
+        node.replaceChildren(...children);
+      }
+      ({bundle, section, financeView, financePresentation, commentaryResult, commentarySnapshotTicket} = previous);
+      document.title = previous.title;
+      document.documentElement.className = previous.classes;
+      throw error;
+    }
+    // The new view is committed. A retired observer cannot turn it back into
+    // an apparent refresh failure or discard the newly displayed report.
+    try { previous.financePresentation.cleanup(); } catch (_) { /* Retired view only. */ }
+  }
   async function loadCurrent(refresh = false) {
     if (!authenticated || !authorized) return;
     const project = $('reportsProject').value;
@@ -1177,9 +1215,7 @@
         }
         setProgress(null, 'Отображаем отчёт');
         cancelMarket();
-        clearResults();
-        $('reportsContext').hidden = true;
-        renderBundle(data);
+        replaceBundle(data);
       })()]);
     } catch (error) {
       if (current !== epoch) return;

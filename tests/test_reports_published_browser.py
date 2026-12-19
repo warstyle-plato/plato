@@ -234,6 +234,29 @@ def test_revocation_removes_published_data(published_viewer):
     expect(page.locator('[data-published-section]')).to_have_count(0)
 
 
+def test_refresh_render_failure_restores_old_nodes_and_usable_navigation(published_viewer):
+    page, expect, state = published_viewer
+    open_report(page, expect)
+    page.evaluate("""() => {
+      window.__oldReportNode = document.querySelector('[data-published-section="report"]');
+      window.__oldReportNode.addEventListener('click', () => { window.__oldClicks = (window.__oldClicks || 0) + 1; });
+      window.setupReportsBudgetDashboard = () => { throw new TypeError('generated rendering failure'); };
+    }""")
+    page.locator('#reportsRefresh').click()
+    state['refresh_ready'] = True
+    page.clock.run_for(1201)
+    expect(page.locator('#reportsContextMessage')).to_contain_text('Обновление не завершено')
+    assert_old_report_stays(page, expect)
+    expect(page.locator('#reportsFreshness')).to_contain_text('14.12.2026')
+    assert page.evaluate('document.querySelector(\'[data-published-section="report"]\') === window.__oldReportNode')
+    page.locator('[data-published-section="report"]').click()
+    assert page.evaluate('window.__oldClicks') == 1
+    page.locator('#reportsNavigation a[data-section="gpr"]').click()
+    expect(page.locator('#reportsPanel-gpr')).to_be_visible()
+    expect(page.locator('[data-published-section="gpr"]')).to_have_text('stored · ' + A)
+    assert len(state['refreshes']) == 1
+
+
 @pytest.mark.parametrize('published_viewer', [{'broken': 'snapshot_on_open'}], indirect=True)
 def test_read_contract_rejects_an_implicit_snapshot_counterexample(published_viewer):
     page, expect, state = published_viewer
