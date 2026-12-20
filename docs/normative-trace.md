@@ -80,7 +80,7 @@ contracts_body_ocr_model.py | 0/0 |  | 1 | 12
 data/mo_market_price.csv | 0/0 |  | 0 | 57
 data/mo_vri_kd.csv | 0/0 |  | 0 | 56
 data/moscow_parking_k2.csv | 0/0 |  | 0 | 132
-data/normatives/registry.json | 0/0 |  | 0 | 2546
+data/normatives/registry.json | 0/0 |  | 0 | 2549
 data/upks_oks_quarters.csv.gz | 0/0 |  | 0 | 1
 desktop/windows/app.py | 0/0 |  | 0 | 26
 desktop/windows/smoke_profile.py | 0/0 |  | 0 | 11
@@ -303,7 +303,7 @@ engine/financing.py | 6/530 | 35, 38, 39, 53, 54, 55, 57, 58 | 17 | 41
 engine/glavapu.py | 5/225 | 27, 28, 29, 30, 35, 37, 43, 44 | 30 | 525
 engine/inputs.py | 0/429 | 22, 41, 42, 54, 75, 76, 77, 109 | 31 | 139
 engine/loan_term_pick.py | 0/0 |  | 8 | 52
-engine/mo_calc.py | 14/511 | 30, 31, 32, 33, 34, 35, 36, 37 | 14 | 165
+engine/mo_calc.py | 35/529 | 32, 33, 34, 35, 36, 37, 38, 39 | 14 | 167
 engine/monitor.py | 0/0 |  | 27 | 536
 engine/monitor_cumulative.py | 0/6 | 465, 467, 468, 469, 470, 473 | 5 | 805
 engine/monitor_native_bootstrap.py | 0/0 |  | 2 | 73
@@ -516,9 +516,9 @@ mpt_calculator.py | 2/218 | 66, 68, 70, 95, 96, 113, 115, 117 | 15 | 84
 mpt_extension.py | 0/0 |  | 3 | 296
 mpt_service.py | 0/0 |  | 0 | 60
 native_land_rent_book.py | 0/0 |  | 7 | 58
-normative_parameters.py | 0/0 |  | 5 | 261
-normative_sources.py | 0/0 |  | 0 | 15
-normatives_registry.py | 0/8 | 51, 52, 54, 79, 80, 876, 877, 881 | 38 | 846
+normative_parameters.py | 0/0 |  | 5 | 287
+normative_sources.py | 0/0 |  | 0 | 23
+normatives_registry.py | 0/8 | 51, 52, 54, 79, 80, 876, 877, 881 | 38 | 847
 office_results.py | 0/0 |  | 0 | 173
 office_workbook.py | 0/997 | 40, 43, 44, 45, 46, 47, 48, 49 | 13 | 492
 parking_norms.py | 0/216 | 76, 77, 78, 81, 82, 83, 84, 85 | 17 | 32

@@ -43,3 +43,20 @@ def moscow_rule(key, field, at):
         if moment and start <= moment and (chosen is model or row["effective_from"] > chosen["effective_from"]):
             chosen = row
     return dict(deepcopy(chosen), as_of=moment.isoformat() if moment else None)
+
+
+@lru_cache(maxsize=1)
+def _district_versions():
+    acts = json.loads(registry_path(Path(__file__).resolve().parent).read_text(encoding="utf-8"))
+    return tuple(dict(a["district_table"], start=a["effective_from"], act=a["id"])
+                 for a in acts if "district_table" in a)
+
+
+def district_edition(key, at, sha):
+    """Срок и отпечаток каждой таблицы независимы. Статус акта проверяется отдельно."""
+    rows = [r for r in _district_versions() if r["id"] == key and
+            date.fromisoformat(r["start"]) <= at and
+            (not r["through"] or at <= date.fromisoformat(r["through"]))]
+    if len(rows) != 1 or not sha or rows[0]["sha256"] != sha:
+        return None
+    return rows[0]["act"]

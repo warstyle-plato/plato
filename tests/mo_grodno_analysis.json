@@ -1,0 +1,10 @@
+{
+  "cadZU": {
+    "square": 0.5808
+  },
+  "cadQuarter": {
+    "quarter": "77:07:0008006",
+    "coeff_rent": 0.1161,
+    "base_cost_zh_high": 186939.25
+  }
+}

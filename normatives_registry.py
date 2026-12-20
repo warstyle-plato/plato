@@ -1785,6 +1785,8 @@ def _run_check(search: bool = False) -> dict[str, Any]:
         entries[entry_id] = entry
         was = old.get(entry_id) or {}
         checks[entry_id] = _probe(entry, was)
+        if entry_id == "mo-713-30" and entry.get("amendment_chain"):
+            checks[entry_id]["parking_proof"] = normative_parameters.parking_proof(entry)
         if search:
             # Два разных вопроса — два разных ответа рядом: «ссылка жива и не
             # переписана» и «что об акте пишут». Свести их в один результат

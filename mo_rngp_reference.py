@@ -168,7 +168,7 @@ PARKING_TEMPORARY_RATE = _rule(
                "жилого района",
     document=PP_774["document"],
     point_table="п. 5.12 Нормативов",
-    effective_from=PP_774["effective_from"],
+    effective_from="-".join(reversed(PP_774["in_force_since"].split("-"))).replace("-", "."),
     official_source=PP_774["official_source"],
     quote="Потребность расчетного населения в местах для временного хранения "
           "легковых автомобилей следует предусматривать из расчета не менее – "

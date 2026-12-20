@@ -26,6 +26,16 @@ def snapshot():
         data = json.loads(response.read(4_000_000))
     if not isinstance(data, dict):
         raise ValueError("Нет таблиц")
+    try:
+        request = urllib.request.Request("https://genplan.mos.ru/calc/api/analysis",
+            data=json.dumps({"mode":"zu", "cad_numbers":[MSK]}).encode(),
+            headers={"Content-Type":"application/json"})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            analysis = json.loads(response.read(4_000_000))
+        if analysis["cadQuarter"]["quarter"] == MSK.rsplit(":", 1)[0] and analysis["cadZU"]["square"] == .5808:
+            data["control_quarter"] = analysis["cadQuarter"]
+    except (OSError, KeyError, ValueError, TypeError):
+        pass  # Сбой геоданных не отменяет полученный снимок ставок.
     return data
 
 
@@ -120,10 +130,15 @@ def compare(core, data, at, checks=None):
         ("quarter_pi", "vri_base_cost_rub", 186939.25, "2024-08-27", "1963-ПП табл. 1 стр. 1161"),
         ("quarter_kr", "rent_coefficient", .1161, "2021-12-30", "2226-ПП табл. 2 стр. 1162")]:
         actual = norm.get(field)
-        add(key, field, actual, value if at >= since else None, basis,
-            detail="Эталон выпуска, требуется актуализация таблицы и проверка назначения")
-        if rows[-1]["status"] == MATCH:
+        column = "coeff_rent" if key == "quarter_kr" else "base_cost_zh_high"
+        current = data.get("control_quarter", {}).get(column)
+        valid = at >= since and type(current) in (int, float) and math.isfinite(current) and current > 0
+        add(key, field, actual, current if valid else value if at >= since else None, basis,
+            detail=f"Выпуск {value}, ответ /analysis {current if valid else 'не получен'}. Только этот квартал и функция.")
+        if not valid:
             rows[-1]["status"] = UNKNOWN
+        elif current != value:
+            rows[-1]["status"] = NEW
     price, doc, meta = cost(K1)
     if meta.get("docId") != "dgi-price-coefficient":
         price = None
@@ -329,6 +344,26 @@ def mo48_controls(core, at, pay, social):
                    status=UNKNOWN, confirmed=False)
 
 
+def parking_proof(entry):
+    """Сопоставить с прочитанным выпуском, не применять новые значения из сети."""
+    import hashlib
+    act = next((a for a in entry.get("amendment_chain", []) if a.get("parking_quote")), None)
+    if not act:
+        return {}
+    match = re.search(r"не менее — (\d+) автомобилей на 1000 человек", act["parking_quote"])
+    if not match:
+        return {}
+    for url in (act["file_url"].replace("http:", "https:"), act["mirror"]):
+        try:
+            with urllib.request.urlopen(url, timeout=15) as response:
+                body = response.read(12_000_000)
+            if body.startswith(b"%PDF-") and hashlib.sha256(body).hexdigest() == act["sha256"]:
+                return dict(rate=int(match[1]), source=url, published=act["published"])
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
 def regional(core, checks=None, at=None):
     import mo_rngp_reference as ref
     pay, social = solmanovo(core)
@@ -374,6 +409,18 @@ def regional(core, checks=None, at=None):
                          site=MO, status=(MATCH if actual == expected else NEW) if confirmed else UNKNOWN,
                          confirmed=confirmed and actual != expected,
                          detail=f'До проектного округления, эталон {rule["value"]} мест/1000 · {rule["official_source"]}'))
+    proof = (checks or {}).get("mo-713-30", {}).get("parking_proof") or {}
+    actual = social["parking"]["temporary_spaces"]
+    since = ref.PP_774["in_force_since"]
+    valid = (at and at >= since and proof.get("published") == since and (checks or {})["mo-713-30"].get("result") == "ok"
+             and proof.get("source") and type(proof.get("rate")) is int and proof["rate"] > 0
+             and social["population"] == 2335)
+    expected = math.ceil(2335 * proof["rate"] / 1000) if valid else None
+    rows.append(dict(id="mo_temp", label="МО, временное хранение, мест", site=MO,
+                     document=f"774-ПП, п. 5.12 с {since}", actual=actual, expected=expected,
+                     status=(MATCH if actual == expected else NEW) if valid else UNKNOWN,
+                     confirmed=bool(valid and actual != expected),
+                     detail=f"Базовый минимум для 2335 жителей, без снижений. {proof.get('source') or 'Выпуск не подтверждён'}"))
     rows.extend(mo48_controls(core, at, pay, social))
     return rows
 
