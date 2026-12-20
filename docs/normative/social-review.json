@@ -120,6 +120,24 @@
       "sha256": "0666c269b6ad4cd4379aaf5eb9e5a9cbdcb75ef87e320fae2ea65c72ce4b504d",
       "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/02/zhurnal-vestnik-moskvy-%E2%84%96-7.pdf#page=32"
     },
+    "622/28": {
+      "dates": "https://base.garant.ru/74626938/",
+      "edition": "11.09.2020 № 622/28, изменения в пп. 5.22 и 5.23",
+      "method": "Текст PDF на портале Правительства МО через поисковый индекс 20.12.2026. Прямой запрос вернул HTML Forbidden. Байтовая копия не получена.",
+      "url": "https://mosreg.ru/download/document/1080053",
+      "values": {
+        "clinic_site_min": 0.3,
+        "clinic_site_per_100": 0.1,
+        "clinic_urban": [
+          14.75,
+          3
+        ],
+        "pharmacy_range": [
+          60,
+          70
+        ]
+      }
+    },
     "713/30": {
       "edition": "2026-04-09",
       "sha256": "f0736a8a6cd0c44e78e251671d3278c4bcd0133a91e497be5e895fc7430d36e2",
@@ -155,6 +173,16 @@
       "sha256": "b18a9e87cee4e4eb01870c0b1756d8481a5379eb872956eb25ea8aece40c7be3",
       "text": "https://base.garant.ru/412931782/27125f41ccce45260deddbff2aa5f70a/",
       "url": "https://meganorm.ru/mega_doc/dop1/15/postanovlenie_pravitelstva_moskvy_ot_01_08_2017_N_497-pp_red/0/postanovlenie_pravitelstva_moskvy_ot_23_12_2015_N_945-pp_red.html"
+    },
+    "mytishchi": {
+      "adopted": "I24",
+      "file": "docs/reference/rngp_mo_200k_sqm_reference.xlsx",
+      "formula": "G24",
+      "kind": "Проектный пример Мытищ, не акт",
+      "label": "E24",
+      "sha256": "baefff8010d48ff3837272e6a81dfa839a85ab83ab4a218c145e2f4b0dc9d8d5",
+      "sheet": "соц",
+      "url": "https://github.com/warstyle-plato/plato/blob/5eeba0b0fab8d9753933331c44bd40e0745984c9/docs/reference/rngp_mo_200k_sqm_reference.xlsx"
     }
   },
   "groups": {
@@ -178,6 +206,7 @@
       "clause": "п. 5.22 пп. 1 абз. 3, № 60-ПП от 28.01.2025",
       "consumer": "engine/mo_calc.py:mo_social_program",
       "proof": [
+        "622/28",
         "60-ПП",
         "369-ПП"
       ],
@@ -216,11 +245,12 @@
       "clause": "п. 5.23 пп. 2, 6, № 622/28 от 11.09.2020",
       "consumer": "engine/mo_calc.py:mo_social_program",
       "proof": [
+        "622/28",
         "713/30",
         "369-ПП"
       ],
       "since": "2020-09-12",
-      "url": "https://mosoblpravo.ru/postanovlenie/2020/09/11/n-622-28/"
+      "url": "https://mosreg.ru/download/document/1080053"
     },
     "mo.mfc": {
       "act": "mo-713-30",
@@ -363,20 +393,20 @@
     "mo.clinic_site_ha": {
       "expected": 0.3,
       "group": "mo.medical",
-      "level": "reprint",
+      "level": "primary",
       "note": "Пп. 2, нижний предел на объект. 0,1 га на 100 посещений в смену, свыше 100 требуется отдельное здание"
     },
     "mo.clinic_visits_per_1000": {
       "expected": 17.75,
       "group": "mo.medical",
-      "level": "reprint",
+      "level": "primary",
       "note": "Пп. 2, городское поселение, взрослая 14,75 и детская 3. Для сельской амбулатории 20% общего норматива"
     },
     "mo.club_sqm_per_1000": {
       "expected": 15,
       "group": "mo.club",
       "level": "conflict",
-      "note": "В проекте 150. Подтвердить назначение пользовательского значения, не применять замену автоматически."
+      "note": "Модель 150 совпадает с формулой Мытищ, но расходится с подписью 15. Принятые 1200 м² не переносить в Солманово. Нужны классификация и задание."
     },
     "mo.fire_cars_per_1000": {
       "expected": 0.2,
@@ -585,7 +615,7 @@
     "mo.pharmacy_sqm": {
       "expected": 60,
       "group": "mo.medical",
-      "level": "reprint",
+      "level": "primary",
       "note": "Пп. 6, нижняя граница 60–70 м², городское поселение 10–12 тыс., сельское 6 тыс."
     },
     "mo.police_sqm": {
@@ -755,6 +785,42 @@
     "solmanovo": {
       "as_of": "2026-12-20",
       "cad": "50:20:0070312:8320",
+      "club": {
+        "legal_status": "рекомендация",
+        "model": [
+          150,
+          350.25,
+          350.25,
+          6,
+          448,
+          719.5,
+          7195,
+          6722.25
+        ],
+        "model_status": "неподтверждённое допущение",
+        "outputs": [
+          "rate",
+          "exact_sqm",
+          "reported_sqm",
+          "club_jobs",
+          "object_jobs",
+          "deficit",
+          "office_sqm",
+          "public_sqm"
+        ],
+        "recommendation": [
+          15,
+          35.025,
+          35.02,
+          1,
+          443,
+          724.5,
+          7245,
+          6407.02
+        ],
+        "since": "2025-01-29",
+        "type": "Учреждение клубного типа"
+      },
       "school": {
         "delta": 20,
         "minimum": 255,

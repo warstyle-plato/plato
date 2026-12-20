@@ -499,13 +499,25 @@ def regional(core, checks=None, at=None):
             ("mo.mfc", "МФЦ", "136-ПП, п. 5.23.1 с 19.02.2025")]:
         actual = next(r["gba_sqm"] for r in social["public_premises"] if r["label"] == label)
         # Потребность поселения и задание на проектирование не следуют из площади квартир.
-        covered = bool(at and at >= "2025-02-19" and calculated == baseline)
-        expected = baseline * 15 / 1000 if key == "mo.club" else 27
+        # Площадь клуба и МФЦ менялись в разные даты. Сверка не правит смету.
+        since = next(r["since"] for r in inventory() if r["id"] == key)
+        covered = bool(at and at >= since and calculated == baseline)
+        if key == "mo.club":
+            rate = 15  # независимый контроль № 60-ПП, проверяется по тексту в test_social_review
+            expected = baseline * rate / 1000
+            detail = (f'Модель {social["norms"]["club_sqm_per_1000"]:g} м²/1000. '
+                      'Подтвердить тип учреждения и задание для Солманова. ')
+            if covered:
+                detail += (f'Рекомендация {rate:g} м²/1000 расчётного населения. '
+                           'Формула Мытищ расходится с подписью. Ставка не изменена.')
+        else:
+            expected = 27
+            detail = ("Условно для поселения с 2335 жителями. Нужны население поселения, "
+                      "назначение и проверка действующей редакции. Начисление не изменено.")
         rows.append(dict(id=key, label=label + ", м²", site=MO, document=clause,
                          actual=actual, expected=expected if covered else None,
                          status=UNKNOWN, confirmed=False,
-                         detail="Условно для поселения с 2335 жителями. Нужны население поселения, "
-                                "назначение и проверка действующей редакции. Начисление не изменено."))
+                         detail=detail))
     rows.extend(mo48_controls(core, at, pay, social))
     return rows
 

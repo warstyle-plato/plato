@@ -516,7 +516,7 @@ mpt_calculator.py | 2/218 | 66, 68, 70, 95, 96, 113, 115, 117 | 15 | 84
 mpt_extension.py | 0/0 |  | 3 | 296
 mpt_service.py | 0/0 |  | 0 | 60
 native_land_rent_book.py | 0/0 |  | 7 | 58
-normative_parameters.py | 0/0 |  | 5 | 331
+normative_parameters.py | 0/0 |  | 5 | 339
 normative_sources.py | 0/0 |  | 0 | 23
 normatives_registry.py | 0/8 | 51, 52, 54, 79, 80, 876, 877, 881 | 38 | 847
 office_results.py | 0/0 |  | 0 | 173

@@ -20,7 +20,7 @@ def test_fixed_cohort():
     assert len(records) + len(review["pending"]) == 64
     assert {k for k, v in data["inputs"].items() if v[4] == "source-gap"} == set(review["pending"])
     assert Counter(v["level"] for v in records.values()) == {
-        "primary":40, "reprint":13, "conflict":1}
+        "primary":43, "reprint":10, "conflict":1}
     assert all(review["pending"].values())
     with pytest.raises(ValueError, match="mo.club_sqm_per_1000"):
         contract.accept(data)
@@ -130,3 +130,78 @@ def test_mozhaysky_moves_on_23_july_not_before():
     assert contract.district_education(site, "2025-07-23", 377) is None
     assert contract.district_education(site, "2025-07-23", 377, prior_materials=True) is None
     assert not core.district_zone_two("Можайский")
+
+
+def test_club_owner_book_formula_is_not_its_label():
+    import openpyxl
+    source = review["evidence"]["mytishchi"]
+    path = contract.ROOT / source["file"]
+    formulas = openpyxl.load_workbook(path, read_only=True)
+    cached = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        sheet = formulas[source["sheet"]]
+        values = cached[source["sheet"]]
+        assert sheet["C24"].value == "учреждения клубного типа"
+        assert sheet[source["label"]].value == "15 кв.м общ.пл"
+        assert sheet[source["formula"]].value == "=L2*0.15"
+        assert values["L2"].value == 7143
+        assert values["G24"].value == pytest.approx(7143 * .15)
+        assert values["G24"].value / 7143 * 1000 == pytest.approx(core.MO_NORMS_DEFAULT["club_sqm_per_1000"])
+        assert values[source["adopted"]].value == 1200
+        assert formulas["раб места"]["D12"].value == "=соц!I24"
+        assert cached["раб места"]["E12"].value == 20
+    finally:
+        formulas.close()
+        cached.close()
+
+
+def test_solmanovo_club_stress_does_not_overwrite_default():
+    from decimal import Decimal
+    card = review["sites"]["solmanovo"]["club"]
+    act = review["evidence"]["60-ПП"]
+    amendment = " ".join((contract.ROOT / act["file"]).read_text().split())
+    assert "в абзаце третьем подпункта 1 пункта 5.22 цифры «10-20» заменить цифрой «15»" in amendment
+    assert card["recommendation"][0] == records["mo.club_sqm_per_1000"]["expected"] == 15
+    original = core.mo_social_program(65361)
+    for name in ("model", "recommendation"):
+        rate = card[name][0]
+        s = original if name == "model" else core.mo_social_program(65361, {"club_sqm_per_1000": rate})
+        assert s["population"] == 2335
+        assert s["norms"]["club_sqm_per_1000"] == rate
+        exact = Decimal(s["population"] * rate) / 1000
+        club = next(r["gba_sqm"] for r in s["public_premises"] if r["label"] == "Учреждения клубного типа")
+        jobs = s["jobs"]
+        count = next(r["jobs"] for r in jobs["rows"] if r["label"] == "Досуговый центр")
+        assert count == math.ceil(exact / 60)
+        assert [rate, float(exact), club, count, jobs["from_objects"], jobs["deficit"],
+                s["office_sqm"], s["public_premises_sqm"]] == card[name]
+        for k in ("school", "parking", "budget_compensation"):
+            assert s[k] == original[k]
+    assert core.mo_social_program(65361) == original
+
+
+@pytest.mark.parametrize("day,club,mfc", [
+    (None,None,None), ("2025-01-28",None,None), ("2025-01-29",35.025,None),
+    ("2025-02-18",35.025,None), ("2025-02-19",35.025,27)])
+def test_club_and_mfc_have_separate_dates(day, club, mfc):
+    rows = {r["id"]: r for r in audit.regional(core, {}, day)}
+    for key, expected in (("mo.club",club), ("mo.mfc",mfc)):
+        assert rows[key]["expected"] == expected
+        assert rows[key]["status"] == audit.UNKNOWN and not rows[key]["confirmed"]
+    assert ("Рекомендация" in rows["mo.club"]["detail"]) == (club is not None)
+
+
+def test_medical_622_conditional_values():
+    data = review["evidence"]["622/28"]
+    assert data["url"] == review["groups"]["mo.medical"]["url"] == "https://mosreg.ru/download/document/1080053"
+    assert "622/28" in review["groups"]["mo.medical"]["proof"]
+    source = data["values"]
+    assert source["clinic_urban"] == [14.75, 3]
+    assert source["pharmacy_range"] == [60, 70]
+    assert source["clinic_site_per_100"] == .1
+    assert source["clinic_site_min"] == .3
+    for key, expected in [("clinic_visits_per_1000",sum(source["clinic_urban"])),
+                          ("clinic_site_ha",source["clinic_site_min"]),
+                          ("pharmacy_sqm",source["pharmacy_range"][0])]:
+        assert records["mo."+key]["level"] == "primary"
+        assert core.MO_NORMS_DEFAULT[key] == expected

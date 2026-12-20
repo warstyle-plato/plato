@@ -117,8 +117,8 @@
   "conflict": 1,
   "historical": 1,
   "model": 20,
-  "primary": 40,
-  "reprint": 13,
+  "primary": 43,
+  "reprint": 10,
   "source-gap": 10
  },
  "inputs": {
@@ -735,7 +735,7 @@
    "га",
    "mo",
    "mo.medical",
-   "reprint",
+   "primary",
    "2020-09-12"
   ],
   "mo.clinic_visits_per_1000": [
@@ -743,7 +743,7 @@
    "посещений/1000",
    "mo",
    "mo.medical",
-   "reprint",
+   "primary",
    "2020-09-12"
   ],
   "mo.club_sqm_per_1000": [
@@ -1143,7 +1143,7 @@
    "м²",
    "mo",
    "mo.medical",
-   "reprint",
+   "primary",
    "2020-09-12"
   ],
   "mo.police_sqm": [
@@ -3457,7 +3457,7 @@
    "model"
   ]
  },
- "review_sha256": "b7d6b39abb331658ea08bea9dcb7c6addddfcf2ad1a340973e1ef859de4ca403",
+ "review_sha256": "af85c3f6b8037ef99a07b7a396d9c634eec7ea7a7faf0cde9ad3a67099486094",
  "source_columns": [
   "act",
   "registry_url",
@@ -3503,7 +3503,7 @@
   ],
   "mo.medical": [
    "mo-713-30",
-   "https://mosoblpravo.ru/postanovlenie/2020/09/11/n-622-28/",
+   "https://mosreg.ru/download/document/1080053",
    "п. 5.23 пп. 2, 6, № 622/28 от 11.09.2020",
    "2020-09-12",
    "2026-12-20"
