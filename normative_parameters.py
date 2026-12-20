@@ -382,22 +382,30 @@ def mo_publications(entry):
 def parking_proof(entry):
     """Сопоставить с прочитанным выпуском, не применять новые значения из сети."""
     import hashlib
-    act = next((a for a in entry.get("amendment_chain", []) if a.get("parking_quote")), None)
-    if not act:
+    original = "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202607030006"
+    items = [a for a in entry.get("amendment_chain", []) if a.get("number") == "774-ПП"]
+    if len(items) != 1 or entry.get("id") != "mo-713-30":
         return {}
-    match = re.search(r"не менее — (\d+) автомобилей на 1000 человек", act["parking_quote"])
-    if not match:
+    act = items[0]
+    if (act.get("file_url") != original or act.get("act_date") != "02.07.2026"
+            or act.get("published") != "2026-07-03"
+            or not re.fullmatch(r"[0-9a-f]{64}", str(act.get("sha256", "")))):
         return {}
-    # По исходному URL доступен скан выпуска, HTTPS иногда отвечает 503.
-    # Независимо от транспорта принимаем только заранее сверенные байты.
-    for url in dict.fromkeys((act["file_url"].replace("http:", "https:"), act["file_url"], act["mirror"])):
+    match = re.search(r"не менее — (\d+) автомобилей на 1000 человек", act.get("parking_quote") or "")
+    if not match or match[1] != "30":
+        return {}
+    # Только выпуск № 774-ПП. При сетевой ошибке допустима другая копия.
+    # Получили неожиданные байты — прекратить проверку без подбора зеркала.
+    for url in (original.replace("http:", "https:"), original, "https://mosreg.ru/download/document/1363640"):
         try:
             with urllib.request.urlopen(url, timeout=15) as response:
-                body = response.read(12_000_000)
-            if body.startswith(b"%PDF-") and hashlib.sha256(body).hexdigest() == act["sha256"]:
-                return dict(rate=int(match[1]), source=url, published=act["published"])
+                body = response.read(12_000_001)
         except (OSError, ValueError):
             continue
+        if (len(body) > 12_000_000 or not body.startswith(b"%PDF-")
+                or hashlib.sha256(body).hexdigest() != act["sha256"]):
+            return {}
+        return dict(rate=int(match[1]), source=url, published=act["published"])
     return {}
 
 
