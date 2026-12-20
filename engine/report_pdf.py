@@ -1847,12 +1847,13 @@ def _build_developaid_pdf(payload: dict[str, Any]) -> bytes:
     _vri_base = _vri_src.get("vri_base_cost_rub")
     if _vri_spp > 0 and _vri_rent and _vri_base:
         story.append(P(
-            f"Плата за смену ВРИ — по формуле ГлавАПУ: СПП {_pdf_num(_vri_spp, 0)} м²"
+            (str(((inputs.get("_glavapu_import") or {}).get("source") or {}).get("date_label") or "") + " "
+            + f"Плата за смену ВРИ — по формуле ГлавАПУ: СПП {_pdf_num(_vri_spp, 0)} м²"
             f" × коэффициент аренды {_pdf_num(_vri_rent, 4)}"
             f" × базовая стоимость {_pdf_num(_vri_base, 0)} ₽/м² × k1 "
             f"{_vri_src.get('price_k1') or '(в исходной таблице не указан)'}."
             " Базовую стоимость город индексирует поквартально — расчёты разных"
-            " дат по одному участку могут отличаться на величину индексации.",
+            " дат по одному участку могут отличаться на величину индексации."),
             small))
     story.append(_PdfSection("summary"))
     # Удельная экономика проекта была только в книге и на странице, а в отчёте

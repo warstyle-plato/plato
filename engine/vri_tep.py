@@ -209,7 +209,7 @@ def vri_tep_quick(region: str, query: str,
                  district: str | None = None,
                  density_sqm_per_ha: float | None = None,
                  analysis: dict[str, Any] | None = None,
-                 rates_at: str = "",
+                 rates_at: str = "", replay: bool = False,
                  restrict_ha: float = 0.0) -> dict[str, Any]:
     """Кнопка бота «Посчитать ВРИ и ТЭП»: карточка + файл формата ГлавАПУ.
 
@@ -519,7 +519,7 @@ def vri_tep_quick(region: str, query: str,
         rent_coeff = _land_float(coeff.get("rent")) or 0.0
         base_cost = _land_float(coeff.get("base_cost_zh_high")) or 0.0
         fee = vri_manual_payment([{"type": "mkd", "spp_sqm": spp,
-                                   "base_cost_rub": base_cost}], rent_coeff, rates_at=rates_at)
+                                   "base_cost_rub": base_cost}], rent_coeff, rates_at=rates_at, replay=replay)
         vri_msk = fee["total_mln"]
         mm = None
         if k1 > 0 and k2 > 0 and apartments > 0:
@@ -653,7 +653,8 @@ def vri_tep_quick(region: str, query: str,
             ["Базовая стоимость МКД", coeff.get("base_cost_zh_high") or "", "руб/м²"],
             ["Источник расчёта ВРИ", "DevelopAid", "резерв"],
             ["Ценовой коэффициент k1", str(fee["price_k1"]), "коэфф."],
-            ["Дата расчёта ставок", fee["application_date"], ""],
+            ["Дата расчёта ставок", fee["as_of"], ""],
+            ["Основание даты ставок", fee["date_label"], ""],
             ["Методика", "Формулы калькулятора ГлавАПУ"
                          + ("" if vri_msk else "; плата за смену ВРИ — расчёт "
                                                "в мини-приложении")
@@ -728,7 +729,9 @@ def vri_tep_quick(region: str, query: str,
     filename = f"ВРИ_ТЭП_{safe}_{today}.xlsx"
     result_payload = {"card": card, "file": workbook, "filename": filename}
     if region != "mo":
-        result_payload["price_k1"] = fee["price_k1"]
+        result_payload.update(price_k1=fee["price_k1"], date_label=fee["date_label"],
+                              scenario=fee["scenario"], as_of=fee["as_of"])
+        result_payload["card"] += "\n" + fee["date_label"]
     # Второй файл — заполненный шаблон DevelopAid: формат, который бот сам
     # предлагает заполнить и загрузить, — его правят и возвращают в расчёт.
     try:

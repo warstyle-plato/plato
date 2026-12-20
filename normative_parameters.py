@@ -4,6 +4,7 @@ import html
 from pathlib import Path
 import json
 import math
+import re
 import urllib.request
 
 SNAPSHOT = "https://genplan.mos.ru/calc/api/npa/snapshot"
@@ -28,8 +29,8 @@ def snapshot():
     return data
 
 
-def grodno(core, at):
-    book = core.vri_tep_quick("msk", MSK, rates_at=at, analysis={
+def grodno(core, at, *, replay=False):
+    book = core.vri_tep_quick("msk", MSK, rates_at=at, replay=replay, analysis={
         "territory": {"area_ha": .5808, "district": "Можайский",
                       "cadastral_quarter": "77:07:0008006"},
         "coefficients": {"rail": .75, "business_outside_ttc": .7,
@@ -50,7 +51,34 @@ def solmanovo(core):
     return payment, core.mo_social_program(65361)
 
 
-def compare(core, data, at):
+DGI = "moscow-dgi-441-vri-index"
+PARK = "moscow-945-pp"
+
+
+def extract(key, text):
+    """Числа только из опознанного текста. Отпечаток страницы сам по себе их не подтверждает."""
+    text = " ".join(text.lower().split())
+    if key == DGI and re.search(r"29 октября 2026 г(?:ода|\.)? №\s*441\b", text):
+        values = re.findall(r"\b1\.\s+[^;]{0,170}?коэффициент изменения цен[^;]{0,120}?(\d+,\d{4})(?!\d)", text)
+        if len(values) == 1 and re.search(r"с 29 октября 2026", text):
+            return {"price": float(values[0].replace(",", "."))}
+    if key == "mo-1420-rngp" and "1420-пп" in text and "5.18" in text and "26 октября 2026" in text:
+        changes = re.findall(r"цифры [«\"]?(65|135)[»\"]? заменить цифрами [«\"]?(\d+)", text)
+        if len(changes) == 2 and {old for old, _ in changes} == {"65", "135"}:
+            return {"kindergarten" if old == "65" else "school": int(new) for old, new in changes}
+    if key == PARK and "2118-пп" in text and re.search(r"приложение\s+5\b", text):
+        values = re.findall(r"nп\s*=\s*s\s*/\s*\(\s*s[₁1]\s*[×x*]\s*(\d+,\d+)\s*\)\s*[×x*]\s*(\d+,\d+)", text)
+        if len(values) == 1:
+            return {"household": float(values[0][0].replace(",", ".")),
+                    "per_flat": float(values[0][1].replace(",", "."))}
+    return {}
+
+
+def compare(core, data, at, checks=None):
+    def evidence(key):
+        probe = (checks or {}).get(key, {})
+        return probe.get("parameters", {}) if probe.get("result") == "ok" else {}
+
     rows = []
     def add(key, label, actual, expected, doc, site=MSK, *, detail="", verified=False):
         status = UNKNOWN if expected is None or actual is None else MATCH if actual == expected else NEW
@@ -81,6 +109,7 @@ def compare(core, data, at):
                      if e["effective_from"] == meta.get("effectiveFrom")
                      and e["value"] == price and e["act"] == meta.get("actNumber")
                      and meta.get("clause") == e["clause"] and e.get("reviewed")), None)
+    confirmed_price = bool(reviewed and evidence(DGI).get("price") == price)
     base = 20328 * .1161 * 186939.25 / 1e6
     for right, divisor_key, label in [
         ("ownership", "denominator_own", "ВРИ, собственность"),
@@ -102,7 +131,9 @@ def compare(core, data, at):
             if expected and actual is not None:
                 detail += f", Δ {expected - actual:+.3f} млн ₽"
             add(right + path, label + " " + path + ", млн ₽", actual, expected,
-                "ДГИ " + doc, detail=detail, verified=bool(reviewed and divisor == fee["land_right_divisor"]))
+                "ДГИ " + doc, detail=detail, verified=bool(confirmed_price and divisor == fee["land_right_divisor"]))
+            if not confirmed_price:
+                rows[-1].update(status=UNKNOWN, detail=detail + " · нет двух согласованных источников")
             if not reviewed and price and actual is not None:
                 rows[-1].update(status=NEW, candidate=dict(price_k1=price, number=meta["actNumber"],
                     effective_from=meta["effectiveFrom"], clause=meta["clause"],
@@ -136,6 +167,18 @@ def compare(core, data, at):
              if parking.get("on_site_vpp") else None, 1098 * .75 * .7)]:
         add(key, label, norm.get(key), math.ceil(rate * count) if rate and count else None,
             "945-ПП прил. 5, 6", detail="Гродненская, встроенные помещения")
+        if key == "parking_permanent":
+            proof = evidence(PARK)
+            row = rows[-1]
+            row.update(document="945-ПП прил. 5, 2118-ПП с 2026-08-05",
+                       detail=f"Гродненская · D {rate}, размер домохозяйства {parking.get('permanent_residents_per_flat')}")
+            if (not rate or not count or proof.get("per_flat") != rate
+                    or proof.get("household") != parking.get("permanent_residents_per_flat")
+                    or at < "2026-08-05"):
+                row.update(status=UNKNOWN)
+            elif row["status"] == NEW:
+                row.update(confirmed=True)
+
     import mpt_calculator
     quarter = mpt_calculator.quarter_of(date.fromisoformat(at))
     index, index_doc, _ = cost("depr_index_last_month")
@@ -146,9 +189,10 @@ def compare(core, data, at):
     return rows
 
 
-def regional(core):
+def regional(core, checks=None, at=None):
+    import mo_rngp_reference as ref
     pay, social = solmanovo(core)
-    return [dict(id=key, label=label, actual=value, expected=None, document=basis,
+    rows = [dict(id=key, label=label, actual=value, expected=None, document=basis,
                  site=MO, status=UNKNOWN, confirmed=False, detail=detail)
             for key, label, value, basis, detail in [
         ("mo26", "2.6 → 2.6, млн ₽", pay["payment_used_mln"], "1745-ПП п. 4.8",
@@ -161,6 +205,25 @@ def regional(core):
          "713/30 п. 5.18", "нет живой сверки"),
         ("mo_park", "постоянные / временные", [social["parking"][k + "_spaces"] for k in ("permanent", "temporary")],
          "713/30 п. 5.12", "нет живой сверки")]]
+
+
+    # Локальный первичный текст даёт эталон без зависимости от файлов движка.
+    # Доступность ссылки без прочитанной редакции недостаточна для подтверждения.
+    population = math.ceil(65361 / ref.LAND_POPULATION_PER_FLAT_AREA["value"])
+    for key, rule in [("kindergarten", ref.SOCIAL_KINDERGARTEN_PLACES),
+                      ("school", ref.SOCIAL_SCHOOL_PLACES)]:
+        actual = social[key]["required_places"]
+        expected = round(population * rule["value"] / 1000, 3)
+        proof = (checks or {}).get("mo-1420-rngp", {})
+        confirmed = bool(at and at >= ref.PP_1420["in_force_since"] and proof.get("result") == "ok"
+                         and proof.get("parameters", {}).get(key) == rule["value"]
+                         and social["population"] == population)
+        rows.append(dict(id="mo_" + key, label="Потребность МО · " + key + ", мест",
+                         actual=actual, expected=expected, document="1420-ПП с 26.10.2026, п. 5.18",
+                         site=MO, status=(MATCH if actual == expected else NEW) if confirmed else UNKNOWN,
+                         confirmed=confirmed and actual != expected,
+                         detail=f'До проектного округления, эталон {rule["value"]} мест/1000 · {rule["official_source"]}'))
+    return rows
 
 
 def identity(entry):
@@ -185,7 +248,7 @@ def run(core, previous, now, entries=(), checks=None):
         if checks.get(e["id"], {}).get("result") != "ok"]
     report["without_numeric_probe"] = [e["id"] for e in entries
         if not e.get("price_k1") and e.get("impact") in ("money", "tep")]
-    for name, probe in [("Москва", lambda: compare(core, data, now[:10])), ("МО", lambda: regional(core))]:
+    for name, probe in [("Москва", lambda: compare(core, data, now[:10], checks)), ("МО", lambda: regional(core, checks, now[:10]))]:
         try:
             rows.extend(probe())
         except Exception as exc:
@@ -219,7 +282,8 @@ def run(core, previous, now, entries=(), checks=None):
                     message=f'{row["label"]} · {row["document"]} · {row["site"]}\n'
                             f'{row["actual"]} → {row["expected"]} · {row["detail"]}\n'
                             + ("На проверке " + row["pr"] if row.get("pr") else "Нужен PR")))
-            pending[key] = row
+            if row.get("confirmed") or not pending.get(key, {}).get("confirmed"):
+                pending[key] = row
     weekly = previous.get("weekly")
     if not weekly or datetime.fromisoformat(now) - datetime.fromisoformat(weekly) >= timedelta(days=7):
         unknown = [x["label"] for x in rows if x["status"] == UNKNOWN]
@@ -247,24 +311,62 @@ def render(report):
             + "".join("<p>" + line(row) + "</p>" for row in report.get("rows", [])) + "</details>")
 
 
+# Аудиторская модель, не предлагается движку для автоматического расчёта.
+# 362-ПП от 10.04.2020, приложение 7 к 273-ПП. Проценты роста и доля КС.
+APPENDIX7 = (("0", "5", ".015"), ("5.1", "10", ".025"),
+             ("10.1", "15", ".035"), ("15.1", "20", ".05"))
+
+
 def reconstruction_review(kind, area_before, area_after, *, gzk_spp=None,
                           cadastral_before=None, cadastral_after=None, appendix7_rate=None):
-    """Контроль 2886-ПП, без влияния на смету. Срп вводится из проверенной строки прил. 7."""
-    from decimal import Decimal
-    special = kind in {"hotel", "mkd"} and gzk_spp is not None
-    before, after = (Decimal(str(x)) for x in (gzk_spp if special else (area_before, area_after)))
-    if before <= 0 or after <= before:
-        return {"status": UNKNOWN}
-    if after * 100 > before * 120:
-        return {"status": "вне 2.1(1)"}
+    """593-ПП, приложение 1, п. 2.1(1). Не округлять прирост до десятых."""
+    from decimal import Decimal, InvalidOperation
+    special = kind in {"residential", "hotel", "mkd"} and gzk_spp is not None
     result = {"status": UNKNOWN, "branch": "Крнж" if special else "Крн",
               "basis": "СПП ГНС по ГЗК" if special else "площадь объекта",
               "rate_source": "273-ПП, приложение 7"}
-    if None in (cadastral_before, cadastral_after, appendix7_rate):
+    try:
+        before, after = (Decimal(str(x)) for x in (gzk_spp if special else (area_before, area_after)))
+        if not all(x.is_finite() for x in (before, after)) or before <= 0 or after <= before:
+            return result
+        growth = (after - before) * 100
+        if growth > before * 20:
+            return dict(result, status="вне 2.1(1)")
+        rate = next((Decimal(r) for lo, hi, r in APPENDIX7
+                     if before * Decimal(lo) <= growth <= before * Decimal(hi)), None)
+        if rate is None:
+            return dict(result, reason="зазор в таблице")
+        if appendix7_rate is not None and Decimal(str(appendix7_rate)) != rate:
+            return dict(result, reason="ставка расходится с таблицей")
+        result["rate"] = rate
+        old, new = (Decimal(str(x)) for x in (cadastral_before, cadastral_after))
+        if not all(x.is_finite() for x in (old, new)) or new <= old or old < 0:
+            return result
+        g = (new - old) * Decimal("1.00001")
+        k = new * rate / g
+        return dict(result, scenario_rub=round((new - old) * k, 2))
+    except (TypeError, ValueError, InvalidOperation):
         return result
-    old, new, rate = (Decimal(str(x)) for x in (cadastral_before, cadastral_after, appendix7_rate))
-    if new <= old or old < 0 or not 0 < rate <= 1:
-        return result
-    g = (new - old) * Decimal("1.00001")
-    k = new * rate / g
-    return dict(result, scenario_rub=round((new - old) * k, 2))
+
+
+def lease_area_review(residential, integrated, other_use):
+    """273-ПП пп. 3.2.1, 3.7.1.1. Раздельно переданные площади, м²."""
+    if any(not isinstance(x, (float, int)) or not math.isfinite(x) or x < 0
+           for x in (residential, integrated, other_use)):
+        return None
+    return residential + integrated
+
+
+def deferral_review(*, received, signed, authority, agreement, years, use, approved, mkd):
+    """2821-ПП. Факты для сверки пп. 1–3, без изменения графика платежей."""
+    if not signed or not received or not approved or not mkd:
+        return UNKNOWN
+    if authority not in {"ДИПП", "ДГП"} or agreement not in {"МПТ", "инфраструктурный"}:
+        return UNKNOWN
+    if not 0 < years <= 6 or use in {"hotel", "industrial", "integrated_logistics", "culture"}:
+        return UNKNOWN
+    if not use or date.fromisoformat(received).year != 2026 or date.fromisoformat(signed) < date.fromisoformat(received):
+        return UNKNOWN
+    if signed < "2026-10-16":
+        return "право обратиться за изменением условий"
+    return {"defer_from": received, "refund_before_signature": False}

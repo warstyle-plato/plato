@@ -1797,9 +1797,9 @@
     "short_name": "593-ПП — порядок платы за смену ВРИ",
     "adopted_at": "2013-09-10",
     "effective_from": "2013-09-10",
-    "current_as_of": "2026-10-25",
-    "latest_amendment": "Действует редакция с 07.04.2026 — последний акт ПП Москвы от 25.03.2026 № 812-ПП; до него 06.03.2026 № 425-ПП и 09.02.2026 № 129-ПП. Приложение 2 (перечень объектов, при строительстве которых плата не взимается) — в ред. 233-ПП с изменениями 07.07.2025 № 1587-ПП.",
-    "status": "verified",
+    "current_as_of": "2026-12-20",
+    "latest_amendment": "После редакции 812-ПП проверить применимость 2821-ПП и 2886-ПП. 2958-ПП от 03.11.2026 вступает в силу 01.03.2027.",
+    "status": "review_required",
     "source_url": "https://www.rnk.ru/npd/doc/docid/537940232/modid/80",
     "source_label": "Консолидированный текст 593-ПП в ред. с 07.04.2026 (812-ПП) — база «Кодекс» (rnk.ru), прочитан 16.10.2026",
     "watch_terms": [
@@ -1950,9 +1950,9 @@
     "short_name": "273-ПП — ставки аренды земли",
     "adopted_at": "2006-04-25",
     "effective_from": "2006-04-25",
-    "current_as_of": "2026-10-25",
-    "latest_amendment": "Действует редакция с 07.04.2026 — последний акт ПП Москвы от 25.03.2026 № 812-ПП (тем же актом правится 593-ПП).",
-    "status": "verified",
+    "current_as_of": "2026-12-20",
+    "latest_amendment": "После редакции 812-ПП проверить применимость 2821-ПП и 2886-ПП. 2958-ПП от 03.11.2026 вступает в силу 01.03.2027. Для аренды также 3123-ПП и 3283-ПП.",
+    "status": "review_required",
     "source_url": "https://www.rnk.ru/npd/doc/docid/3665449/modid/80",
     "source_label": "Консолидированный текст 273-ПП в ред. с 07.04.2026 (812-ПП) — база «Кодекс» (rnk.ru), прочитан 16.10.2026",
     "watch_terms": [
@@ -1984,7 +1984,14 @@
     "act_page_url": "https://www.mos.ru/authority/documents/doc/23721220/",
     "act_page_label": "Карточка документа на mos.ru",
     "amendment_history": [
-      "25.03.2026 № 812-ПП"
+      "25.03.2026 № 812-ПП",
+      "10.04.2020 № 362-ПП",
+      "06.03.2026 № 425-ПП",
+      "16.10.2026 № 2821-ПП",
+      "27.10.2026 № 2886-ПП",
+      "03.11.2026 № 2958-ПП",
+      "19.11.2026 № 3123-ПП",
+      "04.12.2026 № 3283-ПП"
     ],
     "amendment_chain": [
       {
@@ -1993,9 +2000,58 @@
         "status": "в цепочке, содержание не разобрано; с 07.04.2026 действующая редакция",
         "known_from": "сверка по базе «Кодекс» (rnk.ru) 16.10.2026",
         "note": "тем же актом правится 593-ПП"
+      },
+      {
+        "number": "362-ПП",
+        "act_date": "10.04.2020",
+        "known_from": "https://docs.cntd.ru/document/564644472",
+        "status": "сверка приложения 7",
+        "note": "Приложение 7. См. normative_parameters.reconstruction_review."
+      },
+      {
+        "number": "425-ПП",
+        "act_date": "06.03.2026",
+        "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/03/zhurnal-vestnik-moskvy-%E2%84%96-15.pdf#page=25",
+        "status": "сверка приложения 7",
+        "note": "Добавлен п. 8(4)."
+      },
+      {
+        "number": "2821-ПП",
+        "act_date": "16.10.2026",
+        "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/10/zhurnal-vestnik-moskvy-%E2%84%96-60.pdf#page=40",
+        "status": "сверка приложения 7",
+        "note": "Отсрочка, пп. 3.6(2), 7.11(1)."
+      },
+      {
+        "number": "2886-ПП",
+        "act_date": "27.10.2026",
+        "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/11/zhurnal-vestnik-moskvy-%E2%84%96-62.pdf#page=11",
+        "status": "сверка приложения 7",
+        "note": "Пункты 3.2.1, 3.3, 3.7.1.1."
+      },
+      {
+        "number": "2958-ПП",
+        "act_date": "03.11.2026",
+        "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/11/zhurnal-vestnik-moskvy-%E2%84%96-62.pdf#page=32",
+        "status": "сверка приложения 7",
+        "note": "Пункт 8(3) с 01.03.2027."
+      },
+      {
+        "number": "3123-ПП",
+        "act_date": "19.11.2026",
+        "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/11/zhurnal-vestnik-moskvy-%E2%84%96-65.pdf#page=96",
+        "status": "сверка приложения 7",
+        "note": "Примечание 1 приложения 1."
+      },
+      {
+        "number": "3283-ПП",
+        "act_date": "04.12.2026",
+        "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/12/zhurnal-vestnik-moskvy-%E2%84%96-68-tom-5.pdf#page=168",
+        "status": "сверка приложения 7",
+        "note": "Пункты 3.5, 8(4), 8(5)."
       }
     ],
-    "amendment_chain_source": "Ряд снят со списка изменяющих документов консолидированного текста в базе «Кодекс» (rnk.ru) 16.10.2026 — только последний акт; более ранние поправки не перечислены.",
+    "amendment_chain_source": "Вестник Москвы и текст вводящего акта в Кодексе. Выборочная цепочка для приложения 7.",
     "verification": {
       "checked_at": "2026-10-25",
       "edition": "Редакция действует с 07.04.2026, «С изменениями на 25 марта 2026 года» (последний акт — 812-ПП) — по сводному тексту «Кодекса»; совпадает с карточкой",

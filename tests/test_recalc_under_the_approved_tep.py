@@ -197,9 +197,9 @@ def test_the_manual_payment_is_charged_by_use_type(client):
     assert answer.status_code == 200, answer.text
     data = answer.json()
     assert [line["type"] for line in data["lines"]] == ["mkd", "trade"]
-    assert abs(data["lines"][0]["payment_mln"] - 1430.356) < 0.01
-    assert abs(data["total_mln"] - 5086.675) < 0.01
-    assert "1,929587" in data["basis"] and "0,1497" in data["basis"]
+    assert abs(data["lines"][0]["payment_mln"] - 1430.366) < 0.01
+    assert abs(data["total_mln"] - 5086.709) < 0.01
+    assert "1,9296" in data["basis"] and "0,1497" in data["basis"]
 
 
 def test_a_zero_base_is_free_and_a_missing_base_is_not():

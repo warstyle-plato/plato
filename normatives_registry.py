@@ -815,6 +815,8 @@ def _probe(entry: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
         "checked_at": checked_at,
         "result": result,
         "http_status": http_status,
+        "parameters": (normative_parameters.extract(entry.get("id"), _visible_text(decoded))
+                       if result == "ok" and is_text and (terms or words) else {}),
         "content_type": content_type,
         "charset": charset,
         "last_modified": last_modified,
@@ -1725,7 +1727,7 @@ def _run_check(search: bool = False) -> dict[str, Any]:
             state["last_search_at"] = was
     changes = _changes_between(old, checks, entries)
     with _PARAMETER_LOCK:
-        if _ENGINE is not None and "moscow-dgi-441-vri-index" in entries:
+        if _ENGINE is not None and any(e.get("impact") in ("money", "tep") for e in entries.values()):
             previous = _load_state().get("parameters", {})
             state["parameters"], events = normative_parameters.run(
                 _ENGINE, previous, state["last_run_at"], entries.values(), checks)

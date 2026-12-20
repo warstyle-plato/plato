@@ -17,7 +17,7 @@ jobs:
           python-version: "3.11"
       - name: Полнота инвентаря и источники
         run: |
-          python scripts/normative_coverage.py --strict --report coverage.md --details candidates.jsonl
+          python scripts/normative_coverage.py --strict --report coverage.md --details candidates.jsonl --trace trace.md
       - name: Новые места применения
         if: always() && github.event_name == 'pull_request'
         run: python scripts/normative_coverage.py --base HEAD^1
@@ -28,3 +28,6 @@ jobs:
           path: |
             coverage.md
             candidates.jsonl
+            trace.md
+            trace.jsonl
+            tables.jsonl

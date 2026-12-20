@@ -2082,7 +2082,8 @@ def cadastral_tep_server(req: CadastralAnalysisRequest) -> dict[str, Any]:
     result = parse_glavapu_xlsx(quick["file"], quick["filename"])
     result["normalized"]["price_k1"] = quick.get("price_k1")
     result["source"].update({
-        "fallback": True, "export_date": None,
+        "fallback": True, "export_date": None, "scenario": quick.get("scenario"),
+        "as_of": quick.get("as_of"), "date_label": quick.get("date_label"),
         "format": "Формулы калькулятора ГлавАПУ — серверный расчёт DevelopAid",
         "cadastral_numbers": numbers,
         "calculated_at": date.today().isoformat(),
@@ -2091,6 +2092,7 @@ def cadastral_tep_server(req: CadastralAnalysisRequest) -> dict[str, Any]:
     result["source"]["headless"] = headless_state
     result["warnings"].insert(
         0,
+        str(quick.get("date_label") or "") + " · "
         "ТЭП посчитан серверными формулами ГлавАПУ: штатный калькулятор "
         f"недоступен ({headless_state['state']}, {headless_state['where']}). "
         + str(headless_state.get("hint") or "")

@@ -87,6 +87,7 @@ def main():
     parser.add_argument("--base", help="Сравнить новые строки с родителем PR")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--details", type=Path)
+    parser.add_argument("--trace", type=Path)
     args = parser.parse_args()
     acts = {x["id"]: x for x in json.loads((ROOT / "data/normatives/registry.json").read_text())}
     rows = inventory()
@@ -109,7 +110,10 @@ def main():
     counts = collections.defaultdict(collections.Counter)
     files = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
     stream = args.details.open("w") if args.details else None
+    trace_rows = []
     for hit in scan(files, classified):
+        if args.trace:
+            trace_rows.append(hit)
         if stream:
             print(json.dumps(hit, ensure_ascii=False), file=stream)
         stats = counts[hit["file"]]
@@ -137,6 +141,10 @@ def main():
             for path, c in sorted(counts.items()):
                 print(f'{path} | {c["total"]} | {c["linked"]} | {c["traced"]} | {c["unknown"]}', file=out)
     print(f'{len(rows)} групп, {len(counts)} файлов, {unknown} неразобранных кандидатов')
+    if args.trace:
+        from scripts.normative_trace import table_report, write_report
+        write_report(ROOT, files, trace_rows, args.trace, args.trace.with_suffix(".jsonl"))
+        table_report(ROOT, args.trace, known, acts)
     if args.strict:
         if unknown:
             problems.append("Не все кандидаты классифицированы. См. отчёт по модулям.")

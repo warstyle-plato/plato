@@ -2177,7 +2177,7 @@ function siteAreaSourceLabel(){
   // площадь «из площадки КРТ» не происходит.
   if(krt.kind==='krt'&&siteAreaIsImported())return 'из площадки КРТ ('+String(krt.origin||'карточка krt.mos.ru')+')';
  }
- if(inputs._glavapu_import?.source?.fallback)return 'из резервного расчёта DevelopAid';
+ if(inputs._glavapu_import?.source?.fallback)return ['из резервного расчёта DevelopAid',inputs._glavapu_import.source.date_label].filter(Boolean).join(' · ');
  if(inputs._glavapu_import)return 'из калькулятора ГлавАПУ';
  if(inputs._mo_calc)return 'из калькулятора Подмосковья';
  if(inputs._cadastral_analysis||cadastralAnalysis)return 'из кадастра (ЕГРН)';

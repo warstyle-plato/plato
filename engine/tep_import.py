@@ -837,7 +837,8 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
         "source": {
             "filename": filename,
             "format": "Резервный расчёт DevelopAid" if fallback else "Калькулятор ТЭП ГлавАПУ",
-            **({"fallback": True} if fallback else {}),
+            **({"fallback": True, "as_of": _find_parameter(params_rows, "Дата расчёта ставок"),
+                "date_label": _find_parameter(params_rows, "Основание даты ставок")} if fallback else {}),
             # Дата выгрузки — из свойств книги; нет её — None, а не сегодня.
             "export_date": export_date,
             "sheets": list(tables.keys()),

@@ -91,7 +91,7 @@ def vri_fee_rent_premium(fee_mln: Any, *, method: str, land_right: str) -> dict[
 
 def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
                        index: float | None = None, *,
-                       land_right: str = "ownership", rates_at: str = "") -> dict[str, Any]:
+                       land_right: str = "ownership", rates_at: str = "", replay: bool = False) -> dict[str, Any]:
     """Плата за смену ВРИ по своим метрам и своим основаниям.
 
     Формула та же, что у калькулятора (класс Df, метод calcOwn):
@@ -106,11 +106,15 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
     так в выгрузке стоят производство и социальные объекты. Отсутствующая
     базовая — другое дело, и строка уходит в `missing`, а не в ноль.
     """
-    edition = moscow_price_index(rates_at)
+    from datetime import datetime, timedelta, timezone
+    as_of = rates_at or datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+    edition = moscow_price_index(as_of)
+    mode = ("Воспроизведение модели" if replay else "Дата обращения" if rates_at
+            else "Сценарий без даты обращения")
     # Старые расчёты и явный ручной индекс воспроизводим без округления
     # до опубликованного 1,9296. Новый k1 уже включает изменение цен.
-    factor = float(index if index is not None else edition.get("legacy_index", 1))
-    price = (round(1.8964 * factor, 12) if index is not None or "legacy_index" in edition
+    factor = float(index if index is not None else edition.get("legacy_index", 1) if replay else 1)
+    price = (round(1.8964 * factor, 12) if index is not None or (replay and "legacy_index" in edition)
              else edition["value"])
     rent = max(0.0, float(rent_coeff or 0.0))
     right = str(land_right or "ownership").strip().lower()
@@ -162,7 +166,9 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
         "index": factor,
         "price_k1": price,
         "index_date": edition["effective_from"] if index is None else None,
-        "application_date": rates_at or date.today().isoformat(),
+        "application_date": rates_at or None,
+        "as_of": as_of, "scenario": not rates_at, "replay": replay,
+        "date_label": f"{mode} · {as_of}",
         "price_basis": edition["document"] if index is None else "ручная индексация",
         "land_right": "lease" if leased else "ownership",
         "land_right_divisor": divisor,
@@ -172,7 +178,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
                   + f"{rent:g}".replace(".", ",")
                   + " × базовая стоимость"
                   + " / делитель " + f"{divisor:g}".replace(".", ",")
-                  + (" (аренда)" if leased else " (собственность)")),
+                  + (" (аренда)" if leased else " (собственность)") + f" · {mode} · {as_of}"),
     }
 
 
@@ -372,7 +378,10 @@ def moscow_price_index(at: str = "") -> dict[str, Any]:
     """Коэффициент на дату обращения. Без даты — на сегодня."""
     rows = sorted(MOSCOW_VRI_PRICE_INDEX, key=lambda row: str(row["effective_from"]))
     moment = date.fromisoformat(str(at or date.today())).isoformat()
-    return dict(next((r for r in reversed(rows) if r["effective_from"] <= moment), rows[0]))
+    for row in reversed(rows):
+        if row["effective_from"] <= moment:
+            return dict(row)
+    raise HTTPException(status_code=422, detail="Для этой даты нет подтверждённой редакции k1")
 
 
 # --- места постоянного размещения транспортных средств жителей ---------------
