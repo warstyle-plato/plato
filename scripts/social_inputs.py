@@ -1,6 +1,7 @@
 """Повторяемая ведомость входов. Новый снимок требует просмотра diff в PR."""
 import ast
 from collections import Counter
+from datetime import date
 import csv
 import hashlib
 import json
@@ -68,6 +69,41 @@ def boundary(read):
     for file in UI:
         signatures[file] = digest(read(file))
     return signatures, sorted(technical)
+
+
+def apply_review(inputs, sources, rules, read):
+    """Сверка выделенных в de229076 входов. Эталон читается отдельно от движка."""
+    review = json.loads(read("docs/normative/social-review.json"))
+    evidence = review["evidence"]
+    cohort = {k for k, v in inputs.items() if v[4] == "source-gap"}
+    pending, reviewed = set(review["pending"]), set(review["positions"])
+    if len(cohort) != 64 or cohort != pending | reviewed or pending & reviewed:
+        raise ValueError(f"Не зарегистрировано изменение входов {sorted(cohort ^ (pending | reviewed))}")
+    for act, info in evidence.items():
+        if not info["url"].startswith(("https://", "http://")):
+            raise ValueError(act)
+        if info.get("file") and hashlib.sha256((ROOT/info["file"]).read_bytes()).hexdigest() != info["sha256"]:
+            raise ValueError("Изменился материал " + act)
+    for key, g in review["groups"].items():
+        r = rules[key]
+        if (not g["proof"] or not set(g["proof"]) <= evidence.keys()
+                or not g["url"].startswith("https://") or not g["clause"].strip()
+                or date.fromisoformat(g["since"]) > date.fromisoformat(g["checked"])
+                or any(g[k] != r[k] for k in ("act", "clause", "since", "checked"))
+                or g["applies"] != r["mode"] or g["consumer"] != r["consumers"]):
+            raise ValueError("Неверная карточка " + key)
+        sources[key] = [g["act"],g["url"],g["clause"],g["since"],g["checked"]]
+    for key, record in review["positions"].items():
+        group, status = record["group"], record["level"]
+        if group not in review["groups"] or status not in {"primary", "reprint", "conflict"}:
+            raise ValueError(key)
+        if not record["note"] or (inputs[key][0] != record["expected"]) != (status == "conflict"):
+            raise ValueError("Не зарегистрировано расхождение " + key)
+        inputs[key][3:] = [group, status, sources[group][3]]
+    for key, (value, clause, act) in review["sites"]["grodno"]["legal_inputs"].items():
+        if value != inputs[key][0] or act not in evidence or not clause:
+            raise ValueError("Не зарегистрировано изменение на Гродненской " + key)
+    return digest(json.dumps(review, sort_keys=True))
 
 
 def build(core, read=None):
@@ -235,13 +271,14 @@ def build(core, read=None):
                "mo.parking.temporary":["774-ПП"], "mo.education":["1420-ПП"]}
     for group, numbers in primary.items():
         sources[group][1] = editions[numbers[-1]]["file_url"]
-    return dict(primary_chain=primary,publications=editions,columns=["value","unit","path","source","kind","edition"],inputs=inputs,
+    review_digest = apply_review(inputs, sources, rules, read)
+    return dict(review_sha256=review_digest,primary_chain=primary,publications=editions,columns=["value","unit","path","source","kind","edition"],inputs=inputs,
                 counts=dict(Counter(v[4] for v in inputs.values())),sources=sources,paths=paths,
                 override_sites={k:sorted(refs[k]) for k in core.MO_NORMS_DEFAULT},
                 code=locations,technical=tech,requests=requests,conditions=cases,
                 source_columns=["act","registry_url","group_clause","group_since","group_checked"],
-                table_clauses={"msk.k1":"945-ПП прил. 2","msk.k2":"945-ПП прил. 3",
-                               "945pp":"945-ПП прил. 1","mo.object":"713/30 прил. 10, проверить"},
+                table_clauses={"msk.k1":"945-ПП прил. 6 прим. 1","msk.k2":"945-ПП прил. 3",
+                               "945pp":"945-ПП прил. 1","mo.object":"713/30 прил. 10, применять с п. 5.12"},
                 mirror_defaults={"engine/page_js_tep.py":[33,2.1],
                                  "engine/page_js_inputs.py:undergroundAreaPerSpace":35})
 
@@ -257,6 +294,41 @@ def check(core, read=None):
     return got["counts"]
 
 
+def district_education(site, on, residents, *, prior_materials=None):
+    """Контрольный пример на фиксированном населении, не пересчёт старых смет."""
+    if prior_materials is not False or not on or on > site["as_of"]:
+        return None
+    applicable = [e for e in site["education"] if e["since"] <= on]
+    if not applicable:
+        return None
+    rule = max(applicable, key=lambda e:e["since"])
+    return rule["zone"], [math.ceil(residents * r / 1000) for r in rule["rates"]]
+
+
+def accept(data):
+    """Локальная сверка текста не доказывает актуальность и применимость на участке."""
+    blockers = {}
+    for key, row in data["inputs"].items():
+        if row[4] in ("model", "historical"):
+            continue
+        # Для дальнейшей приёмки нужны результаты проверки редакции и всех
+        # условий применения, привязанные к ID, значению и дате этого среза.
+        proof = data.get("acceptance", {}).get(key, {})
+        if not (row[4] == "primary" and proof.get("value") == row[0]
+                and proof.get("since") == row[5] and proof.get("source_id") == row[3]
+                and proof.get("current") is True and proof.get("applicability") is True
+                and proof.get("engine_match") is True):
+            blockers[key] = row[4]
+    for status in ("conflict", "source-gap", "reprint", "primary", "candidate"):
+        ids = sorted(k for k,v in blockers.items() if v == status)
+        print(status, len(ids), ", ".join(ids))
+    if blockers:
+        raise ValueError(f"Правовая приёмка открыта для {len(blockers)} позиций. Расхождения: " + ", ".join(
+            k for k,v in blockers.items() if v == "conflict"))
+
+
 if __name__ == "__main__":
     import main
     print(check(main.core))
+    if "--accept" in sys.argv:
+        accept(build(main.core))

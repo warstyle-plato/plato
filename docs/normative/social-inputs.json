@@ -114,9 +114,12 @@
  },
  "counts": {
   "candidate": 277,
+  "conflict": 1,
   "historical": 1,
   "model": 20,
-  "source-gap": 64
+  "primary": 40,
+  "reprint": 13,
+  "source-gap": 10
  },
  "inputs": {
   "945pp_2015.3.1": [
@@ -691,25 +694,25 @@
    50.0,
    "м²",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.unassigned",
+   "primary",
+   "2026-09-02"
   ],
   "mo.ambulance_cars_per_1000": [
    0.1,
    "авто/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.services",
+   "reprint",
+   "2023-01-17"
   ],
   "mo.catering_seats_per_1000": [
    40.0,
    "мест/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.services",
+   "reprint",
+   "2023-01-17"
   ],
   "mo.catering_sqm_per_seat": [
    6.0,
@@ -731,25 +734,25 @@
    0.3,
    "га",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.medical",
+   "reprint",
+   "2020-09-12"
   ],
   "mo.clinic_visits_per_1000": [
    17.75,
    "посещений/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.medical",
+   "reprint",
+   "2020-09-12"
   ],
   "mo.club_sqm_per_1000": [
    150.0,
    "м²/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.club",
+   "conflict",
+   "2025-01-29"
   ],
   "mo.density": [
    30000.0,
@@ -763,9 +766,9 @@
    0.2,
    "авто/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.fire",
+   "primary",
+   "2025-09-27"
   ],
   "mo.gns_apartment_factor": [
    0.6351,
@@ -803,17 +806,17 @@
    6.0,
    "коек/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.plan",
+   "reprint",
+   "2025-01-29"
   ],
   "mo.jobs_share_of_population": [
    0.5,
    "доля",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.jobs",
+   "primary",
+   "2026-04-10"
   ],
   "mo.kindergarten_gba_sqm_per_place": [
    27.0,
@@ -851,249 +854,249 @@
    14.0,
    "м²/2000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.mfc",
+   "primary",
+   "2025-02-19"
   ],
   "mo.object.admin.max_denominator": [
    120.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.admin.min_denominator": [
    100.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.bank.max_denominator": [
    35.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.bank.min_denominator": [
    30.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.catering.max_denominator": [
    5.0,
    "seats",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.catering.min_denominator": [
    4.0,
    "seats",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.fitness.0.below": [
    1000.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.fitness.0.max": [
    40.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.fitness.0.min": [
    25.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.fitness.1.max": [
    55.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.fitness.1.min": [
    40.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.fitness.max_denominator": [
    55.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.fitness.min_denominator": [
    25.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.hypermarket.max_denominator": [
    35.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.hypermarket.min_denominator": [
    30.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.mall.max_denominator": [
    50.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.mall.min_denominator": [
    40.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.market.max_denominator": [
    40.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.market.min_denominator": [
    30.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.market_food.max_denominator": [
    50.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.market_food.min_denominator": [
    40.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.office.max_denominator": [
    60.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.office.min_denominator": [
    50.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.public_admin.max_denominator": [
    220.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.public_admin.min_denominator": [
    200.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.science.max_denominator": [
    170.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.science.min_denominator": [
    140.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.specialty_shop.max_denominator": [
    70.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.object.specialty_shop.min_denominator": [
    60.0,
    "total_area_sqm",
    "objects",
-   null,
-   "source-gap",
-   null
+   "mo.app10",
+   "primary",
+   "2022-01-30"
   ],
   "mo.office_sqm_per_job": [
    10.0,
    "м²/раб. место",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.workarea",
+   "reprint",
+   "2022-01-30"
   ],
   "mo.parking_permanent_per_1000": [
    356.0,
@@ -1139,17 +1142,17 @@
    60.0,
    "м²",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.medical",
+   "reprint",
+   "2020-09-12"
   ],
   "mo.police_sqm": [
    45.0,
    "м²",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.police",
+   "reprint",
+   "2017-03-22"
   ],
   "mo.pool_gba_factor": [
    1.5,
@@ -1163,9 +1166,9 @@
    9.96,
    "м²/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.services",
+   "reprint",
+   "2023-01-17"
   ],
   "mo.retail_gba_factor": [
    1.3,
@@ -1179,9 +1182,9 @@
    1530.0,
    "м²/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.plan",
+   "reprint",
+   "2025-01-29"
   ],
   "mo.school_gba_sqm_per_place": [
    27.0,
@@ -1219,25 +1222,25 @@
    10.9,
    "раб. мест/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.services",
+   "reprint",
+   "2023-01-17"
   ],
   "mo.service_sqm_per_job": [
    30.0,
    "м²/раб. место",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.workarea",
+   "reprint",
+   "2022-01-30"
   ],
   "mo.sport_hall_sqm_per_1000": [
    106.0,
    "м²/1000",
    "mo",
-   null,
-   "source-gap",
-   null
+   "mo.services",
+   "reprint",
+   "2023-01-17"
   ],
   "mo.total_area_apartment_factor": [
    0.68,
@@ -1299,33 +1302,33 @@
    19,
    "посещений/1000",
    "education",
-   null,
-   "source-gap",
-   null
+   "msk.health",
+   "primary",
+   "2026-01-28"
   ],
   "msk.clinic.2": [
    19,
    "посещений/1000",
    "education",
-   null,
-   "source-gap",
-   null
+   "msk.health",
+   "primary",
+   "2026-01-28"
   ],
   "msk.clinic_adult": [
    13.2,
    "посещений/1000",
    "quick",
-   null,
-   "source-gap",
-   null
+   "msk.health",
+   "primary",
+   "2026-01-28"
   ],
   "msk.clinic_child": [
    5.8,
    "посещений/1000",
    "quick",
-   null,
-   "source-gap",
-   null
+   "msk.health",
+   "primary",
+   "2026-01-28"
   ],
   "msk.density0": [
    35.0,
@@ -2747,25 +2750,25 @@
    22100,
    "м²/место",
    "quick",
-   null,
-   "source-gap",
-   null
+   "msk.stop",
+   "primary",
+   "2025-11-06"
   ],
   "msk.short_max": [
    4,
    "мест",
    "quick",
-   null,
-   "source-gap",
-   null
+   "msk.stop",
+   "primary",
+   "2025-11-06"
   ],
   "msk.short_store": [
    450,
    "м²/место",
    "quick",
-   null,
-   "source-gap",
-   null
+   "msk.stop",
+   "primary",
+   "2025-11-06"
   ],
   "msk.split.apartments": [
    0.94,
@@ -3454,6 +3457,7 @@
    "model"
   ]
  },
+ "review_sha256": "b7d6b39abb331658ea08bea9dcb7c6addddfcf2ad1a340973e1ef859de4ca403",
  "source_columns": [
   "act",
   "registry_url",
@@ -3462,11 +3466,53 @@
   "group_checked"
  ],
  "sources": {
+  "mo.app10": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/30-12-2021-14-37-20-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp",
+   "изм. № 1480/45 от 29.12.2021 п. 4, прил. 10",
+   "2022-01-30",
+   "2026-12-20"
+  ],
+  "mo.club": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-28012025-60-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti",
+   "п. 5.22 пп. 1 абз. 3, № 60-ПП от 28.01.2025",
+   "2025-01-29",
+   "2026-12-20"
+  ],
   "mo.education": [
    "mo-1420-rngp",
    "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202610260001",
    "5.18",
    "2026-10-26",
+   "2026-12-20"
+  ],
+  "mo.fire": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-25092025-1238-pp-o-vnesenii-izmenenii-v-postanovlenie-pravitelstva-moskovskoi-oblasti-ot-17082015-71330-ob-utverzdenii-normativov-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti",
+   "п. 5.24.1, № 1238-ПП от 25.09.2025",
+   "2025-09-27",
+   "2026-12-20"
+  ],
+  "mo.jobs": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-09042026-369-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti/amp",
+   "п. 1.7, № 369-ПП от 09.04.2026",
+   "2026-04-10",
+   "2026-12-20"
+  ],
+  "mo.medical": [
+   "mo-713-30",
+   "https://mosoblpravo.ru/postanovlenie/2020/09/11/n-622-28/",
+   "п. 5.23 пп. 2, 6, № 622/28 от 11.09.2020",
+   "2020-09-12",
+   "2026-12-20"
+  ],
+  "mo.mfc": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-12022025-136-pp-o-vnesenii-izmeneniya-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti",
+   "п. 5.23.1 абз. 3 в ред. № 136-ПП от 12.02.2025",
+   "2025-02-19",
    "2026-12-20"
   ],
   "mo.parking": [
@@ -3483,11 +3529,46 @@
    "2026-07-03",
    "2026-12-20"
   ],
+  "mo.plan": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-28012025-60-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti",
+   "п. 5.18 пп. 1 и 3, № 60-ПП от 28.01.2025",
+   "2025-01-29",
+   "2026-12-20"
+  ],
+  "mo.police": [
+   "mo-713-30",
+   "https://base.garant.ru/43178678/",
+   "п. 5.24, № 124/7 от 21.02.2017",
+   "2017-03-22",
+   "2026-12-20"
+  ],
   "mo.population": [
    "mo-713-30",
    "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202401290005",
    "5.3",
    "2024-01-30",
+   "2026-12-20"
+  ],
+  "mo.services": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/16-01-2023-18-21-18-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp",
+   "п. 5.18 в ред. № 1504/47 от 30.12.2022",
+   "2023-01-17",
+   "2026-12-20"
+  ],
+  "mo.unassigned": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-01-09-2026-1080-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti",
+   "п. 5.12 абз. 27, № 1080-ПП от 01.09.2026 п. 1",
+   "2026-09-02",
+   "2026-12-20"
+  ],
+  "mo.workarea": [
+   "mo-713-30",
+   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/30-12-2021-14-37-20-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp",
+   "прил. 8, № 996/41 от 22.12.2020, редакция № 1480/45",
+   "2022-01-30",
    "2026-12-20"
   ],
   "msk.attached": [
@@ -3504,6 +3585,13 @@
    "-",
    "2026-12-20"
   ],
+  "msk.health": [
+   "moscow-2150-pp",
+   "https://vestnikmoscow.mos.ru/wp-content/uploads/2021/12/zhurnal-vestnik-moskvy-%E2%84%96-36-tom-1.pdf#page=295",
+   "табл. 1.4.1 п. 1, № 2150-ПП от 21.12.2021 в ред. № 61-ПП",
+   "2026-01-28",
+   "2026-12-20"
+  ],
   "msk.parking": [
    "moscow-945-pp",
    "https://www.rnk.ru/npd/doc/docid/537986033/modid/80",
@@ -3517,12 +3605,19 @@
    "табл. 1.4.1",
    "-",
    "-"
+  ],
+  "msk.stop": [
+   "moscow-945-pp",
+   "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/11/zhurnal-vestnik-moskvy-%E2%84%96-61-tom-2.pdf#page=40",
+   "прил. 8 стр. 1, 4, № 2579-ПП от 28.10.2025, прил. 2",
+   "2025-11-06",
+   "2026-12-20"
   ]
  },
  "table_clauses": {
   "945pp": "945-ПП прил. 1",
-  "mo.object": "713/30 прил. 10, проверить",
-  "msk.k1": "945-ПП прил. 2",
+  "mo.object": "713/30 прил. 10, применять с п. 5.12",
+  "msk.k1": "945-ПП прил. 6 прим. 1",
   "msk.k2": "945-ПП прил. 3"
  },
  "technical": [

@@ -486,6 +486,26 @@ def regional(core, checks=None, at=None):
                      status=(MATCH if actual == expected else NEW) if valid else UNKNOWN,
                      confirmed=bool(valid and actual != expected),
                      detail=f"Базовый минимум для 2335 жителей, без снижений. {proof.get('source') or 'Выпуск не подтверждён'}"))
+    # Проектная вместимость не подменяет минимум и не создаёт алерт о росте ставки.
+    school = social["school"]
+    minimum = math.ceil(school["required_places"])
+    school_check = next(r for r in rows if r["id"] == "mo_base_education")
+    school_check["detail"] += (
+        f' Школа: потребность {school["required_places"]}, вверх {minimum}, '
+        f'проект {school["places"]} (шаг {social["norms"]["school_places_step"]:g}, '
+        f'разница {school["places"] - minimum:+d}).')
+    for key, label, clause in [
+            ("mo.club", "Учреждения клубного типа", "60-ПП, п. 5.22 пп. 1 с 29.01.2025"),
+            ("mo.mfc", "МФЦ", "136-ПП, п. 5.23.1 с 19.02.2025")]:
+        actual = next(r["gba_sqm"] for r in social["public_premises"] if r["label"] == label)
+        # Потребность поселения и задание на проектирование не следуют из площади квартир.
+        covered = bool(at and at >= "2025-02-19" and calculated == baseline)
+        expected = baseline * 15 / 1000 if key == "mo.club" else 27
+        rows.append(dict(id=key, label=label + ", м²", site=MO, document=clause,
+                         actual=actual, expected=expected if covered else None,
+                         status=UNKNOWN, confirmed=False,
+                         detail="Условно для поселения с 2335 жителями. Нужны население поселения, "
+                                "назначение и проверка действующей редакции. Начисление не изменено."))
     rows.extend(mo48_controls(core, at, pay, social))
     return rows
 
