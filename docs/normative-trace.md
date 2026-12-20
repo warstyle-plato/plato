@@ -80,7 +80,7 @@ contracts_body_ocr_model.py | 0/0 |  | 1 | 12
 data/mo_market_price.csv | 0/0 |  | 0 | 57
 data/mo_vri_kd.csv | 0/0 |  | 0 | 56
 data/moscow_parking_k2.csv | 0/0 |  | 0 | 132
-data/normatives/registry.json | 0/0 |  | 0 | 2522
+data/normatives/registry.json | 0/0 |  | 0 | 2546
 data/upks_oks_quarters.csv.gz | 0/0 |  | 0 | 1
 desktop/windows/app.py | 0/0 |  | 0 | 26
 desktop/windows/smoke_profile.py | 0/0 |  | 0 | 11
@@ -295,7 +295,7 @@ engine/agent.py | 0/117 | 25, 296, 435, 436, 438, 440, 494, 516 | 24 | 1438
 engine/agent_routes.py | 0/4 | 1071, 1073, 1075, 1076 | 14 | 431
 engine/book_constants.py | 0/0 |  | 3 | 0
 engine/bot_telegram.py | 0/5 | 264, 885, 1062, 1064, 1066 | 44 | 1486
-engine/bot_users.py | 0/0 |  | 26 | 731
+engine/bot_users.py | 0/0 |  | 26 | 732
 engine/calc_routes.py | 0/0 |  | 5 | 17
 engine/economics.py | 0/477 | 58, 66, 67, 68, 69, 78, 81, 82 | 8 | 56
 engine/entry_price_ceiling.py | 0/19 | 186, 187, 188, 189, 191, 192, 199, 200 | 5 | 100
@@ -411,7 +411,7 @@ intake_evidence.py | 0/0 |  | 0 | 103
 intake_qualification.py | 0/98 | 11, 12, 13, 14, 27, 34, 75, 76 | 2 | 25
 krt_status.py | 0/0 |  | 0 | 27
 land_rent_client.js | 0/0 |  | 0 | 290
-main.py | 0/0 |  | 36 | 1034
+main.py | 0/0 |  | 36 | 1036
 main_legacy.py | 0/0 |  | 0 | 6
 main_registry.py | 0/0 |  | 4 | 27
 management_contour.py | 0/0 |  | 2 | 41
@@ -516,9 +516,9 @@ mpt_calculator.py | 2/218 | 66, 68, 70, 95, 96, 113, 115, 117 | 15 | 84
 mpt_extension.py | 0/0 |  | 3 | 296
 mpt_service.py | 0/0 |  | 0 | 60
 native_land_rent_book.py | 0/0 |  | 7 | 58
-normative_parameters.py | 0/0 |  | 3 | 200
-normative_sources.py | 0/0 |  | 0 | 14
-normatives_registry.py | 0/8 | 51, 52, 54, 78, 79, 878, 879, 883 | 37 | 818
+normative_parameters.py | 0/0 |  | 5 | 239
+normative_sources.py | 0/0 |  | 0 | 15
+normatives_registry.py | 0/8 | 51, 52, 54, 78, 79, 878, 879, 883 | 38 | 834
 office_results.py | 0/0 |  | 0 | 173
 office_workbook.py | 0/997 | 40, 43, 44, 45, 46, 47, 48, 49 | 13 | 492
 parking_norms.py | 0/216 | 76, 77, 78, 81, 82, 83, 84, 85 | 17 | 32

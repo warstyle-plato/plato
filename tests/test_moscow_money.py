@@ -128,7 +128,9 @@ def test_new_rent_version_isolated_by_date_and_not_by_rerun(monkeypatch):
 
 def test_watch_actual_cash_schedule_without_false_legal_confirmation():
     rows = params.moscow_contract(core, "2028-02-29")
-    assert [row["actual"] for row in rows] == [*[s[0] for s in SCALES.values()], [1, 3, 3, 6], 3]
+    assert [row["actual"] for row in rows[:4]] == [*[s[0] for s in SCALES.values()], [1, 3, 3, 6], 3]
+    assert [(r["actual"], r["expected"]) for r in rows[4:]] == [
+        (10, 9), (9, 8), ([12, 36, 36, 72], [36, 36, 36, 48])]
     assert all(r["status"] == params.UNKNOWN and not r["confirmed"] for r in rows)
 
 

@@ -76,7 +76,7 @@ contracts_body_ocr_model.py | 13 | 0 | 0 | 13
 data/mo_market_price.csv | 57 | 0 | 0 | 57
 data/mo_vri_kd.csv | 56 | 0 | 0 | 56
 data/moscow_parking_k2.csv | 132 | 0 | 0 | 132
-data/normatives/registry.json | 2522 | 124 | 23 | 2396
+data/normatives/registry.json | 2546 | 148 | 45 | 2396
 data/upks_oks_quarters.csv.gz | 1 | 0 | 0 | 1
 desktop/windows/app.py | 26 | 0 | 0 | 26
 desktop/windows/smoke_profile.py | 11 | 0 | 0 | 11
@@ -291,7 +291,7 @@ engine/agent.py | 1579 | 0 | 0 | 1579
 engine/agent_routes.py | 449 | 0 | 0 | 449
 engine/book_constants.py | 3 | 0 | 0 | 3
 engine/bot_telegram.py | 1535 | 0 | 0 | 1535
-engine/bot_users.py | 757 | 0 | 0 | 757
+engine/bot_users.py | 758 | 0 | 0 | 756
 engine/calc_routes.py | 22 | 0 | 0 | 22
 engine/economics.py | 541 | 0 | 0 | 541
 engine/entry_price_ceiling.py | 124 | 0 | 0 | 124
@@ -299,11 +299,11 @@ engine/financing.py | 588 | 6 | 0 | 582
 engine/glavapu.py | 780 | 3 | 3 | 771
 engine/inputs.py | 599 | 0 | 0 | 599
 engine/loan_term_pick.py | 60 | 0 | 0 | 60
-engine/mo_calc.py | 690 | 14 | 0 | 676
+engine/mo_calc.py | 690 | 14 | 1 | 676
 engine/monitor.py | 563 | 0 | 0 | 563
 engine/monitor_cumulative.py | 816 | 0 | 0 | 816
 engine/monitor_native_bootstrap.py | 75 | 0 | 0 | 75
-engine/norms.py | 718 | 39 | 34 | 679
+engine/norms.py | 718 | 39 | 37 | 679
 engine/nspd.py | 1274 | 0 | 0 | 1274
 engine/operating_model.py | 333 | 0 | 0 | 333
 engine/page_build.py | 39 | 0 | 0 | 39
@@ -342,7 +342,7 @@ engine/telegram_result.py | 267 | 0 | 0 | 267
 engine/tep_import.py | 700 | 2 | 2 | 694
 engine/tep_import_routes.py | 193 | 0 | 0 | 193
 engine/usage.py | 144 | 0 | 0 | 144
-engine/vri_payment.py | 227 | 5 | 0 | 222
+engine/vri_payment.py | 227 | 5 | 1 | 222
 engine/vri_tep.py | 534 | 12 | 11 | 522
 engine/xlsx_book_v4.py | 313 | 0 | 0 | 313
 engine/xlsx_book_v4_build.py | 890 | 0 | 0 | 890
@@ -407,7 +407,7 @@ intake_evidence.py | 103 | 0 | 0 | 103
 intake_qualification.py | 125 | 0 | 0 | 125
 krt_status.py | 27 | 0 | 0 | 27
 land_rent_client.js | 290 | 2 | 0 | 288
-main.py | 1070 | 0 | 0 | 1066
+main.py | 1072 | 0 | 0 | 1053
 main_legacy.py | 6 | 0 | 0 | 6
 main_registry.py | 31 | 0 | 0 | 31
 management_contour.py | 43 | 0 | 0 | 43
@@ -512,9 +512,9 @@ mpt_calculator.py | 317 | 2 | 0 | 315
 mpt_extension.py | 299 | 0 | 0 | 299
 mpt_service.py | 60 | 0 | 0 | 60
 native_land_rent_book.py | 65 | 0 | 0 | 65
-normative_parameters.py | 203 | 136 | 65 | 0
-normative_sources.py | 14 | 0 | 0 | 2
-normatives_registry.py | 863 | 0 | 0 | 851
+normative_parameters.py | 244 | 172 | 82 | 0
+normative_sources.py | 15 | 0 | 0 | 2
+normatives_registry.py | 880 | 0 | 0 | 841
 office_results.py | 173 | 0 | 0 | 173
 office_workbook.py | 1502 | 0 | 0 | 1502
 parking_norms.py | 265 | 0 | 0 | 265

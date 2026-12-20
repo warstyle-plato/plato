@@ -18,7 +18,7 @@ def registry_path(root: Path) -> Path:
 @lru_cache(maxsize=1)
 def _editions():
     rows = json.loads(registry_path(Path(__file__).resolve().parent).read_text(encoding="utf-8"))
-    return tuple(dict(item, document=doc["id"], source=doc["source_url"])
+    return tuple(dict(item, document=doc["id"], source=item.get("primary") or doc["source_url"])
                  for doc in rows for item in doc.get("calculation_editions", ()))
 
 

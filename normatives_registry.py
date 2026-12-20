@@ -897,66 +897,104 @@ _ANNOUNCE_LOCK = threading.Lock()
 _ANNOUNCE_RESULTS = {"changed", "review_required", "unreachable"}
 
 
-def _queue_announcements(changes: list[dict[str, Any]]) -> None:
-    """Сложить находки в очередь для бота.
+def _announcement_parts(records):
+    """Заморозить состав и границы частей до первой попытки доставки."""
+    groups = {"urgent": [], "weekly": [], "ordinary": []}
+    for row in records:
+        kind = ("weekly" if row.get("id") == "parameter-week" else
+                "urgent" if row.get("result") == "parameter" else "ordinary")
+        groups[kind].append(row)
+    for kind, batch in groups.items():
+        if not batch:
+            continue
+        text = announcement_text(batch)
+        if len(text.encode("utf-16-le")) <= 8000:
+            yield kind, text
+            continue
+        # Сначала убрать только разметку самого форматтера. Не рвать HTML-сущности.
+        plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+        for offset in range(0, len(plain), 2000):
+            yield kind, html.escape(plain[offset:offset + 2000])
 
-    Отправляет не ядро: до api.telegram.org достаёт только хост с вебхуком.
-    Ядро копит, он забирает — тот же путь, что у знакомств и новинок каталога.
-    """
-    if not changes:
-        return
-    with _ANNOUNCE_LOCK:
-        try:
-            _ANNOUNCE_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with _ANNOUNCE_PATH.open("a", encoding="utf-8") as handle:
-                for item in changes:
-                    handle.write(json.dumps(item, ensure_ascii=False) + "\n")
-        except Exception:
-            pass          # рассылка — удобство: молчание лучше падения проверки
+
+def _update_queue(operation):
+    """Одна транзакция JSONL для всех воркеров ядра на общем POSIX-диске."""
+    import fcntl
+    import tempfile
+    path = _ANNOUNCE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _ANNOUNCE_LOCK, path.with_suffix(path.suffix + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = ([json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+                 if line.strip()] if path.exists() else [])
+        result = operation(rows)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+            try:
+                for row in rows:
+                    tmp.write(json.dumps(row, ensure_ascii=False) + "\n")
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                os.replace(tmp.name, path)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+        return result
+
+
+def _queue_announcements(changes: list[dict[str, Any]]) -> None:
+    if changes:
+        _update_queue(lambda rows: rows.extend(changes))
 
 
 def take_announcements() -> list[dict[str, Any]]:
-    """Забрать очередь и очистить её. Забирает только один: файл переименовывается."""
-    with _ANNOUNCE_LOCK:
-        path = _ANNOUNCE_PATH
-        if not path.exists():
-            return []
-        taken = path.with_suffix(path.suffix + ".taken")
-        try:
-            path.replace(taken)
-        except Exception:
-            return []
-    records: list[dict[str, Any]] = []
-    try:
-        for line in taken.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-            except Exception:
-                continue
-            if isinstance(item, dict):
-                records.append(item)
-        taken.unlink()
-    except Exception:
-        pass
-    return records
+    """Снимок без изъятия. Удалять можно только подтверждённые части."""
+    if not _ANNOUNCE_PATH.exists():
+        return []
+    return [json.loads(line) for line in _ANNOUNCE_PATH.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
 
 
 def queued_count() -> int:
-    """Сколько находок ждёт бота. Очередь читается, а не изымается.
+    return len(take_announcements())
 
-    Забрать её может только один — файл переименовывается, — и второй
-    читатель унёс бы уведомление ради ответа на вопрос, дошло ли уведомление.
-    """
-    try:
-        if not _ANNOUNCE_PATH.exists():
-            return 0
-        return sum(1 for line in _ANNOUNCE_PATH.read_text(encoding="utf-8").splitlines()
-                   if line.strip())
-    except Exception:
-        return 0
+
+def announcement_delivery(command):
+    """Срок захвата защищает от второго воркера и допускает повтор после аварии."""
+    import uuid
+    def apply(rows):
+        action = command["action"]
+        if action == "claim":
+            targets = sorted(set(command["targets"]))
+            fresh = [r for r in rows if "_packet" not in r]
+            if fresh and targets:
+                rows[:] = [r for r in rows if "_packet" in r]
+                for kind, text in _announcement_parts(fresh):
+                    for chat in targets:
+                        rows.append(dict(_packet=uuid.uuid4().hex, chat=chat, kind=kind, text=text))
+            now = time.time()
+            picked = []
+            for row in rows:
+                if row.get("chat") in targets and row.get("until", 0) <= now:
+                    row.update(lease=uuid.uuid4().hex, until=now + 300)
+                    picked.append(row)
+                    if len(picked) == 8:
+                        break
+            return dict(packets=picked, pending=len(rows))
+        if action not in ("ack", "release"):
+            raise ValueError("unknown queue command")
+        for row in rows:
+            if (row.get("_packet") == command["packet"] and row.get("lease") == command["lease"]
+                    and row.get("chat") == command["chat"]):
+                if action == "ack":
+                    if type(command.get("message_id")) is not int or command["message_id"] <= 0:
+                        raise ValueError("missing Telegram receipt")
+                    rows.remove(row)
+                else:
+                    row.pop("until")
+                    row.pop("lease")
+                    rows.append(rows.pop(rows.index(row)))
+                return dict(saved=True, pending=len(rows))
+        return dict(saved=False, pending=len(rows))
+    return _update_queue(apply)
 
 
 def watch_state() -> dict[str, Any]:
@@ -1732,8 +1770,8 @@ def _run_check(search: bool = False) -> dict[str, Any]:
             state["parameters"], events = normative_parameters.run(
                 _ENGINE, previous, state["last_run_at"], entries.values(), checks)
             changes.extend(events)
-        _save_state(state)
         _queue_announcements(changes)
+        _save_state(state)
     state["changes"] = changes
     return state
 
@@ -2336,6 +2374,7 @@ def install(app: Any, core: Any) -> None:
     # Очередь находок забирает движок (`/internal/normatives/announcements`):
     # у него общая с ботом подпись, а до api.telegram.org с ядра не дойти.
     app.state.normatives_announcements_take = take_announcements
+    app.state.normatives_delivery = announcement_delivery
 
     @app.get("/api/normatives/watch", include_in_schema=False)
     def normatives_watch() -> JSONResponse:

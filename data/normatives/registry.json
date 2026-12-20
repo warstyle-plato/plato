@@ -1794,7 +1794,9 @@
     "id": "moscow-593pp-vri",
     "calculation_editions": [
       {"id": "msk.own", "clause": "прил. 1 п. 2.1", "unit": "коэфф.", "date_field": "application_date", "status": "model", "effective_from": null, "value": 1.00001},
+      {"id": "msk.own", "clause": "прил. 1 п. 2.1", "unit": "коэфф.", "date_field": "application_date", "status": "verified", "effective_from": "2022-04-01", "value": 1.00001, "checked": "2026-12-20", "journal_date": "2021-12-30", "authority": "2226-ПП пп. 2.1, 5", "primary": "https://vestnikmoscow.mos.ru/wp-content/uploads/2021/12/zhurnal-vestnik-moskvy-%E2%84%96-36-tom-1.pdf#page=403", "conditions": "Только G обычной формулы при ненулевой разности КС. Проверить применимость и межевание отдельно."},
       {"id": "msk.spread", "clause": "прил. 1 п. 3.4", "unit": "п.п.", "date_field": "obligation_date", "status": "model", "effective_from": null, "value": 3.0},
+      {"id": "msk.spread", "clause": "прил. 1 п. 3.4", "unit": "п.п.", "date_field": "obligation_date", "status": "verified", "effective_from": "2024-08-27", "value": 3.0, "checked": "2026-12-20", "journal_date": "2024-09-10", "authority": "1963-ПП п. 2.4", "primary": "https://vestnikmoscow.mos.ru/wp-content/uploads/2024/09/zhurnal-vestnik-moskvy-%E2%84%96-51.pdf#page=12", "conditions": "Только надбавка для собственника по п. 3.4 на остаток ежеквартально. Не п. 3(1)."},
       {"id": "msk.term", "clause": "прил. 1 пп. 3.1–3.3", "unit": "руб., лет, мес.", "date_field": "obligation_date", "status": "model", "effective_from": null, "value": {"brackets": [[100000000, 1], [500000000, 3], [null, 6]], "period": 3}}
     ],
     "scope": "Москва",
@@ -1808,6 +1810,9 @@
     "source_url": "https://www.rnk.ru/npd/doc/docid/537940232/modid/80",
     "source_label": "Консолидированный текст 593-ПП в ред. с 07.04.2026 (812-ПП) — база «Кодекс» (rnk.ru), прочитан 16.10.2026",
     "watch_terms": [
+      "762-ПП",
+      "1963-ПП",
+      "2226-ПП",
       "593-ПП",
       "плата за изменение вида разрешенного использования",
       "КС2",
@@ -1844,12 +1849,18 @@
     "act_page_url": "https://www.mos.ru/upload/photobank/common/upload/17.09.2013_64-02-956_13_Sobyanin_S.S._Sergunina_N.A._43c84427510b00523c49ea6580fde2cb.pdf",
     "act_page_label": "Первоначальный текст акта (2013) на mos.ru; копия — docs/normative/moscow_vri_593pp_20130910.pdf",
     "amendment_history": [
+      "08.04.2025 № 762-ПП",
+      "27.08.2024 № 1963-ПП",
+      "28.12.2021 № 2226-ПП",
       "07.07.2025 № 1587-ПП",
       "09.02.2026 № 129-ПП",
       "06.03.2026 № 425-ПП",
       "25.03.2026 № 812-ПП"
     ],
     "amendment_chain": [
+      {"number": "762-ПП", "act_date": "08.04.2025", "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/04/zhurnal-vestnik-moskvy-%E2%84%96-21.pdf", "status": "сверены отдельные положения", "note": "Межевание с увеличением площади, единое решение ГЗК."},
+      {"number": "1963-ПП", "act_date": "27.08.2024", "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2024/09/zhurnal-vestnik-moskvy-%E2%84%96-51.pdf", "status": "сверены отдельные положения", "note": "Пункт 1.4 заменяет таблицу 1. Пункт 2.4 меняет проценты."},
+      {"number": "2226-ПП", "act_date": "28.12.2021", "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2021/12/zhurnal-vestnik-moskvy-%E2%84%96-36-tom-1.pdf", "status": "сверены отдельные положения", "note": "Пункт 5 разделяет даты применения п. 2 и приложения 8."},
       {
         "number": "1587-ПП",
         "act_date": "07.07.2025",
@@ -1942,7 +1953,7 @@
       "code_check": "Совпадают: формула п. 2.1, коэффициент местоположения 1 / 0,001, делитель 1,00001 для собственности, пересчёт площади квартир × 1,64, квартальная рассрочка и проценты «ключевая + 3 п.п.» (п. 3.4 в ред. 1963-ПП).",
       "discrepancies": [
         "Срок рассрочки в Москве: engine/vri_payment.py (_vri_settings, около строки 258) берёт срок из ввода (по умолчанию 3 года) и подгоняет к 1 / 3 / 6. По прил. 1 пп. 3.1–3.3 срок задан размером платы: до 100 млн ₽ — один год, от 100 до 500 млн ₽ — не более трёх лет, свыше 500 млн ₽ — не более шести лет, и не дольше срока строительства. Плата до 100 млн ₽ с умолчанием 3 года получает рассрочку, которой акт не даёт. Решение владельца 25.10.2026: срок рассрочки — по сумме платы, как в 593-ПП (отдельным PR в коде).",
-        "Делитель 1,001 для арендованного участка (engine/norms.py, msk.lease) в 593-ПП не найден: порядок прил. 1 написан для участка в собственности, делитель взят из калькулятора ГлавАПУ. Основание для аренды — не подтверждено. Решение владельца 25.10.2026: оставить как у ГлавАПУ и подписать основание — «значение калькулятора ГлавАПУ, не акта»."
+        "Делитель 1,001 для арендованного участка (engine/norms.py, msk.lease) в 593-ПП не найден: порядок прил. 1 написан для участка в собственности, делитель взят из калькулятора ГлавАПУ. Уточнение 20.12.2026. Подтверждён знаменатель в абзаце первом приложения 8 к 273-ПП, но применимость общей формулы к участку не установлена. Решение владельца 25.10.2026: оставить как у ГлавАПУ и подписать основание — «значение калькулятора ГлавАПУ, не акта»."
       ]
     },
     "level": "moscow",
@@ -1951,7 +1962,8 @@
   {
     "id": "moscow-273pp-land-rent",
     "calculation_editions": [
-      {"id": "msk.lease", "clause": "прил. 8, делитель требует подтверждения", "model_source": "https://genplan.mos.ru/calc/api/npa/snapshot", "unit": "коэфф.", "date_field": "application_date", "status": "model", "effective_from": null, "value": 1.001},
+      {"id": "msk.lease", "clause": "прил. 8, модель без даты", "model_source": "https://genplan.mos.ru/calc/api/npa/snapshot", "unit": "коэфф.", "date_field": "application_date", "status": "model", "effective_from": null, "value": 1.001},
+      {"id": "msk.lease", "clause": "прил. 8 абз. 1", "unit": "коэфф.", "date_field": "application_date", "status": "verified", "effective_from": "2021-12-30", "value": 1.001, "checked": "2026-12-20", "journal_date": "2021-12-30", "authority": "2226-ПП приложение, п. 5", "primary": "https://vestnikmoscow.mos.ru/wp-content/uploads/2021/12/zhurnal-vestnik-moskvy-%E2%84%96-36-tom-1.pdf#page=404", "conditions": "Только множитель знаменателя ставки первого абзаца. КСЗУ > 0. Не подтверждает право, льготы, k2 или отсутствие межевания."},
       {"id": "msk.rent.ordinary", "clause": "прил. 1 п. 1.1, пп. 3.2.1–3.2.6, 3.2.9", "unit": "% КС/год", "date_field": "regime_start", "status": "model", "effective_from": null, "value": {"rates": [1.5, 1.5, 3, 5, 7, 8], "tail_rate_pct": 10}},
       {"id": "msk.rent.arch", "clause": "прил. 1 п. 1.3, пп. 3.5(1).1–8, 3.5(2), условия 305-ПП", "unit": "% КС/год", "date_field": "regime_start", "status": "model", "effective_from": null, "value": {"rates": [1.35, 1.35, 2.7, 4.5, 6.3, 7.2], "tail_rate_pct": 9}}
     ],
@@ -1966,6 +1978,10 @@
     "source_url": "https://www.rnk.ru/npd/doc/docid/3665449/modid/80",
     "source_label": "Консолидированный текст 273-ПП в ред. с 07.04.2026 (812-ПП) — база «Кодекс» (rnk.ru), прочитан 16.10.2026",
     "watch_terms": [
+      "82-ПП",
+      "762-ПП",
+      "1963-ПП",
+      "2226-ПП",
       "273-ПП",
       "ставки арендной платы за землю",
       "коэффициент вида использования",
@@ -1994,6 +2010,10 @@
     "act_page_url": "https://www.mos.ru/authority/documents/doc/23721220/",
     "act_page_label": "Карточка документа на mos.ru",
     "amendment_history": [
+      "02.02.2026 № 82-ПП",
+      "08.04.2025 № 762-ПП",
+      "27.08.2024 № 1963-ПП",
+      "28.12.2021 № 2226-ПП",
       "25.03.2026 № 812-ПП",
       "10.04.2020 № 362-ПП",
       "06.03.2026 № 425-ПП",
@@ -2004,6 +2024,10 @@
       "04.12.2026 № 3283-ПП"
     ],
     "amendment_chain": [
+      {"number": "82-ПП", "act_date": "02.02.2026", "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/02/zhurnal-vestnik-moskvy-%E2%84%96-8.pdf", "status": "сверены отдельные положения", "note": "Седьмой год объектов выше 300 м и период после истечения договора."},
+      {"number": "762-ПП", "act_date": "08.04.2025", "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/04/zhurnal-vestnik-moskvy-%E2%84%96-21.pdf", "status": "сверены отдельные положения", "note": "Межевание с увеличением площади, единое решение ГЗК."},
+      {"number": "1963-ПП", "act_date": "27.08.2024", "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2024/09/zhurnal-vestnik-moskvy-%E2%84%96-51.pdf", "status": "сверены отдельные положения", "note": "Пункт 1.4 заменяет таблицу 1. Пункт 2.4 меняет проценты."},
+      {"number": "2226-ПП", "act_date": "28.12.2021", "known_from": "https://vestnikmoscow.mos.ru/wp-content/uploads/2021/12/zhurnal-vestnik-moskvy-%E2%84%96-36-tom-1.pdf", "status": "сверены отдельные положения", "note": "Пункт 5 разделяет даты применения п. 2 и приложения 8."},
       {
         "number": "812-ПП",
         "act_date": "25.03.2026",

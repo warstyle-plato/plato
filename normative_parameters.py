@@ -115,6 +115,15 @@ def compare(core, data, at, checks=None):
         return None, "нет проверяемой редакции", {}
 
     norm = grodno(core, at)
+    # Контроль ввода и обратного чтения XLSX. Выпуски не доказывают отсутствие новых актов.
+    for key, field, value, since, basis in [
+        ("quarter_pi", "vri_base_cost_rub", 186939.25, "2024-08-27", "1963-ПП табл. 1 стр. 1161"),
+        ("quarter_kr", "rent_coefficient", .1161, "2021-12-30", "2226-ПП табл. 2 стр. 1162")]:
+        actual = norm.get(field)
+        add(key, field, actual, value if at >= since else None, basis,
+            detail="Эталон выпуска, требуется актуализация таблицы и проверка назначения")
+        if rows[-1]["status"] == MATCH:
+            rows[-1]["status"] = UNKNOWN
     price, doc, meta = cost(K1)
     if meta.get("docId") != "dgi-price-coefficient":
         price = None
@@ -243,6 +252,21 @@ def moscow_contract(core, at):
                      actual=schedule["settings"]["spread"] * 100, expected=None,
                      document="593-ПП прил. 1 п. 3.4", status=UNKNOWN, confirmed=False,
                      site="сценарий рассрочки", detail="Расчёт без ручной замены ставки. Ключевая ставка условная."))
+    for mode, arch in [("ordinary", False), ("arch", True)]:
+        model = next(row for row in rows if row["id"] == "rent_" + mode)
+        rows.append(dict(id="year7_" + mode, label="Седьмой год МКД выше 300 м, % КС",
+                         actual=model["actual"][-1],
+                         expected=seventh_year_review(start, height=301, arch_confirmed=arch,
+                                                      expired=False, commissioned=False),
+                         document="82-ПП пп. 1.3–1.5", site="сценарий КС 100 млн ₽",
+                         status=UNKNOWN, confirmed=False,
+                         detail="Пресет не различает седьмой год и истёкший договор. Проверить вручную."))
+    rows.append(dict(id="lease_term", label="Рассрочка первого года аренды, мес.",
+                     actual=[12 * core.vri_msk_term_limit(value, start) for value in amounts],
+                     expected=[installment_review(value, right="lease", months_left=48) for value in amounts],
+                     document="273-ПП п. 3.6", site="сценарий, до ввода 48 месяцев",
+                     status=UNKNOWN, confirmed=False,
+                     detail="Общая шкала движка не подтверждает сроки арендатора."))
     return rows
 
 
@@ -263,6 +287,17 @@ def regional(core, checks=None, at=None):
         ("mo_park", "постоянные / временные", [social["parking"][k + "_spaces"] for k in ("permanent", "temporary")],
          "713/30 п. 5.12", "нет живой сверки")]]
 
+
+    request = core.MoCalculateRequest(site_area_ha=2.1787)
+    rows.append(dict(id="mo_density", label="Плотность квартир, м²/га",
+                     actual=request.density_sqm_per_ha, expected=None, status=UNKNOWN, confirmed=False,
+                     document="Проектное допущение", site=MO, detail="Проверить площадь квартир по ПЗЗ или ППТ и ПМТ"))
+    gross = pay["payment_before_compensation_rub"]
+    remaining = core.mo_vri_compensation(gross, gross)["payment_used_rub"]
+    rows.append(dict(id="mo_ksu", label="Остаток после предельного Ксу*, ₽",
+                     actual=remaining, expected=1 if at and at >= "2026-10-16" else None,
+                     document="1310-ПП пп. 5–5.2", site=MO, status=UNKNOWN, confirmed=False,
+                     detail="Сценарий на всю сумму. Не установлены право, гарантия и условия соглашения."))
 
     # Локальный первичный текст даёт эталон без зависимости от файлов движка.
     # Доступность ссылки без прочитанной редакции недостаточна для подтверждения.
@@ -431,3 +466,54 @@ def deferral_review(*, received, signed, authority, agreement, years, use, appro
     if signed < "2026-10-16":
         return "право обратиться за изменением условий"
     return {"defer_from": received, "refund_before_signature": False}
+
+
+def surveying_review(at, *, registered, approved_pmt, increased, kind, joint_gzk,
+                     decision=None, residential_pzz=None, pmt_decided=None):
+    """Только развилка межевания. Выход 'outside' не подтверждает другие основания."""
+    if at < date(2025, 4, 8) or kind not in {"residential", "hotel"}:
+        return UNKNOWN
+    if approved_pmt is False or increased is False:
+        return "outside"
+    if approved_pmt is not True or increased is not True or not registered or registered > at:
+        return UNKNOWN
+    # Сравнение календарных дат. Не назначаем дату годовщины 29 февраля без основания.
+    if (registered.month, registered.day) == (2, 29) and at == date(registered.year + 5, 2, 28):
+        return UNKNOWN
+    if (at.year - registered.year, at.month, at.day) >= (5, registered.month, registered.day):
+        return "outside"
+    if joint_gzk is None or (joint_gzk and (not decision or decision > at)):
+        return UNKNOWN
+    if joint_gzk and decision < date(2024, 12, 24):
+        if residential_pzz is None or pmt_decided is None:
+            return UNKNOWN
+        if residential_pzz and pmt_decided:
+            return "exception"
+    return "survey"
+
+
+def seventh_year_review(at, *, height, arch_confirmed, expired, commissioned):
+    """273-ПП пп. 3.2.9 и 3.5(1) для МКД. Отдельный п. 7 сюда не входит."""
+    if (at < date(2026, 2, 2) or commissioned is not False or not height or height <= 0
+            or arch_confirmed is None or expired is None):
+        return None
+    if expired:
+        return 9 if arch_confirmed else 10
+    if height > 300:
+        return 8 if arch_confirmed else 9
+    return None
+
+
+def installment_review(amount, *, right, months_left):
+    """Сценарий по заявлению. У аренды только первый год по п. 3.2.1."""
+    if amount <= 0 or not months_left or months_left <= 0:
+        return None
+    if right == "lease":
+        limit = 12 if amount < 100_000_000 else 36 if amount <= 500_000_000 else months_left
+    elif right == "ownership":
+        if amount == 100_000_000:
+            return None  # пересечение пп. 3.1 и 3.2
+        limit = 12 if amount < 100_000_000 else 36 if amount <= 500_000_000 else 72
+    else:
+        return None
+    return min(limit, months_left)

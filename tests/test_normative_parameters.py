@@ -168,7 +168,7 @@ def test_watch_dispatches_through_existing_queue(monkeypatch, tmp_path):
     queued = registry.take_announcements()
     assert "21.139" in main._normatives_announcement_text(queued)
     registry._run_check()
-    assert not registry.take_announcements()
+    assert registry.take_announcements() == queued
     assert "ownershipfallback" in registry.watch_state()["parameters"]["pending"]
 
 
@@ -243,7 +243,7 @@ def test_2821_receipt_and_exceptions():
         assert check(**dict(facts, use=excluded)) == params.UNKNOWN
 
 
-def test_two_sources_and_delivery_of_non_price_alert(monkeypatch):
+def test_two_sources_and_delivery_of_non_price_alert(monkeypatch, tmp_path):
     original = params.grodno
     monkeypatch.setattr(params, "snapshot", snapshot)
     monkeypatch.setattr(params, "grodno", lambda c, at: dict(original(c, at), parking_permanent=123))
@@ -266,13 +266,17 @@ def test_two_sources_and_delivery_of_non_price_alert(monkeypatch):
         sent.append((payload["chat_id"], payload["text"]))
         return io.BytesIO(json.dumps({"ok": True, "result": {"message_id": len(sent)}}).encode())
     monkeypatch.setattr(core.urllib.request, "urlopen", accept)
-    monkeypatch.setattr(core.app.state, "normatives_announcements_take", lambda: list(queue), raising=False)
+    monkeypatch.setattr(registry, "_ANNOUNCE_PATH", tmp_path / "queue.jsonl")
+    monkeypatch.setattr(core.app.state, "normatives_announcements_take", registry.take_announcements, raising=False)
+    monkeypatch.setattr(core.app.state, "normatives_delivery", registry.announcement_delivery, raising=False)
+    registry._queue_announcements(queue)
     main._deliver_normatives_announcements()
     assert main._NORMATIVES_DELIVERY["sent"] == 1
     assert len(sent) == 1 and "Не проверены" in sent[0][1]
     for day, count in [(20, 2), (20, 2), (26, 2), (27, 3)]:
         report, queue = params.run(core, json.loads(json.dumps(report)),
                                    NOW.replace("20T", f"{day}T"), checks=evidence())
+        registry._queue_announcements(queue)
         main._deliver_normatives_announcements()
         assert len(sent) == count
     assert all(chat == 42 for chat, _ in sent)

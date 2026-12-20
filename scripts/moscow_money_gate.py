@@ -20,7 +20,8 @@ CONTRACTS = {
     "msk.rent.arch": ("moscow-273pp-land-rent", "regime_start"),
 }
 SCOPE = set(CONTRACTS) | {"msk.price", "msk.price.history", "msk.P", "msk.Kr", "msk.rent",
-                          "msk.reconstruction", "msk.defer", "msk.heritage"}
+                          "msk.reconstruction", "msk.defer", "msk.heritage",
+                          "msk.survey", "msk.rent.high", "msk.term.lease"}
 
 
 def positive(v):
@@ -58,7 +59,11 @@ def structure(acts, rows):
             seen.add((key, start))
             if start:
                 date.fromisoformat(start)
-                if rule["status"] != "verified" or not rule.get("checked"):
+                if (rule["status"] != "verified" or not rule.get("checked")
+                        or not rule.get("primary", "").startswith("https://vestnikmoscow.mos.ru/")
+                        or not rule.get("conditions") or not rule.get("authority")
+                        or not rule.get("journal_date")
+                        or date.fromisoformat(rule["checked"]) < date.fromisoformat(rule["journal_date"])):
                     yield f"{key} — непроверенная редакция"
             elif rule["status"] != "model":
                 yield f"{key} — неизвестная дата"
