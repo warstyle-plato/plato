@@ -80,7 +80,7 @@ contracts_body_ocr_model.py | 0/0 |  | 1 | 12
 data/mo_market_price.csv | 0/0 |  | 0 | 57
 data/mo_vri_kd.csv | 0/0 |  | 0 | 56
 data/moscow_parking_k2.csv | 0/0 |  | 0 | 132
-data/normatives/registry.json | 0/0 |  | 0 | 2515
+data/normatives/registry.json | 0/0 |  | 0 | 2522
 data/upks_oks_quarters.csv.gz | 0/0 |  | 0 | 1
 desktop/windows/app.py | 0/0 |  | 0 | 26
 desktop/windows/smoke_profile.py | 0/0 |  | 0 | 11
@@ -192,7 +192,7 @@ developaid_hotel_strategy.py | 0/0 |  | 26 | 427
 developaid_krt_origin_audit.py | 0/0 |  | 1 | 125
 developaid_krt_weekly_trace.py | 0/0 |  | 1 | 136
 developaid_land_cadastral.py | 0/68 | 16, 20, 26, 28, 29, 30, 35, 46 | 2 | 10
-developaid_land_rent.py | 3/446 | 23, 25, 26, 27, 28, 31, 33, 34 | 16 | 42
+developaid_land_rent.py | 3/446 | 24, 26, 27, 28, 29, 32, 34, 35 | 16 | 43
 developaid_legal_cases.py | 0/0 |  | 5 | 257
 developaid_management_report.py | 0/0 |  | 82 | 2753
 developaid_management_report_jobs.py | 0/0 |  | 5 | 186
@@ -307,7 +307,7 @@ engine/mo_calc.py | 14/511 | 30, 31, 32, 33, 34, 35, 36, 37 | 14 | 165
 engine/monitor.py | 0/0 |  | 27 | 536
 engine/monitor_cumulative.py | 0/6 | 465, 467, 468, 469, 470, 473 | 5 | 805
 engine/monitor_native_bootstrap.py | 0/0 |  | 2 | 73
-engine/norms.py | 31/527 | 76, 82, 84, 87, 119, 122, 123, 126 | 89 | 98
+engine/norms.py | 36/530 | 76, 82, 84, 87, 119, 124, 127, 129 | 89 | 99
 engine/nspd.py | 0/656 | 26, 27, 37, 39, 42, 67, 69, 72 | 64 | 554
 engine/operating_model.py | 0/289 | 19, 21, 35, 37, 38, 40, 41, 43 | 4 | 40
 engine/page_build.py | 0/23 | 22, 23, 24, 56, 113, 117, 129, 154 | 1 | 15
@@ -346,7 +346,7 @@ engine/telegram_result.py | 0/0 |  | 5 | 262
 engine/tep_import.py | 6/383 | 17, 18, 20, 21, 22, 23, 24, 28 | 24 | 293
 engine/tep_import_routes.py | 0/95 | 145, 146, 154, 158, 163, 166, 171, 192 | 6 | 92
 engine/usage.py | 0/0 |  | 1 | 143
-engine/vri_payment.py | 2/195 | 29, 30, 33, 38, 39, 40, 41, 43 | 10 | 27
+engine/vri_payment.py | 5/191 | 31, 40, 41, 42, 43, 45, 46, 50 | 10 | 26
 engine/vri_tep.py | 5/398 | 16, 17, 18, 19, 20, 22, 23, 24 | 11 | 125
 engine/xlsx_book_v4.py | 0/232 | 48, 56, 59, 70, 71, 72, 78, 79 | 19 | 62
 engine/xlsx_book_v4_build.py | 0/701 | 23, 42, 43, 44, 49, 51, 52, 60 | 5 | 184
@@ -410,7 +410,7 @@ ia_preview/assets/overlay.js | 0/0 |  | 0 | 498
 intake_evidence.py | 0/0 |  | 0 | 103
 intake_qualification.py | 0/98 | 11, 12, 13, 14, 27, 34, 75, 76 | 2 | 25
 krt_status.py | 0/0 |  | 0 | 27
-land_rent_client.js | 0/0 |  | 0 | 289
+land_rent_client.js | 0/0 |  | 0 | 290
 main.py | 0/0 |  | 36 | 1034
 main_legacy.py | 0/0 |  | 0 | 6
 main_registry.py | 0/0 |  | 4 | 27
@@ -516,8 +516,8 @@ mpt_calculator.py | 2/218 | 66, 68, 70, 95, 96, 113, 115, 117 | 15 | 84
 mpt_extension.py | 0/0 |  | 3 | 296
 mpt_service.py | 0/0 |  | 0 | 60
 native_land_rent_book.py | 0/0 |  | 7 | 58
-normative_parameters.py | 0/0 |  | 3 | 189
-normative_sources.py | 0/0 |  | 0 | 2
+normative_parameters.py | 0/0 |  | 3 | 200
+normative_sources.py | 0/0 |  | 0 | 14
 normatives_registry.py | 0/8 | 51, 52, 54, 78, 79, 878, 879, 883 | 37 | 818
 office_results.py | 0/0 |  | 0 | 173
 office_workbook.py | 0/997 | 40, 43, 44, 45, 46, 47, 48, 49 | 13 | 492
@@ -559,7 +559,7 @@ trusted_roots.py | 0/0 |  | 3 | 8
 v4_book_polish.py | 0/163 | 47, 48, 49, 55, 56, 61, 62, 66 | 5 | 25
 v4_dashboard.py | 0/416 | 42, 44, 46, 47, 48, 49, 50, 51 | 5 | 79
 v4_entry_sheet.py | 0/193 | 33, 34, 38, 39, 41, 42, 46, 47 | 13 | 51
-v4_land_rent.py | 0/472 | 23, 25, 26, 27, 28, 29, 30, 31 | 11 | 217
+v4_land_rent.py | 3/475 | 23, 25, 26, 27, 28, 29, 30, 31 | 11 | 217
 v4_nonres_sheet.py | 0/68 | 17, 19, 21, 22, 23, 27, 40, 59 | 0 | 16
 v4_value_cache.py | 0/54 | 56, 60, 61, 62, 66, 70, 79, 81 | 11 | 9
 vri_benefits.py | 0/103 | 38, 39, 43, 44, 51, 52, 55, 62 | 6 | 12

@@ -20,6 +20,8 @@
 # потребность в ПФ, проценты и, следом, NPV, IRR и LLCR.
 # ---------------------------------------------------------------------------
 
+from normative_sources import moscow_rule
+
 VRI_DEFAULTS: dict[str, Any] = {
     "vri_required": True,
     "vri_region": "msk",                  # msk | mo | other (`project_region`)
@@ -27,10 +29,10 @@ VRI_DEFAULTS: dict[str, Any] = {
     "vri_obligation_date": "",            # пусто — дата РнС
     "vri_payment_mode": "lump",           # lump | installment
     "vri_installment_years": 0,           # 0 — по сумме платы (Москва, 593-ПП); МО — по диапазонам
-    "vri_periodicity_months": 3,          # Москва: квартальные платежи
+    "vri_periodicity_months": moscow_rule("msk.term", "obligation_date", None)["value"]["period"],
     "vri_schedule_mode": "auto",          # auto | manual
     "vri_interest_enabled": "",           # пусто — по региону: Москва да, МО нет
-    "vri_interest_spread_pp": 3.0,        # ключевая + 3 п.п.
+    "vri_interest_spread_pp": moscow_rule("msk.spread", "obligation_date", None)["value"],
     "vri_early_repay_after_pf": False,
     "vri_pf_open_date": "",               # пусто — дата РнС
     "vri_in_bank_budget": True,
@@ -52,19 +54,20 @@ VRI_DEFAULTS: dict[str, Any] = {
 }
 
 # Москва: рассрочка по постановлению даётся на 1, 3 или 6 лет.
-_VRI_MSK_TERMS = (1, 3, 6)
+
 # 593-ПП, прил. 1 пп. 3.1–3.3 (в ред. 2018 года; сверено по «Кодексу» 25.10.2026):
 # срок рассрочки задан СУММОЙ платы — до 100 млн ₽ один год, от 100 до 500 млн ₽
 # не более трёх лет, свыше 500 млн ₽ не более шести. Решение владельца
 # 25.10.2026: срок по умолчанию — предел по сумме, ввод может его сократить, но
 # не удлинить.
-_VRI_MSK_TERM_BY_AMOUNT = ((100_000_000.0, 1), (500_000_000.0, 3), (float("inf"), 6))
 
 
-def vri_msk_term_limit(amount_rub: float) -> int:
+
+def vri_msk_term_limit(amount_rub: float, at: date | None = None) -> int:
     """Предельный срок рассрочки платы за ВРИ в Москве по сумме платы, лет."""
     amount = max(0.0, float(amount_rub or 0.0))
-    return next(years for limit, years in _VRI_MSK_TERM_BY_AMOUNT if amount <= limit)
+    rule = moscow_rule("msk.term", "obligation_date", at)["value"]
+    return next(years for limit, years in rule["brackets"] if limit is None or amount <= limit)
 
 # Московская область: рассрочка зависит от суммы обязательства. Официальные
 # диапазоны в модель не зашиты — их задаёт пользователь списком
@@ -319,20 +322,24 @@ def _vri_settings(x: dict[str, Any], permit: date, amount: float = 0.0) -> dict[
     region = _vri_region(x.get("vri_region"))
     obligation_date, obligation_basis, obligation_estimated = vri_obligation_date(x, permit)
     interest_default = region == "msk"
+    spread = VRI_DEFAULTS["vri_interest_spread_pp"]
     asked = int(n(x, "vri_installment_years", VRI_DEFAULTS["vri_installment_years"]) or 0)
     years = asked or 3
     periodicity = int(n(x, "vri_periodicity_months", VRI_DEFAULTS["vri_periodicity_months"]) or 3)
     mo_range = None
     term_limit = None
     if region == "msk":
-        term_limit = vri_msk_term_limit(amount)
+        spread = moscow_rule("msk.spread", "obligation_date", obligation_date)["value"]
+        term_rule = moscow_rule("msk.term", "obligation_date", obligation_date)
+        allowed = [years for _, years in term_rule["value"]["brackets"]]
+        term_limit = vri_msk_term_limit(amount, obligation_date)
         if asked <= 0:
             years = term_limit
         else:
-            if years not in _VRI_MSK_TERMS:
-                years = min(_VRI_MSK_TERMS, key=lambda item: abs(item - years))
+            if years not in allowed:
+                years = min(allowed, key=lambda item: abs(item - years))
             years = min(years, term_limit)
-        periodicity = 3
+        periodicity = term_rule["value"]["period"]
     elif region == "mo":
         mo_range = _vri_mo_range(x, amount)
         if mo_range:
@@ -356,7 +363,7 @@ def _vri_settings(x: dict[str, Any], permit: date, amount: float = 0.0) -> dict[
         "mo_range": mo_range,
         "schedule_mode": str(x.get("vri_schedule_mode") or VRI_DEFAULTS["vri_schedule_mode"]).strip().lower(),
         "interest_enabled": _vri_flag(x.get("vri_interest_enabled"), interest_default),
-        "spread": n(x, "vri_interest_spread_pp", VRI_DEFAULTS["vri_interest_spread_pp"]) / 100.0,
+        "spread": n(x, "vri_interest_spread_pp", spread) / 100.0,
         "early_repay": _vri_flag(x.get("vri_early_repay_after_pf"), VRI_DEFAULTS["vri_early_repay_after_pf"]),
         "pf_open": _vri_date(x.get("vri_pf_open_date"), permit),
         "in_bank_budget": _vri_flag(x.get("vri_in_bank_budget"), VRI_DEFAULTS["vri_in_bank_budget"]),

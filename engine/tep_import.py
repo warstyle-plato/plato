@@ -830,6 +830,7 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
     export_date = None if fallback else _xlsx_export_date(data)
     provenance = _glavapu_provenance(input_mapping, tep_mapping, export_date)
     if fallback:
+        data_norm["vri_basis_date"] = _find_parameter(params_rows, "Дата расчёта ставок") or None
         data_norm["price_k1"] = _ru_number(_find_parameter(params_rows, "Ценовой коэффициент k1"))
         for field in provenance.values():
             field.update(source="developaid", text="Резервный расчёт DevelopAid · " + field["row"])

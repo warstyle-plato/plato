@@ -215,6 +215,37 @@ def compare(core, data, at, checks=None):
     return rows
 
 
+def moscow_contract(core, at):
+    """Контроль модельного договора. КС и срок здесь не являются фактами об участке."""
+    import developaid_land_rent as rent
+    start = date.fromisoformat(at)
+    stop = rent._anniversary(start, 7)
+    rows = []
+    for code, mode, label in [("rent_ordinary", "msk_mkd_3_2", "обычный"),
+                              ("rent_arch", "msk_mkd_arch_confirmed", "архитектурный")]:
+        result = rent.build(dict(land_right="lease", vri_region="msk", land_rent_mode=mode,
+                                 land_rent_regime_start=at, land_rent_cadastral_mln=100,
+                                 land_rent_preset_confirmed=True), start, stop)
+        rule = result["rent_rule"]
+        rows.append(dict(id=code, label="Аренда Москвы · " + label + ", % КС",
+                         actual=[r["rate_pct"] for r in result["annual_rows"]], expected=None,
+                         document="273-ПП · " + rule["clause"], status=UNKNOWN, confirmed=False,
+                         site="сценарий КС 100 млн ₽", detail=f'С {at}, сумма {result["construction_total"]} ₽. '
+                         "Требуется сверка с применимой редакцией и договором."))
+    amounts = (100000000, 100000001, 500000000, 500000001)
+    rows.append(dict(id="term_msk", label="Предельные сроки рассрочки, лет",
+                     actual=[core.vri_msk_term_limit(amount, start) for amount in amounts], expected=None,
+                     document="593-ПП прил. 1, пп. 3.1–3.3", status=UNKNOWN, confirmed=False,
+                     site="сценарий рассрочки", detail=f"Суммы в рублях {amounts}"))
+    schedule = core.build_vri_schedule(dict(vri_region="msk", vri_payment_mode="installment",
+        vri_obligation_date_mode="at_rns", rate_start_pct=12), amounts[0], start)
+    rows.append(dict(id="spread_msk", label="Спред по рассрочке, п.п.",
+                     actual=schedule["settings"]["spread"] * 100, expected=None,
+                     document="593-ПП прил. 1 п. 3.4", status=UNKNOWN, confirmed=False,
+                     site="сценарий рассрочки", detail="Расчёт без ручной замены ставки. Ключевая ставка условная."))
+    return rows
+
+
 def regional(core, checks=None, at=None):
     import mo_rngp_reference as ref
     pay, social = solmanovo(core)
@@ -274,7 +305,8 @@ def run(core, previous, now, entries=(), checks=None):
         if checks.get(e["id"], {}).get("result") != "ok"]
     report["without_numeric_probe"] = [e["id"] for e in entries
         if not e.get("price_k1") and e.get("impact") in ("money", "tep")]
-    for name, probe in [("Москва", lambda: compare(core, data, now[:10], checks)), ("МО", lambda: regional(core, checks, now[:10]))]:
+    for name, probe in [("Москва", lambda: compare(core, data, now[:10], checks)), ("МО", lambda: regional(core, checks, now[:10])),
+                        ("Москва, договор", lambda: moscow_contract(core, now[:10]))]:
         try:
             rows.extend(probe())
         except Exception as exc:

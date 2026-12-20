@@ -114,12 +114,13 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
     # Старые расчёты и явный ручной индекс воспроизводим без округления
     # до опубликованного 1,9296. Новый k1 уже включает изменение цен.
     factor = float(index if index is not None else edition.get("legacy_index", 1) if replay else 1)
-    price = (round(1.8964 * factor, 12) if index is not None or (replay and "legacy_index" in edition)
+    price = (round(_VRI_LEGACY_BASE * factor, 12) if index is not None or (replay and "legacy_index" in edition)
              else edition["value"])
     rent = max(0.0, float(rent_coeff or 0.0))
     right = str(land_right or "ownership").strip().lower()
     leased = right in ("lease", "аренда", "rent")
-    divisor = _VRI_RIGHT_DIVISOR["lease" if leased else "ownership"]
+    division = moscow_rule("msk.lease" if leased else "msk.own", "application_date", as_of)
+    divisor = division["value"]
     labels = {item[0]: item[1] for item in VRI_USE_TYPES}
     lines: list[dict[str, Any]] = []
     missing: list[str] = []
@@ -152,6 +153,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
         })
     notes: list[str] = []
     if leased:
+        notes.append("Делитель аренды взят из калькулятора ГлавАПУ. Прямое основание в акте не подтверждено.")
         notes.append(
             "Участок в аренде, поэтому плата за смену ВРИ немного меньше, чем для "
             "участка в собственности (примерно на 0,1%). Для участка в аренде эта "
@@ -171,7 +173,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
         "date_label": f"{mode} · {as_of}",
         "price_basis": edition["document"] if index is None else "ручная индексация",
         "land_right": "lease" if leased else "ownership",
-        "land_right_divisor": divisor,
+        "land_right_divisor": divisor, "division_rule": division,
         "notes": notes,
         "missing": missing,
         "basis": (f"{price:.8g}".replace(".", ",") + " × СПП × коэффициент аренды "
@@ -188,13 +190,13 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
 # плата зависит от даты возникновения обязательства и применимой редакции.
 #
 # Версии из поставляемого с кодом реестра. Данные обхода сюда не попадают.
-from normative_sources import registry_path as _norm_registry_path
+from normative_sources import registry_path as _norm_registry_path, moscow_rule
 
 MOSCOW_VRI_PRICE_INDEX = [
     {"effective_from": row["effective_from"], "value": row["price_k1"],
      "document": row["short_name"], "act": row["cited_as"][0],
      "url": row["source_url"], "clause": row["clause"], "reviewed": row["status"] == "verified",
-     **({"legacy_index": row["legacy_index"]} if "legacy_index" in row else {})}
+     **({"legacy_index": row["legacy_index"], "legacy_base": row["legacy_base"]} if "legacy_index" in row else {})}
     for row in json.loads(_norm_registry_path(Path(__file__).resolve().parent).read_text(encoding="utf-8"))
     if "price_k1" in row
 ]
@@ -965,7 +967,7 @@ if "underground_parking" in TEP_DEFAULT:
 # (класс Df): собственность 1,00001, аренда жилья 1,001. Разница 0,099%, но
 # платят при обоих правах, и отказ вместо расчёта показывал бы ноль там, где
 # деньги есть.
-_VRI_RIGHT_DIVISOR: dict[str, float] = {"ownership": 1.00001, "lease": 1.001}
+_VRI_LEGACY_BASE, = [r["legacy_base"] for r in MOSCOW_VRI_PRICE_INDEX if "legacy_base" in r]
 
 
 def _ceil_places(value: float) -> int:
@@ -1125,9 +1127,19 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
     land_right = str(areas.get("land_right") or "ownership").strip().lower()
     leased = land_right in ("lease", "аренда", "rent")
     # Ставка снята с расчёта калькулятора, а он считает для собственности.
-    right_factor = (_VRI_RIGHT_DIVISOR["ownership"] / _VRI_RIGHT_DIVISOR["lease"]
+    # Импорт сохраняет контекст исходного расчёта. Без даты применяется прежняя модель.
+    basis_date = baseline.get("vri_basis_date")
+    if basis_date:
+        try:
+            basis_date = date.fromisoformat(str(basis_date)).isoformat()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Некорректная дата исходного ВРИ") from exc
+    own_rule = moscow_rule("msk.own", "application_date", basis_date)
+    lease_rule = moscow_rule("msk.lease", "application_date", basis_date)
+    right_factor = (own_rule["value"] / lease_rule["value"]
                     if leased else 1.0)
     if leased:
+        warnings.append("Делитель аренды взят из калькулятора ГлавАПУ. Прямое основание в акте не подтверждено.")
         warnings.append(
             "Участок в аренде, поэтому плата за смену ВРИ немного меньше, чем для "
             "участка в собственности (примерно на 0,1%). Для участка в аренде эта "
@@ -1215,7 +1227,7 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
     # выгрузки, и пропорция на ней даст уверенно неверные деньги.
     base_rent = num(baseline, "rent_coefficient")
     if vri_rate > 0 and base_rent > 0 and base_mkd > 0:
-        formula_rate = (num(baseline, "price_k1") or moscow_price_index()["value"]) * base_rent * base_mkd / _VRI_RIGHT_DIVISOR["ownership"] / 1e6
+        formula_rate = (num(baseline, "price_k1") or moscow_price_index(basis_date or "")["value"]) * base_rent * base_mkd / own_rule["value"] / 1e6
         drift = abs(vri_rate - formula_rate) / formula_rate
         self_check["checked"].append({
             "name": "ставка ВРИ против формулы города",
@@ -1298,7 +1310,7 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
                                              land_right="lease" if leased else "ownership"),
         "vri_available": vri_available,
         "land_right": land_right,
-        "land_right_factor": right_factor,
+        "land_right_factor": right_factor, "division_rules": [own_rule, lease_rule] if leased else [own_rule],
         "rates": rates,
         "baseline": {
             "vri_mln": round(vri_base, 3),
