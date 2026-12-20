@@ -245,3 +245,26 @@ def render(report):
     return ('<details><summary>Параметры расчёта · ' + html.escape(report.get("checked_at", UNKNOWN))
             + f'</summary><a href="{SNAPSHOT}">Данные калькулятора Москвы</a> · совпадение чисел не подтверждает юридическую силу'
             + "".join("<p>" + line(row) + "</p>" for row in report.get("rows", [])) + "</details>")
+
+
+def reconstruction_review(kind, area_before, area_after, *, gzk_spp=None,
+                          cadastral_before=None, cadastral_after=None, appendix7_rate=None):
+    """Контроль 2886-ПП, без влияния на смету. Срп вводится из проверенной строки прил. 7."""
+    from decimal import Decimal
+    special = kind in {"hotel", "mkd"} and gzk_spp is not None
+    before, after = (Decimal(str(x)) for x in (gzk_spp if special else (area_before, area_after)))
+    if before <= 0 or after <= before:
+        return {"status": UNKNOWN}
+    if after * 100 > before * 120:
+        return {"status": "вне 2.1(1)"}
+    result = {"status": UNKNOWN, "branch": "Крнж" if special else "Крн",
+              "basis": "СПП ГНС по ГЗК" if special else "площадь объекта",
+              "rate_source": "273-ПП, приложение 7"}
+    if None in (cadastral_before, cadastral_after, appendix7_rate):
+        return result
+    old, new, rate = (Decimal(str(x)) for x in (cadastral_before, cadastral_after, appendix7_rate))
+    if new <= old or old < 0 or not 0 < rate <= 1:
+        return result
+    g = (new - old) * Decimal("1.00001")
+    k = new * rate / g
+    return dict(result, scenario_rub=round((new - old) * k, 2))

@@ -71,6 +71,10 @@ def scan(files, classified):
     for path in sorted(files):
         if Path(path).suffix not in EXT or set(Path(path).parts) & SKIP:
             continue
+        # Карта классификации не является входом движка. Её собственные
+        # идентификаторы рекурсивно менялись бы после каждой регистрации.
+        if path == "reference_data/normative_sites.json":
+            continue
         if path.startswith(("data/access/", "data/market/", "data/monitor/")):
             continue
         for key, line in candidates(path, (ROOT / path).read_bytes()):
@@ -101,6 +105,7 @@ def main():
             old = subprocess.run(["git", "show", args.base + ":" + path], cwd=ROOT, capture_output=True)
             if old.returncode == 0:
                 baseline.update(key for key, _ in candidates(path, old.stdout))
+    seen_sites = set()
     counts = collections.defaultdict(collections.Counter)
     files = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
     stream = args.details.open("w") if args.details else None
@@ -110,6 +115,8 @@ def main():
         stats = counts[hit["file"]]
         stats["total"] += 1
         bound = hit["classification"]
+        if bound is not None:
+            seen_sites.add(hit["id"])
         if bound in known:
             stats["linked"] += 1
             if known[bound]["checked"] != "-" and known[bound]["since"] != "-" and known[bound]["checks"] != "-":
@@ -120,6 +127,8 @@ def main():
                 problems.append(f'{hit["file"]}:{hit["line"]} не зарегистрировано {hit["id"]}')
     if stream:
         stream.close()
+    for key in classified.keys() - seen_sites:
+        problems.append(key + ": зарегистрированное место изменилось или исчезло")
     unknown = sum(x["unknown"] for x in counts.values())
     if args.report:
         with args.report.open("w") as out:

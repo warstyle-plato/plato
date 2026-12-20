@@ -110,11 +110,12 @@ def test_same_number_two_years(monkeypatch):
 def test_2886_applicability_gap(kind, gzk, after):
     # Контрольный оракул для изолированных фактов, без внедрения непроверенной ставки.
     # До реконструкции 1000 м². В специальной ветке измеряется СПП ГНС по ГЗК.
-    branch = ("вне 2.1(1)" if after * 100 > 1000 * 120 else
-              "Крнж" if gzk and kind in ("hotel", "mkd") else "Крн")
-    assert (branch == "вне 2.1(1)") == (after == 1201)
+    check = params.reconstruction_review(kind, 1000, after,
+                                         gzk_spp=(1000, after) if gzk else None)
+    assert (check["status"] == "вне 2.1(1)") == (after == 1201)
     if after <= 1200:
-        assert branch == ("Крнж" if gzk else "Крн")
+        assert check["branch"] == ("Крнж" if gzk else "Крн")
+        assert "scenario_rub" not in check and check["status"] == params.UNKNOWN
     # Зафиксированный пробел. Движок принимает метры, но игнорирует эти факты.
     # При реализации заменить на сверку суммы с действующим приложением 7.
     row = dict(ROWS[0], type=kind, spp_sqm=after)
@@ -163,3 +164,18 @@ def test_watch_dispatches_through_existing_queue(monkeypatch, tmp_path):
 def test_reimport_keeps_local_origin():
     result = params.grodno(core, "2026-10-29")
     assert result["price_k1"] == 1.9775
+
+
+def test_gzk_spp_and_unverified_appendix7():
+    from decimal import Decimal
+    case = dict(gzk_spp=(1000, 1200), cadastral_before=90000000, cadastral_after=100000000)
+    assert params.reconstruction_review("office", 1000, 1201, **case)["status"] == "вне 2.1(1)"
+    for kind in ("hotel", "mkd"):
+        result = params.reconstruction_review(kind, 1000, 1201, **case)
+        assert result["branch"] == "Крнж" and "scenario_rub" not in result
+        # 5% — только сценарий по прежней таблице. Проверяем размерность и делитель.
+        sample = params.reconstruction_review(kind, 1000, 1201, appendix7_rate=.05, **case)
+        assert sample["scenario_rub"] == Decimal("4999950.00")
+        assert sample["status"] == params.UNKNOWN
+    case["cadastral_after"] = case["cadastral_before"]
+    assert "scenario_rub" not in params.reconstruction_review("mkd", 1000, 1200, appendix7_rate=.05, **case)
