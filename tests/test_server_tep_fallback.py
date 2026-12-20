@@ -49,7 +49,7 @@ def test_the_server_endpoint_returns_a_full_glavapu_import(monkeypatch):
     assert normalized["site_area_ha"] == pytest.approx(0.651)
     assert normalized["apartment_area_sqm"] == pytest.approx(13921.6, rel=0.001)
     mapped = result["mappings"]["inputs"]
-    assert mapped["land_rights_cost_mln"] == pytest.approx(1289.919, abs=0.001)
+    assert mapped["land_rights_cost_mln"] == pytest.approx(1321.949, abs=0.001)
     # Ставки компенсации — последние (калькулятор 25.10.2026 по этому участку:
     # 192,536 + 316,795 + 100,069 = 609,400); УПКС в заглушке нет, и откат
     # берёт УПКС квартала прежних ставок — это тот же квартал 77:09:0004014.

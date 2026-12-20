@@ -1,0 +1,30 @@
+name: Проверка нормативных входов
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  normative-inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Полнота инвентаря и источники
+        run: |
+          python scripts/normative_coverage.py --strict --report coverage.md --details candidates.jsonl
+      - name: Новые места применения
+        if: always() && github.event_name == 'pull_request'
+        run: python scripts/normative_coverage.py --base HEAD^1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: normative-coverage
+          path: |
+            coverage.md
+            candidates.jsonl

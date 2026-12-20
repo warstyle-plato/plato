@@ -2085,11 +2085,17 @@ def _deliver_normatives_announcements() -> None:
         # строки молчание по просьбе человека и поломка выглядят одинаково.
         _NORMATIVES_DELIVERY["stopped_by"] = "выключено получателями"
         return
-    text = _normatives_announcement_text(records)
+    # Срочное расхождение, недельная сводка и обычный обзор не теряются
+    # в одном длинном сообщении. Адресаты и их настройки остаются общими.
+    alerts = [r for r in records if r.get("result") == "parameter" and r.get("id") != "parameter-week"]
+    weekly = [r for r in records if r.get("id") == "parameter-week"]
+    ordinary = [r for r in records if r.get("result") != "parameter"]
+    messages = [_normatives_announcement_text(batch) for batch in (alerts, weekly, ordinary) if batch]
     sent = 0
     for chat_id in admins:
         try:
-            core._telegram_send_message(chat_id, text)
+            for text in messages:
+                core._telegram_send_message(chat_id, text)
             sent += 1
         except Exception as exc:  # noqa: BLE001
             # Один недоставленный адресат не отменяет рассылку остальным, а

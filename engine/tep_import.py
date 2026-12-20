@@ -826,11 +826,18 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
             f"сверьте эту строку в исходной таблице ГлавАПУ."
         )
 
-    export_date = _xlsx_export_date(data)
+    fallback = _find_parameter(params_rows, "Источник расчёта ВРИ") == "DevelopAid"
+    export_date = None if fallback else _xlsx_export_date(data)
+    provenance = _glavapu_provenance(input_mapping, tep_mapping, export_date)
+    if fallback:
+        data_norm["price_k1"] = _ru_number(_find_parameter(params_rows, "Ценовой коэффициент k1"))
+        for field in provenance.values():
+            field.update(source="developaid", text="Резервный расчёт DevelopAid · " + field["row"])
     return {
         "source": {
             "filename": filename,
-            "format": "Калькулятор ТЭП ГлавАПУ",
+            "format": "Резервный расчёт DevelopAid" if fallback else "Калькулятор ТЭП ГлавАПУ",
+            **({"fallback": True} if fallback else {}),
             # Дата выгрузки — из свойств книги; нет её — None, а не сегодня.
             "export_date": export_date,
             "sheets": list(tables.keys()),
@@ -843,7 +850,7 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
         "mappings": {"inputs": input_mapping, "tep": tep_mapping},
         # Происхождение подставляемых значений — страница пишет его в поле
         # (`inputs._field_origin`), и оно видно у числа.
-        "provenance": _glavapu_provenance(input_mapping, tep_mapping, export_date),
+        "provenance": provenance,
         "warnings": warnings,
         "notes": notes,
     }

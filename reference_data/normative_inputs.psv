@@ -1,0 +1,33 @@
+# id | регион и режим | классификация | акт в registry | пункт | размерность | потребители | контроль | дата действия | последнее сопоставление
+msk.price|Москва, собственность и аренда МКД|норма|moscow-dgi-441-vri-index|1|коэфф.|engine/norms.py:vri_manual_payment engine/vri_tep.py:vri_tep_quick engine/vri_tep.py:_proxy_genplan engine/nspd.py:vri_manual|ownershipmanual ownershipfallback leasemanual|2026-10-29|2026-12-20
+msk.price.history|Москва, старая модель|воспроизведение|moscow-dgi-303-vri-index|1|коэфф.|engine/norms.py:vri_manual_payment|historical|2026-07-30|2026-12-20
+msk.own|Москва, собственность|норма|moscow-593pp-vri|прил. 1 п. 2.1|делитель|engine/norms.py:_VRI_RIGHT_DIVISOR engine/norms.py:recalculate_from_glavapu_baseline|denominator_own|2026-12-04|2026-12-20
+msk.lease|Москва, аренда|норма|moscow-273pp-land-rent|прил. 8|делитель|engine/norms.py:_VRI_RIGHT_DIVISOR engine/norms.py:vri_fee_rent_premium|denominator_rent|2026-12-04|2026-12-20
+msk.P|Москва, квартал и функция|по участку|moscow-273pp-land-rent|прил. 8 табл. 1|₽/м²|engine/vri_tep.py:base_cost_zh_high engine/norms.py:vri_manual_payment|-|-|-
+msk.Kr|Москва, квартал|по участку|moscow-273pp-land-rent|прил. 8 табл. 2|коэфф.|engine/vri_tep.py:rent_coeff engine/norms.py:vri_manual_payment|-|-|-
+msk.reconstruction|Москва, реконструкция ≤20%|применимость|moscow-2026-10-27-2886-pp|пп. 1–2, прил. 7 к 273-ПП|% КС|engine/norms.py:vri_manual_payment|-|2026-10-27|2026-12-20
+msk.defer|Москва, МПТ и инфраструктурный договор|применимость|moscow-2026-10-16-2821-pp|пп. 1–2|дата заявления|engine/vri_payment.py:vri_obligation_date vri_benefits.py:compute|-|2026-10-16|2026-12-20
+msk.heritage|Москва, наследие|применимость|moscow-2026-11-03-2958-pp|пп. 1–3|условие|engine/vri_payment.py:vri_relief|-|2027-03-01|2026-12-20
+msk.term|Москва, рассрочка 100/500 млн|норма|moscow-593pp-vri|прил. 1 пп. 3.1–3.3|лет|engine/vri_payment.py:vri_msk_term_limit|-|-|-
+msk.rent|Москва, подтверждён договор|условно|moscow-273pp-land-rent|3.2, 3.5(2)|% КС/год|developaid_land_rent.py:PRESETS developaid_land_rent.py:build|-|-|-
+mo.rent|МО, обычный новый договор без торгов|условно|mo-23-96oz-land-rent|ст. 14 ч. 5|% КС/год|developaid_land_rent.py:PRESETS developaid_land_rent.py:build|-|-|-
+mo.kd|МО, округ|норма|mo-1745-vri-kd|табл. 3|доля|engine/mo_calc.py:_mo_vri_kd_for data/mo_vri_kd.csv|mo_kd|2025-12-19|-
+mo.ksr|МО, III–IV кварталы|норма|mo-114r-market-price|приложение по округу|₽/м²|engine/mo_calc.py:_mo_market_price_for data/mo_market_price.csv|mo_price|2026-07-01|-
+mo.upks|МО, округ и квартал|данные ГКО|mo-1745-vri-kd|4.8, первичная таблица не подтверждена|₽/м²|engine/mo_calc.py:_mo_district_upks engine/mo_calc.py:_mo_quarter_upks_table data/upks_oks_quarters.csv.gz|mo_upks|-|-
+mo.ksu|МО, сумма по соглашению|ввод|mo-1310-vri-ksu|пп. 4.1, 4.8|₽|engine/mo_calc.py:mo_vri_compensation|-|2026-10-16|-
+mo.same|МО, 2.6 → 2.6|решение владельца|mo-1745-vri-kd|4.8, применимость открыта|₽|engine/mo_calc.py:mo_vri_payment|mo26|-|-
+mo.population|МО, МКД|норма|mo-713-30|5.3|м² квартир/чел.|engine/mo_calc.py:mo_social_program mo_rngp_reference.py:LAND_POPULATION_PER_FLAT_AREA|mo_social|-|-
+mo.education|МО, без демографии|норма|mo-1420-rngp|5.18|мест/1000|engine/mo_calc.py:mo_social_program mo_rngp_reference.py:SOCIAL_SCHOOL_PLACES|mo_social|2026-10-26|-
+mo.parking|МО, МКД|норма|mo-713-30|5.12|мест/1000|engine/mo_calc.py:mo_social_program mo_rngp_reference.py:parking|mo_park|-|-
+mo.density|МО, без задания|допущение|-|-|м² квартир/га|engine/mo_calc.py:density_sqm_per_ha|-|-|-
+msk.density|Москва, рекомендованная|калькулятор|-|-|тыс. м²/га|engine/vri_tep.py:glavapu_recommended_density|density|-|-
+msk.population|Москва, МКД|норма|moscow-2152-pp|табл. 1.4.1|м²/чел.|engine/norms.py:tep_derived_norms engine/vri_tep.py:vri_tep_quick|-|-|-
+msk.education|Москва, зоны 1/2|норма|moscow-2151-pp|табл. 1.4.1–2|мест/1000|engine/norms.py:SOCIAL_NORMS_PER_1000 engine/vri_tep.py:vri_tep_quick|required_kindergarten_places required_school_places|-|2026-12-20
+msk.parking|Москва, постоянные и гости|норма|moscow-945-pp|прил. 5 и п. 6.2.3.2|мест|engine/norms.py:tep_derived_norms engine/vri_tep.py:vri_tep_quick|parking_guest|2026-08-05|2026-12-20
+msk.attached|Москва, встроенные|норма|moscow-945-pp|прил. 6|м²/место, K1 и K2|engine/norms.py:parking_demand parking_norms.py data/moscow_parking_k2.csv|-|-|-
+msk.social|Москва, ДОО/СОШ|норма|moscow-3135-pp|прил. 2, п. 2.5|коэфф.|engine/norms.py:glavapu_social_compensation_mln|uupss_doo_place uupss_school_place|2026-12-04|2026-12-20
+msk.uupss|Москва, строительство|калькулятор|-|МКЭ-ОД/26-84 прил. 1 табл. 1 пп. 2, 4, 6|тыс. ₽/место|engine/norms.py:GLAVAPU_SOCIAL_COMPENSATION_RATES|uupss_doo_place uupss_school_place uupss_policlinic_place|2026-10-02|2026-12-20
+msk.social_land|Москва, отсутствует УПКС|допущение|-|-|₽/м²|engine/vri_tep.py:GLAVAPU_SOCIAL_FALLBACK_UPKS|-|-|-
+msk.kzatr|Москва, МПТ|норма|moscow-dipp-kzatr|база и квартальный индекс ДЭПР|тыс. ₽/м²|mpt_calculator.py:kzatr_for_quarter vri_benefits.py:_published_kzatr|kzatr|2026-01-01|-
+rf.vat|РФ, ставка проекта|ввод|rf-nk-rf-part2|164|%|engine/inputs.py:vat_pct engine/payments.py:vat_pct|-|-|-
+rf.profit|РФ, ставка проекта|ввод|rf-nk-rf-part2|284|%|engine/inputs.py:profit_tax_pct engine/financing.py:profit_tax_pct|-|-|-

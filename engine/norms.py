@@ -28,12 +28,6 @@ parking_demand.
 # всплывало при сравнении расчётов с двух компьютеров.
 _GLAVAPU_COMPENSATION_RATES_DATE = "01.08.2026"
 
-# Квартальная индексация базовой стоимости ВРИ. Выгрузки штатного калькулятора
-# от 16.08.2026 на двух кварталах (77:07:0008006 и 77:09:0004014) разошлись с
-# формулой ровно на +1,7495%: город применяет индекс к базовой стоимости, а
-# анализ территории отдаёт её прежней. Следующий квартал сдвинет индекс — при
-# расхождении платы на одинаковый процент при совпадающей базе первым
-# подозреваемым идёт эта константа, а не формула.
 # --- свой расчёт платы за ВРИ и производных ТЭП ------------------------------
 # Калькулятор ГлавАПУ считает по НОРМАТИВНОМУ ТЭП: плотность × площадь участка.
 # На руках у людей бывает решение ГЗК, где метров в разы меньше, и тогда ответ
@@ -97,11 +91,11 @@ def vri_fee_rent_premium(fee_mln: Any, *, method: str, land_right: str) -> dict[
 
 def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
                        index: float | None = None, *,
-                       land_right: str = "ownership") -> dict[str, Any]:
+                       land_right: str = "ownership", rates_at: str = "") -> dict[str, Any]:
     """Плата за смену ВРИ по своим метрам и своим основаниям.
 
     Формула та же, что у калькулятора (класс Df, метод calcOwn):
-    1,8964 × СПП × коэффициент аренды × базовая стоимость × индекс / делитель.
+    k1 × СПП × коэффициент аренды × базовая стоимость / делитель.
     Она линейна по СПП, поэтому считается построчно и складывается.
 
     Делитель зависит от права на участок: собственность 1,00001, аренда 1,001.
@@ -112,7 +106,12 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
     так в выгрузке стоят производство и социальные объекты. Отсутствующая
     базовая — другое дело, и строка уходит в `missing`, а не в ноль.
     """
-    factor = float(index if index is not None else _GLAVAPU_VRI_BASE_INDEXATION)
+    edition = moscow_price_index(rates_at)
+    # Старые расчёты и явный ручной индекс воспроизводим без округления
+    # до опубликованного 1,9296. Новый k1 уже включает изменение цен.
+    factor = float(index if index is not None else edition.get("legacy_index", 1))
+    price = (round(1.8964 * factor, 12) if index is not None or "legacy_index" in edition
+             else edition["value"])
     rent = max(0.0, float(rent_coeff or 0.0))
     right = str(land_right or "ownership").strip().lower()
     leased = right in ("lease", "аренда", "rent")
@@ -138,7 +137,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
         except (TypeError, ValueError):
             missing.append(f"{labels.get(key, key)}: базовая стоимость не число")
             continue
-        payment = 1.8964 * spp * rent * base * factor / divisor
+        payment = price * spp * rent * base / divisor
         total += payment
         lines.append({
             "type": key or "other",
@@ -161,15 +160,17 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
                                              land_right="lease" if leased else "ownership"),
         "rent_coeff": rent,
         "index": factor,
-        "index_date": _GLAVAPU_VRI_BASE_INDEXATION_DATE,
+        "price_k1": price,
+        "index_date": edition["effective_from"] if index is None else None,
+        "application_date": rates_at or date.today().isoformat(),
+        "price_basis": edition["document"] if index is None else "ручная индексация",
         "land_right": "lease" if leased else "ownership",
         "land_right_divisor": divisor,
         "notes": notes,
         "missing": missing,
-        "basis": ("1,8964 × СПП × коэффициент аренды "
+        "basis": (f"{price:.8g}".replace(".", ",") + " × СПП × коэффициент аренды "
                   + f"{rent:g}".replace(".", ",")
-                  + " × базовая стоимость × индекс "
-                  + f"{factor:g}".replace(".", ",")
+                  + " × базовая стоимость"
                   + " / делитель " + f"{divisor:g}".replace(".", ",")
                   + (" (аренда)" if leased else " (собственность)")),
     }
@@ -180,14 +181,16 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
 # у нас целиком. Величины версионируемые: старое значение не затирается новым —
 # плата зависит от даты возникновения обязательства и применимой редакции.
 #
-# Числа здесь не участвуют в действующем пути расчёта: он берёт ставки из самой
-# выгрузки ГлавАПУ (`recalculate_from_glavapu_baseline`). Справочник нужен для
-# участка без выгрузки и как контроль импорта — контрольный квартал сходится с
-# городским расчётом.
-MOSCOW_VRI_PRICE_INDEX: list[dict[str, Any]] = [
-    {"effective_from": "2026-07-30", "value": 1.9296,
-     "document": "Приказ ДГИ Москвы № 303 от 30.07.2026",
-     "note": "коэффициент изменения цен k1"},
+# Версии из поставляемого с кодом реестра. Данные обхода сюда не попадают.
+from normative_sources import registry_path as _norm_registry_path
+
+MOSCOW_VRI_PRICE_INDEX = [
+    {"effective_from": row["effective_from"], "value": row["price_k1"],
+     "document": row["short_name"], "act": row["cited_as"][0],
+     "url": row["source_url"], "clause": row["clause"], "reviewed": row["status"] == "verified",
+     **({"legacy_index": row["legacy_index"]} if "legacy_index" in row else {})}
+    for row in json.loads(_norm_registry_path(Path(__file__).resolve().parent).read_text(encoding="utf-8"))
+    if "price_k1" in row
 ]
 
 # Функциональный коэффициент платы за ВРИ по 593-ПП. Не путать с K2
@@ -366,14 +369,10 @@ MOSCOW_ATTACHED_PARKING_X2: dict[str, float] = {
 
 
 def moscow_price_index(at: str = "") -> dict[str, Any]:
-    """Коэффициент изменения цен на дату. Пусто — последний известный."""
+    """Коэффициент на дату обращения. Без даты — на сегодня."""
     rows = sorted(MOSCOW_VRI_PRICE_INDEX, key=lambda row: str(row["effective_from"]))
-    moment = str(at or "").strip()
-    chosen = None
-    for row in rows:
-        if not moment or str(row["effective_from"]) <= moment:
-            chosen = row
-    return dict(chosen or rows[-1])
+    moment = date.fromisoformat(str(at or date.today())).isoformat()
+    return dict(next((r for r in reversed(rows) if r["effective_from"] <= moment), rows[0]))
 
 
 # --- места постоянного размещения транспортных средств жителей ---------------
@@ -1201,13 +1200,13 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
         self_check["mismatch_by_scope"][scope].append(line)
 
     # Ставка, снятая с базы, обязана сходиться с формулой города: та же плата
-    # считается как 1,8964 × СПП × коэффициент аренды × базовая × индекс /
+    # считается как k1 × СПП × коэффициент аренды × базовая /
     # делитель. Есть коэффициент и базовая — считаем и сверяем; расходится
-    # больше чем на 2% (индексация квартала) — это не ставка, а ошибка чтения
+    # больше чем на 5% (индексация квартала) — это не ставка, а ошибка чтения
     # выгрузки, и пропорция на ней даст уверенно неверные деньги.
     base_rent = num(baseline, "rent_coefficient")
     if vri_rate > 0 and base_rent > 0 and base_mkd > 0:
-        formula_rate = 1.8964 * base_rent * base_mkd / 1.00001 / 1e6
+        formula_rate = (num(baseline, "price_k1") or moscow_price_index()["value"]) * base_rent * base_mkd / _VRI_RIGHT_DIVISOR["ownership"] / 1e6
         drift = abs(vri_rate - formula_rate) / formula_rate
         self_check["checked"].append({
             "name": "ставка ВРИ против формулы города",

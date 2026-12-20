@@ -27,7 +27,11 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
+import normative_parameters
 from normative_sources import registry_path
+
+_ENGINE = None
+_PARAMETER_LOCK = threading.Lock()
 
 _ROOT = Path(__file__).resolve().parent
 _REGISTRY_PATH = registry_path(_ROOT)
@@ -993,6 +997,7 @@ def watch_state() -> dict[str, Any]:
     return {
         "enabled": os.getenv("NORMATIVES_WATCH", "1").strip() not in {"0", "false", "no"},
         "entries": len(_load_registry()),
+        "parameters": state.get("parameters", {}),
         "checked": len(checks),
         "results": results,
         "last_run_at": state.get("last_run_at") or "",
@@ -1117,6 +1122,12 @@ def announcement_text(records: list[dict[str, Any]],
     что изменилось (акт и поправка), какой расчёт задет (`engine_usage`), что
     делать и кто решает. Нет изменений по существу — одна строка.
     """
+    parameters = [html.escape(item["message"]) for item in records if item.get("result") == "parameter"]
+    if parameters:
+        other = [item for item in records if item.get("result") != "parameter"]
+        if other:
+            parameters.append(announcement_text(other, entries))
+        return "\n\n".join(parameters)
     if entries is None:
         entries = {str(row.get("id") or ""): row for row in _load_registry()}
     # Очередь копит находки нескольких заходов: пункт об акте — ровно один,
@@ -1712,9 +1723,15 @@ def _run_check(search: bool = False) -> dict[str, Any]:
         was = str(_load_state().get("last_search_at") or "")
         if was:
             state["last_search_at"] = was
-    _save_state(state)
     changes = _changes_between(old, checks, entries)
-    _queue_announcements(changes)
+    with _PARAMETER_LOCK:
+        if _ENGINE is not None and "moscow-dgi-441-vri-index" in entries:
+            previous = _load_state().get("parameters", {})
+            state["parameters"], events = normative_parameters.run(
+                _ENGINE, previous, state["last_run_at"], entries.values(), checks)
+            changes.extend(events)
+        _save_state(state)
+        _queue_announcements(changes)
     state["changes"] = changes
     return state
 
@@ -2250,6 +2267,7 @@ details.history>summary{{cursor:pointer;color:var(--muted)}}
 <p class="lead">Рабочая карта нормативных зависимостей: какая редакция учтена,
 на какое правило или число она влияет и в каком модуле DevelopAid применяется.</p>
 {adminbar}
+{normative_parameters.render(_load_state().get("parameters", {}))}
 <div class="summary">{tiles}</div>
 <p class="coverline">{cover_line}</p>
 <div class="filters"><button class="active" data-filter="all">Все</button>
@@ -2300,12 +2318,14 @@ def install(app: Any, core: Any) -> None:
     def normatives_api() -> JSONResponse:
         state = _load_state()
         return JSONResponse(
-            {"items": _merged_registry(), "last_run_at": state.get("last_run_at")},
+            {"items": _merged_registry(), "last_run_at": state.get("last_run_at"),
+             "inputs": normative_parameters.inventory(), "parameters": state.get("parameters", {})},
             headers=_HEADERS,
         )
 
     # Платон дочитывает находки поиска тем же маршрутом модели, что и в окне.
-    global _ASK
+    global _ASK, _ENGINE
+    _ENGINE = core
     if callable(getattr(core, "_openai_responses_request", None)):
         def _ask(payload: dict[str, Any]) -> str:
             return core._extract_openai_text(core._openai_responses_request(payload, 180.0))

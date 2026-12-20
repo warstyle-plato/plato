@@ -13,8 +13,7 @@ vri_tep_moscow и импорт ТЭП по кадастровым номерам
 """
 # ruff: noqa
 
-_GLAVAPU_VRI_BASE_INDEXATION = 1.0175
-_GLAVAPU_VRI_BASE_INDEXATION_DATE = "16.08.2026"
+
 
 # --- штатный калькулятор ГлавАПУ на сервере ---------------------------------
 # Копировать методику ГлавАПУ оказалось тупиком: плата за ВРИ разошлась на
@@ -1404,6 +1403,7 @@ def _glavapu_scenario_ours(inputs: dict[str, Any], tep: dict[str, Any],
     inputs = inputs or {}
     tep = tep or {}
     params = scenario.get("params") or {}
+    fallback = ((inputs.get("_glavapu_import") or {}).get("source") or {}).get("fallback")
     normalized = (inputs.get("_glavapu_import") or {}).get("normalized") or {}
     living = sum(n(tep.get(k) or {}, "gns") for k in glavapu_scenario.RESIDENTIAL_LIVING_KEYS)
     built_in = n(tep.get(glavapu_scenario.RESIDENTIAL_NONRES_KEY) or {}, "gns")
@@ -1471,6 +1471,8 @@ def _glavapu_scenario_ours(inputs: dict[str, Any], tep: dict[str, Any],
                           "не наш расчёт")
         else:
             vri_origin = "вводные проекта: land_rights_cost_mln"
+    if fallback and vri_origin.startswith("вводные проекта — число из выгрузки"):
+        vri_origin = "резервный расчёт DevelopAid"
     ours["vri_cost_mln"] = (vri_value, vri_origin)
 
     # Наша льгота по плате за ВРИ — одна сумма (доля или фиксированная) из
@@ -1503,6 +1505,8 @@ def _glavapu_scenario_ours(inputs: dict[str, Any], tep: dict[str, Any],
         comp_origin = ("вводные проекта — число из выгрузки ГлавАПУ с ЕГО умолчаниями"
                        if from_import("social_compensation_mln", comp_value)
                        else "вводные проекта: social_compensation_mln")
+    if fallback and comp_origin.startswith("вводные проекта — число из выгрузки"):
+        comp_origin = "резервный расчёт DevelopAid"
     ours["social_comp"] = {"total": (comp_value, comp_origin)}
 
     # Машино-места по ВРИ, все виды. Приобъектные — строки той же нормы
@@ -1614,7 +1618,7 @@ def _glavapu_scenario_ours(inputs: dict[str, Any], tep: dict[str, Any],
                    if average > 0 else ""))
 
     # Параметры территории: то, от чего считают наши нормы и плата.
-    analysis_src = "выгрузка ГлавАПУ, принятая в проект"
+    analysis_src = "резервный расчёт DevelopAid" if fallback else "выгрузка ГлавАПУ, принятая в проект"
     numbers = scenario.get("numbers") or []
     quarter = numbers[0].rsplit(":", 1)[0] if numbers and numbers[0].count(":") >= 3 else None
     zone = str(normalized.get("calculation_zone") or "").strip()
@@ -1956,7 +1960,7 @@ def _tep_with_restrictions(result: dict[str, Any],
     source["restrict_ha"] = restrict_ha
     # Адрес калькулятора — с теми же двумя полями, с которыми он считал:
     # открыв его, человек увидит ту же площадь ограничений, что ушла в расчёт.
-    if area_ha > 0:
+    if area_ha > 0 and not source.get("fallback"):
         source["calculator_url"] = "https://genplan.tech/calc/?" + urllib.parse.urlencode({
             "terrArea": f"{area_ha:.4f}", "restrictArea": f"{restrict_ha:.4f}"})
     return result
@@ -2076,7 +2080,9 @@ def cadastral_tep_server(req: CadastralAnalysisRequest) -> dict[str, Any]:
     quick = vri_tep_quick("msk", ", ".join(numbers), analysis=formulas_analysis,
                           restrict_ha=restrict_ha)
     result = parse_glavapu_xlsx(quick["file"], quick["filename"])
+    result["normalized"]["price_k1"] = quick.get("price_k1")
     result["source"].update({
+        "fallback": True, "export_date": None,
         "format": "Формулы калькулятора ГлавАПУ — серверный расчёт DevelopAid",
         "cadastral_numbers": numbers,
         "calculated_at": date.today().isoformat(),
@@ -2088,8 +2094,7 @@ def cadastral_tep_server(req: CadastralAnalysisRequest) -> dict[str, Any]:
         "ТЭП посчитан серверными формулами ГлавАПУ: штатный калькулятор "
         f"недоступен ({headless_state['state']}, {headless_state['where']}). "
         + str(headless_state.get("hint") or "")
-        + " Формулы сняты с его кода и сходятся с контрольными выгрузками до "
-        "единицы, но методику город меняет — расчёт штатного калькулятора имеет "
+        + " Методика может измениться. Расчёт штатного калькулятора имеет "
         "приоритет."
         # Текст срыва (первая строка Playwright и место в коде) в ответ
         # расчёта не кладётся: это внутренности сервера, и видит их любой,
