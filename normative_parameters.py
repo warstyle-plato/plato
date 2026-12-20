@@ -55,13 +55,26 @@ DGI = "moscow-dgi-441-vri-index"
 PARK = "moscow-945-pp"
 
 
-def extract(key, text):
+def extract(key, text, entry=None):
     """Числа только из опознанного текста. Отпечаток страницы сам по себе их не подтверждает."""
     text = " ".join(text.lower().split())
-    if key == DGI and re.search(r"29 октября 2026 г(?:ода|\.)? №\s*441\b", text):
+    if (entry and entry.get("issuer") == "ДГИ Москвы" and entry.get("scope") == "Москва"
+            and entry.get("clause") == "п. 1" and entry.get("cited_as") and entry.get("source_url")):
+        months = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+        def words(day):
+            d = date.fromisoformat(day)
+            return f"{d.day} {months[d.month-1]} {d.year}"
+        try:
+            adopted, effective = words(entry["adopted_at"]), words(entry["effective_from"])
+        except (KeyError, TypeError, ValueError):
+            return {}
+        number = entry["cited_as"][0]
+        header = re.escape(adopted) + r" г(?:ода|\.)? " + re.escape(number.lower()) + r"\b"
         values = re.findall(r"\b1\.\s+[^;]{0,170}?коэффициент изменения цен[^;]{0,120}?(\d+,\d{4})(?!\d)", text)
-        if len(values) == 1 and re.search(r"с 29 октября 2026", text):
-            return {"price": float(values[0].replace(",", "."))}
+        if len(values) == 1 and re.search(header, text) and "с " + effective in text:
+            return {"price": float(values[0].replace(",", ".")), "number": number,
+                    "effective_from": entry["effective_from"], "adopted_at": entry["adopted_at"],
+                    "clause": entry["clause"], "url": entry.get("source_url"), "pr": entry.get("pr")}
     if key == "mo-1420-rngp" and "1420-пп" in text and "5.18" in text and "26 октября 2026" in text:
         changes = re.findall(r"цифры [«\"]?(65|135)[»\"]? заменить цифрами [«\"]?(\d+)", text)
         if len(changes) == 2 and {old for old, _ in changes} == {"65", "135"}:
@@ -109,7 +122,14 @@ def compare(core, data, at, checks=None):
                      if e["effective_from"] == meta.get("effectiveFrom")
                      and e["value"] == price and e["act"] == meta.get("actNumber")
                      and meta.get("clause") == e["clause"] and e.get("reviewed")), None)
-    confirmed_price = bool(reviewed and evidence(DGI).get("price") == price)
+    # Доказательство должно работать и до обновления модели в поставляемом реестре.
+    authority = next((record for key in (checks or {}) if (record := evidence(key))
+                      and price and record.get("price") == price
+                      and record.get("effective_from") == meta.get("effectiveFrom")
+                      and record.get("adopted_at") == meta.get("editionDate")
+                      and record.get("number") == meta.get("actNumber")
+                      and record.get("clause") == meta.get("clause")), None)
+    confirmed_price = bool(authority)
     base = 20328 * .1161 * 186939.25 / 1e6
     for right, divisor_key, label in [
         ("ownership", "denominator_own", "ВРИ, собственность"),
@@ -126,18 +146,24 @@ def compare(core, data, at, checks=None):
         for path, actual in paths:
             implied = round(actual * fee["land_right_divisor"] / base, 6) if actual else None
             detail = f"k1 из суммы ≈ {implied}, источник {price}"
-            if reviewed:
+            if authority and authority.get("url"):
+                detail += f' · {authority["url"]}'
+            elif reviewed:
                 detail += f' · {reviewed["url"]}'
             if expected and actual is not None:
                 detail += f", Δ {expected - actual:+.3f} млн ₽"
             add(right + path, label + " " + path + ", млн ₽", actual, expected,
                 "ДГИ " + doc, detail=detail, verified=bool(confirmed_price and divisor == fee["land_right_divisor"]))
+            if authority and authority.get("pr"):
+                rows[-1]["pr"] = authority["pr"]
             if not confirmed_price:
                 rows[-1].update(status=UNKNOWN, detail=detail + " · нет двух согласованных источников")
             if not reviewed and price and actual is not None:
                 rows[-1].update(status=NEW, candidate=dict(price_k1=price, number=meta["actNumber"],
                     effective_from=meta["effectiveFrom"], clause=meta["clause"],
-                    status="сверить первичный текст и подготовить отдельный PR"))
+                    issuer="ДГИ Москвы", adopted_at=meta["editionDate"], legal_date="application_date",
+                    source_url=authority.get("url") if authority else None,
+                    status="подготовить отдельный PR" if authority else "сверить первичный текст и подготовить отдельный PR"))
     for kind, field, places in [("kindergarten", "doo", 17), ("school", "school", 34),
                                 ("clinic", "policlinic", 8)]:
         key = "uupss_" + field + "_place"
@@ -277,7 +303,10 @@ def run(core, previous, now, entries=(), checks=None):
         if row["status"] == MATCH and key in pending and row["actual"] == pending[key]["expected"]:
             released.append(pending.pop(key)["label"] + " · " + row["document"])
         elif row["status"] == NEW:
-            if row.get("confirmed") and pending.get(key) != row:
+            prior = pending.get(key, {})
+            same = prior.get("confirmed") and all(prior.get(k) == row.get(k)
+                                                   for k in ("document", "site", "actual", "expected"))
+            if row.get("confirmed") and not same:
                 events.append(dict(id="parameter-" + key, result="parameter", checked_at=now,
                     message=f'{row["label"]} · {row["document"]} · {row["site"]}\n'
                             f'{row["actual"]} → {row["expected"]} · {row["detail"]}\n'

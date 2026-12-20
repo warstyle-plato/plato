@@ -17,7 +17,8 @@ ROWS = [{"type": "mkd", "spp_sqm": 20328, "base_cost_rub": 186939.25}]
 def evidence():
     texts = {params.DGI: "29 октября 2026 г. № 441 1. Утвердить с 29 октября 2026 г. коэффициент изменения цен 1,9775.",
              params.PARK: "2118-ПП Приложение 5 Nп = S / (S1 × 2,1) × 0,8"}
-    return {key: {"result": "ok", "parameters": params.extract(key, text)}
+    acts = {e["id"]: e for e in registry._load_registry()}
+    return {key: {"result": "ok", "parameters": params.extract(key, text, acts[key])}
             for key, text in texts.items()}
 
 
@@ -359,7 +360,7 @@ def test_unrecognised_act_is_not_a_second_source(monkeypatch):
     original = params.grodno
     monkeypatch.setattr(params, "grodno", lambda c, at: original(c, "2026-10-28", replay=True))
     for text in ["DDoS-Guard", "1,9775", "29 октября 2026 г. № 442 1. Утвердить с 29 октября 2026 коэффициент изменения цен 1,9775"]:
-        assert not params.extract(params.DGI, text)
+        assert not params.extract(params.DGI, text, next(e for e in registry._load_registry() if e["id"] == params.DGI))
     for result in ("unreachable", "changed", "review_required"):
         proof = evidence()
         proof[params.DGI]["result"] = result
@@ -375,3 +376,32 @@ def test_kuntsevo_needs_territory():
     rows = table_values(Path(__file__).parents[1], {key: TABLES[key]})
     row = next(r for r in rows if r["id"] == "msk.attached/Кунцево/k2")
     assert row["value"] is None and "эксклава" in row["condition"]
+
+
+def test_new_order_alerts_before_version_is_merged(monkeypatch):
+    old = core.vri_manual_payment(ROWS, .1161, rates_at=NOW[:10])
+    data = snapshot()
+    data["costIndicators"][params.K1] = 2.1234
+    data["costIndicatorMeta"][params.K1].update(actNumber="№ 999", effectiveFrom="2026-12-02",
+                                                editionDate="2026-12-01")
+    monkeypatch.setattr(params, "snapshot", lambda: data)
+    report, events = params.run(core, {}, NOW)
+    assert [event["id"] for event in events] == ["parameter-week"]
+    # Тестовый приказ пока является только карточкой обхода, без price_k1.
+    entry = dict(id="test-999", issuer="ДГИ Москвы", scope="Москва", cited_as=["№ 999"],
+                 adopted_at="2026-12-01", effective_from="2026-12-02", clause="п. 1",
+                 source_url="https://example.test/999", pr="https://example.test/pr/123")
+    text = "1 декабря 2026 г. № 999 1. Утвердить с 2 декабря 2026 коэффициент изменения цен 2,1234."
+    proof = params.extract(entry["id"], text, entry)
+    assert proof["price"] == 2.1234
+    checks = {entry["id"]: {"result": "ok", "parameters": proof}}
+    report, events = params.run(core, report, NOW, [entry], checks)
+    assert {event["id"] for event in events} == {"parameter-ownershipmanual",
+        "parameter-ownershipfallback", "parameter-leasemanual"}
+    assert all(all(fragment in event["message"] for fragment in ("№ 999", "2026-12-02",
+               "2.1234", entry["pr"], params.MSK)) for event in events)
+    candidate = report["pending"]["ownershipmanual"]["candidate"]
+    assert candidate["status"] == "подготовить отдельный PR"
+    assert candidate["price_k1"] == 2.1234 and candidate["source_url"] == entry["source_url"]
+    assert not params.run(core, report, NOW, [entry], checks)[1]
+    assert old == core.vri_manual_payment(ROWS, .1161, rates_at=NOW[:10])

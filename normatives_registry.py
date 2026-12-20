@@ -815,7 +815,7 @@ def _probe(entry: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
         "checked_at": checked_at,
         "result": result,
         "http_status": http_status,
-        "parameters": (normative_parameters.extract(entry.get("id"), _visible_text(decoded))
+        "parameters": (normative_parameters.extract(entry.get("id"), _visible_text(decoded), entry)
                        if result == "ok" and is_text and (terms or words) else {}),
         "content_type": content_type,
         "charset": charset,
