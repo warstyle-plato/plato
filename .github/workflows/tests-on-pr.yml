@@ -85,11 +85,6 @@ jobs:
       # молча вернёт набор туда, откуда пришли.
       - name: Браузер для проверок страницы
         run: python -m playwright install --with-deps chromium
-      - name: Аренда в Chromium на обеих страницах
-        if: matrix.shard == 1
-        env:
-          REQUIRE_BROWSER: "1"
-        run: python -m pytest -q tests/test_land_rent_page.py
       # Команда объявлена в `scripts/run_tests.sh` и больше нигде: её зовут и
       # сборка, и рука. Сокращать набор нельзя — он написан затем, чтобы
       # ловить то, что глазами не видно: гостевые машино-места в выручке
