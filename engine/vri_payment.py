@@ -450,11 +450,25 @@ def build_vri_schedule(
     permit: date,
     rates: list[dict[str, Any]] | None = None,
     scenario: str = "base",
+    *, replay: bool = False, legal: bool = False,
 ) -> dict[str, Any]:
     """График платежей по обязательству ВРИ с процентами и источниками оплаты."""
     amount = max(0.0, float(amount_rub or 0.0))
     settings = _vri_settings(x, permit, amount)
     warnings: list[str] = []
+    if replay and legal:
+        raise ValueError("Историческое воспроизведение не является юридическим начислением")
+    # Совпадение границ пп. 3.1 и 3.2 не даёт основания выбирать юридический срок.
+    if (not replay and settings["region"] == "msk" and settings["required"]
+            and settings["payment_mode"] == "installment" and settings["schedule_mode"] == "auto"
+            and settings["land_right"] == "ownership" and amount == 100_000_000):
+        reason = ("593-ПП, прил. 1, пп. 3.1 и 3.2 пересекаются на 100 млн ₽. "
+                  "Юридическое начисление заблокировано до уточнения срока. "
+                  "Годовой график возможен только как сценарий.")
+        if legal:
+            raise ValueError(reason)
+        settings["legal_accrual"] = "blocked"
+        warnings.append(reason)
 
     def public(extra: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -483,7 +497,7 @@ def build_vri_schedule(
             "укажите долю собственного капитала."
         )
 
-    if (settings["term_limit"] and settings["years_asked"] > settings["term_limit"]
+    if (not settings.get("legal_accrual") and settings["term_limit"] and settings["years_asked"] > settings["term_limit"]
             and settings["payment_mode"] == "installment"):
         warnings.append(
             "Срок рассрочки сокращён до %d г.: при плате %.0f млн ₽ постановление "

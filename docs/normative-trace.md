@@ -346,7 +346,7 @@ engine/telegram_result.py | 0/0 |  | 5 | 262
 engine/tep_import.py | 6/383 | 17, 18, 20, 21, 22, 23, 24, 28 | 24 | 293
 engine/tep_import_routes.py | 0/95 | 145, 146, 154, 158, 163, 166, 171, 192 | 6 | 92
 engine/usage.py | 0/0 |  | 1 | 143
-engine/vri_payment.py | 5/191 | 31, 40, 41, 42, 43, 45, 46, 50 | 10 | 26
+engine/vri_payment.py | 11/196 | 31, 40, 41, 42, 43, 45, 46, 50 | 10 | 26
 engine/vri_tep.py | 5/398 | 16, 17, 18, 19, 20, 22, 23, 24 | 11 | 125
 engine/xlsx_book_v4.py | 0/232 | 48, 56, 59, 70, 71, 72, 78, 79 | 19 | 62
 engine/xlsx_book_v4_build.py | 0/701 | 23, 42, 43, 44, 49, 51, 52, 60 | 5 | 184
@@ -516,9 +516,9 @@ mpt_calculator.py | 2/218 | 66, 68, 70, 95, 96, 113, 115, 117 | 15 | 84
 mpt_extension.py | 0/0 |  | 3 | 296
 mpt_service.py | 0/0 |  | 0 | 60
 native_land_rent_book.py | 0/0 |  | 7 | 58
-normative_parameters.py | 0/0 |  | 5 | 239
+normative_parameters.py | 0/0 |  | 5 | 261
 normative_sources.py | 0/0 |  | 0 | 15
-normatives_registry.py | 0/8 | 51, 52, 54, 78, 79, 878, 879, 883 | 38 | 834
+normatives_registry.py | 0/8 | 51, 52, 54, 79, 80, 876, 877, 881 | 38 | 846
 office_results.py | 0/0 |  | 0 | 173
 office_workbook.py | 0/997 | 40, 43, 44, 45, 46, 47, 48, 49 | 13 | 492
 parking_norms.py | 0/216 | 76, 77, 78, 81, 82, 83, 84, 85 | 17 | 32

@@ -90,6 +90,21 @@ def acceptance(acts, rows):
             yield key + " — требуется действующая редакция"
 
 
+MO_SCOPE = {"mo.kd", "mo.ksr", "mo.upks", "mo.ksu", "mo.ksu.conditions", "mo.48", "mo.same"}
+
+
+def mo_acceptance(acts, rows):
+    by_id = {r["id"]:r for r in rows}
+    for key in sorted(MO_SCOPE):
+        rule = by_id.get(key)
+        if not rule or any(rule[k] == "-" for k in ("checks", "since", "checked")):
+            yield key + " — нет полной датированной проверки"
+        elif acts.get(rule["act"], {}).get("status") != "verified":
+            yield key + " — не подтверждена редакция"
+        elif rule["kind"] in {"ввод", "решение владельца"}:
+            yield key + " — требуется проверка применимости к участку"
+
+
 if __name__ == "__main__":
     docs = json.loads((ROOT / "data/normatives/registry.json").read_text())
     acts = {d["id"]: d for d in docs}
@@ -97,6 +112,10 @@ if __name__ == "__main__":
     problems = list(structure(acts, rows))
     if "--accept" in sys.argv:
         problems.extend(acceptance(acts, rows))
-    print("Групп московского блока", len(SCOPE), "замечаний", len(problems))
+    if "--mo-accept" in sys.argv:
+        problems.extend(mo_acceptance(acts, rows))
+        print("Групп МО", len(MO_SCOPE), "замечаний", len(problems))
+    else:
+        print("Групп московского блока", len(SCOPE), "замечаний", len(problems))
     print(*problems, sep="\n")
     sys.exit(bool(problems))

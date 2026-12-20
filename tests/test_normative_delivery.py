@@ -116,3 +116,15 @@ def test_tampered_command_rejected(delivery):
                "sign": core._web_login_sign('normatives-announcements:{"action":"inspect"}', 0)}
     assert TestClient(core.app).post(ROUTE, json=payload).status_code == 403
     assert registry.queued_count() == 2
+
+
+def test_cutover_legacy_backlog_before_new_packets(delivery, tmp_path):
+    legacy = tmp_path / "announcements.jsonl.taken"
+    legacy.write_text(json.dumps(dict(id="legacy", message="L", result="parameter")) + "\n")
+    main._deliver_normatives_announcements()
+    assert delivery == [(41, "L\n\nA"), (42, "L\n\nA"), (41, "W"), (42, "W")]
+    assert not legacy.exists()
+    main._NORMATIVES_DELIVERY.clear()
+    main._deliver_normatives_announcements()
+    assert delivery[4:] == [(41, "W")]
+    assert not registry.queued_count()

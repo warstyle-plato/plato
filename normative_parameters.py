@@ -270,6 +270,65 @@ def moscow_contract(core, at):
     return rows
 
 
+def mo48_review(at, *, gross, requested, evidence, approved_cost, guaranteed,
+                months_extra, agreement, guarantee_valid, eligible, area_basis):
+    """Аудит ограничения Ксу*. Не подставлять оценку вместо решения области."""
+    from decimal import Decimal
+    try:
+        day = date.fromisoformat(at)
+    except (TypeError, ValueError):
+        return None
+    if (day < date(2026, 10, 16) or not isinstance(evidence, dict) or evidence.get("result") != "ok"
+            or evidence.get("verified_text") is not True
+            or area_basis not in ("pzz", "ppt_and_pmt")
+            or agreement is not True or guarantee_valid is not True or eligible is not True
+            or type(months_extra) is not int or months_extra < 12):
+        return None
+    values = (gross, requested, approved_cost, guaranteed)
+    if any(type(v) not in (int, float, Decimal) or not math.isfinite(v) or v <= 0 for v in values):
+        return None
+    fee, amount, cost, security = map(lambda v: Decimal(str(v)), values)
+    if fee < 1 or amount > cost or amount > security:
+        return None
+    return max(Decimal("1"), fee - amount)
+
+
+def mytishchi(core):
+    district = "Городской округ Мытищи"
+    upks = core._mo_district_upks(district)
+    parcel = dict(cadastral_number="50:12:0100131:497", area_sqm=73156,
+                  cadastral_value_rub=358977955.12, permitted_use="ЛПХ")
+    area = parcel["area_sqm"] / 10000 * core.MoCalculateRequest().density_sqm_per_ha
+    pay = core.mo_vri_payment(
+        [parcel], apartments_sqm=area, upks_target=upks["upks_land_residential"],
+        upks_average_oks=upks["upks_oks_mkd"],
+        upks_quarter_oks=core._mo_quarter_upks_table().get("50:12:0100131", (None,))[0],
+        market_price_rub_per_sqm=core._mo_market_price_for(district)[0],
+        kd=core._mo_vri_kd_for(district)[0])
+    return pay, core.mo_social_program(area)
+
+
+def mo48_controls(core, at, pay, social):
+    from decimal import Decimal
+    second, other = mytishchi(core)
+    for key, cad, fee, program, price, district, quarter, area, note in [
+            ("sol", MO, pay, social, 223135, "116541.94", "98419.80", 65361,
+             "2.6 → 2.6 по решению владельца. Нужны ПЗЗ и основание изменения."),
+            ("myt", "50:12:0100131:497", second, other, 238052, "114047.68", "114047.68", 219468,
+             "ЛПХ. ООПТ 100%. Сценарий игнорирует запрет строительства. Р окружной вместо квартального.")]:
+        # Контрольные входы зафиксированы 20.12.2026 отдельно от таблиц движка.
+        valid = at and "2026-07-01" <= at <= "2026-12-31"
+        expected = Decimal(price * area) * Decimal(".1") * Decimal(quarter) / (
+            Decimal(district) * Decimal("1.00001"))
+        yield dict(id="mo48_" + key, site=cad, label="П. 4.8, до вычета, ₽",
+                   actual=fee["payment_before_compensation_rub"],
+                   expected=float(round(expected, 2)) if valid else None,
+                   document="1745-ПП п. 4.8, табл. 3, 114-Р III–IV кв. 2026",
+                   detail=f'{note} Кд {fee["kd"]}, Кср {fee["market_price_rub_per_sqm"]}, '
+                          f'квартиры {program["apartments_sqm"]} м² по допущению. ГКО не подтверждена.',
+                   status=UNKNOWN, confirmed=False)
+
+
 def regional(core, checks=None, at=None):
     import mo_rngp_reference as ref
     pay, social = solmanovo(core)
@@ -315,6 +374,7 @@ def regional(core, checks=None, at=None):
                          site=MO, status=(MATCH if actual == expected else NEW) if confirmed else UNKNOWN,
                          confirmed=confirmed and actual != expected,
                          detail=f'До проектного округления, эталон {rule["value"]} мест/1000 · {rule["official_source"]}'))
+    rows.extend(mo48_controls(core, at, pay, social))
     return rows
 
 

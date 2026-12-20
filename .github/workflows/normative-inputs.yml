@@ -43,9 +43,14 @@ jobs:
         run: python scripts/moscow_money_gate.py
       - name: Зависимости
         run: python -m pip install -r requirements-dev.txt
+      - name: Кр, границы рассрочки, МО и аварийное восстановление
+        run: python -m pytest -q tests/test_normative_evidence.py tests/test_normative_delivery.py
       - name: Регрессии московских начислений и путей выдачи
         run: |
           python -m pytest -q tests/test_moscow_money.py tests/test_normative_parameters.py tests/test_land_rent.py tests/test_vri_schedule.py tests/test_recalc_under_the_approved_tep.py tests/test_vri_basis_disclosure.py tests/test_normative_delivery.py tests/test_normative_money_sources.py tests/test_mo_calculator.py tests/test_the_normative_contour_is_closed.py tests/test_normatives_registry.py tests/test_the_normative_watch_tells_the_owner.py tests/test_the_bot_can_be_told_to_stop_writing.py tests/test_the_watch_sees_a_new_edition.py
+      - name: Применимость п. 4.8 и Ксу* в МО
+        if: always()
+        run: python scripts/moscow_money_gate.py --mo-accept
       - name: Юридическая приёмка блока
         if: always()
         run: python scripts/moscow_money_gate.py --accept

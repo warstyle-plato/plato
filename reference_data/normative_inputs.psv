@@ -21,6 +21,8 @@ mo.kd|МО, округ|норма|mo-1745-vri-kd|табл. 3|доля|engine/mo_
 mo.ksr|МО, III–IV кварталы|норма|mo-114r-market-price|приложение по округу|₽/м²|engine/mo_calc.py:_mo_market_price_for data/mo_market_price.csv|mo_price|2026-07-01|-
 mo.upks|МО, округ и квартал|данные ГКО|mo-1745-vri-kd|4.8, первичная таблица не подтверждена|₽/м²|engine/mo_calc.py:_mo_district_upks engine/mo_calc.py:_mo_quarter_upks_table data/upks_oks_quarters.csv.gz|mo_upks|-|-
 mo.ksu|МО, сумма по соглашению|ввод|mo-1310-vri-ksu|пп. 4.1, 4.8|₽|engine/mo_calc.py:mo_vri_compensation|mo_ksu|2026-10-16|2026-12-20
+mo.48|МО, собственник, изменение на МКД|применимость|mo-1745-vri-kd|4.8|₽|engine/mo_calc.py:mo_vri_payment normative_parameters.py:mo48_controls|mo48_sol mo48_myt|2025-12-19|-
+mo.ksu.conditions|МО, соглашение и гарантия|применимость|mo-1310-vri-ksu|5–5.2, 6.3–6.4|₽|normative_parameters.py:mo48_review engine/mo_calc.py:mo_vri_compensation|-|2026-10-16|-
 mo.same|МО, 2.6 → 2.6|решение владельца|mo-1745-vri-kd|4.8, применимость открыта|₽|engine/mo_calc.py:mo_vri_payment|mo26|-|-
 mo.population|МО, МКД|норма|mo-713-30|5.3|м² квартир/чел.|engine/mo_calc.py:mo_social_program mo_rngp_reference.py:LAND_POPULATION_PER_FLAT_AREA|mo_social|-|-
 mo.education|МО, без демографии|норма|mo-1420-rngp|5.18|мест/1000|engine/mo_calc.py:mo_social_program mo_rngp_reference.py:SOCIAL_SCHOOL_PLACES|mo_kindergarten mo_school|2026-10-26|-

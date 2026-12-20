@@ -73,6 +73,7 @@ def official_link(entry_id: str) -> dict[str, str]:
 
 
 def _load_state() -> dict[str, Any]:
+    _recover_if_needed()
     with _STATE_LOCK:
         try:
             raw = json.loads(_STATE_PATH.read_text(encoding="utf-8"))
@@ -83,10 +84,7 @@ def _load_state() -> dict[str, Any]:
 
 def _save_state(state: dict[str, Any]) -> None:
     with _STATE_LOCK:
-        _STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = _STATE_PATH.with_suffix(_STATE_PATH.suffix + ".tmp")
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(_STATE_PATH)
+        _atomic_text(_STATE_PATH, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def _is_admin(request: Request, core: Any) -> bool:
@@ -917,26 +915,69 @@ def _announcement_parts(records):
             yield kind, html.escape(plain[offset:offset + 2000])
 
 
-def _update_queue(operation):
-    """Одна транзакция JSONL для всех воркеров ядра на общем POSIX-диске."""
-    import fcntl
+def _atomic_text(path, text):
     import tempfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(text)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _queue_sidecar(suffix):
+    return _ANNOUNCE_PATH.with_suffix(_ANNOUNCE_PATH.suffix + suffix)
+
+
+def _recover_if_needed():
+    if _queue_sidecar(".txn").exists() or _queue_sidecar(".taken").exists():
+        _update_queue(None)
+
+
+def _finish_commit(journal, taken):
+    # Пока журнал существует, никакая выдача пакетов не может обогнать восстановление.
+    pending = json.loads(journal.read_text(encoding="utf-8"))
+    _atomic_text(_ANNOUNCE_PATH, pending["queue"])
+    if pending["state"] is not None:
+        _save_state(pending["state"])
+    if pending["legacy"]:
+        taken.unlink(missing_ok=True)
+    journal.unlink()
+
+
+def _update_queue(operation, *, state=None):
+    """Воркеры на одном POSIX-диске. Журнал содержит полный результат, повтор идемпотентен."""
+    import fcntl
     path = _ANNOUNCE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _ANNOUNCE_LOCK, path.with_suffix(path.suffix + ".lock").open("a") as lock:
+    journal, taken = _queue_sidecar(".txn"), _queue_sidecar(".taken")
+    with _ANNOUNCE_LOCK, _queue_sidecar(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        rows = ([json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-                 if line.strip()] if path.exists() else [])
-        result = operation(rows)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
-            try:
-                for row in rows:
-                    tmp.write(json.dumps(row, ensure_ascii=False) + "\n")
-                tmp.flush()
-                os.fsync(tmp.fileno())
-                os.replace(tmp.name, path)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
+        if journal.exists():
+            _finish_commit(journal, taken)
+        legacy = taken.exists()
+        if not legacy and operation is None:
+            return
+        rows = []
+        for source in (taken, path):
+            if source.exists():
+                rows.extend(json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()
+                            if line.strip())
+        result = operation(rows) if operation else None
+        content = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+        if state is None and not legacy:
+            _atomic_text(path, content)
+        else:
+            _atomic_text(journal, json.dumps(dict(queue=content, state=state, legacy=legacy), ensure_ascii=False))
+            _finish_commit(journal, taken)
         return result
 
 
@@ -947,6 +988,7 @@ def _queue_announcements(changes: list[dict[str, Any]]) -> None:
 
 def take_announcements() -> list[dict[str, Any]]:
     """Снимок без изъятия. Удалять можно только подтверждённые части."""
+    _recover_if_needed()
     if not _ANNOUNCE_PATH.exists():
         return []
     return [json.loads(line) for line in _ANNOUNCE_PATH.read_text(encoding="utf-8").splitlines()
@@ -1770,8 +1812,7 @@ def _run_check(search: bool = False) -> dict[str, Any]:
             state["parameters"], events = normative_parameters.run(
                 _ENGINE, previous, state["last_run_at"], entries.values(), checks)
             changes.extend(events)
-        _queue_announcements(changes)
-        _save_state(state)
+        _update_queue(lambda rows: rows.extend(changes), state=state)
     state["changes"] = changes
     return state
 
@@ -2445,8 +2486,12 @@ def _watch_loop() -> None:
             if _watch_due(hours):
                 _run_check(search=_watch_due(search_hours, key="last_search_at"))
         except Exception as exc:                         # noqa: BLE001
-            state = _load_state()
-            state["last_attempt_at"] = _now_iso()
-            state["last_error"] = f"{type(exc).__name__}: {exc}"[:500]
-            _save_state(state)
+            try:
+                state = _load_state()
+                state["last_attempt_at"] = _now_iso()
+                state["last_error"] = f"{type(exc).__name__}: {exc}"[:500]
+                _save_state(state)
+            except (OSError, ValueError, KeyError):
+                import logging
+                logging.exception("Не удалось записать состояние обхода, повтор через 30 минут")
         time.sleep(1800)
