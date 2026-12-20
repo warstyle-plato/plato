@@ -265,29 +265,29 @@ _mo_quarter_lock = threading.Lock()
 
 # Нормативы РНГП Московской области. Любой из них можно переопределить в запросе.
 MO_NORMS_DEFAULT: dict[str, float] = {
-    "living_space_per_person_sqm": 28.0,
+    "living_space_per_person_sqm": _mo_ref.LAND_POPULATION_PER_FLAT_AREA["value"],
     # Места в ДОО и школах — п. 5.18 в редакции 1420-ПП (в силе с 26.10.2026,
     # было 65 и 135); цитата и официальный пример — в mo_rngp_reference
     # (SOCIAL_KINDERGARTEN_PLACES, SOCIAL_SCHOOL_PLACES). Новые нормы касаются и
     # прежних обязательств по КРТ без разрешения на строительство, но такое
     # обязательство меняют стороны договора: записанное в договоре число мест
     # вписывают в норму руками.
-    "kindergarten_places_per_1000": 50.0,
+    "kindergarten_places_per_1000": _mo_ref.SOCIAL_KINDERGARTEN_PLACES["value"],
     "kindergarten_site_sqm_per_place": 38.0,
     "kindergarten_gba_sqm_per_place": 27.0,
     # 109 — показатель «при отсутствии сведений о демографическом составе»
     # (п. 5.18 абз. 2 РНГП МО в ред. 1420-ПП, прежде 135 в ред. 762/18);
     # основное правило — 100 % детей 6–15 лет + 50 % детей 15–17 лет, и его
     # здесь нет: состава населения у проекта на стадии оценки не бывает.
-    "school_places_per_1000": 109.0,
+    "school_places_per_1000": _mo_ref.SOCIAL_SCHOOL_PLACES["value"],
     "school_places_step": 25.0,
     "school_site_sqm_per_place": 31.0,
     "school_gba_sqm_per_place": 27.0,
     "clinic_visits_per_1000": 17.75,
     "clinic_site_ha": 0.3,
     "clinic_gba_sqm_per_visit": 15.0,
-    "parking_permanent_per_1000": 356.0,
-    "parking_permanent_share": 0.9,
+    "parking_permanent_per_1000": _mo_ref.PARKING_CARS_PER_1000,
+    "parking_permanent_share": _mo_ref.PARKING_PERMANENT_SHARE,
     # Временное хранение область задаёт ЧИСЛОМ на тысячу жителей, а не долей от
     # уровня автомобилизации, как считает московская методика: «не менее 30
     # автомобилей на 1000 человек расчётного населения» (п. 5.12 РНГП в

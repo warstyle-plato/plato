@@ -303,7 +303,7 @@ engine/financing.py | 6/530 | 35, 38, 39, 53, 54, 55, 57, 58 | 17 | 41
 engine/glavapu.py | 5/225 | 27, 28, 29, 30, 35, 37, 43, 44 | 30 | 525
 engine/inputs.py | 0/429 | 22, 41, 42, 54, 75, 76, 77, 109 | 31 | 139
 engine/loan_term_pick.py | 0/0 |  | 8 | 52
-engine/mo_calc.py | 35/529 | 32, 33, 34, 35, 36, 37, 38, 39 | 14 | 167
+engine/mo_calc.py | 31/524 | 32, 33, 34, 35, 36, 37, 38, 39 | 14 | 167
 engine/monitor.py | 0/0 |  | 27 | 536
 engine/monitor_cumulative.py | 0/6 | 465, 467, 468, 469, 470, 473 | 5 | 805
 engine/monitor_native_bootstrap.py | 0/0 |  | 2 | 73
@@ -508,7 +508,7 @@ market_search/ui_v6.py | 0/0 |  | 0 | 157
 market_search/verdict.py | 0/0 |  | 0 | 330
 market_search/yandex_search.py | 0/0 |  | 0 | 101
 mo_land_capacity.py | 0/30 | 41, 43, 59, 60, 61, 62, 63, 69 | 12 | 9
-mo_rngp_reference.py | 0/0 |  | 20 | 224
+mo_rngp_reference.py | 0/0 |  | 20 | 228
 mo_vri_benefits.py | 0/99 | 12, 13, 14, 15, 17, 18, 19, 20 | 2 | 11
 mpt_bot_menu.py | 0/0 |  | 3 | 30
 mpt_calc.py | 0/0 |  | 2 | 41
@@ -516,7 +516,7 @@ mpt_calculator.py | 2/218 | 66, 68, 70, 95, 96, 113, 115, 117 | 15 | 84
 mpt_extension.py | 0/0 |  | 3 | 296
 mpt_service.py | 0/0 |  | 0 | 60
 native_land_rent_book.py | 0/0 |  | 7 | 58
-normative_parameters.py | 0/0 |  | 5 | 287
+normative_parameters.py | 0/0 |  | 5 | 316
 normative_sources.py | 0/0 |  | 0 | 23
 normatives_registry.py | 0/8 | 51, 52, 54, 79, 80, 876, 877, 881 | 38 | 847
 office_results.py | 0/0 |  | 0 | 173

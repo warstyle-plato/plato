@@ -6,5 +6,21 @@
     "quarter": "77:07:0008006",
     "coeff_rent": 0.1161,
     "base_cost_zh_high": 186939.25
+  },
+  "district": {
+    "properties": {
+      "name": "Можайский",
+      "name_ao": "ЗАО"
+    }
+  },
+  "insideTTC": false,
+  "rail_transport_availability": {
+    "code": 1,
+    "zone": "до 1200 м",
+    "coeff_rail": 0.75
+  },
+  "transport_coeff_business_activity": {
+    "coeff_ba_inside_ttc": 0.7,
+    "coeff_ba_outside_ttc": 0.7
   }
 }

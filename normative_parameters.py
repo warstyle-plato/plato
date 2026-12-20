@@ -34,6 +34,12 @@ def snapshot():
             analysis = json.loads(response.read(4_000_000))
         if analysis["cadQuarter"]["quarter"] == MSK.rsplit(":", 1)[0] and analysis["cadZU"]["square"] == .5808:
             data["control_quarter"] = analysis["cadQuarter"]
+            data["control_transport"] = {
+                "district": analysis["district"]["properties"]["name"],
+                "inside": analysis["insideTTC"],
+                "rail": analysis["rail_transport_availability"]["coeff_rail"],
+                "business": analysis["transport_coeff_business_activity"]["coeff_ba_outside_ttc"],
+            }
     except (OSError, KeyError, ValueError, TypeError):
         pass  # Сбой геоданных не отменяет полученный снимок ставок.
     return data
@@ -139,6 +145,15 @@ def compare(core, data, at, checks=None):
             rows[-1]["status"] = UNKNOWN
         elif current != value:
             rows[-1]["status"] = NEW
+    control = data.get("control_transport") or {}
+    if control.get("district") == "Можайский" and control.get("inside") is False:
+        transport = next((item for item in data.get("transportK2ByDistrict", [])
+                          if item.get("districtName") == control["district"]), {})
+        for key, label, actual, expected in [
+                ("gro_rail", "К1 транспорта", control.get("rail"), (data.get("parkingNorms") or {}).get("k1_under_1200m")),
+                ("gro_business", "К2 вне ТТК", control.get("business"), transport.get("coeffBaOutsideTtc"))]:
+            add(key, label, actual, expected, "945-ПП · /analysis и /npa/snapshot",
+                detail="Сопоставление ответов одного калькулятора. Дистанция до станции требует проверки.")
     price, doc, meta = cost(K1)
     if meta.get("docId") != "dgi-price-coefficient":
         price = None
@@ -344,6 +359,26 @@ def mo48_controls(core, at, pay, social):
                    status=UNKNOWN, confirmed=False)
 
 
+def mo_publications(entry):
+    """Удерживать исходную редакцию для аудита только при совпадении первичного PDF."""
+    import hashlib
+    verified = {}
+    for act in entry.get("amendment_chain", []):
+        if act.get("number") not in {"762/18", "53-ПП", "1420-ПП"}:
+            continue
+        url = act.get("file_url", "")
+        if not url.startswith("http://publication.pravo.gov.ru/file/pdf?eoNumber="):
+            continue
+        try:
+            with urllib.request.urlopen(url, timeout=12) as response:
+                body = response.read(12_000_000)
+            if body.startswith(b"%PDF-") and hashlib.sha256(body).hexdigest() == act.get("sha256"):
+                verified[act["number"]] = act["eo_number"]
+        except (OSError, ValueError):
+            continue
+    return verified
+
+
 def parking_proof(entry):
     """Сопоставить с прочитанным выпуском, не применять новые значения из сети."""
     import hashlib
@@ -353,7 +388,9 @@ def parking_proof(entry):
     match = re.search(r"не менее — (\d+) автомобилей на 1000 человек", act["parking_quote"])
     if not match:
         return {}
-    for url in (act["file_url"].replace("http:", "https:"), act["mirror"]):
+    # По исходному URL доступен скан выпуска, HTTPS иногда отвечает 503.
+    # Независимо от транспорта принимаем только заранее сверенные байты.
+    for url in dict.fromkeys((act["file_url"].replace("http:", "https:"), act["file_url"], act["mirror"])):
         try:
             with urllib.request.urlopen(url, timeout=15) as response:
                 body = response.read(12_000_000)
@@ -409,7 +446,27 @@ def regional(core, checks=None, at=None):
                          site=MO, status=(MATCH if actual == expected else NEW) if confirmed else UNKNOWN,
                          confirmed=confirmed and actual != expected,
                          detail=f'До проектного округления, эталон {rule["value"]} мест/1000 · {rule["official_source"]}'))
-    proof = (checks or {}).get("mo-713-30", {}).get("parking_proof") or {}
+    base = (checks or {}).get("mo-713-30", {})
+    verified = base.get("verified_pdf", {}) if base.get("result") == "ok" else {}
+    residents_ok = bool(at and at >= "2024-01-30" and verified.get("762/18") == "5000202207290002"
+                        and verified.get("53-ПП") == "5000202401290005")
+    calculated = social["population"]
+    baseline = math.ceil(65361 / 28)
+    proof = base.get("parking_proof") or {}
+    for key, title, actual, expected, document, ready in [
+        ("mo_residents", "Население", calculated, baseline, "762/18 и 53-ПП, п. 5.3 с 30.01.2024", residents_ok),
+        ("mo_permanent", "Постоянное хранение", social["parking"]["permanent_spaces"],
+         math.ceil(baseline * 356 * .9 / 1000), "774-ПП, п. 5.12 с 03.07.2026",
+         residents_ok and calculated == baseline and at >= "2026-07-03" and proof.get("published") == "2026-07-03"
+         and proof.get("source") and proof.get("rate") == 30),
+        ("mo_base_education", "ДОО / СОШ до шага проекта",
+         [math.ceil(social[k]["required_places"]) for k in ("kindergarten", "school")],
+         [math.ceil(baseline * n / 1000) for n in (50, 109)], "1420-ПП, п. 5.18 с 26.10.2026",
+         residents_ok and calculated == baseline and at >= "2026-10-26" and verified.get("1420-ПП") == "5000202610260001")]:
+        rows.append(dict(id=key, site=MO, label=title, document=document, actual=actual,
+                         expected=expected if ready else None, confirmed=bool(ready and actual != expected),
+                         status=(MATCH if actual == expected else NEW) if ready else UNKNOWN,
+                         detail="МКД вне кластера, 65 361 м² квартир, без демографии и снижений. Сценарий."))
     actual = social["parking"]["temporary_spaces"]
     since = ref.PP_774["in_force_since"]
     valid = (at and at >= since and proof.get("published") == since and (checks or {})["mo-713-30"].get("result") == "ok"

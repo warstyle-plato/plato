@@ -1,0 +1,4124 @@
+{
+ "code": {
+  "engine/bot_telegram.py:_telegram_handle_mo_numbers": "927ec0e1301ea42b7cf041211b1e789d8c4388c65a980eea155e8f4d9a4ae282",
+  "engine/bot_telegram.py:_telegram_send_tep_review": "111017e8d86689076b53179bb4752f6c3fd0b2a4ef7effdb12640cf7227216a3",
+  "engine/glavapu.py:_glavapu_formula_drift": "1d90f2ac0dc19e53e368e8a6ace8fcec6d062654c1f8e3c0bed9e26933ebda57",
+  "engine/glavapu.py:vri_tep_moscow": "f839f5f860ca67811b2049ff27dfa758b613d0ee3bc3d3963ba7c62e6e2eb6a6",
+  "engine/mo_calc.py:MO_NORMS_DEFAULT": "4335500dbc9ec6d5f386bb9532598f72affe95e329bb94adb53ca994e89384ac",
+  "engine/mo_calc.py:MoCalculateRequest": "c75dd5d1e4f9f83bd2ffe679482061c2fc33af3e7bfc25ddae275311963bf42b",
+  "engine/mo_calc.py:_mo_ceil": "b025be1dc29fb14c68dbaf0d5b90de37dc87ea82eacc7d79139c62f1802127be",
+  "engine/mo_calc.py:_mo_norms": "a6091127be36ae8fb7895ef92eb0077bd618dce43e0bc59fc63db46e872da096",
+  "engine/mo_calc.py:_mo_tep_and_inputs": "09ea85d2a12aa69ead8bfbdaa8d1daf0dbbb903f590025f788b518eb741ae584",
+  "engine/mo_calc.py:mo_calculate": "398b36019e9b005a15ea42219f074a60123d018e44b56ef0080a87d678e722fd",
+  "engine/mo_calc.py:mo_social_program": "bfa687df2a85b028dd4ac19c368b0d7bfb7b9e34b5264e2e3d595bed032d6bdb",
+  "engine/norms.py:PARKING_2118_PARAMS": "3159924f553256e08287b8023fad0c1938a8aa4d1df4e45f4f21ea2bf464dc45",
+  "engine/norms.py:SOCIAL_NORMS_PER_1000": "ee1c2b05d20c46526c72c94d6059c5fa0f57f08c6bd922ea240b53f6d5dc0afc",
+  "engine/norms.py:moscow_parking_band": "eef8f3589892b82007e7ff1947abc41289f940c72b14c62fa25e7b464b226bd2",
+  "engine/norms.py:moscow_permanent_parking_2118": "f35053b419f1b2522bcb8580269597fc81487bca81729e1f76212914b841c0af",
+  "engine/norms.py:moscow_permanent_parking_by_average": "11a5832c0ea3c6b6f79cf3537fa3c8471ac8c0d830b20fe8ae13c56474f8cea7",
+  "engine/norms.py:moscow_permanent_parking_by_mix": "948523cfdc4b56cb70ded53908d0589a373311f98b10ba318643204f3bacf19a",
+  "engine/norms.py:moscow_social_population": "faf6599892677de093b5891ec421f29275aa50849b4ad73bfa17962f3aa3fd74",
+  "engine/norms.py:parking_demand": "54535557f3d5ab67218ac3d4b8d581b6cf6f9748740d0c242ba45413e7c3c0dc",
+  "engine/norms.py:project_parking_requirement": "59bc0cdaa5d981cfdc36214d59e0b13cdecc76b0dbba04df26e5e61ee8da0b61",
+  "engine/norms.py:recalculate_from_glavapu_baseline": "8431215f3899b9ef2bd0edb1e55ac1e7308eecf08f8c25aa1e09e4851caabc19",
+  "engine/norms.py:tep_derived_norms": "5aab68df24605a6f06bbb24f7a84bfaad888f784a8d34780d74578bcb3027c77",
+  "engine/norms.py:underground_parking_requirement": "5aabb320a21177d253adb93034b032b6e853ca101f2eda2541c4ffa03c5978d7",
+  "engine/nspd.py:TepBySiteRequest": "82a4f6838656b3332801d11c283974507f6bc9af00f9aed67986d50427f9e19b",
+  "engine/nspd.py:TepDerivedRequest": "58cb9a21a2b055c7341fcd09483685310b71002521f5eefac39dd1b2c6dcb150",
+  "engine/nspd.py:tep_derived": "3e030c92e0c10abd3fbb1b6f0382eee2eeb2078495178682b3774f07846c94ce",
+  "engine/nspd.py:tep_derived_by_site": "088ebd622d01e67baf72b1f057fa54b633adb46b7bd2f24ec099624679a464b0",
+  "engine/page_build.py": "a43feab7fc44e9a5ba043cfebe2aa6701e2478effc27914a0664d40b0451d013",
+  "engine/page_js_inputs.py": "d61a5e3f3c217ec58a6e19bc20ab1662feaaa5290512f40902bf7f20764cbe80",
+  "engine/page_js_mo_glavapu.py": "4a0c6f88903a9f5d5defe0e5a4503b7496f9b040d61d42f568df1082228527e6",
+  "engine/page_js_tep.py": "b536b1b664935d3ba85462fe5a4b49abcd0a5bb2177606c6254e718331233af9",
+  "engine/tep_import.py:district_zone_two": "a4ca68070980df11683b39bfa0061be302326fb5e249b4e8ecedd2b190df2a9c",
+  "engine/tep_import.py:moscow_social_area_per_place": "4f13060c7ac2de24b5c95d1e8ef49030dc12b3e10934e09e9d374bc22ca7c73b",
+  "engine/tep_import.py:moscow_social_places": "407d12bbb747cac6d1883dd578d230212ae59d9584e0e6f8af9c987d93f357ee",
+  "engine/tep_import.py:parse_glavapu_xlsx": "8ef70db67187f803b0bd87d452bf029da82e4f261ac544d535d8cffcbbbfdd3d",
+  "engine/tep_import_routes.py:analyze_cadastral_territory": "533bf2a7bae42f25f1e1fd05c66b93322d749ded28d4121451293258fe29089a",
+  "engine/vri_tep.py:_build_glavapu_xlsx_from_rows": "32db6bca06d685bbdc32217c2f0072925efb02898902b9347991834afeb71e29",
+  "engine/vri_tep.py:glavapu_recommended_density": "5d21c43f1a620add70fa7d894b3498ee7356e12ea8df8cf1b8e532d47bb26dab",
+  "engine/vri_tep.py:vri_tep_quick": "f619ff71fb6ca3e799495777b10b497ca3a98eb2bd11b2209f7f2e99ec15bfd0",
+  "engine/xlsx_book_v4_social.py:_v4_apply_landscaping_base": "9b510cacd98c7171ddcdf62216fae053b2af8168271c0863a515eac0b8bf5eb8",
+  "engine/xlsx_book_v4_social.py:_v4_landscaping_rows_xml": "0782e7dd9442201f80d61a605900fe2ad0ee63190eb4628929e09741b3261173",
+  "engine/xlsx_book_v4_social.py:_v4_social_rows_xml": "d3bb7f71b17395b76fd9f83791a5fdd5ddd93ea919a649d503492161c33088cb",
+  "mo_rngp_reference.py:LAND_POPULATION_PER_FLAT_AREA": "77478d416cefd18881ec12249e6b9900a598d01f66053ee86c2f3f8e4d3560e7",
+  "mo_rngp_reference.py:PARKING_PERMANENT_RATE": "e44eb3a2b6fa035eee51f84190447709bb3bc357857e74c18901f881efbf0e07",
+  "mo_rngp_reference.py:PARKING_TEMPORARY_RATE": "a432a465737903b30d01386e5b41ad2e186a4184a815c58b86d9ab781d935571",
+  "mo_rngp_reference.py:SOCIAL_KINDERGARTEN_PLACES": "acc481e4249f5a38bb05c43c529b37f79f1431d88b871bd1183fae90af9fe92e",
+  "mo_rngp_reference.py:SOCIAL_SCHOOL_PLACES": "a33c39a1e107b9d61a6dffff67cf1485cea36417855d2e08caec9ea62d8822a3",
+  "parking_norms.py:MOSCOW_FUNCTIONS": "fe3868cb7b88e4b0e6b4c6d523788add401fab2ec45ed4cdc8646ebf994e8bb6",
+  "parking_norms.py:MOSCOW_X2_EDITIONS": "287d1731e5d46f4635f94362c78845bef89f2ed0a0ac3a02ab27ff05cf76590d",
+  "parking_norms.py:MO_RULES": "8867e5a99eebb1231eab40e8c3e46d536fb91ba380f20e0771cb934289e7742a",
+  "parking_norms.py:mixed_use_required": "2acda0029402fb234ec5f6a245e5aeab7a7ef547e5b49703064e935710e08b11",
+  "parking_norms.py:mo_required": "08faf9ae944ad501e928b5b06f6bbaaa99b882287c8af861bfee94fb318f1a35",
+  "parking_norms.py:moscow_k1_for_distance": "58d220684a3b45207579b2f3f246025737869e15034be101e1896e0803f10892",
+  "parking_norms.py:moscow_k2_for_district": "1d27f47e6e191bcfe8891836133d3a5000e4293b1ea523dfef6c5fb5d06e3324",
+  "parking_norms.py:moscow_required": "7b46df366cb22b325e8b7e097f47067c9cc6465880a24980dd5f659f39c5fde1",
+  "parking_norms.py:moscow_x2": "65fe8c4f1763afa955c058c8422c95ae0481ac6a63b1d3393c508c7cfa3e8373"
+ },
+ "columns": [
+  "value",
+  "unit",
+  "path",
+  "source",
+  "kind",
+  "edition"
+ ],
+ "conditions": {
+  "mo.overrides": [
+   "только ключи MO_NORMS_DEFAULT",
+   "замена из запроса",
+   "engine/mo_calc.py:_mo_norms"
+  ],
+  "mo.parking": [
+   "обычный МКД",
+   "раздельное округление вверх",
+   "engine/mo_calc.py:mo_social_program"
+  ],
+  "mo.school": [
+   "сценарий вместимости",
+   "шаг вверх",
+   "engine/mo_calc.py:mo_social_program"
+  ],
+  "msk.area": [
+   "rngp_area",
+   "ceil(S / 33)",
+   "engine/norms.py:moscow_social_population"
+  ],
+  "msk.bands": [
+   "число квартир известно",
+   "<70, 70..100, >100",
+   "engine/norms.py:moscow_parking_band"
+  ],
+  "msk.by_count": [
+   "по требованию органа",
+   "ceil(квартиры × 2.1)",
+   "engine/norms.py:moscow_social_population"
+  ],
+  "msk.keep_import": [
+   "порог совпадения",
+   "модуль обеих разниц <0.5",
+   "engine/page_js_inputs.py:getGlavapuUnderground"
+  ],
+  "msk.ttk": [
+   "внутри ТТК без внутреннего К2",
+   "внешний К2",
+   "engine/vri_tep.py:vri_tep_quick"
+  ],
+  "msk.zone": [
+   "район вне списка или неизвестен",
+   "зона 1",
+   "engine/tep_import.py:district_zone_two"
+  ]
+ },
+ "counts": {
+  "candidate": 277,
+  "historical": 1,
+  "model": 20,
+  "source-gap": 64
+ },
+ "inputs": {
+  "945pp_2015.3.1": [
+   110.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.10": [
+   330.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.2": [
+   440.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.3": [
+   110.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.4": [
+   330.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.5": [
+   440.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.6": [
+   220.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.7": [
+   220.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.8": [
+   220.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.3.9": [
+   220.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.1": [
+   60.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.2": [
+   60.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.3": [
+   60.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.4": [
+   70.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.5": [
+   70.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.6": [
+   60.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.7": [
+   330.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.4.8": [
+   330.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.5.1": [
+   220.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.6.9": [
+   550.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.park": [
+   2000.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2015.recreation": [
+   3000.0,
+   "spp_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2016-01-01"
+  ],
+  "945pp_2579_2025.3.1": [
+   100.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.10": [
+   300.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.2": [
+   400.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.3": [
+   100.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.4": [
+   300.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.5": [
+   400.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.6": [
+   200.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.7": [
+   200.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.8": [
+   200.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.3.9": [
+   200.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.1": [
+   63.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.2": [
+   54.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.3": [
+   54.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.4": [
+   63.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.5": [
+   63.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.6": [
+   54.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.7": [
+   300.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.4.8": [
+   300.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.5.1": [
+   200.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.5.2.1": [
+   300.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.6.0-6.12.max": [
+   10.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.6.0-6.12.min": [
+   7.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.6.0-6.12.per": [
+   100.0,
+   "employees",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.6.9": [
+   500.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.1.2.max": [
+   10.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.1.2.min": [
+   8.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.1.2.per": [
+   1.0,
+   "peak_passengers",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.2.2.max": [
+   15.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.2.2.min": [
+   10.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.2.2.per": [
+   1.0,
+   "peak_passengers",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.3.max": [
+   9.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.3.min": [
+   7.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.3.per": [
+   1.0,
+   "peak_passengers",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.4.max": [
+   8.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.4.min": [
+   6.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.7.4.per": [
+   1.0,
+   "peak_passengers",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.8.4.max": [
+   9.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.8.4.min": [
+   7.0,
+   "мест",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.8.4.per": [
+   1.0,
+   "employees",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.park": [
+   2000.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "945pp_2579_2025.recreation": [
+   3000.0,
+   "above_ground_nonresidential_area_sqm",
+   "objects",
+   "msk.attached",
+   "candidate",
+   "2025-10-28"
+  ],
+  "MOSCOW_BUILT_IN_X2": [
+   90.0,
+   "м²",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MOSCOW_FALLBACK_X2": [
+   63.0,
+   "м²",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MOSCOW_K_UPPER_EDGE": [
+   1.0,
+   "коэфф.",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MOSCOW_SPECIALTY_SHOP_FACTOR": [
+   2.0,
+   "коэфф.",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MOSCOW_TRADE_RELIEF_FACTOR": [
+   2.5,
+   "коэфф.",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MOSCOW_TRADE_RELIEF_FROM": [
+   450.0,
+   "м²",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MOSCOW_TRADE_RELIEF_TO": [
+   900.0,
+   "м²",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MOSCOW_TRADE_SKIP_BELOW": [
+   450.0,
+   "м²",
+   "objects",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "MO_FALLBACK_DENOMINATOR": [
+   50.0,
+   "м²",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.ambulance_cars_per_1000": [
+   0.1,
+   "авто/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.catering_seats_per_1000": [
+   40.0,
+   "мест/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.catering_sqm_per_seat": [
+   6.0,
+   "м²/место",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.clinic_gba_sqm_per_visit": [
+   15.0,
+   "м²/посещение",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.clinic_site_ha": [
+   0.3,
+   "га",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.clinic_visits_per_1000": [
+   17.75,
+   "посещений/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.club_sqm_per_1000": [
+   150.0,
+   "м²/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.density": [
+   30000.0,
+   "м²/га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "mo.fire_cars_per_1000": [
+   0.2,
+   "авто/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.gns_apartment_factor": [
+   0.6351,
+   "коэфф.",
+   "mo",
+   null,
+   "model",
+   null
+  ],
+  "mo.gns_commercial_factor": [
+   0.8,
+   "коэфф.",
+   "mo",
+   null,
+   "model",
+   null
+  ],
+  "mo.green_public_sqm_per_person": [
+   4.4,
+   "м²/чел.",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.green_quarter_sqm_per_person": [
+   6.5,
+   "м²/чел.",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.hospital_beds_per_1000": [
+   6.0,
+   "коек/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.jobs_share_of_population": [
+   0.5,
+   "доля",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.kindergarten_gba_sqm_per_place": [
+   27.0,
+   "м²/место",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.kindergarten_places_per_1000": [
+   50.0,
+   "мест/1000",
+   "mo",
+   "mo.education",
+   "candidate",
+   null
+  ],
+  "mo.kindergarten_site_sqm_per_place": [
+   38.0,
+   "м²/место",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.living_space_per_person_sqm": [
+   28.0,
+   "м²/чел.",
+   "mo",
+   "mo.population",
+   "candidate",
+   null
+  ],
+  "mo.mfc_sqm_per_2000": [
+   14.0,
+   "м²/2000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.admin.max_denominator": [
+   120.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.admin.min_denominator": [
+   100.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.bank.max_denominator": [
+   35.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.bank.min_denominator": [
+   30.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.catering.max_denominator": [
+   5.0,
+   "seats",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.catering.min_denominator": [
+   4.0,
+   "seats",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.fitness.0.below": [
+   1000.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.fitness.0.max": [
+   40.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.fitness.0.min": [
+   25.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.fitness.1.max": [
+   55.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.fitness.1.min": [
+   40.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.fitness.max_denominator": [
+   55.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.fitness.min_denominator": [
+   25.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.hypermarket.max_denominator": [
+   35.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.hypermarket.min_denominator": [
+   30.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.mall.max_denominator": [
+   50.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.mall.min_denominator": [
+   40.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.market.max_denominator": [
+   40.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.market.min_denominator": [
+   30.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.market_food.max_denominator": [
+   50.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.market_food.min_denominator": [
+   40.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.office.max_denominator": [
+   60.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.office.min_denominator": [
+   50.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.public_admin.max_denominator": [
+   220.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.public_admin.min_denominator": [
+   200.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.science.max_denominator": [
+   170.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.science.min_denominator": [
+   140.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.specialty_shop.max_denominator": [
+   70.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.object.specialty_shop.min_denominator": [
+   60.0,
+   "total_area_sqm",
+   "objects",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.office_sqm_per_job": [
+   10.0,
+   "м²/раб. место",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.parking_permanent_per_1000": [
+   356.0,
+   "авто/1000",
+   "mo",
+   "mo.parking",
+   "candidate",
+   null
+  ],
+  "mo.parking_permanent_share": [
+   0.9,
+   "доля",
+   "mo",
+   "mo.parking",
+   "candidate",
+   null
+  ],
+  "mo.parking_surface_sqm_per_space": [
+   22.5,
+   "м²/машино-место",
+   "mo",
+   null,
+   "model",
+   null
+  ],
+  "mo.parking_temporary_per_1000": [
+   30.0,
+   "авто/1000",
+   "mo",
+   "mo.parking.temporary",
+   "candidate",
+   null
+  ],
+  "mo.parking_underground_sqm_per_space": [
+   35.0,
+   "м²/машино-место",
+   "mo",
+   null,
+   "model",
+   null
+  ],
+  "mo.pharmacy_sqm": [
+   60.0,
+   "м²",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.police_sqm": [
+   45.0,
+   "м²",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.pool_gba_factor": [
+   1.5,
+   "коэфф.",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.pool_mirror_sqm_per_1000": [
+   9.96,
+   "м²/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.retail_gba_factor": [
+   1.3,
+   "коэфф.",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.retail_sqm_per_1000": [
+   1530.0,
+   "м²/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.school_gba_sqm_per_place": [
+   27.0,
+   "м²/место",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.school_places_per_1000": [
+   109.0,
+   "мест/1000",
+   "mo",
+   "mo.education",
+   "candidate",
+   null
+  ],
+  "mo.school_places_step": [
+   25.0,
+   "мест",
+   "mo",
+   null,
+   "model",
+   null
+  ],
+  "mo.school_site_sqm_per_place": [
+   31.0,
+   "м²/место",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.service_jobs_per_1000": [
+   10.9,
+   "раб. мест/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.service_sqm_per_job": [
+   30.0,
+   "м²/раб. место",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.sport_hall_sqm_per_1000": [
+   106.0,
+   "м²/1000",
+   "mo",
+   null,
+   "source-gap",
+   null
+  ],
+  "mo.total_area_apartment_factor": [
+   0.68,
+   "коэфф.",
+   "mo",
+   null,
+   "model",
+   null
+  ],
+  "msk.area0": [
+   2.5,
+   "га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.area1": [
+   10.0,
+   "га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.area2": [
+   22.5,
+   "га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.area3": [
+   45.0,
+   "га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.bands.medium_max": [
+   100.0,
+   "м²",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.bands.small_max": [
+   70.0,
+   "м²",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.clinic.1": [
+   19,
+   "посещений/1000",
+   "education",
+   null,
+   "source-gap",
+   null
+  ],
+  "msk.clinic.2": [
+   19,
+   "посещений/1000",
+   "education",
+   null,
+   "source-gap",
+   null
+  ],
+  "msk.clinic_adult": [
+   13.2,
+   "посещений/1000",
+   "quick",
+   null,
+   "source-gap",
+   null
+  ],
+  "msk.clinic_child": [
+   5.8,
+   "посещений/1000",
+   "quick",
+   null,
+   "source-gap",
+   null
+  ],
+  "msk.density0": [
+   35.0,
+   "тыс. м²/га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.density1": [
+   25.0,
+   "тыс. м²/га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.density2": [
+   22.0,
+   "тыс. м²/га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.density3": [
+   20.0,
+   "тыс. м²/га",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.flat": [
+   60.0,
+   "м²/кв.",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.flat_share": [
+   0.65,
+   "доля",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.guest_share": [
+   0.1,
+   "доля",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.household": [
+   2.1,
+   "чел./кв.",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.k1.0.limit": [
+   1200.0,
+   "м",
+   "transport",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "msk.k1.0.rate": [
+   0.75,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "msk.k1.1.limit": [
+   2200.0,
+   "м",
+   "transport",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "msk.k1.1.rate": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "msk.k1.2.rate": [
+   1.0,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   null
+  ],
+  "msk.k2.Академический.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Алексеевский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Алтуфьевский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Арбат.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Аэропорт.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бабушкинский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бекасово.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бескудниковский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бибирево.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бирюлево Восточное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бирюлево Западное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Богородское.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Братеево.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бутово Северное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бутово Южное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Бутырский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Вешняки.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Внуково.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Войковский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Вороново.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Восточное Дегунино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Восточное Измайлово.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Восточный.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Выхино-Жулебино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Гагаринский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Головинский.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Гольяново.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Дмитровский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Замоскворечье.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Западное Дегунино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Зюзино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Зябликово.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Ивановское.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Измайлово.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Капотня.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Коммунарка.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Коньково.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Коптево.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Косино-Ухтомский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Котловка.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Краснопахорский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Крылатское.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Крюково.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Кузьминки.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Кунцево.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Кунцево.1": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Куркино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Левобережный.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Лианозово.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Ломоносовский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Лосиноостровский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Люблино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Марфино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Марьино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Матушкино.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Метрогородок.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Митино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Можайский.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Молжаниновский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Москворечье-Сабурово.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Нагатино-Садовники.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Нагатинский Затон.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Нагорный.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Некрасовка.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Нижегородский.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Ново-Переделкино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Новогиреево.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Новокосино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Обручевский.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Орехово-Борисово Северное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Орехово-Борисово Южное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Останкинский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Отрадное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Очаково-Матвеевское.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Перово.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Печатники.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Покровское-Стрешнево.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Преображенское.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Проспект Вернадского.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Раменки.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Ростокино.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Рязанский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Савелки.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Савеловский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Свиблово.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Северное Измайлово.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Северное Медведково.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Северное Тушино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Северный.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Силино.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Сокол.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Соколиная Гора.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Сокольники.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Солнцево.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Старое Крюково.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Строгино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Таганский.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Тверской.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Текстильщики.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Теплый Стан.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Тимирязевский.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Троицк.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Тропарево-Никулино.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Филевский Парк.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Фили-Давыдково.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Филимонковский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Ховрино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Хорошево-Мневники.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Хорошевский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Царицыно.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Черемушки.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Чертаново Северное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Чертаново Центральное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Чертаново Южное.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Щербинка.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Щукино.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Южное Медведково.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Южное Тушино.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Южнопортовый.0": [
+   0.7,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Якиманка.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Ярославский.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2.Ясенево.0": [
+   0.9,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Басманный.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Беговой.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Даниловский.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Донской.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Дорогомилово.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Красносельский.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Лефортово.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Марьина Роща.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Мещанский.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Пресненский.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_inside_ttk.Хамовники.0": [
+   0.2,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Басманный.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Беговой.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Даниловский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Донской.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Дорогомилово.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Красносельский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Лефортово.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Марьина Роща.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Мещанский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Пресненский.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.k2_outside_ttk.Хамовники.0": [
+   0.5,
+   "коэфф.",
+   "transport",
+   "msk.attached",
+   "candidate",
+   "3074-ПП"
+  ],
+  "msk.kindergarten.1": [
+   44,
+   "мест/1000",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.kindergarten.2": [
+   63,
+   "мест/1000",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.kindergarten.step0.area": [
+   27.0,
+   "м²/место",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.kindergarten.step0.through": [
+   124.0,
+   "мест",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.kindergarten.step1.area": [
+   18.0,
+   "м²/место",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.kindergarten.step1.through": [
+   250.0,
+   "мест",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.kindergarten.step2.area": [
+   16.0,
+   "м²/место",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.mix.large": [
+   1.6,
+   "мест/кв.",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.mix.medium": [
+   1.2,
+   "мест/кв.",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.mix.small": [
+   0.8,
+   "мест/кв.",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.np_share": [
+   0.9,
+   "доля",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.old_parking": [
+   90,
+   "м²/место",
+   "quick",
+   null,
+   "historical",
+   null
+  ],
+  "msk.per_flat": [
+   0.8,
+   "мест/кв.",
+   "residential",
+   "msk.parking",
+   "candidate",
+   null
+  ],
+  "msk.school.1": [
+   90,
+   "мест/1000",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.school.2": [
+   124,
+   "мест/1000",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.school.step0.area": [
+   18.0,
+   "м²/место",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.school.step0.through": [
+   550.0,
+   "мест",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.school.step1.area": [
+   15.0,
+   "м²/место",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.school.step1.through": [
+   1000.0,
+   "мест",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.school.step2.area": [
+   13.0,
+   "м²/место",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.short_home": [
+   22100,
+   "м²/место",
+   "quick",
+   null,
+   "source-gap",
+   null
+  ],
+  "msk.short_max": [
+   4,
+   "мест",
+   "quick",
+   null,
+   "source-gap",
+   null
+  ],
+  "msk.short_store": [
+   450,
+   "м²/место",
+   "quick",
+   null,
+   "source-gap",
+   null
+  ],
+  "msk.split.apartments": [
+   0.94,
+   "доля",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.split.ground_commercial": [
+   0.06,
+   "доля",
+   "quick",
+   null,
+   "model",
+   null
+  ],
+  "msk.sqm_per_person": [
+   33.0,
+   "м²/чел.",
+   "residential",
+   "msk.population",
+   "candidate",
+   null
+  ],
+  "msk.zone.бекасово": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.бирюлево восточное": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.бирюлево западное": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.внуково": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.вороново": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.восточный": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.выхино-жулебино": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.западное дегунино": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.коммунарка": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.косино-ухтомский": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.краснопахорский": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.крюково": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.куркино": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.матушкино": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.митино": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.молжаниновский": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.некрасовка": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.новокосино": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.савелки": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.северное бутово": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.северный": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.силино": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.солнцево": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.старое крюково": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.троицк": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.филимонковский": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.щербинка": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ],
+  "msk.zone.южное бутово": [
+   2,
+   "зона",
+   "education",
+   "msk.education",
+   "candidate",
+   null
+  ]
+ },
+ "mirror_defaults": {
+  "engine/page_js_inputs.py:undergroundAreaPerSpace": 35,
+  "engine/page_js_tep.py": [
+   33,
+   2.1
+  ]
+ },
+ "override_sites": {
+  "ambulance_cars_per_1000": [
+   "mo_social_program:553"
+  ],
+  "catering_seats_per_1000": [
+   "mo_social_program:450"
+  ],
+  "catering_sqm_per_seat": [
+   "mo_social_program:451"
+  ],
+  "clinic_gba_sqm_per_visit": [
+   "_mo_tep_and_inputs:1222",
+   "mo_social_program:516"
+  ],
+  "clinic_site_ha": [
+   "mo_social_program:515"
+  ],
+  "clinic_visits_per_1000": [
+   "mo_social_program:437"
+  ],
+  "club_sqm_per_1000": [
+   "mo_social_program:455"
+  ],
+  "fire_cars_per_1000": [
+   "mo_social_program:554"
+  ],
+  "gns_apartment_factor": [
+   "mo_social_program:556"
+  ],
+  "gns_commercial_factor": [
+   "_mo_tep_and_inputs:1158"
+  ],
+  "green_public_sqm_per_person": [
+   "mo_social_program:532",
+   "mo_social_program:533"
+  ],
+  "green_quarter_sqm_per_person": [
+   "mo_social_program:531"
+  ],
+  "hospital_beds_per_1000": [
+   "mo_social_program:552"
+  ],
+  "jobs_share_of_population": [
+   "mo_social_program:492"
+  ],
+  "kindergarten_gba_sqm_per_place": [
+   "_mo_tep_and_inputs:1220",
+   "mo_social_program:504"
+  ],
+  "kindergarten_places_per_1000": [
+   "mo_social_program:432"
+  ],
+  "kindergarten_site_sqm_per_place": [
+   "mo_social_program:503"
+  ],
+  "living_space_per_person_sqm": [
+   "mo_social_program:429"
+  ],
+  "mfc_sqm_per_2000": [
+   "mo_social_program:457"
+  ],
+  "office_sqm_per_job": [
+   "mo_social_program:494",
+   "mo_social_program:548"
+  ],
+  "parking_permanent_per_1000": [
+   "mo_social_program:441"
+  ],
+  "parking_permanent_share": [
+   "mo_social_program:441"
+  ],
+  "parking_surface_sqm_per_space": [
+   "mo_social_program:528"
+  ],
+  "parking_temporary_per_1000": [
+   "mo_social_program:443"
+  ],
+  "parking_underground_sqm_per_space": [
+   "mo_social_program:444"
+  ],
+  "pharmacy_sqm": [
+   "mo_social_program:456"
+  ],
+  "police_sqm": [
+   "mo_social_program:458"
+  ],
+  "pool_gba_factor": [
+   "mo_social_program:454"
+  ],
+  "pool_mirror_sqm_per_1000": [
+   "mo_social_program:453"
+  ],
+  "retail_gba_factor": [
+   "mo_social_program:447"
+  ],
+  "retail_sqm_per_1000": [
+   "mo_social_program:446"
+  ],
+  "school_gba_sqm_per_place": [
+   "_mo_tep_and_inputs:1221",
+   "mo_social_program:510"
+  ],
+  "school_places_per_1000": [
+   "mo_social_program:434"
+  ],
+  "school_places_step": [
+   "mo_social_program:435"
+  ],
+  "school_site_sqm_per_place": [
+   "mo_social_program:509"
+  ],
+  "service_jobs_per_1000": [
+   "mo_social_program:448"
+  ],
+  "service_sqm_per_job": [
+   "mo_social_program:449"
+  ],
+  "sport_hall_sqm_per_1000": [
+   "mo_social_program:452"
+  ],
+  "total_area_apartment_factor": [
+   "mo_social_program:557"
+  ]
+ },
+ "paths": {
+  "education": "engine/tep_import.py:district_zone_two,moscow_social_places,moscow_social_area_per_place → engine/norms.py:tep_derived_norms → engine/nspd.py:tep_derived_by_site → /tep/derived-by-site",
+  "mo": "engine/mo_calc.py:MoCalculateRequest.norms → _mo_norms → mo_social_program → /mo/calculate → engine/page_js_mo_glavapu.py и engine/bot_telegram.py:_telegram_handle_mo_numbers",
+  "objects": "parking_norms.py:moscow_required,mo_required → engine/norms.py:project_parking_requirement",
+  "quick": "engine/vri_tep.py:vri_tep_quick → _build_glavapu_xlsx_from_rows → engine/tep_import.py:parse_glavapu_xlsx → engine/glavapu.py:vri_tep_moscow",
+  "residential": "engine/norms.py:PARKING_2118_PARAMS → engine/page_build.py → engine/page_js_inputs.py:permanentByNorm → engine/page_js_tep.py",
+  "transport": "data/moscow_parking_k2.csv, parking_norms.py:moscow_k1_for_distance,moscow_k2_for_district → engine/norms.py:parking_demand"
+ },
+ "primary_chain": {
+  "mo.education": [
+   "1420-ПП"
+  ],
+  "mo.parking": [
+   "774-ПП"
+  ],
+  "mo.parking.temporary": [
+   "774-ПП"
+  ],
+  "mo.population": [
+   "762/18",
+   "53-ПП"
+  ]
+ },
+ "publications": {
+  "1420-ПП": {
+   "act_date": "26.10.2026",
+   "eo_number": "5000202610260001",
+   "file_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202610260001",
+   "sha256": "684aae8c30437d073bedd1e0174c87cb1ce60e5e39fbc0559bcccdc6ae985e3c"
+  },
+  "53-ПП": {
+   "act_date": "26.01.2024",
+   "eo_number": "5000202401290005",
+   "file_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202401290005",
+   "sha256": "f30201d88429c782bbea92e395ffe6f5cd475cd3723d406d70e908e797b3979a"
+  },
+  "762/18": {
+   "act_date": "26.07.2022",
+   "eo_number": "5000202207290002",
+   "file_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202207290002",
+   "sha256": "2744ada836ca0fff72ae0efe72c27666b4461f3153682486a1ff506c16a8b804"
+  },
+  "774-ПП": {
+   "act_date": "02.07.2026",
+   "eo_number": "5000202607030006",
+   "file_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202607030006",
+   "sha256": "ce49ca6cf5cc1b90ea0dc71e9c4898af4870bac4a8ade9e9dd70466b7907f85f"
+  }
+ },
+ "requests": {
+  "MoCalculateRequest.application_date": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.average_flat_sqm": [
+   0.0,
+   "caller"
+  ],
+  "MoCalculateRequest.density_sqm_per_ha": [
+   30000.0,
+   "model"
+  ],
+  "MoCalculateRequest.district": [
+   "",
+   "caller"
+  ],
+  "MoCalculateRequest.limit": [
+   30,
+   "caller"
+  ],
+  "MoCalculateRequest.norms": [
+   {},
+   "caller"
+  ],
+  "MoCalculateRequest.norms.ambulance_cars_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.catering_seats_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.catering_sqm_per_seat": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.clinic_gba_sqm_per_visit": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.clinic_site_ha": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.clinic_visits_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.club_sqm_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.fire_cars_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.gns_apartment_factor": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.gns_commercial_factor": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.green_public_sqm_per_person": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.green_quarter_sqm_per_person": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.hospital_beds_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.jobs_share_of_population": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.kindergarten_gba_sqm_per_place": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.kindergarten_places_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.kindergarten_site_sqm_per_place": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.living_space_per_person_sqm": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.mfc_sqm_per_2000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.office_sqm_per_job": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.parking_permanent_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.parking_permanent_share": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.parking_surface_sqm_per_space": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.parking_temporary_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.parking_underground_sqm_per_space": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.pharmacy_sqm": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.police_sqm": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.pool_gba_factor": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.pool_mirror_sqm_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.retail_gba_factor": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.retail_sqm_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.school_gba_sqm_per_place": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.school_places_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.school_places_step": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.school_site_sqm_per_place": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.service_jobs_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.service_sqm_per_job": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.sport_hall_sqm_per_1000": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.norms.total_area_apartment_factor": [
+   null,
+   "caller"
+  ],
+  "MoCalculateRequest.query": [
+   "",
+   "caller"
+  ],
+  "MoCalculateRequest.site_area_ha": [
+   0.0,
+   "caller"
+  ],
+  "TepBySiteRequest.apartment_area_sqm": [
+   0.0,
+   "caller"
+  ],
+  "TepBySiteRequest.apartment_count": [
+   0.0,
+   "caller"
+  ],
+  "TepBySiteRequest.district": [
+   "",
+   "caller"
+  ],
+  "TepBySiteRequest.inside_moscow": [
+   true,
+   "model"
+  ],
+  "TepBySiteRequest.nonresidential_np_sqm": [
+   0.0,
+   "caller"
+  ],
+  "TepBySiteRequest.parking_norm_regime": [
+   "2118_2026",
+   "model"
+  ],
+  "TepBySiteRequest.residential_living_spp_sqm": [
+   0.0,
+   "caller"
+  ],
+  "TepBySiteRequest.social_population_method": [
+   "rngp_area",
+   "model"
+  ],
+  "TepDerivedRequest.apartment_area_sqm": [
+   0.0,
+   "caller"
+  ],
+  "TepDerivedRequest.apartment_count": [
+   0.0,
+   "caller"
+  ],
+  "TepDerivedRequest.k1": [
+   1.0,
+   "model"
+  ],
+  "TepDerivedRequest.k2": [
+   1.0,
+   "model"
+  ],
+  "TepDerivedRequest.nonresidential_np_sqm": [
+   0.0,
+   "caller"
+  ],
+  "TepDerivedRequest.parking_norm_regime": [
+   "2118_2026",
+   "model"
+  ],
+  "TepDerivedRequest.residential_living_spp_sqm": [
+   0.0,
+   "caller"
+  ],
+  "TepDerivedRequest.social_population_method": [
+   "rngp_area",
+   "model"
+  ],
+  "TepDerivedRequest.zone_two": [
+   false,
+   "model"
+  ]
+ },
+ "source_columns": [
+  "act",
+  "registry_url",
+  "group_clause",
+  "group_since",
+  "group_checked"
+ ],
+ "sources": {
+  "mo.education": [
+   "mo-1420-rngp",
+   "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202610260001",
+   "5.18",
+   "2026-10-26",
+   "2026-12-20"
+  ],
+  "mo.parking": [
+   "mo-713-30",
+   "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202607030006",
+   "5.12",
+   "2026-07-03",
+   "2026-12-20"
+  ],
+  "mo.parking.temporary": [
+   "mo-713-30",
+   "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202607030006",
+   "5.12 в ред. 774-ПП",
+   "2026-07-03",
+   "2026-12-20"
+  ],
+  "mo.population": [
+   "mo-713-30",
+   "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202401290005",
+   "5.3",
+   "2024-01-30",
+   "2026-12-20"
+  ],
+  "msk.attached": [
+   "moscow-945-pp",
+   "https://www.rnk.ru/npd/doc/docid/537986033/modid/80",
+   "прил. 6",
+   "-",
+   "-"
+  ],
+  "msk.education": [
+   "moscow-2151-pp",
+   "https://www.rnk.ru/npd/doc/docid/727795424/modid/80",
+   "табл. 1.4.1–2",
+   "-",
+   "2026-12-20"
+  ],
+  "msk.parking": [
+   "moscow-945-pp",
+   "https://www.rnk.ru/npd/doc/docid/537986033/modid/80",
+   "прил. 5 и п. 6.2.3.2",
+   "2026-08-05",
+   "2026-12-20"
+  ],
+  "msk.population": [
+   "moscow-2152-pp",
+   "https://www.rnk.ru/npd/doc/docid/727795416/modid/80",
+   "табл. 1.4.1",
+   "-",
+   "-"
+  ]
+ },
+ "table_clauses": {
+  "945pp": "945-ПП прил. 1",
+  "mo.object": "713/30 прил. 10, проверить",
+  "msk.k1": "945-ПП прил. 2",
+  "msk.k2": "945-ПП прил. 3"
+ },
+ "technical": [
+  [
+   "engine/glavapu.py:_glavapu_formula_drift",
+   1012,
+   "index",
+   0
+  ],
+  [
+   "engine/glavapu.py:_glavapu_formula_drift",
+   1014,
+   "index",
+   0
+  ],
+  [
+   "engine/glavapu.py:_glavapu_formula_drift",
+   1014,
+   "index",
+   3
+  ],
+  [
+   "engine/glavapu.py:vri_tep_moscow",
+   2176,
+   "index",
+   0
+  ],
+  [
+   "engine/glavapu.py:vri_tep_moscow",
+   2199,
+   "index",
+   0
+  ],
+  [
+   "engine/glavapu.py:vri_tep_moscow",
+   2199,
+   "index",
+   1
+  ],
+  [
+   "engine/mo_calc.py:_mo_ceil",
+   422,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/mo_calc.py:_mo_tep_and_inputs",
+   1171,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:_mo_tep_and_inputs",
+   1174,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:_mo_tep_and_inputs",
+   1228,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1745,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1758,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1840,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1851,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1868,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1869,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1872,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1873,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1879,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1881,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   430,
+   "scale-review",
+   1000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   441,
+   "scale-review",
+   1000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   443,
+   "scale-review",
+   1000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   498,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   501,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   503,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   503,
+   "scale-review",
+   10000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   504,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   507,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   509,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   509,
+   "scale-review",
+   10000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   510,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   513,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   515,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   516,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   527,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   528,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   528,
+   "scale-review",
+   10000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   531,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   532,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   533,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   533,
+   "scale-review",
+   10000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   535,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   536,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   537,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   539,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   541,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   546,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   547,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   552,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   553,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   554,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   556,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   557,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/norms.py:moscow_permanent_parking_by_mix",
+   574,
+   "index",
+   0
+  ],
+  [
+   "engine/norms.py:moscow_permanent_parking_by_mix",
+   575,
+   "index",
+   1
+  ],
+  [
+   "engine/norms.py:moscow_permanent_parking_by_mix",
+   576,
+   "index",
+   2
+  ],
+  [
+   "engine/norms.py:moscow_social_population",
+   501,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1069,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1151,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1152,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1182,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1183,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1234,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1234,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1235,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1302,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1308,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1309,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1316,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1317,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1389,
+   "scale-review",
+   1000
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1391,
+   "scale-review",
+   1000
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1393,
+   "scale-review",
+   1000
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1421,
+   "scale-review",
+   1000
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1422,
+   "scale-review",
+   1000
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1436,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1438,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1439,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/norms.py:tep_derived_norms",
+   1440,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/nspd.py:tep_derived_by_site",
+   3435,
+   "index",
+   0
+  ],
+  [
+   "engine/tep_import.py:moscow_social_area_per_place",
+   1368,
+   "index",
+   1
+  ],
+  [
+   "engine/tep_import_routes.py:analyze_cadastral_territory",
+   468,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/tep_import_routes.py:analyze_cadastral_territory",
+   471,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/vri_tep.py:glavapu_recommended_density",
+   185,
+   "index",
+   0
+  ],
+  [
+   "engine/vri_tep.py:glavapu_recommended_density",
+   185,
+   "index",
+   0
+  ],
+  [
+   "engine/vri_tep.py:glavapu_recommended_density",
+   186,
+   "index",
+   0
+  ],
+  [
+   "engine/vri_tep.py:glavapu_recommended_density",
+   186,
+   "index",
+   1
+  ],
+  [
+   "engine/vri_tep.py:glavapu_recommended_density",
+   189,
+   "precision-review",
+   1
+  ],
+  [
+   "engine/vri_tep.py:glavapu_recommended_density",
+   190,
+   "index",
+   1
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_apply_landscaping_base",
+   459,
+   "index",
+   0
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_landscaping_rows_xml",
+   328,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml",
+   732,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml",
+   767,
+   "index",
+   0
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml",
+   794,
+   "index",
+   0
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml",
+   795,
+   "index",
+   1
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml",
+   796,
+   "index",
+   0
+  ],
+  [
+   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml",
+   797,
+   "index",
+   1
+  ],
+  [
+   "parking_norms.py:moscow_k2_for_district",
+   342,
+   "index",
+   0
+  ]
+ ]
+}

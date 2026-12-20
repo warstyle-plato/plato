@@ -43,6 +43,11 @@ jobs:
         run: python scripts/moscow_money_gate.py
       - name: Зависимости
         run: python -m pip install -r requirements-dev.txt
+      - name: Инвентарь парковок и соцнорм, отказ на незаявленный вход
+        run: python -m pytest -q tests/test_social_inputs_gate.py
+      - name: Гродненская и Солманово, сверка первичных данных
+        if: always()
+        run: python -m pytest -q tests/test_social_control_sites.py
       - name: МО, Кд и Кср по 56 округам, временные парковки и контроль ГлавАПУ
         run: python -m pytest -q tests/test_mo_district_controls.py tests/test_normative_evidence.py::test_mo_price_and_kd_tables_against_published_texts tests/test_the_region_counts_temporary_storage_by_its_own_norm.py
       - name: Кр, границы рассрочки, МО и аварийное восстановление

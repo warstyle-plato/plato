@@ -120,17 +120,19 @@ def _rule(**fields: Any) -> dict[str, Any]:
 
 # --- ПАРКОВКИ: потребность (п. 5.12 в редакции 774-ПП) ---------------------------
 
+PARKING_CARS_PER_1000 = 356.0
+PARKING_PERMANENT_SHARE = 0.90
 PARKING_PERMANENT_RATE = _rule(
     rule_id="parking_permanent_rate",
     territory="MO",
-    value=0.90 * 356,                      # 320,4 автомобиля на 1000 человек
+    value=PARKING_PERMANENT_SHARE * PARKING_CARS_PER_1000,                      # 320,4 автомобиля на 1000 человек
     unit=UNIT_CARS_PER_1000,
     rule_type="MANDATORY_CALCULATION_RULE",
     area_basis=BASIS_NONE,
     conditions="обычная жилая застройка; расчётное население",
     document=PP_774["document"],
     point_table="п. 5.12 Нормативов",
-    effective_from=PP_774["effective_from"],
+    effective_from="03.07.2026",
     official_source=PP_774["official_source"],
     quote="Потребность расчетного населения в местах для постоянного хранения "
           "индивидуального автомобильного транспорта составляет 90% от уровня "
@@ -780,11 +782,10 @@ LAND_POPULATION_PER_FLAT_AREA = _rule(
     area_basis=BASIS_NONE,
     conditions="многоквартирная жилая застройка; делится именно СУММА ПЛОЩАДЕЙ "
                "КВАРТИР, а не ГНС и не СПП",
-    document="ПП МО от 17.08.2015 № 713/30, п. 5.3, консолидированный текст; "
-             "подтверждено официальным примером в приложении 7 (774-ПП)",
+    document="ПП МО от 17.08.2015 № 713/30, п. 5.3 в ред. 762/18 и 53-ПП (МКД)",
     point_table="п. 5.3 Нормативов",
-    effective_from=PP_774["effective_from"],
-    official_source=PP_774["official_source"],
+    effective_from="30.01.2024",
+    official_source="http://publication.pravo.gov.ru/document/5000202207290002",
     quote="расчетное население многоквартирной жилой застройки определяется как "
           "сумма площадей квартир, деленная на 28 кв. м/чел.",
     cross_check="Пример 774-ПП: 54 640 м² квартир → 1 953 человека, то есть 27,98 "
