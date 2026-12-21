@@ -2037,7 +2037,7 @@ def _build_developaid_pdf(payload: dict[str, Any]) -> bytes:
         story.append(table(tep_rows,_tep_widths(tep_rows,[32*mm,36*mm])))
     # Обеспеченность — готовый ответ расчёта (`parking_provision`), а не
     # деление здесь: страница, тизер, Платон и книга печатают то же число.
-    _provision = ((result.get("parking") or {}).get("provision") or {}).get("label")
+    _provision = parking_provision_view(result.get("parking") or {})["label"]
     if _provision:
         story.append(P(f"Обеспеченность парковкой: {_provision} — машино-места проекта "
                        "сопоставлены с учтённой потребностью жителей, коммерции, "

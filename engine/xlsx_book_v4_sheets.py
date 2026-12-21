@@ -611,8 +611,7 @@ def _v4_finance_hints(bundle: dict[str, Any]) -> dict[str, Any]:
     hints["irr_project"] = {"value": _summary.get("irr_project")}
     # Обеспеченность парковкой — места и вся нормативная потребность проекта
     # числами движка (`parking_provision`): норму книга не считает.
-    _provision = (((bundle.get("consolidated") or {}).get("parking") or {})
-                  .get("provision") or {})
+    _provision = parking_provision_view((bundle.get("consolidated") or {}).get("parking") or {})
     if float(_provision.get("required") or 0.0) > 0 or _provision.get("basis_note"):
         hints["parking_provision"] = {"built": float(_provision.get("built") or 0.0),
                                       "required": float(_provision.get("required") or 0.0),

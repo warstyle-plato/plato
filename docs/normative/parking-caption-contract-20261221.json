@@ -5,8 +5,11 @@
       "reason": "Общий текст обеспеченности и передача причин пропуска из расчётного требования; built/required/ratio не меняются, нормативный вход не добавлен.",
       "ids": [
         "engine/norms.py:071d4c3b00e289a2d6cb:1",
-        "engine/norms.py:33050409ddffc4114116:1",
-        "engine/norms.py:736b16f2fc46d7dff6f8:1",
+        "engine/norms.py:1b14e1d1f9a89d4ba428:1",
+        "engine/norms.py:20685f236226e8f8a36f:1",
+        "engine/norms.py:46f509ede4fd7afa3e28:1",
+        "engine/norms.py:795edff3ae19984392f0:1",
+        "engine/norms.py:7aa1b304f67c6dc5280d:1",
         "engine/norms.py:b03228ffa6e1d22d3e21:1",
         "engine/norms.py:f3b4e6e25827cd54e176:1"
       ]
@@ -14,12 +17,14 @@
     "engine/report_pdf.py": {
       "reason": "Печать готовой подписи движка; нейтральное описание учтённой потребности.",
       "ids": [
+        "engine/report_pdf.py:83bf935314df2bd40136:1",
         "engine/report_pdf.py:a83212c521d1e8cea970:1"
       ]
     },
     "engine/xlsx_book_v4_sheets.py": {
       "reason": "Передача общей причины basis_note в книгу вместе с существующими числами движка; не новая норма/ставка.",
       "ids": [
+        "engine/xlsx_book_v4_sheets.py:3ed9656424fd7d666292:1",
         "engine/xlsx_book_v4_sheets.py:b68e63df9687bf2579f9:1",
         "engine/xlsx_book_v4_sheets.py:f40148a73f08a970bfb5:1",
         "engine/xlsx_book_v4_sheets.py:fa572f9048522f5d54ca:1"
@@ -35,5 +40,13 @@
         "v4_dashboard.py:b04844127e24acb21c11:1"
       ]
     }
+  },
+  "replaced_caption_carriers": {
+    "base": "90672bd8eda937fb66842fde1432b0a3faeba5f7",
+    "retired_ids": [
+      "engine/norms.py:33050409ddffc4114116:1",
+      "engine/norms.py:736b16f2fc46d7dff6f8:1"
+    ],
+    "reason": "Readiness reasons now accompany numeric missing; previous technical bindings remain historical and are not extended to new code."
   }
 }

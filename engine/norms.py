@@ -1973,6 +1973,7 @@ def project_parking_requirement(inputs: dict[str, Any], tep: dict[str, Any],
         "social": social,
         "parts": parts,
         "missing": list(demand.get("missing") or []) + list(demand.get("social_missing") or []),
+        "basis_readiness": parking_basis_readiness(demand),
     }
 
 
@@ -1986,20 +1987,25 @@ def parking_provision(built: float, requirement: dict[str, Any] | None) -> dict[
     required = float((requirement or {}).get("total") or 0.0)
     missing = list(dict.fromkeys(str(line) for line in
                    ((requirement or {}).get("missing") or []) if line))
-    basis_note = "Требует проверки: " + "; ".join(missing) if missing else ""
+    readiness = (requirement or {}).get("basis_readiness") or {}
+    basis_gaps = list(readiness.get("gaps") or [])
+    reasons = list(dict.fromkeys(missing + [str(gap["message"]) for gap in basis_gaps
+                                           if gap.get("message")]))
+    basis_note = "Требует проверки: " + "; ".join(reasons) if reasons else ""
     built = float(built or 0.0)
     ratio = built / required if required > 0 else None
     if ratio is None:
         label = (f"{_parking_count_text(built)} мест / нормативная потребность не посчитана"
                  if built else "")
     else:
-        basis = "в расчётном сценарии" if missing else "по норме"
+        basis = "в расчётном сценарии" if reasons else "по норме"
         label = (f"{_parking_count_text(built)} мест / {_parking_count_text(required)} {basis} = "
                  + f"{ratio:.2f}".replace(".", ",") + "×")
     if basis_note:
         label = (label or "Потребность в парковке не посчитана") + ". " + basis_note
     return {"built": built, "required": required, "ratio": ratio, "label": label,
-            "scenario": bool(missing), "missing": missing, "basis_note": basis_note}
+            "scenario": bool(reasons), "missing": missing, "basis_note": basis_note,
+            "basis_readiness": readiness}
 
 
 def _parking_count_text(value: float) -> str:
@@ -2263,3 +2269,57 @@ def parking_demand(inputs: dict[str, Any], tep: dict[str, Any]) -> dict[str, Any
         "missing": missing,
         "assumptions": list(dict.fromkeys(assumptions)),
     }
+
+
+PARKING_BASIS_LEGACY_NOTE = (
+    "Состояние основания потребности в парковке неизвестно; нужен пересчёт.")
+
+
+def parking_basis_readiness(demand: dict[str, Any]) -> dict[str, Any]:
+    """Готовность основания отдельно от отсутствующих чисел.
+
+    False — известный пробел, None/отсутствие — неизвестное состояние, True —
+    явно подтверждённое. Допущение выбора края диапазона само по себе не пробел.
+    Эта передача статуса не подтверждает источник, редакцию или применимость.
+    """
+    gaps: list[dict[str, str]] = []
+    rows = list(demand.get("rows") or []) + list(demand.get("social_rows") or [])
+    for row in rows:
+        if row.get("required_spaces") is None:
+            continue
+        label = str(row.get("label") or row.get("function_label") or row.get("function") or "Объект")
+        jurisdiction = row.get("jurisdiction") or demand.get("jurisdiction")
+        checks = [("source", "source_confirmed", "сверка источника норматива")]
+        if jurisdiction == parking_norms.MOSCOW_OBLAST:
+            checks += [("current", "current_edition_confirmed", "действующая редакция норматива"),
+                       ("applicability", "applicability_confirmed", "применимость норматива к проекту")]
+        elif "applicability_confirmed" in row:
+            checks.append(("applicability", "applicability_confirmed", "применимость норматива к проекту"))
+        for kind, field, title in checks:
+            value = row.get(field)
+            if value is True:
+                continue
+            state = "unconfirmed" if value is False else "unknown"
+            message = f"{label}: {title} — " + ("не подтверждено" if value is False else "состояние неизвестно")
+            gaps.append({"kind": kind, "state": state, "tep_key": str(row.get("tep_key") or ""),
+                         "message": message})
+    if "rows" not in demand and "social_rows" not in demand:
+        gaps.append({"kind": "evidence", "state": "unknown", "tep_key": "",
+                     "message": PARKING_BASIS_LEGACY_NOTE})
+    return {"status": ("unconfirmed" if any(g["state"] == "unconfirmed" for g in gaps)
+                       else "unknown" if gaps else "confirmed"), "gaps": gaps}
+
+
+def parking_provision_view(parking: dict[str, Any], built: float | None = None) -> dict[str, Any]:
+    """Один читатель чисел/основания для свежего и прежнего результата.
+
+    Старое пустое missing не доказывает готовность основания. Читаем сохранённые
+    строки, а если они потеряны — оставляем unknown. Исходный результат не меняем.
+    """
+    if not parking:
+        return parking_provision(built or 0.0, None)
+    previous = parking.get("provision") or {}
+    requirement = dict(parking.get("project_required") or {})
+    requirement.setdefault("total", previous.get("required"))
+    requirement["basis_readiness"] = parking_basis_readiness(parking)
+    return parking_provision(previous.get("built") if built is None else built, requirement)

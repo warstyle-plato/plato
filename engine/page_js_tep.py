@@ -486,7 +486,14 @@ function projectParking(){
 // Обеспеченность парковкой — подпись движка «N мест / M по норме = K×»
 // (`parking_provision`, #656): весь гараж проекта на всю нормативную
 // потребность. Страница не делит сама — плашка и сводка в чат читают это.
-function parkingProvisionText(){return String((projectParking().provision||{}).label||'')}
+function parkingProvisionText(){
+ const provision=projectParking().provision||{},label=String(provision.label||'');
+ if(!label&&!Object.keys(provision).length)return '';
+ if(provision.basis_readiness&&provision.basis_readiness.status)return label;
+ // Старый ответ не доказывает основание пустым missing. Числа не пересчитываем.
+ const note=__DEVELOPAID_PARKING_LEGACY_NOTE__;
+ return (label?label.replace(' по норме',' в расчётном сценарии')+'. ':'')+'Требует проверки: '+note;
+}
 
 // Чей норматив — говорит расчёт (`PARKING_NORM_OF` движка), а не подпись:
 // у области он свой, и московское имя под областным числом было бы неправдой.

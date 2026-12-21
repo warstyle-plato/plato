@@ -1,0 +1,247 @@
+{
+  "schema": "known-office-readiness-finite-v1",
+  "base": "90672bd8eda937fb66842fde1432b0a3faeba5f7",
+  "scope": "Finite typed readiness/caption transport only; no source/current/applicability acceptance.",
+  "modules": {
+    "engine/norms.py": {
+      "sha256": "01359127617c1b44160a1d1fd1a4bd25a4733cbe708a24c5215724bd3b8f6e3a",
+      "git_blob": "f1f6bc48f624d071e78f882bd14b79a4021270ff",
+      "groups": {
+        "parking_provision": {
+          "reason": "Exact status/caption carrier: reads or propagates typed readiness while preserving the separately calculated numbers; no legal or financial parameter.",
+          "sites": [
+            {
+              "id": "engine/norms.py:20685f236226e8f8a36f:1",
+              "line": 1990,
+              "text": "readiness = (requirement or {}).get(\"basis_readiness\") or {}"
+            },
+            {
+              "id": "engine/norms.py:46f509ede4fd7afa3e28:1",
+              "line": 1991,
+              "text": "basis_gaps = list(readiness.get(\"gaps\") or [])"
+            },
+            {
+              "id": "engine/norms.py:1b14e1d1f9a89d4ba428:1",
+              "line": 1993,
+              "text": "if gap.get(\"message\")]))"
+            },
+            {
+              "id": "engine/norms.py:795edff3ae19984392f0:1",
+              "line": 1994,
+              "text": "basis_note = \"Требует проверки: \" + \"; \".join(reasons) if reasons else \"\""
+            },
+            {
+              "id": "engine/norms.py:7aa1b304f67c6dc5280d:1",
+              "line": 2001,
+              "text": "basis = \"в расчётном сценарии\" if reasons else \"по норме\""
+            }
+          ]
+        },
+        "parking_basis_readiness": {
+          "reason": "Exact status/caption carrier: reads or propagates typed readiness while preserving the separately calculated numbers; no legal or financial parameter.",
+          "sites": [
+            {
+              "id": "engine/norms.py:49c31aa6559bc43731e2:1",
+              "line": 2278,
+              "text": "def parking_basis_readiness(demand: dict[str, Any]) -> dict[str, Any]:"
+            },
+            {
+              "id": "engine/norms.py:a833a93c720444f19901:1",
+              "line": 2286,
+              "text": "rows = list(demand.get(\"rows\") or []) + list(demand.get(\"social_rows\") or [])"
+            },
+            {
+              "id": "engine/norms.py:b5cf4d6a1d255a01b028:1",
+              "line": 2288,
+              "text": "if row.get(\"required_spaces\") is None:"
+            },
+            {
+              "id": "engine/norms.py:db5e3268572fab098837:1",
+              "line": 2290,
+              "text": "label = str(row.get(\"label\") or row.get(\"function_label\") or row.get(\"function\") or \"Объект\")"
+            },
+            {
+              "id": "engine/norms.py:7f79d39cc92b10a3cddb:1",
+              "line": 2291,
+              "text": "jurisdiction = row.get(\"jurisdiction\") or demand.get(\"jurisdiction\")"
+            },
+            {
+              "id": "engine/norms.py:75efe0901f5d8678521e:1",
+              "line": 2293,
+              "text": "if jurisdiction == parking_norms.MOSCOW_OBLAST:"
+            },
+            {
+              "id": "engine/norms.py:6369ff9c7cde6791370a:1",
+              "line": 2299,
+              "text": "value = row.get(field)"
+            },
+            {
+              "id": "engine/norms.py:67ad1df02da361821bfe:1",
+              "line": 2300,
+              "text": "if value is True:"
+            },
+            {
+              "id": "engine/norms.py:dc7d32720439e184d70f:1",
+              "line": 2302,
+              "text": "state = \"unconfirmed\" if value is False else \"unknown\""
+            },
+            {
+              "id": "engine/norms.py:d9a4333159bfe125749b:1",
+              "line": 2303,
+              "text": "message = f\"{label}: {title} — \" + (\"не подтверждено\" if value is False else \"состояние неизвестно\")"
+            },
+            {
+              "id": "engine/norms.py:286738e78f0c8cb1b811:1",
+              "line": 2304,
+              "text": "gaps.append({\"kind\": kind, \"state\": state, \"tep_key\": str(row.get(\"tep_key\") or \"\"),"
+            },
+            {
+              "id": "engine/norms.py:b79cb39b788336b186da:1",
+              "line": 2306,
+              "text": "if \"rows\" not in demand and \"social_rows\" not in demand:"
+            },
+            {
+              "id": "engine/norms.py:7a720c0ed2a9c8e024a9:1",
+              "line": 2309,
+              "text": "return {\"status\": (\"unconfirmed\" if any(g[\"state\"] == \"unconfirmed\" for g in gaps)"
+            },
+            {
+              "id": "engine/norms.py:b2b159fcede764ac4e71:1",
+              "line": 2310,
+              "text": "else \"unknown\" if gaps else \"confirmed\"), \"gaps\": gaps}"
+            }
+          ]
+        },
+        "parking_provision_view": {
+          "reason": "Exact status/caption carrier: reads or propagates typed readiness while preserving the separately calculated numbers; no legal or financial parameter.",
+          "sites": [
+            {
+              "id": "engine/norms.py:bace45bf6fda0b90ff08:1",
+              "line": 2313,
+              "text": "def parking_provision_view(parking: dict[str, Any], built: float | None = None) -> dict[str, Any]:"
+            },
+            {
+              "id": "engine/norms.py:50b1284ce6ff8b4bbaf1:1",
+              "line": 2319,
+              "text": "if not parking:"
+            },
+            {
+              "id": "engine/norms.py:b9e2886ef8373a29c023:1",
+              "line": 2320,
+              "text": "return parking_provision(built or 0.0, None)"
+            },
+            {
+              "id": "engine/norms.py:49d9956053d55111d6a2:1",
+              "line": 2321,
+              "text": "previous = parking.get(\"provision\") or {}"
+            },
+            {
+              "id": "engine/norms.py:3465b717cecaf24ca685:1",
+              "line": 2322,
+              "text": "requirement = dict(parking.get(\"project_required\") or {})"
+            },
+            {
+              "id": "engine/norms.py:3301e900f3a004f58c9b:1",
+              "line": 2323,
+              "text": "requirement.setdefault(\"total\", previous.get(\"required\"))"
+            },
+            {
+              "id": "engine/norms.py:c4a3a02e66475ee0fd51:1",
+              "line": 2325,
+              "text": "return parking_provision(previous.get(\"built\") if built is None else built, requirement)"
+            }
+          ]
+        }
+      }
+    },
+    "engine/agent.py": {
+      "sha256": "fdd26c3c68f8bda9f548038df76707eb80dd2114f4f4332ff490d4864cff75f5",
+      "git_blob": "7e8618aa3d0b10214b33685be5096c5987689f87",
+      "groups": {
+        "_result_snapshot": {
+          "reason": "Exact status/caption carrier: reads or propagates typed readiness while preserving the separately calculated numbers; no legal or financial parameter.",
+          "sites": [
+            {
+              "id": "engine/agent.py:3793381a6e599e07f83b:1",
+              "line": 399,
+              "text": "\"parking_provision\": parking_provision_view(result.get(\"parking\") or {})[\"label\"],"
+            }
+          ]
+        }
+      }
+    },
+    "engine/page_js_tep.py": {
+      "sha256": "048264072f675de65575832b15553b095f62e0d8c543b3cb09297f835d8504a0",
+      "git_blob": "66e4286ad065688bd4ae14172b3bc15a4149787d",
+      "groups": {
+        "parkingProvisionText": {
+          "reason": "Exact status/caption carrier: reads or propagates typed readiness while preserving the separately calculated numbers; no legal or financial parameter.",
+          "sites": [
+            {
+              "id": "engine/page_js_tep.py:b118ec1842dfa814da2f:1",
+              "line": 491,
+              "text": "if(!label&&!Object.keys(provision).length)return '';"
+            },
+            {
+              "id": "engine/page_js_tep.py:16a80f7c7484bc640503:1",
+              "line": 492,
+              "text": "if(provision.basis_readiness&&provision.basis_readiness.status)return label;"
+            },
+            {
+              "id": "engine/page_js_tep.py:82f2787d317deb3b2888:1",
+              "line": 495,
+              "text": "return (label?label.replace(' по норме',' в расчётном сценарии')+'. ':'')+'Требует проверки: '+note;"
+            }
+          ]
+        }
+      }
+    },
+    "engine/page_build.py": {
+      "sha256": "0e82a2e868f968b91c8e74bec0e8d7e0b9d961fddf7e72ebe792ef761b467f6d",
+      "git_blob": "c7313a231e919b96dadfc183019d0abfbc57971a",
+      "groups": {}
+    },
+    "engine/report_pdf.py": {
+      "sha256": "7cbdfa15d26ae256ebdc7b93fd97c1794261f82e89b573f1390228bba5485dca",
+      "git_blob": "943f9a4b3623613e74092b4ec8e33f5caee980bd",
+      "groups": {
+        "_build_developaid_pdf": {
+          "reason": "Exact status/caption carrier: reads or propagates typed readiness while preserving the separately calculated numbers; no legal or financial parameter.",
+          "sites": [
+            {
+              "id": "engine/report_pdf.py:83bf935314df2bd40136:1",
+              "line": 2040,
+              "text": "_provision = parking_provision_view(result.get(\"parking\") or {})[\"label\"]"
+            }
+          ]
+        }
+      }
+    },
+    "engine/xlsx_book_v4_presentation.py": {
+      "sha256": "aaa9f37d1aedfa45b659462c4f8d87d0bc675f3f6b55ab9f8d34afc117257096",
+      "git_blob": "4c1a2276983b1867aabbbef7572dd72c7395a620",
+      "groups": {}
+    },
+    "engine/xlsx_book_v4_sheets.py": {
+      "sha256": "15baa7be4dab9726f65f8cb0e3de7cb62a278fcc7c748088c951622a33cff30e",
+      "git_blob": "d4c8361d1a811a35dfdcdef49e3877076ac78f8b",
+      "groups": {
+        "_v4_finance_hints": {
+          "reason": "Exact status/caption carrier: reads or propagates typed readiness while preserving the separately calculated numbers; no legal or financial parameter.",
+          "sites": [
+            {
+              "id": "engine/xlsx_book_v4_sheets.py:3ed9656424fd7d666292:1",
+              "line": 614,
+              "text": "_provision = parking_provision_view((bundle.get(\"consolidated\") or {}).get(\"parking\") or {})"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "excluded_new_docstring_ids": [
+    "engine/norms.py:fc98cd3dc6ae20daccfa:1",
+    "engine/norms.py:71503218fba175a95da3:1"
+  ],
+  "new_binding_count": 32
+}
