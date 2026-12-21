@@ -207,6 +207,31 @@ def test_weekend_bootstrap_uses_today_once_for_all_projects_and_both_periods(pub
     assert len(calls) == 6 and {item['date'] for item in calls[-2:]} == {'2026-12-20'}
 
 
+def test_oversubscribed_project_list_does_not_block_existing_reports(publication):
+    original, clock = publication
+    store = Publications(original.root, clock=lambda: clock[0], max_selectors=2)
+    build_calls = []
+
+    def build(request):
+        build_calls.append(dict(request))
+        return prepared(request)
+
+    resolver = lambda project: 'namespace-a'
+    projects = ['Example', 'Example', 'Other']
+    refs = store.prepare_due(projects, resolver, build, now=SATURDAY)
+    assert {(ref['project'], ref['period']) for ref in refs} == {
+        ('Example', 'week'), ('Example', 'month')}
+    assert len(build_calls) == 2
+
+    clock[0] = MONDAY.timestamp()
+    refs = store.prepare_due(['Other', 'Example'], resolver, build, now=MONDAY)
+    assert {(ref['project'], ref['date']) for ref in refs} == {('Example', '2026-12-20')}
+    assert len(build_calls) == 4
+    ref = store.latest('Example', 'week', 'namespace-a')
+    assert store.read(ref, 'namespace-a')['project'] == 'Example'
+    assert store.latest('Other', 'week', 'namespace-a') is None
+
+
 def test_newer_manual_report_covers_old_weekly_slot_without_builder(publication):
     store, _ = publication
     for period in ('week', 'month'):
