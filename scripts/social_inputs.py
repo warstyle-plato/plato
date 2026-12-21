@@ -105,7 +105,25 @@ def apply_review(inputs, sources, rules, read):
     for key, (value, clause, act) in review["sites"]["grodno"]["legal_inputs"].items():
         if value != inputs[key][0] or act not in evidence or not clause:
             raise ValueError("Не зарегистрировано изменение на Гродненской " + key)
-    return digest(json.dumps(review, sort_keys=True))
+    # Это перенос заключения из карточки, а не получение правового вывода
+    # из совпавшего числа. False сохраняется; допуск по-прежнему решает accept.
+    records = review.get("acceptance", {})
+    if type(records) is not dict:
+        raise ValueError("Неверный формат карточек приёмки")
+    fields = {"value", "since", "source_id", "consumer", "current", "applicability", "engine_match"}
+    acceptance = {}
+    for key, proof in records.items():
+        row = inputs.get(key)
+        group = review["groups"].get(row[3]) if row else None
+        if (not row or row[4] != "primary" or not group
+                or type(proof) is not dict or set(proof) != fields
+                or type(proof["value"]) not in (int, float) or not math.isfinite(proof["value"])
+                or proof["value"] != row[0] or proof["since"] != row[5]
+                or proof["source_id"] != row[3] or proof["consumer"] != group["consumer"]
+                or any(type(proof[field]) is not bool for field in ("current", "applicability", "engine_match"))):
+            raise ValueError("Противоречивая карточка приёмки " + key)
+        acceptance[key] = dict(proof)
+    return digest(json.dumps(review, sort_keys=True)), acceptance
 
 
 def build(core, read=None):
@@ -273,8 +291,8 @@ def build(core, read=None):
                "mo.parking.temporary":["774-ПП"], "mo.education":["1420-ПП"]}
     for group, numbers in primary.items():
         sources[group][1] = editions[numbers[-1]]["file_url"]
-    review_digest = apply_review(inputs, sources, rules, read)
-    return dict(review_sha256=review_digest,primary_chain=primary,publications=editions,columns=["value","unit","path","source","kind","edition"],inputs=inputs,
+    review_digest, acceptance = apply_review(inputs, sources, rules, read)
+    data = dict(review_sha256=review_digest,primary_chain=primary,publications=editions,columns=["value","unit","path","source","kind","edition"],inputs=inputs,
                 counts=dict(Counter(v[4] for v in inputs.values())),sources=sources,paths=paths,
                 override_sites={k:sorted(refs[k]) for k in core.MO_NORMS_DEFAULT},
                 code=locations,technical=tech,requests=requests,conditions=cases,
@@ -283,6 +301,9 @@ def build(core, read=None):
                                "945pp":"945-ПП прил. 1","mo.object":"713/30 прил. 10, применять с п. 5.12"},
                 mirror_defaults={"engine/page_js_tep.py":[33,2.1],
                                  "engine/page_js_inputs.py:undergroundAreaPerSpace":35})
+    if acceptance:
+        data["acceptance"] = acceptance
+    return data
 
 
 def check(core, read=None):
