@@ -144,6 +144,17 @@ def test_upload_requires_explicit_date_and_second_click(api, site):
             assert not (site['root'] / 'corpus_observations').exists()
             page.click('#corpusFactApply')
             expect(page.locator('#gprFactMsg')).to_contain_text('Применено показаний')
+            from test_gpr_fact_by_packages import _packages_book
+            weekly = site['root'] / 'schedule_fact' / (DEC + '.xlsx')
+            weekly.parent.mkdir(exist_ok=True)
+            raw = _packages_book()
+            weekly.write_bytes(raw)
+            page.on('dialog', lambda dialog: dialog.accept())
+            page.click('#gprWithdrawBtn')
+            expect(page.locator('#gprWithdrawChoices [data-kind=weekly]')).to_be_visible()
+            page.click('#gprWithdrawChoices [data-kind=corpus]')
+            expect(page.locator('#gprFactMsg')).to_contain_text('отозван')
+            assert weekly.read_bytes() == raw
         finally:
             browser.close()
 
@@ -285,3 +296,86 @@ def test_corpus_write_gate_precedes_payload_validation(api, bad):
     assert post(client, CHECK, key='invalid', **bad).status_code in (401, 403)
     assert post(client, CHECK, **bad).status_code == 422
     assert not (root / 'monitor').exists()
+
+
+@pytest.mark.parametrize('weekly', [False, True])
+def test_withdraw_exact_corpus_observation(api, site, weekly):
+    import json
+    client, _ = api
+    save_profile(site)
+    original = upload(client, site, NOV, workbook(site, december=False))
+    apply(client, request(original['review'], NOV))
+    pending = upload(client, site, DEC, workbook(site))
+    args = request(pending['review'], DEC)
+    root = site['root']
+    source = root / 'gpr_corpus' / (DEC + '.json')
+    archived = source.read_bytes()
+    xlsx = root / 'schedule_fact' / (DEC + '.xlsx')
+    if weekly:
+        from test_gpr_fact_by_packages import _packages_book
+        xlsx.parent.mkdir(exist_ok=True)
+        weekly_bytes = _packages_book()
+        xlsx.write_bytes(weekly_bytes)
+
+    def progress(day):
+        value = monitor.build(PROJECT, day)['schedule']['readiness']
+        built = report.build(PROJECT, 'week', day)
+        assert built['gantt']['readiness'] == value
+        assert report.tiles(built)[0]['value'] == gpr_summary(value, day)['value']
+        return value['project']['progress']
+
+    tomorrow = '2026-12-18'
+    before = progress(tomorrow)
+    token = apply(client, args)
+    accepted = progress(DEC)
+    assert accepted != before
+    site['clock'][0] = dt.datetime.fromisoformat(tomorrow + 'T12:00:00+00:00')
+    route = 'schedule-fact/withdraw'
+    params = dict(project=PROJECT, taken_at=DEC)
+    assert post(client, route, **params).status_code == 409
+    choices = post(client, route, **params, preview=True).json()['choices']
+    assert len(choices) == 1 + weekly
+    target, = [row for row in choices if row['kind'] == 'corpus']
+    cmd = dict(params, kind='corpus', source_id=target['source_id'])
+    assert post(client, route, key='invalid', **cmd).status_code in (401, 403)
+    assert post(client, route, **dict(cmd, kind='weekly')).status_code == 409
+    assert post(client, route, **dict(cmd, source_id='0'*64)).status_code == 409
+    assert progress(tomorrow) == accepted
+    assert post(client, route, **cmd).json()['withdrawn']
+    assert post(client, route, **cmd).status_code == 409
+    assert progress(tomorrow) == before
+    assert progress(DEC) == accepted
+    assert source.read_bytes() == archived
+    assert post(client, CHECK, **args, token=token).status_code == 409
+    corrected = dict(args, fact_day='2026-12-16')
+    apply(client, corrected)
+    assert progress(tomorrow) == accepted
+    assert progress(DEC) == accepted
+    assert post(client, route, **cmd).status_code == 409
+    events = [json.loads(p.read_text()) for p in (root / 'corpus_observations').glob('*.json')]
+    withdrawal, = [e for e in events if e.get('action') == 'withdraw']
+    assert withdrawal['source_id'] == target['source_id'] and withdrawal['author']
+    assert withdrawal['visible_from'] == tomorrow
+    assert len(events) == 4
+    if weekly:
+        assert xlsx.read_bytes() == weekly_bytes
+    else:
+        assert not xlsx.exists()
+
+
+def test_same_day_reapproval_requires_fresh_preview(api, site):
+    client, _ = api
+    save_profile(site)
+    raw = workbook(site)
+    args = request(upload(client, site, DEC, raw)['review'], DEC)
+    old = apply(client, args)
+    params = dict(project=PROJECT, taken_at=DEC)
+    route = 'schedule-fact/withdraw'
+    choice, = post(client, route, **params, preview=True).json()['choices']
+    cmd = dict(params, kind='corpus', source_id=choice['source_id'])
+    assert post(client, route, **cmd).json()['withdrawn']
+    assert post(client, CHECK, **args, token=old).status_code == 409
+    assert upload(client, site, DEC, raw)['can_review']
+    assert apply(client, args) != old
+    assert post(client, route, **cmd).status_code == 409
+    assert upload(client, site, DEC, raw)['duplicate']

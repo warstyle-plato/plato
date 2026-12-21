@@ -887,6 +887,10 @@ class MonitorScheduleFactRequest(BaseModel):
 
 
 class MonitorScheduleFactDayRequest(BaseModel):
+    model_config = {'extra': 'forbid'}
+    preview: bool = False
+    kind: str = ''
+    source_id: str = ''
     project: str
     taken_at: str
     session: str = ""
@@ -1258,12 +1262,21 @@ def monitor_corpus_fact(req: MonitorCorpusFactAccess) -> dict[str, Any]:
 
 
 @app.post("/monitor/schedule-fact/withdraw", include_in_schema=False)
-def monitor_withdraw_schedule_fact(req: MonitorScheduleFactDayRequest) -> dict[str, Any]:
-    """Убрать ГПР-факт на дату из расчёта; файл уходит в архив, не удаляется."""
+def monitor_withdraw_schedule_fact(req: MonitorCorpusFactAccess) -> dict[str, Any]:
+    """Убрать выбранный источник, сохранив его для проверки."""
     _require_team_access(req.session, req.key, "Монитор проекта")
+    from pydantic import ValidationError
     try:
-        return developaid_monitor.withdraw_schedule_fact(
-            req.project, req.taken_at, _monitor_note_author(req.session, req.key))
+        req = MonitorScheduleFactDayRequest.model_validate(req.model_dump())
+    except ValidationError:
+        raise HTTPException(422, 'Проверьте параметры источника факта.') from None
+    import developaid_corpus_facts as facts
+    import developaid_schedule_versions as versions
+    try:
+        return facts.withdraw(req.project, req.taken_at, preview=req.preview, kind=req.kind,
+                              source_id=req.source_id, author=_monitor_note_author(req.session, req.key))
+    except versions.ScheduleVersionConflict as exc:
+        raise HTTPException(409, str(exc)) from None
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc))
     except ValueError as exc:

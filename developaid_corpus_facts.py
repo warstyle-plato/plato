@@ -7,6 +7,7 @@ from collections import defaultdict
 import developaid_gpr_corpus as corpus
 import developaid_monitor as monitor
 import developaid_schedule_versions as versions
+from developaid_reports_cache_events import notify_source_changed
 
 
 def _index(source):
@@ -35,13 +36,21 @@ def _events(root):
     return events
 
 
+def _active(root, day):
+    # Legacy confirmations have no explicit ID. Bind the complete immutable record,
+    # including its project, workbook, measurement date and approval metadata.
+    events = [e for e in _events(root) if e['visible_from'] <= day]
+    removed = {e['source_id'] for e in events if e.get('action') == 'withdraw'}
+    return [e for e in events if e.get('action') != 'withdraw' and _digest(e) not in removed]
+
+
 def historical_plan(project, day, current):
     """Read a confirmed historical observation with its own plan and weights."""
     historical = monitor._baseline_state(project, day)
     approved = historical.get('approved_at') or ''
     if not approved or approved[:10] > day:
         return current
-    events = _events(monitor._project_dir(project))
+    events = _active(monitor._project_dir(project), day)
     if not any(e['visible_from'] <= day and e['revision'] == historical['revision']
                and e['plan'] == historical['source_sha256'] for e in events):
         return current
@@ -77,9 +86,7 @@ def _targets(root, version):
 def readings(root, state, cut):
     """Require continuous identity across every intervening revision."""
     catalogs = {}
-    for event in _events(root):
-        if event['visible_from'] > cut.isoformat():
-            continue
+    for event in _active(root, cut.isoformat()):
         start, end = event['revision'], state['revision']
         items = event['items']
         if start == end and event['plan'] == state['source_sha256']:
@@ -124,7 +131,7 @@ def review_source(project, source, state, fact_day):
     plan = corpus.read(raw)
     if not plan:
         return {'message': 'Файл сохранён для проверки. Утверждённый план не содержит корпусного ГПР.'}
-    for previous in _events(root):
+    for previous in _active(root, today.isoformat()):
         if previous['file'] == source['sha256']:
             return {'duplicate': True, 'message': 'Этот файл уже применён. Дата факта — '
                     + monitor._dotted(previous['fact_day']) + '. Повторных записей нет.'}
@@ -172,6 +179,10 @@ def review_source(project, source, state, fact_day):
     review = dict(project=project, plan=state['source_sha256'], revision=state['revision'], file=source['sha256'],
                   snapshot=snapshot, visible_from=max(snapshot, today.isoformat()), fact_day=fact_day, headers=sorted(headers), items=items,
                   skipped=skipped, changed=changed, stale=stale)
+    # Reconfirmation must have a new preview even within the same UTC day.
+    prior = sorted(_digest(e) for e in _events(root) if e['snapshot'] == snapshot)
+    if prior:
+        review['prior_events'] = _digest(prior)
     dates = ', '.join(monitor._dotted(h) if h else 'не распознана' for h in sorted(headers))
     message = f'Факт ещё не применён. В шапке — {dates or "нет даты"}. '
     if stale:
@@ -233,9 +244,53 @@ def confirm(project, snapshot, file_sha, plan_sha, revision, fact_day, token='',
         folder = root / 'corpus_observations'
         folder.mkdir(mode=0o700, exist_ok=True)
         target = monitor._inside(folder, snapshot + '.json')
-        if target.exists():
+        if any(e['snapshot'] == snapshot for e in _active(root, event['visible_from'])):
             raise versions.ScheduleVersionConflict('На этот срез уже есть подтверждённый факт.')
         event.update(author=author, recorded_at=versions._now().isoformat())
+        if target.exists():
+            target = monitor._inside(folder, snapshot + '-' + _digest(event) + '.json')
+            if target.exists():
+                raise versions.ScheduleVersionConflict('Повторите проверку источника.')
         versions._atomic(target, json.dumps(event, ensure_ascii=False).encode())
-        return {'applied': True, 'message': f"Применено показаний: {len(event['items'])}. "
+    notify_source_changed(project)
+    return {'applied': True, 'message': f"Применено показаний: {len(event['items'])}. "
                 f"Пропущено: {len(event['skipped'])}. План и веса сохранены."}
+
+
+def withdraw(project, taken_at, *, preview=False, kind='', source_id='', author=''):
+    """Resolve again under the upload lock. Never fall back to another source."""
+    day = monitor._day(taken_at)
+    if not project.strip() or not day or day.isoformat() != taken_at:
+        raise ValueError('Укажите проект и дату среза.')
+    root = monitor._project_dir(project)
+    with versions.lock(root / 'baseline'):
+        now = versions._now()
+        today = now.date().isoformat()
+        active = {_digest(e): e for e in _active(root, today)
+                  if e['project'] == project and e['snapshot'] == taken_at}
+        choices = [dict(kind='corpus', source_id=uid, fact_day=e['fact_day'],
+                        count=len(e['items']), file_sha=e['file']) for uid, e in active.items()]
+        path = monitor._inside(root / 'schedule_fact', taken_at + '.xlsx')
+        if path.is_file():
+            sha = versions.digest(versions._read(path))
+            uid = _digest(['weekly', project, taken_at, sha])
+            choices.append(dict(kind='weekly', source_id=uid, fact_day=taken_at, file_sha=sha))
+        if preview:
+            return {'choices': choices}
+        if not kind and not source_id and not active:
+            # Older clients can only remove an unambiguous weekly file.
+            return monitor.withdraw_schedule_fact(project, taken_at, author)
+        if not any(c['kind'] == kind and c['source_id'] == source_id for c in choices):
+            raise versions.ScheduleVersionConflict('Обновите список и выберите конкретный источник факта.')
+        if kind == 'weekly':
+            return monitor.withdraw_schedule_fact(project, taken_at, author)
+        event = active[source_id]
+        record = dict(action='withdraw', kind='corpus', source_id=source_id, project=project,
+                      snapshot=taken_at, fact_day=event['fact_day'], file=event['file'],
+                      visible_from=today, recorded_at=now.isoformat(), author=author)
+        target = monitor._inside(root / 'corpus_observations', 'withdraw-' + source_id + '.json')
+        if target.exists():
+            raise versions.ScheduleVersionConflict('Наблюдение уже отозвано.')
+        versions._atomic(target, json.dumps(record, ensure_ascii=False).encode())
+    notify_source_changed(project)
+    return {'withdrawn': True, 'kind': kind, 'source_id': source_id, 'taken_at': taken_at}
