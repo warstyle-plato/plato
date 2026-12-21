@@ -1,0 +1,39 @@
+{
+  "scope": "Только контракт передачи причин в подпись и книгу, не юридическая приёмка.",
+  "consumers": {
+    "engine/norms.py": {
+      "reason": "Общий текст обеспеченности и передача причин пропуска из расчётного требования; built/required/ratio не меняются, нормативный вход не добавлен.",
+      "ids": [
+        "engine/norms.py:071d4c3b00e289a2d6cb:1",
+        "engine/norms.py:33050409ddffc4114116:1",
+        "engine/norms.py:736b16f2fc46d7dff6f8:1",
+        "engine/norms.py:b03228ffa6e1d22d3e21:1",
+        "engine/norms.py:f3b4e6e25827cd54e176:1"
+      ]
+    },
+    "engine/report_pdf.py": {
+      "reason": "Печать готовой подписи движка; нейтральное описание учтённой потребности.",
+      "ids": [
+        "engine/report_pdf.py:a83212c521d1e8cea970:1"
+      ]
+    },
+    "engine/xlsx_book_v4_sheets.py": {
+      "reason": "Передача общей причины basis_note в книгу вместе с существующими числами движка; не новая норма/ставка.",
+      "ids": [
+        "engine/xlsx_book_v4_sheets.py:b68e63df9687bf2579f9:1",
+        "engine/xlsx_book_v4_sheets.py:f40148a73f08a970bfb5:1",
+        "engine/xlsx_book_v4_sheets.py:fa572f9048522f5d54ca:1"
+      ]
+    },
+    "v4_dashboard.py": {
+      "reason": "Печать общей причины, ссылка на ячейку и её перенос/высота. 36/12/90 относятся к высоте и числу символов строки, не к парковочному делителю.",
+      "ids": [
+        "v4_dashboard.py:3c0403a84c73cc33d24d:1",
+        "v4_dashboard.py:47cfaf00efc8adbd3f46:1",
+        "v4_dashboard.py:4891946430ad0a8ad965:1",
+        "v4_dashboard.py:8e6355c85baa158b6f2f:1",
+        "v4_dashboard.py:b04844127e24acb21c11:1"
+      ]
+    }
+  }
+}

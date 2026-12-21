@@ -19,6 +19,7 @@
   "engine/norms.py:moscow_permanent_parking_by_mix": "948523cfdc4b56cb70ded53908d0589a373311f98b10ba318643204f3bacf19a",
   "engine/norms.py:moscow_social_population": "faf6599892677de093b5891ec421f29275aa50849b4ad73bfa17962f3aa3fd74",
   "engine/norms.py:parking_demand": "54535557f3d5ab67218ac3d4b8d581b6cf6f9748740d0c242ba45413e7c3c0dc",
+  "engine/norms.py:parking_provision": "5d238d8e7607ad00552721a595650e6092f8e0e4592428ba7fb7f9fab2c875eb",
   "engine/norms.py:project_parking_requirement": "59bc0cdaa5d981cfdc36214d59e0b13cdecc76b0dbba04df26e5e61ee8da0b61",
   "engine/norms.py:recalculate_from_glavapu_baseline": "8431215f3899b9ef2bd0edb1e55ac1e7308eecf08f8c25aa1e09e4851caabc19",
   "engine/norms.py:tep_derived_norms": "5aab68df24605a6f06bbb24f7a84bfaad888f784a8d34780d74578bcb3027c77",
@@ -39,6 +40,7 @@
   "engine/vri_tep.py:_build_glavapu_xlsx_from_rows": "32db6bca06d685bbdc32217c2f0072925efb02898902b9347991834afeb71e29",
   "engine/vri_tep.py:glavapu_recommended_density": "5d21c43f1a620add70fa7d894b3498ee7356e12ea8df8cf1b8e532d47bb26dab",
   "engine/vri_tep.py:vri_tep_quick": "f619ff71fb6ca3e799495777b10b497ca3a98eb2bd11b2209f7f2e99ec15bfd0",
+  "engine/xlsx_book_v4_sheets.py:_v4_finance_hints": "878ec3ee9bc851c359c5616f8dc627cc84da6929059a9bd1ed7570d28d6be198",
   "engine/xlsx_book_v4_social.py:_v4_apply_landscaping_base": "9b510cacd98c7171ddcdf62216fae053b2af8168271c0863a515eac0b8bf5eb8",
   "engine/xlsx_book_v4_social.py:_v4_landscaping_rows_xml": "0782e7dd9442201f80d61a605900fe2ad0ee63190eb4628929e09741b3261173",
   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml": "d3bb7f71b17395b76fd9f83791a5fdd5ddd93ea919a649d503492161c33088cb",
@@ -55,7 +57,9 @@
   "parking_norms.py:moscow_k1_for_distance": "58d220684a3b45207579b2f3f246025737869e15034be101e1896e0803f10892",
   "parking_norms.py:moscow_k2_for_district": "1d27f47e6e191bcfe8891836133d3a5000e4293b1ea523dfef6c5fb5d06e3324",
   "parking_norms.py:moscow_required": "7b46df366cb22b325e8b7e097f47067c9cc6465880a24980dd5f659f39c5fde1",
-  "parking_norms.py:moscow_x2": "65fe8c4f1763afa955c058c8422c95ae0481ac6a63b1d3393c508c7cfa3e8373"
+  "parking_norms.py:moscow_x2": "65fe8c4f1763afa955c058c8422c95ae0481ac6a63b1d3393c508c7cfa3e8373",
+  "v4_dashboard.py:build_dashboard_sheet": "d8d8dce89bceb60b1f7a756ec750b69cd88bfd0578cb9a872dd1764aa72837fb",
+  "v4_dashboard.py:build_data_sheet": "27e8dd186f0b39d8605985b56d6c6a13a05869eff2ee06a80438b1ddea0d482a"
  },
  "columns": [
   "value",
@@ -4212,6 +4216,48 @@
   [
    "parking_norms.py:moscow_k2_for_district",
    342,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_dashboard_sheet",
+   876,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_dashboard_sheet",
+   878,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_dashboard_sheet",
+   952,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_dashboard_sheet",
+   989,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_dashboard_sheet",
+   1126,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_dashboard_sheet",
+   1126,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_data_sheet",
+   649,
    "index",
    0
   ]

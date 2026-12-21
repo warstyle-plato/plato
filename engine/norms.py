@@ -1984,15 +1984,22 @@ def parking_provision(built: float, requirement: dict[str, Any] | None) -> dict[
     сколько раз» без «чего на что» не проверить глазами.
     """
     required = float((requirement or {}).get("total") or 0.0)
+    missing = list(dict.fromkeys(str(line) for line in
+                   ((requirement or {}).get("missing") or []) if line))
+    basis_note = "Требует проверки: " + "; ".join(missing) if missing else ""
     built = float(built or 0.0)
     ratio = built / required if required > 0 else None
     if ratio is None:
         label = (f"{_parking_count_text(built)} мест / нормативная потребность не посчитана"
                  if built else "")
     else:
-        label = (f"{_parking_count_text(built)} мест / {_parking_count_text(required)} по норме = "
+        basis = "в расчётном сценарии" if missing else "по норме"
+        label = (f"{_parking_count_text(built)} мест / {_parking_count_text(required)} {basis} = "
                  + f"{ratio:.2f}".replace(".", ",") + "×")
-    return {"built": built, "required": required, "ratio": ratio, "label": label}
+    if basis_note:
+        label = (label or "Потребность в парковке не посчитана") + ". " + basis_note
+    return {"built": built, "required": required, "ratio": ratio, "label": label,
+            "scenario": bool(missing), "missing": missing, "basis_note": basis_note}
 
 
 def _parking_count_text(value: float) -> str:
