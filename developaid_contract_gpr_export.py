@@ -20,9 +20,14 @@ import developaid_contract_comparison_export as rds_export
 import developaid_contract_workforce as workforce
 import developaid_contract_gpr_reporting as reporting
 import developaid_contract_estimate_discovery as estimate_discovery
+import developaid_contract_scan_quote_export as scan_quote_export
+import developaid_contract_scan_quotes as scan_quotes
+import developaid_contract_scan_table_observations as scan_tables
+import developaid_contract_scan_table_review as scan_table_review
+import developaid_contract_scan_rds_review as scan_rds_review
 from developaid_contract_rds import LAYOUT
 
-SCHEMA = 'contract-gpr-performance-xlsx-v14'
+SCHEMA = 'contract-gpr-performance-xlsx-v15'
 PRESENTATION_SCHEMA = 'contract-gpr-known-state-v9'
 COLORS = reporting.COLORS
 LEGEND = reporting.LEGEND
@@ -38,6 +43,8 @@ def filename(project, contract, cut, *, draft=False):
 
 
 def disposition(meta):
+    if meta.get('mode') == 'source_review':
+        return 'attachment; filename="contract-source-review-'+meta['cut']+'.xlsx"'
     kind = 'draft' if meta.get('draft') else 'performance'
     return 'attachment; filename="contract-gpr-'+kind+'-'+meta['cut']+'.xlsx"; filename*=UTF-8\'\''+quote(meta['filename'], safe='')
 
@@ -95,6 +102,12 @@ def _export_source(project, cut, contract_id, result):
 
 
 def bind_snapshot(project, cut, contract_id, result, label):
+    # A corrected card may have a schedule but no comparison label. Reuse
+    # only the label already bound to this same schedule and source cut.
+    prior = result.get('gpr_export') or {}
+    if (not label and result.get('source_correction') and prior.get('available')
+            and (prior.get('project'), prior.get('cut'), prior.get('contract_id')) == (project, cut, contract_id)):
+        label = prior.get('label') or {}
     state = result.get('gpr') or {}
     try:
         mode, source, schedule, candidate = _export_source(project, cut, contract_id, result)
@@ -114,6 +127,7 @@ def bind_snapshot(project, cut, contract_id, result, label):
     if draft:
         context.update(detail=DRAFT_NOTICE, preview_binding={'source': source,
             'schedule_sha256': gpr.digest(schedule), 'candidate': candidate})
+    context[scan_rds_review.KEY] = scan_rds_review.binding(result, problem=rds_export.ExportProblem)
     if result.get('source_correction'):
         context['source_correction'] = result['source_correction']
     discoveries = estimate_discovery.visible_previews(result)
@@ -122,6 +136,22 @@ def bind_snapshot(project, cut, contract_id, result, label):
     observations = gpr.visible_read_observations(result)
     if observations:
         context['gpr_read_observations'] = observations
+    try:
+        observations = scan_quotes.visible_previews(result)
+    except scan_quotes.QuoteProblem:
+        observations = []
+    if observations:
+        context['scan_source_quotes'] = observations
+    try:
+        table_observations = scan_tables.visible_previews(result)
+    except scan_tables.TableProblem:
+        table_observations = []
+    try:
+        scan_table_review.validate_sources(table_observations, context.get('scan_source_quotes') or [])
+    except scan_quotes.QuoteProblem:
+        table_observations = []  # Optional review data does not approve or block the active GPR.
+    if table_observations:
+        context['scan_table_observations'] = table_observations
     conditions = relative_start.visible_previews(result)
     if conditions:
         context['relative_start_conditions'] = conditions
@@ -131,6 +161,11 @@ def bind_snapshot(project, cut, contract_id, result, label):
 
 
 def select_snapshot(cached, project, cut, contract_id, revision):
+    review = scan_quote_export.select_snapshot(cached, project, cut, contract_id,
+        revision, 'gpr', rds_export.ExportProblem)
+    if review is not None:
+        rds_export.require_current_sources(review)
+        return review
     meta = cached.get('gpr_export') or {}
     if cached.get('pending') or cached.get('ok') is not True or not meta.get('available'):
         raise rds_export.ExportProblem(meta.get('detail') or 'Дождитесь загрузки карточки договора.')
@@ -141,7 +176,7 @@ def select_snapshot(cached, project, cut, contract_id, revision):
         raise rds_export.ExportProblem('Версия ГПР изменилась. Откройте карточку заново перед выгрузкой.')
     rds_export.require_current_sources(meta)
     require_current_workforce(cached, project)
-    return meta
+    return scan_rds_review.resolve(meta, cached)
 
 
 def require_current_workforce(cached, project):
@@ -624,6 +659,9 @@ def _write_daily_plan(book, schedule):
 
 
 def workbook(meta, cached):
+    if meta.get('mode') == 'source_review':
+        return scan_quote_export.workbook(meta, text=rds_export._text,
+            problem=rds_export.ExportProblem, max_bytes=rds_export.MAX_XLSX_BYTES)
     state = cached['gpr']
     if meta.get('mode') == 'withdrawn':
         comparison = cached['rds_comparison']

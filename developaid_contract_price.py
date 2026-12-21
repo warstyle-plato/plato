@@ -73,15 +73,64 @@ def _value(match):
     return float(value), ''
 
 
+# A single price clause can itemise two annexes with different VAT rates.
+# Require the printed total on this page. Never infer it from the annexes.
+_SPLIT_PRICE = re.compile(
+    r'Стоимость работ \(Цена Договора\) по настоящему Договору определена Сторонами '
+    r'на основании следующих расч[её]тов: [-–—] Приложение № (\d+)\.1\. к Договору '
+    r'[-–—] Расч[её]т договорной стоимости на выполненные и принятые работы за период '
+    r'с \d{2}\.\d{2}\.\d{4} по \d{2}\.\d{2}\.\d{4} на сумму ', re.I)
+_REMAINING = re.compile(
+    r', в том числе НДС \d{1,2} ?%; [-–—] Приложение № (\d+)\.2\. к Договору '
+    r'[-–—] Расч[её]т договорной стоимости на завершение работ на сумму ', re.I)
+_TOTAL = re.compile(r', в том числе НДС \d{1,2} ?%, и составляет общую сумму ', re.I)
+
+
+def _split_total(text, declaration, page):
+    # Do not adopt a partial condition or a quotation of a withdrawn clause.
+    # Accept a standalone numbered clause or the direct replacement formula.
+    prefix = text[:declaration.start()]
+    clause = r'«?\d+(?:\.\d+)+\.\s*'
+    replacement = (r'Пункт (\d+(?:\.\d+)+)\. Договора изменить и изложить в следующей '
+                   r'редакции: «\1\.\s*$')
+    # Cross-page quotations lack a reliable local boundary. A cancellation
+    # can also quote the entire replacement instruction on the same page.
+    withdrawal = re.search(r'\b(?:исключ\w*|утративш\w*|отмен\w*|недействительн\w*|'
+                           r'не применять|не действует|аннулир\w*)\b', prefix, re.I)
+    if page != 1 or withdrawal or not (re.fullmatch(clause, prefix) or re.search(replacement, prefix, re.I)):
+        return None, 'Не подтверждено, что приведённое условие устанавливает полную цену договора.'
+    accepted = _MONEY.match(text, declaration.end())
+    remaining = accepted and _REMAINING.match(text, accepted.end())
+    if not remaining or remaining[1] != declaration[1]:
+        return None, 'Не удалось сверить обе части полной цены договора.'
+    balance = _MONEY.match(text, remaining.end())
+    total = balance and _TOTAL.match(text, balance.end())
+    found = total and _MONEY.match(text, total.end())
+    if not found or not re.match(r' с уч[её]том НДС(?:[».;]|$)', text[found.end():], re.I):
+        return found, 'Не подтверждена общая сумма с НДС по двум приложениям.'
+    amounts = (accepted, balance, found)
+    # Restrict the split reader to printed whole roubles and explicit kopecks.
+    if any(not m[2] or not re.fullmatch(r'\d{1,3}(?: \d{3}){0,3}|\d{1,12}', m[1].strip()) for m in amounts):
+        return found, 'Проверьте запись рублей и копеек в общей цене и обеих частях.'
+    values = [_value(m)[0] for m in amounts]
+    if None in values or sum(Decimal(str(v)) for v in values[:2]) != Decimal(str(values[2])):
+        return found, 'Суммы принятых работ и работ на завершение не подтверждают полную цену договора.'
+    return found, ''
+
+
 def read(texts):
     from developaid_contract_documents import _date, _space
     candidates, warnings = [], []
     for page, raw in enumerate(texts, 1):
         text = _space(raw)
-        declarations = list(_DECLARATION.finditer(text))
+        declarations = sorted([*_DECLARATION.finditer(text), *_SPLIT_PRICE.finditer(text)], key=lambda m: m.start())
         for declaration in declarations:
-            found = _MONEY.match(text, declaration.end())
-            value, reason = _value(found)
+            if declaration.re is _SPLIT_PRICE:
+                found, reason = _split_total(text, declaration, page)
+                value = None if reason else _value(found)[0]
+            else:
+                found = _MONEY.match(text, declaration.end())
+                value, reason = _value(found)
             before = text[max(0, declaration.start()-120):declaration.start()]
             clauses = [m for m in re.finditer(r'(?<![\d.])(\d+(?:\.\d+)+)\.?\s+', before)
                        if not _date(m[1]) and not re.fullmatch(r'\d{1,2}\.\d{1,2}\.\d{4}',m[1])]

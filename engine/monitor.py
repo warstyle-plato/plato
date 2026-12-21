@@ -1960,6 +1960,14 @@ def _mailing_loop() -> None:
 
     import developaid_report_mailing as mailing
     while True:
+        # Start the independent PWA worker before the potentially long PDF
+        # batch; it must not wait for mailing's first build after a restart.
+        try:
+            prepare_reports = getattr(app.state, '_reports_prepare_due', None)
+            if prepare_reports is not None:
+                prepare_reports()
+        except Exception:
+            logging.warning('Cannot enqueue scheduled executive publications')
         try:
             mailing.build_due(_mailing_make)
         except Exception as exc:  # noqa: BLE001 — поток не должен умереть

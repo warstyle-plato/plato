@@ -211,7 +211,26 @@ def identity(text):
     agreement_date = None
     if agreement:
         own = agreement[2] and _date(agreement[2])
-        agreement_date = own or _dated(text, contract.end() if contract and contract.start() >= after else after)
+        # A short title may repeat the base date before the amendment dateline.
+        # Do not search past it for a longer reference in the body.
+        title = text[after:]
+        if not agreement[2] and re.match(r'\s+к Договору\s*№', title, re.I):
+            short = re.match(r'\s+к Договору\s*№\s*([^\s,;–—-]+(?:\s*[–—-]\s*[^\s,;–—-]+)*) от ('
+                             + _WHEN + r')(?:\s*г\.(?=\s+г\.))?(?=\s|$)', title, re.I)
+            if not short:
+                raise ContractHeaderAmbiguity('Проверьте номер и дату договора в заголовке соглашения.')
+            refs = [(m[1], _date(m[2])) for m in _CONTRACT.finditer(text[:after]) if m[2]]
+            if contract:
+                refs.append((contract[1], contract_date))
+            number, day = _contract_number(short[1]), _date(short[2])
+            if not day or any(_contract_number(n).casefold() != number.casefold() or d != day for n, d in refs):
+                raise ContractHeaderAmbiguity('В заголовках соглашения различаются реквизиты договора.')
+            # «г.» may end the year, so an arbitrary word cannot prove a city.
+            dateline = re.match(r'\s+г\.\s*(?:Москва|Санкт-Петербург) (' + _WHEN + r')(?=\s|$)',
+                                title[short.end():], re.I)
+            agreement_date = _date(dateline[1]) if dateline and contract else None
+        else:
+            agreement_date = own or _dated(text, contract.end() if contract and contract.start() >= after else after)
     return {'contract': {'number': _contract_number(contract[1]), 'date': contract_date} if contract else None,
             'agreement': {'number': agreement[1], 'date': agreement_date} if agreement else None}
 
@@ -850,7 +869,11 @@ def _estimate_rows(cells, page_number, state, warnings, *, retain_notes=False):
             label = right_label
         # A note under the table may be numbered «1. 2. 3. Примечание: …»; a continuation page repeats the header,
         # in words or as the row of column numbers.
-        if re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()):
+        # A numbered prose note may wrap after «В», leaving «итоговой»
+        # at the start of the name cell. It is not another «Итого» row.
+        cost_note = (quantity is None and name.lower().startswith('итоговой')
+                     and re.match(r'^(?:\d+\.\s*)?в\s+итоговой\s+стоимости\b', label.lower()))
+        if cost_note or re.match(r'(?:\d+\.\s*)*(?:в том числе|примечание|ндс)', label.lower()):
             if retain_notes:
                 state.setdefault('source_notes', []).append({'page': page_number,
                     'quote': _space(' '.join(row)), 'cells': list(row[:10]),
@@ -1055,6 +1078,23 @@ def _check_totals(estimate):
     if positions and not overall:
         warnings.append(f'В расчёте не найден общий итог («Всего» или «Итого» по расчёту): сумма позиций '
                         f'{_figure(everything)} не сверена с документом.')
+
+
+def _transposed_revision(caption, contract, annex):
+    """Recognize a single transposed letter pair only in the printed annex heading."""
+    title = _ESTIMATE_TITLE.search(caption)
+    if (not title or not annex or not contract or not contract.get('date')
+            or not re.match(r' на завершение работ\b', caption[title.end():], re.I)):
+        return None
+    match = re.fullmatch(
+        r'Приложение №\s*' + re.escape(annex) + r'\.? к Договору подряда №\s*(\S+) от (\d\d\.\d\d\.\d{4}) '
+        r'в редакции Дополнительного осглашения №\s*(\d+) от (\d\d\.\d\d\.\d{4}) ',
+        caption[:title.start()], re.I)
+    if not match or _contract_number(match[1]) != contract['number'] or _date(match[2]) != contract['date']:
+        return None
+    day = _date(match[4])
+    if day and day >= contract['date'] and match[3].strip('0'):
+        return {'number': match[3], 'date': day}
 
 
 def _estimate_meta(text):
@@ -2255,6 +2295,44 @@ def _act_total(words):
     return None
 
 
+def _final_work_total(page, act):
+    """Use a standalone final works footer only when every line corroborates it."""
+    if not act['positions'] or act['unread_positions']:
+        return None
+    words = _act_words(page)
+    labels = [w for w in words if w[4].casefold() == 'работ:']
+    if len(labels) != 1:
+        return None
+    label, = labels
+    line = sorted((w for w in words if abs(w[1]-label[1]) < 3), key=lambda w: w[0])
+    if [w[4].casefold() for w in line[:2]] != ['всего', 'работ:']:
+        return None
+    printed = ' '.join(w[4] for w in line[2:])
+    if not re.fullmatch(r'(?:\d{1,3}(?: \d{3})+|\d+),\d{2}', printed):
+        return None
+    # Only the isolated footer page with tax explicitly included is supported.
+    vat = [w for w in words if w[4].casefold() == 'ндс']
+    if len(vat) != 1 or not 3 < vat[0][1]-label[1] < 30:
+        return None
+    tax_line = sorted((w for w in words if abs(w[1]-vat[0][1]) < 3), key=lambda w: w[0])
+    match = re.fullmatch(r'в том числе ндс \(([1-9]\d?)%\):? ((?:\d{1,3}(?: \d{3})+|\d+),\d{2})',
+                         ' '.join(w[4].casefold() for w in tax_line))
+    if not match:
+        return None
+    others = [w for w in words if w not in line and w not in tax_line]
+    for w in others:
+        if not re.search(r'\d', w[4]):
+            continue
+        row = sorted((t for t in others if abs(t[1]-w[1]) < 3), key=lambda t: t[0])
+        if not re.fullmatch(r'страница \d+ из \d+', ' '.join(t[4].casefold() for t in row)):
+            return None
+    total, rate = _amount(printed), int(match[1])
+    if total is None or abs(total*rate/(100+rate)-_amount(match[2])) > 0.005:
+        return None
+    listed = fsum(p['amount']['total'] for p in act['positions'])
+    return total if abs(total-listed) < 0.005 else None
+
+
 def _act_layout(cells):
     """Columns of the act's table from its row of labels: (row index, columns) or (None, None).
 
@@ -2300,38 +2378,48 @@ def _act_layout(cells):
 _SECTION_TOTAL = re.compile(r'(?:итого|всего)\s+по\s+(?:под)?(?:раздел|глав)')
 
 
+def _act_location(page, source=None):
+    if source is not None:
+        return f'Лист «{source["sheet"]}», строка {source["row"]}'
+    return f'Стр. {page}'
+
+
 def _settle_heading(act, state, number=''):
     """A row with a volume but no cost is a heading only when the next row is numbered inside it (6.1 → 6.1.1)."""
     heading, state['heading'] = state['heading'], None
     if heading is None or (heading['number'] and number.startswith(heading['number'] + '.')):
         return
     if heading.get('zero_cost'):
-        warning = (f'Стр. {heading["page"]}: строка № {heading["order"]} акта «{heading["name"][:80]}» '
+        warning = (f'{_act_location(heading["page"], heading.get("source"))}: строка № {heading["order"]} акта «{heading["name"][:80]}» '
                    'не распознана как позиция: не хватает единицы, объёма или стоимости.')
         act['warnings'].append(warning)
         act.setdefault('unread_positions', []).append({
             'number': heading['number'], 'name': heading['name'], 'unit': '',
             'page': heading['page'], 'row': int(heading['order']), 'warning': warning,
-            'kind': 'incomplete_position'})
+            'kind': 'incomplete_position', **({'source': heading['source']} if 'source' in heading else {})})
         return
     state['group'] = heading['previous']
-    warning = (f'Стр. {heading["page"]}: у строки № {heading["order"]} акта «{heading["name"][:80]}» '
+    warning = (f'{_act_location(heading["page"], heading.get("source"))}: у строки № {heading["order"]} акта «{heading["name"][:80]}» '
                            'есть единица и объём, но нет цены и стоимости. Это не позиция, и это не заголовок '
                            'группы: следующая строка не входит в неё по номеру. Её объём не учтён.')
     act['warnings'].append(warning)
     act.setdefault('unread_positions', []).append({
         'number': heading['number'], 'name': heading['name'], 'unit': heading.get('unit') or '',
         'page': heading['page'], 'row': int(heading['order']), 'warning': warning,
-        'kind': 'unpriced_non_heading'})
+        'kind': 'unpriced_non_heading', **({'source': heading['source']} if 'source' in heading else {})})
 
 
-def _act_rows(cells, columns, page_number, act, state):
+def _act_rows(cells, columns, page_number, act, state, *, source_rows=None):
     """Positions of the act: a row with its number by order, unit, volume and cost; headings name their section."""
     money = columns['money']
     costs = money[len(money)//2:] if len(money) != 3 else money[2:]
     if len(money) == 5:
         costs = money[-1:]
-    for row in cells:
+    if source_rows is not None and len(source_rows) != len(cells):
+        raise ValueError('Происхождение строк акта не совпало с таблицей.')
+    for index, row in enumerate(cells):
+        source = source_rows[index] if source_rows is not None else None
+        location = _act_location(page_number, source)
         if len(row) <= money[-1] or not any(cell.strip() for cell in row):
             continue
         if state['table_total'] is not None:
@@ -2391,7 +2479,8 @@ def _act_rows(cells, columns, page_number, act, state):
             # Keep former parsed child fields unchanged; this is not a new work.
             _settle_heading(act, state, number)
             state['heading'] = {'order': order, 'number': number, 'name': name,
-                                'page': page_number, 'previous': state['group'], 'zero_cost': True}
+                                'page': page_number, 'previous': state['group'], 'zero_cost': True,
+                                **({'source': source} if source is not None else {})}
             continue
         if all(v is None and _space(row[n]) in ('', '-') for n, v in zip(money, values)):
             # A heading may give the volume of its works and leave the cost to them.
@@ -2403,26 +2492,28 @@ def _act_rows(cells, columns, page_number, act, state):
                 state['group'] = name
             if unit or quantity is not None:
                 state['heading'] = {'order': order, 'number': number if _CODE.match(number) else '', 'name': name,
-                                    'page': page_number, 'previous': previous, 'unit': unit}
+                                    'page': page_number, 'previous': previous, 'unit': unit,
+                                    **({'source': source} if source is not None else {})}
             continue
         _settle_heading(act, state, number)
         if not unit or quantity is None or amount['total'] is None:
-            warning = (f'Стр. {page_number}: строка № {order} акта «{name[:80]}» не распознана как '
+            warning = (f'{location}: строка № {order} акта «{name[:80]}» не распознана как '
                        'позиция: не хватает единицы, объёма или стоимости.')
             act['warnings'].append(warning)
             act.setdefault('unread_positions', []).append({
                 'number': number if _CODE.match(number) else '', 'name': name, 'unit': unit,
                 'page': page_number, 'row': int(order), 'warning': warning,
-                'kind': 'incomplete_position'})
+                'kind': 'incomplete_position', **({'source': source} if source is not None else {})})
             continue
         if not _CODE.match(number):
-            act['warnings'].append(f'Стр. {page_number}: у строки № {order} акта «{name[:80]}» нет номера позиции '
+            act['warnings'].append(f'{location}: у строки № {order} акта «{name[:80]}» нет номера позиции '
                                    'по смете: с расчётом договорной стоимости её не связать по номеру.')
         act['positions'].append({'row': int(order), 'number': number if _CODE.match(number) else '', 'name': name,
                                  'unit': unit, 'quantity': quantity,
                                  'quantity_basis': 'work' if work is not None else 'material',
                                  'quantity_material': material, 'unit_price': price, 'amount': amount,
-                                 'section': state['section'], 'group': state['group'], 'page': page_number})
+                                 'section': state['section'], 'group': state['group'], 'page': page_number,
+                                 **({'source': source} if source is not None else {})})
 
 
 def _act_positions(document, act):
@@ -2454,6 +2545,11 @@ def _act_positions(document, act):
         return
     _settle_heading(act, state)
     act['table_total'] = state['table_total']
+    _validate_act_positions(act)
+
+
+def _validate_act_positions(act):
+    """The same value/total checks for native PDF and spreadsheet act rows."""
     for position in act['positions']:
         price, amount = position['unit_price'], position['amount']
         for part in ('total', 'material', 'work'):
@@ -2529,6 +2625,8 @@ def _act(document, text):
     if act['total'] is None:
         # Without «Итого по акту» the total row of the act's own table is its total.
         act['total'] = act['table_total']
+        if act['total'] is None:
+            act['total'] = _final_work_total(document[-1], act)
     elif act['positions'] and (act['table_total'] is None or abs(act['table_total']-act['total']) > _TOLERANCE):
         listed = fsum(p['amount']['total'] for p in act['positions'])
         if act['table_total'] is not None and abs(listed-act['table_total']) <= _TOLERANCE*max(1, len(act['positions'])):
@@ -2587,6 +2685,7 @@ def _read(document, data: bytes = b'', *, native_only: bool = False, revised_ann
     import developaid_contract_terms as terms
     import developaid_contract_price as price
     out = dict(identity(texts[0]), estimates=[], schedule=None, warnings=[], pages=len(texts))
+    additional_title = False
     estimate, layout, weekly, mentioned = None, None, None, set()
     quantity_bounds = None
     for index, page in enumerate(document):
@@ -2661,7 +2760,24 @@ def _read(document, data: bytes = b'', *, native_only: bool = False, revised_ann
                 mentioned.add('estimate')
                 estimate = None
                 continue
-            estimate = dict(_estimate_meta(text), pages=[number], positions=[], structure=[], totals=[], warnings=[],
+            if number == 1 and grid is not None and grid.rows and out.get('agreement'):
+                # The native text stream may list the footer before the title.
+                caption = _space(page.get_text(clip=(0, 0, page.rect.width, grid.rows[0]), sort=True))
+                title = _ESTIMATE_TITLE.search(caption)
+                additional_title = bool(title and re.match(
+                    r' (?:на (?:выполнение )?)?дополнительн(?:ых|ые) работ(?:ы)?\b',
+                    caption[title.end():], re.I))
+            meta = _estimate_meta(text)
+            if (number == 1 and grid is not None and grid.rows and not out.get('agreement')
+                    and not meta['edition'] and meta['scope'] == 'remaining'
+                    and text.lower().count('осглашения') == 1 and not _AGREEMENT.search(text)
+                    and len(list(_CONTRACT.finditer(_space(text)))) == 1):
+                caption = _space(page.get_text(clip=(0, 0, page.rect.width, grid.rows[0]), sort=True))
+                revision = _transposed_revision(caption, out.get('contract'), meta['annex'])
+                if revision:
+                    meta['edition'] = revision
+                    out['agreement'] = dict(revision)
+            estimate = dict(meta, pages=[number], positions=[], structure=[], totals=[], warnings=[],
                             section=None, group=None, headings={}, untitled=None)
             out['estimates'].append(estimate)
             layout = bounds
@@ -2755,6 +2871,11 @@ def _read(document, data: bytes = b'', *, native_only: bool = False, revised_ann
         [i for i, text in enumerate(texts, 1) if _ESTIMATE_TITLE.search(text)],
         [page for estimate in out['estimates'] for page in estimate['pages']],
         ESTIMATE_READER_VERSION, composition.READER_VERSION)
+    if (additional_title and out.get('agreement') and not out.get('schedule')
+            and not out.get('estimate_composition') and len(out['estimates']) == 1
+            and out['estimates'][0].get('scope') == 'full' and out['estimates'][0].get('annex')
+            and out['estimates'][0].get('pages') == list(range(1, len(texts)+1))):
+        out['_additional_work_annex'] = True
     if (out.get('schedule') or {}).get('calendar_basis') == 'relative':
         import developaid_contract_relative_start as relative_start
         out[relative_start.PARSED_FIELD] = relative_start.native_text_operand(texts)

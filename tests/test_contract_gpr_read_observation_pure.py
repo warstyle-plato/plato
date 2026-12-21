@@ -83,11 +83,11 @@ def test_pure_plan_reads_held_JSON_once_and_guard_binds_observation_epoch(monkey
     monkeypatch.setattr(preparation.identity,'_safe_path',lambda *parts:Path('/OWNED_METADATA').joinpath(*parts[1:]))
     monkeypatch.setattr(preparation.store,'project_scope',lambda project:'d'*64)
     ctx=SimpleNamespace(head='e'*64,active_events={})
-    before,stale,_,details=preparation._plan('OWNED','2026-01-03',ctx,[(pair,True)],Held(),{})
+    before,stale,_,details=preparation._plan('OWNED','2026-01-03',ctx,[(pair,True,'correction')],Held(),{})
     assert len(reads)==len(stale)==1 and details['counts']['total']==1
     assert details['documents'][0]['components']==['schedule']
     monkeypatch.setattr(gpr,'READ_VERSION',2)
-    after,_,_,_=preparation._plan('OWNED','2026-01-03',ctx,[(pair,True)],Held(),{})
+    after,_,_,_=preparation._plan('OWNED','2026-01-03',ctx,[(pair,True,'correction')],Held(),{})
     assert before!=after and len(reads)==2
 
 
@@ -223,4 +223,16 @@ def test_original_descriptor_scalar_boundary_refuses_instead_of_echo(field,value
     monkeypatch.setattr(preparation.identity,'_safe_path',lambda *parts:Path('/OWNED_METADATA').joinpath(*parts[1:]))
     monkeypatch.setattr(preparation.store,'project_scope',lambda project:'d'*64)
     with pytest.raises(files.ContractFilesProblem):
-        preparation._plan('OWNED','2026-01-03',SimpleNamespace(head='e'*64,active_events={}),[(pair,True)],Held(),{})
+        preparation._plan('OWNED','2026-01-03',SimpleNamespace(head='e'*64,active_events={}),[(pair,True,'correction')],Held(),{})
+
+
+def test_withdrawn_schedule_keeps_review_rows_without_claiming_an_active_plan():
+    old, parsed = values()
+    record = {**old, gpr.READ_OBSERVATION: gpr.observe_read(old, parsed)}
+    book = Workbook()
+    pending.append_gpr_review_sheet(book, gpr.read_observation_previews([record]),
+        text=export._text, number=export._number, problem=export.ExportProblem, withdrawn=True)
+    sheet = book[pending.GPR_TITLE]
+    assert 'исключён' in sheet['A1'].value and 'Действующий ГПР' not in sheet['A1'].value
+    assert 'ожидает проверки' not in sheet['A1'].value
+    assert sheet['F3'].value == 0

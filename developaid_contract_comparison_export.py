@@ -23,8 +23,13 @@ from developaid_contract_fact import _money
 import developaid_contract_estimate_discovery as estimate_discovery
 import developaid_contract_pending_export as pending_export
 import developaid_contract_gpr as gpr
+import developaid_contract_scan_quote_export as scan_quote_export
+import developaid_contract_scan_quotes as scan_quotes
+import developaid_contract_scan_table_observations as scan_tables
+import developaid_contract_scan_table_review as scan_table_review
+import developaid_contract_scan_rds_review as scan_rds_review
 
-SCHEMA = "contract-rds-plan-fact-export-v11"
+SCHEMA = "contract-rds-plan-fact-export-v12"
 # One column map owns ordering, formulas and widths for all monetary components.
 EXPORT_FIELDS = FIELDS[:10] + tuple(component+'_'+field for component in ('work','material','combined')
     for field in ('planned','fact','deviation')) + FIELDS[-3:]
@@ -92,6 +97,23 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
     observations = gpr.visible_read_observations(result)
     if observations:
         context['gpr_read_observations'] = observations
+    try:
+        observations = scan_quotes.visible_previews(result)
+    except scan_quotes.QuoteProblem:
+        observations = []  # Optional OCR evidence cannot suppress an active financial book.
+    if observations:
+        context['scan_source_quotes'] = observations
+    try:
+        table_observations = scan_tables.visible_previews(result)
+    except scan_tables.TableProblem:
+        table_observations = []
+    try:
+        scan_table_review.validate_sources(table_observations, context.get('scan_source_quotes') or [])
+    except scan_quotes.QuoteProblem:
+        table_observations = []  # An optional appendix cannot suppress the active financial book.
+    if table_observations:
+        context['scan_table_observations'] = table_observations
+    context[scan_rds_review.KEY] = scan_rds_review.binding(result, problem=ExportProblem)
     import developaid_contract_relative_start as relative_start
     conditions = relative_start.visible_previews(result)
     if conditions:
@@ -112,6 +134,12 @@ def bind_snapshot(project: str, cut: str, contract_id: str, result: dict, label:
 def select_snapshot(cached: dict, project: str, cut: str, contract_id: str,
                     revision: str, selected_tokens: list[str]) -> tuple[dict, dict, list[dict]]:
     """Resolve selections only against the saved server DTO; never rebuild it."""
+    review = scan_quote_export.select_snapshot(cached, project, cut, contract_id,
+        revision, 'rds', ExportProblem)
+    if review is not None:
+        if selected_tokens:
+            raise ExportProblem('Проверка скана не содержит расчётных позиций для выбора.')
+        return review, cached.get('rds_comparison') or {}, []
     if cached.get("pending"):
         raise ExportProblem("Карточка ещё готовится. Дождитесь её загрузки.")
     meta = cached.get("comparison_export") or {}
@@ -128,7 +156,7 @@ def select_snapshot(cached: dict, project: str, cut: str, contract_id: str,
         raise ExportProblem("Выбранные строки не относятся к этой версии таблицы.")
     if selected_tokens != tokens:
         raise ExportProblem("Выгрузка содержит всю действующую РДС. Откройте карточку заново перед выгрузкой.")
-    return meta, cached["rds_comparison"], cached["rds_comparison"]["rows"]
+    return scan_rds_review.resolve(meta, cached), cached["rds_comparison"], cached["rds_comparison"]["rows"]
 
 
 def require_current_sources(meta):
@@ -266,6 +294,10 @@ def _weekly_review_sheet(book, rows):
     sheet = book.create_sheet('Сверка ДС по неделям')
     sheet.append(['Для сверки. В расчёт не включено. Пусто — нет подтверждённых данных.'])
     sheet.merge_cells('A1:J1')
+    if rows[0].get('start_notice'):
+        sheet['A1'].value += ' ' + _text(rows[0]['start_notice'])
+        sheet['A1'].alignment = Alignment(wrap_text=True, vertical='center')
+        sheet.row_dimensions[1].height = 58
     sheet.append(['№ РДС', 'Работа', 'Ед.', 'Объём РДС', 'По КС-6а', 'Дата КС-6а', '№ ГПР',
                   'Недели', 'Сверка', 'Файл ДС'])
     sheet.freeze_panes = 'C3'
@@ -388,6 +420,10 @@ def _pile_balance_sheet(book, data):
 
 def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "", filter: str = "all") -> bytes:
     """One original RDS position per row; qualifications remain in cell comments."""
+    if meta.get('mode') == 'source_review':
+        if filter != 'all' or query.strip() or rows:
+            raise ExportProblem('Проверка скана не содержит расчётных позиций для фильтрации.')
+        return scan_quote_export.workbook(meta, text=_text, problem=ExportProblem, max_bytes=MAX_XLSX_BYTES)
     if filter != 'all' or query.strip() or len(rows) > MAX_ROWS or rows != comparison.get('rows') or \
             meta.get('layout') != LAYOUT or comparison.get('layout') != LAYOUT:
         raise ExportProblem('Excel содержит всю действующую РДС; фильтры таблицы ГПР к нему не применяются.')
@@ -667,7 +703,9 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
     pending_export.append_review_sheet(book, meta.get('estimate_discoveries') or [],
         text=_text, number=_number, problem=ExportProblem)
     pending_export.append_gpr_review_sheet(book, meta.get('gpr_read_observations') or [],
-        text=_text, number=_number, problem=ExportProblem)
+        withdrawn=comparison.get('schedule_withdrawn') is True, text=_text, number=_number, problem=ExportProblem)
+    scan_quote_export.append_scan_review_sheets(book,meta,meta.get('scan_source_quotes') or [],
+        text=_text,problem=ExportProblem)
     pending_export.append_relative_start_conditions(book, meta.get('relative_start_conditions') or [],
         text=_text, problem=ExportProblem)
     output = io.BytesIO()

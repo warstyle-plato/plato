@@ -339,3 +339,33 @@ def test_committed_lost_reply_recovers_through_fresh_register_without_a_second_w
         body = next(body for path, body in reversed(source.calls) if path.endswith('correction-preview'))
         assert body['supersedes_decision_id'] == '7' * 64
         assert source.count('correct-sources') == 1 and not errors
+
+
+def test_review_action_names_only_the_stale_role_and_price_is_not_final():
+    with browser_page(390) as (page, responses, errors):
+        source = SourceReplies(responses)
+        page.route('**/monitor/contracts/identity/**', source)
+        page.locator('#cut').fill(source.inventory['cut'])
+        page.locator('#contractsTab').click()
+        action = page.locator('[data-contract-source-review]').first
+        expect(action).to_have_text('Сверить цену')
+        labels = page.evaluate("""() => {
+          const host=document.createElement('div');
+          function label(price,execution){
+            const r={id:'a',source_correction:{role_freshness:{price,execution}}};
+            host.innerHTML=contractSourceReviewButton(r);
+            return host.textContent;
+          }
+          const r={id:'a',amount:500,source_correction:{role_freshness:{price:false,execution:true}}};
+          const d={price:{amount:600,history:[{}],source:{label:'ДС №2 <test>'}}};
+          host.innerHTML=contractCardSummary(r,d);
+          const pill=host.querySelector('[data-label="Сумма договора"]');
+          return [pill.textContent,!!pill.querySelector('test'),label(true,false),label(false,false),label(true,true)];
+        }""")
+        assert 'Цена требует сверки' in labels[0] and 'ДС №2 <test>' in labels[0]
+        assert '600' in labels[0] and '500' not in labels[0]
+        assert labels[1:] == [False, 'Сверить выполнение', 'Сверить цену и выполнение', 'Проверить подтверждение']
+        action.click()
+        expect(page.locator('[data-source-choice="price"]')).to_be_visible()
+        assert source.count('correct-sources') == 0
+        assert not errors

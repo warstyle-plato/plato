@@ -321,3 +321,31 @@ def test_performed_badge_is_distinct_from_payment_and_termination():
         assert 'Выполнен · 100%' in summary and 'Срок прошёл' not in summary
         assert 'Закрыт' not in line.inner_text()
         assert not errors
+
+
+def test_missing_dated_quantities_explain_unknown_fact_without_discarding_work_cost():
+    row = source_row()
+    note = 'Готовность сопоставленных работ не рассчитана: для части работ КС-6а не подтверждены даты или объёмы.'
+    row['schedule_control'].update(note=note, data_gaps=[note])
+    work = row['schedule_control']['components']['work']
+    work.update(counted=None, readiness=None)
+    value = display.gpr_plan_fact(row, CUT)
+    assert value['state'] == 'unknown' and value['why'] == note
+    assert 'fact_ratio' not in value
+    work.update(counted=0, readiness=0)
+    assert display.gpr_plan_fact(row, CUT)['fact_ratio'] == 0
+
+
+@pytest.mark.parametrize('reason', [
+    'Идентификатор или повтор исходного периода КС-6а не подтверждён либо содержит разные сведения; факт требует проверки.',
+    'Выбранная накопительная или состав источников изменились. Выполнение не пересчитано автоматически; проверьте выбор накопительной.',
+    'Сохранены пересекающиеся ведомости с разным составом. Источник выполнения не выбран. Суммы каждой книги показаны отдельно и не складываются.',
+])
+def test_register_shows_specific_reason_when_standard_missing_fact_prefix_exceeds_limit(reason):
+    row = source_row()
+    note = 'Отклонение от плана не рассчитано, потому что нет факта. ' + reason
+    row['schedule_control'].update(components={}, note=note)
+    value = display.gpr_plan_fact(row, CUT)
+    assert value['state'] == 'unknown' and value['why'] == reason
+    assert row['schedule_control']['note'] == note
+    assert 'fact_ratio' not in value

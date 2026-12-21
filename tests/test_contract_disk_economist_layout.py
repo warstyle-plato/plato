@@ -134,13 +134,25 @@ def test_same_bytes_across_active_roles_deduplicate_but_legal_cross_role_does_no
     assert disk.pdf_role_reason(entry,{'act':True})
 
 
-def test_combined_folder_excel_and_native_ks3_are_visible_for_review(setup):
-    files={'/Экономист/Учебный подрядчик/A-12/КС-2, КС-3/act.xlsx':b'excel',
+def test_combined_folder_ks2_excel_is_supported_and_native_ks3_stays_review(setup):
+    from test_contract_spreadsheet_ks2 import workbook
+    files={'/Экономист/Учебный подрядчик/A-12/КС-2, КС-3/act.xlsx':workbook(),
+           '/Экономист/Учебный подрядчик/A-12/КС-2, КС-3/broken.xlsx':b'excel',
            '/Экономист/Учебный подрядчик/A-12/КС-2, КС-3/act.pdf':b'pdf'}
-    view=disk.scan('Fixture',URL,'2026-11-25',client=Client(files))
-    assert len(view['entries'])==2
-    excel=next(e for e in view['entries']if e['filename'].endswith('.xlsx'))
-    assert excel['status']=='review' and excel['family']=='' and excel['reason']
+    client=Client(files)
+    view=disk.scan('Fixture',URL,'2026-11-25',client=client)
+    assert len(view['entries'])==3 and not client.downloads
+    excel=next(e for e in view['entries']if e['filename']=='act.xlsx')
+    broken=next(e for e in view['entries']if e['filename']=='broken.xlsx')
+    assert all(e['status']=='new' and e['family']=='ks2' and e['contract_id']==ROW['id']
+               for e in (excel,broken))
+    staged=disk.stage('Fixture',view['revision'],[excel['id'],broken['id']],client=client)
+    checked={e['filename']:e for e in staged['entries']}
+    assert checked['act.xlsx']['status']=='ready'
+    assert checked['act.xlsx']['proof']['kind']=='ks2'
+    assert checked['act.xlsx']['proof']['positions']==1
+    assert checked['broken.xlsx']['status']=='review' and checked['broken.xlsx']['reason']
+    assert not list(setup[1].rglob('contract_documents/**/*.xlsx'))
     pdf=next(e for e in view['entries']if e['filename'].endswith('.pdf'))
     assert disk.pdf_role_reason(pdf,{'contract':{}})  # Native non-act/KS3 is not a KS2.
 

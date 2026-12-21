@@ -248,6 +248,15 @@
     },
     {
       "path": "developaid_contract_files.py",
+      "function": "save_editor_links",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned document locks exit first; operational caller identity/binding/read seals are inside engine source-write scope; PDF/disk composites also defer."
+    },
+    {
+      "path": "developaid_contract_files.py",
       "function": "remove",
       "project_position": 0,
       "project_keyword": "project",
@@ -263,6 +272,15 @@
       "success": "successful return",
       "role": "source_commit",
       "post_lock_proof": "Function-owned ExitStack document locks exit first; caller identity/binding/read seals are inside engine source-write scope."
+    },
+    {
+      "path": "developaid_contract_gpr.py",
+      "function": "confirm_read",
+      "project_position": 0,
+      "project_keyword": "project",
+      "success": "successful return",
+      "role": "source_commit",
+      "post_lock_proof": "Function-owned document lock exits first; caller identity/binding/read seals are inside engine source-write scope."
     },
     {
       "path": "developaid_contract_gpr.py",

@@ -60,7 +60,7 @@ def check_union(view, first, second):
         assert row['completed'] == 400
         assert row['source_date'] == FIRST and row['source_snapshot_id'] == first
         assert row['carried_from_archive']['snapshot_id'] == first
-        assert row['carried_from_archive']['text'] == f'Данные на {ru(FIRST)}: в архиве от {ru(SECOND)} этого договора нет.'
+        assert row['carried_from_archive']['text'] == f'Накопительная КС-6а на {ru(FIRST)}. Загрузка КС от {ru(SECOND)} не обновила эти данные.'
         assert all(e['binding']['snapshot_id'] == first for e in row['date_evidence'] if e.get('binding'))
     assert view['source_date'] == SECOND
     assert view['snapshots']['cumulative_id'] == second
@@ -203,13 +203,13 @@ def test_upload_result_says_which_contracts_stay(api):  # noqa: F811
 
 
 @pytest.mark.parametrize('width', [390, 1440])
-def test_page_names_each_archive_and_the_missing_contract(stored, width):
+def test_page_identifies_carried_ks_source(stored, width):
     from playwright.sync_api import expect
     from test_monitor_cumulative_controls import browser_page
     from tests.contract_rows import row as contract_row
     view = contracts.build(PROJECT, SECOND)
     carried = by_number(view)['B-24']
-    note = f'Данные на {ru(FIRST)}: в архиве от {ru(SECOND)} этого договора нет.'
+    note = f'Накопительная КС-6а на {ru(FIRST)}. Загрузка КС от {ru(SECOND)} не обновила эти данные.'
     with browser_page(width) as (page, responses, errors):
         responses.data = view
         page.locator('#contractsTab').click()
@@ -227,6 +227,12 @@ def test_page_names_each_archive_and_the_missing_contract(stored, width):
         contract_row(page, carried['id']).locator('td.party').click()
         page.locator('#contractDialog').wait_for(state='visible')
         expect(page.locator('#contractsDetails > .contract-carried')).to_have_text(note)
+        for old in ('', 'В архиве этого договора нет.'):
+            carried['source_kind'] = 'closing_summary'
+            carried['carried_from_archive']['text'] = old
+            text = page.evaluate('r=>contractCarriedHtml(r)', carried)
+            assert f'Сводная по закрытию на {ru(FIRST)}. Загрузка КС от {ru(SECOND)} не обновила эти данные.' in text
+            assert 'этого договора нет' not in text
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors
 

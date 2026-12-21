@@ -379,6 +379,48 @@ def _groups(entries: list[dict], project: str) -> list[tuple[str, list[dict]]]:
     return result
 
 
+DOCUMENT_SCOPE_VERSION = 1
+
+
+def document_families(owners: list[dict], pdf_sources: list[dict]) -> list[dict]:
+    """Pure ordered raw/PDF document families, without a financial source choice.
+
+    `pdf_sources` must already have passed the registry metadata validation.
+    Raw owner precedes PDF source folders, preserving _all_records SHA precedence.
+    PDF-only owners are added sequentially just as native attach has always done.
+    """
+    result=[]
+    for owner in owners:
+        identifier=owner.get('id')
+        if not isinstance(identifier,str) or not re.fullmatch(r'[0-9a-f]{64}',identifier):
+            raise ContractProblem('Исходная карточка документов не подтверждена.')
+        if any(family['owner_id']==identifier for family in result):
+            raise ContractProblem('Исходная карточка документов повторяется.')
+        result.append({'owner_id':identifier,'identity':_identity(owner),
+            'document_source_ids':[],'folder_ids':[identifier],'source_sha256s':[]})
+    for source in pdf_sources:
+        identity=_identity(source['evidence']['identity'])
+        if identity is None:
+            raise ContractProblem('Реквизиты PDF-источника не подтверждены.')
+        matches=[family for family in result if family['identity']==identity]
+        if len(matches)>1:
+            raise ContractProblem('PDF подходит нескольким исходным карточкам; принадлежность требует уточнения.')
+        if matches:
+            family=matches[0]
+        else:
+            identifier=source['contract_id']
+            if any(family['owner_id']==identifier for family in result):
+                raise ContractProblem('Идентичность карточки PDF-источника изменилась.')
+            family={'owner_id':identifier,'identity':identity,'document_source_ids':[],
+                'folder_ids':[identifier],'source_sha256s':[]}
+            result.append(family)
+        identifier=source['contract_id']
+        if identifier not in family['document_source_ids']:family['document_source_ids'].append(identifier)
+        if identifier not in family['folder_ids']:family['folder_ids'].append(identifier)
+        family['source_sha256s'].append(source['source_sha256'])
+    return result
+
+
 def _rss_money(items: list[dict], warnings: list[str]) -> tuple[float | None, float | None, str, str]:
     rows = [x for x in items if x.get("kind") == "rss"]
     # Exact duplicates, including the article, do not multiply a contract.
@@ -587,9 +629,14 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
         and not int(period['date_start'][:4]) <= period_year <= int(period['date_end'][:4])
         and any((_number(period.get(field)) or 0) != 0 for field in ('quantity', 'material_quantity', 'amount'))
         for period in periods)
-    month_sum = (len(periods) == 2 and ledger.get('source_complete') is True
+    month_proof = ledger.get('cross_year_sum') if ledger.get('source_complete') is True else None
+    if (ledger.get('source_complete') is False and ledger.get('cross_year_blank_checked') is True
+            and not item.get('is_group') and _number(item.get('completed_quantity')) is not None
+            and any(_number(p.get('quantity')) is not None for p in periods)):
+        month_proof = ledger.get('cross_year_populated_sum')
+    month_sum = (len(periods) == 2
                  and ledger.get('cross_year_checked') is True
-                 and ledger.get('cross_year_sum') == [[p.get('date_start'), p.get('date_end')] for p in periods])
+                 and month_proof == [[p.get('date_start'), p.get('date_end')] for p in periods])
     if year_conflict and month_sum:
         year_conflict = False
         result["warnings"].append("Заголовок итога указывает один год. Формулы объёма и суммы "
@@ -1069,6 +1116,8 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
     extras = [*rss, *summary_sources]
     terms, rows = (_read_terms(project) if primary else {}), []
     groups = _groups(primary, project)
+    families = {family['owner_id']: family for family in document_families(
+        [{**items[0], 'id': identifier} for identifier, items in groups], pdf_sources)}
     claims: dict[int, int] = {}
     for _, ledger_items in groups:
         identity = _identity(ledger_items[0])
@@ -1085,8 +1134,7 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
         # retains its own archive; a summary never replaces detailed KS.
         row_snapshot = by_snapshot.get(first.get("archive_snapshot_id")) or snapshot or {}
         identity = _identity(first)
-        pdf_source_ids = [source['contract_id'] for source in pdf_sources
-                          if _identity(source['evidence']['identity']) == identity]
+        pdf_source_ids = families[identifier]['document_source_ids']
         matched = [entry for entry in extras if entry not in ledger_items and identity and not _reference_differences(identity, entry)
                    and claims.get(id(entry), 0) == 1]
         items = ledger_items + matched
@@ -1131,6 +1179,13 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
             if ledger.get('kind') != 'ledger':
                 continue
             import developaid_monitor_ledgers as ledgers
+            from developaid_monitor_ledger_lifetime import work_projection
+            archive = by_snapshot.get(ledger.get('archive_snapshot_id')) or {}
+            native = ledger
+            ledger = work_projection(native, archive.get('customer_material_blocks') or [])
+            if ledger is not native:
+                count = len(native['items']) - len(ledger['items']) - 1
+                row_warnings.append(f'Давальческие материалы ({count} поз.) сохранены отдельно от выполнения работ.')
             duplicates = ledgers.verified_duplicate_sources(ledger.get('items') or [])
             with stage_profile.measure('physical_projection'):
                 physical_sources.append((ledger, [_physical(item, ledger, cut, _duplicates=duplicates)
@@ -1398,8 +1453,9 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                 "text": (f"Подробные КС на {_ru_date(row_snapshot.get('taken_at'))}. "
                          f"Сводная обновлена на {_ru_date(row.get('summary_source_date'))}; прежние ведомости сохранены."
                          if row.get('summary_source_date') and row['summary_source_date'] > str(row_snapshot.get('taken_at') or '')
-                         else f"Данные на {_ru_date(row_snapshot.get('taken_at'))}: в архиве от "
-                              f"{_ru_date(archive_day)} этого договора нет.")}
+                         else ("Сводная по закрытию" if summary_only else "Накопительная КС-6а")
+                              + f" на {_ru_date(row_snapshot.get('taken_at'))}. "
+                              + f"Загрузка КС от {_ru_date(archive_day)} не обновила эти данные.")}
         if deadline_documents and deadline_documents['history']:
             row['deadline_documents'] = deadline_documents
         if amount_documents and amount_documents['history']:

@@ -43,6 +43,18 @@ def _party(header, footer, expected):
     return match[2]
 
 
+def has_kc2_sheet(raw, filename):
+    """Select the strict reader by workbook structure, never by file prefix."""
+    if not filename.lower().endswith('.xlsx') or not raw.startswith(b'PK'):
+        return False
+    try:
+        ledgers._xlsx_bounds(raw)
+        with closing(openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True, keep_links=False)) as book:
+            return 'KC2' in book.sheetnames
+    except Exception as exc:
+        raise ValueError('Не удалось проверить состав листов КС-2.') from exc
+
+
 def read(raw, row, filename, uploaded_at):
     import developaid_contract_files as files
     import developaid_contract_documents as documents

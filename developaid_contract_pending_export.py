@@ -60,7 +60,7 @@ def append_relative_start_conditions(book, observations, *, text, problem):
     sheet.print_title_rows = '1:2'
 
 
-def append_gpr_review_sheet(book, observations, *, text, number, problem):
+def append_gpr_review_sheet(book, observations, *, text, number, problem, withdrawn=False):
     """The pending parser interpretation is never the active workbook schedule."""
     if not observations:
         return
@@ -76,8 +76,9 @@ def append_gpr_review_sheet(book, observations, *, text, number, problem):
     labels = ('Источник PDF', 'Страница PDF', '№', 'Работа из нового разбора', 'Ед. изм.',
               'Количество', 'Граница начала по разбору', 'Граница окончания по разбору', 'Исходные интервалы', 'Основание',
               'Раздел ГПР')
-    notice = ('Новый разбор ожидает проверки. Действующий ГПР и расчёт сохранены. '
-              'Эти строки не включены в план, факт и прогноз. Пропуск означает неизвестное значение.')
+    notice = ('Прежний ГПР исключён. Строки приведены для справки. ' if withdrawn else
+              'Новый разбор ожидает проверки. ')
+    notice += 'Эти строки не включены в план, факт и прогноз. Пропуск означает неизвестное значение.'
     used = len(notice)+sum(map(len, labels))
     if used > MAX_TEXT:
         raise problem('Текст нового ГПР превышает предел листа проверки.')
@@ -170,7 +171,7 @@ def append_review_sheet(book, discoveries, *, text, number, problem):
         filename = source.get('filename') or source.get('title') or 'Исходный PDF'
         for index, estimate in enumerate(discovery.get('estimates') or [], 1):
             annex = str(estimate.get('annex') or 'не указано')
-            scope = {'full': 'полный состав', 'remaining': 'на завершение',
+            scope = {'additional': 'дополнительные работы по ДС', 'full': 'полный состав', 'remaining': 'на завершение',
                      'accepted': 'на выполненные и принятые работы по документу'}.get(estimate.get('scope'), 'состав не определён')
             caption = 'Приложение '+annex+' · '+scope+' · таблица '+str(index)
             row += 1

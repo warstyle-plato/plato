@@ -74,6 +74,28 @@ def test_true_absent_cumulative_is_not_created_or_filled_with_fake_history(api):
     assert not (project/'cumulative').exists() and catalog['files'] == []
 
 
+@pytest.mark.parametrize('extension', ['xls', 'xlsx'])
+def test_spreadsheet_act_originals_are_exported_byte_exact_with_their_native_name_hash(saved, extension):
+    raw = b'opaque-synthetic-spreadsheet-original-'+extension.encode()
+    sha = hashlib.sha256(raw).hexdigest()
+    folder = saved['root']/'contract_documents'/('a'*64)
+    folder.mkdir(parents=True)
+    (folder/(sha+'.'+extension)).write_bytes(raw)
+    (folder/(sha+'.json')).write_text(json.dumps({'sha256':sha, 'original_format':extension}))
+    catalog = capture().frame
+    entry, = [item for item in catalog['files'] if item['path'].endswith('.'+extension)]
+    assert entry['kind'] == 'document_original' and entry['name_sha256'] == sha
+    retained = bytearray()
+    for part in catalog['parts']:
+        result = capture('part', expected_generation=catalog['generation'], part_index=part['index'])
+        for fragment in result.frame['fragments']:
+            if fragment['file_id'] == entry['id']:
+                assert fragment['offset'] == len(retained)
+                retained.extend(base64.b64decode(fragment['content_base64']))
+    assert bytes(retained) == raw
+    assert capture('finish', expected_generation=catalog['generation']).frame['financial_acceptance'] is False
+
+
 def test_real_http_auth_and_frame_are_private(saved, monkeypatch):
     answer = http(saved)
     assert answer.status_code == 200, answer.text

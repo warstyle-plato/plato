@@ -428,6 +428,57 @@ def is_sales_report(text: str) -> bool:
     return found >= _REPORT_MIN_LINES
 
 
+_FIRST_METRIC = re.compile(
+    r"\b(?:наполнение\s+эскроу|зарегистрированн\w*\s+дду|количество\s+цо|"
+    r"встречи\s*:|брокер[ -]туры\s*:|" + "|".join(_COUNTS.values()) + r")", re.I)
+_REPORT_TITLE = re.compile(r"\bотч[её]т\b(?:\s*за\s*\d{1,2}\.\d{1,2}\.\d{4}(?:\s*г\.)?)?", re.I)
+
+
+def report_in_scope(text: str, project: str, sales_project: str) -> bool:
+    """An explicit heading may narrow a chat grant, never grant another project.
+
+    Telegram history also contains whitespace-flattened reports. Stop at the
+    first metric, so names mentioned in the visit narrative do not route it.
+    """
+    def name(value):
+        return " ".join(re.findall(r"[а-яa-z0-9]+", value.casefold().replace("ё", "е")))
+
+    text = text or ""
+    # Multiple reports may arrive together, including flattened history.
+    if len(re.findall(r"\bотч[её]т\s+за\s+\d{1,2}\.\d{1,2}\.\d{4}", text, re.I)) > 1:
+        return False
+    metric = _FIRST_METRIC.search(text)
+    if metric:
+        for extra in _REPORT_TITLE.finditer(text, metric.end()):
+            if is_sales_report(text[extra.end():]):
+                return False
+    head = text[:metric.start()] if metric else text
+    titles = list(_REPORT_TITLE.finditer(head))
+    if len(titles) > 1:
+        return False
+    if titles:
+        title = titles[0]
+        head = head[:title.start()] + " " + head[title.end():]
+    elif not metric:
+        return True
+    if re.search(r'[^а-яёa-z0-9\s«»"“”„:–—-]', head, re.I):
+        return False
+    label = name(head)
+    if not label:
+        # Only an absent label may inherit the authorized chat.
+        return not head.strip()
+    label = re.sub(r"^(?:жк|проект|жилой комплекс) ", "", label)
+    return label in {name(project), name(sales_project)}
+
+
+def scoped_history(read: dict, project: str, sales_project: str) -> dict:
+    """Ignore previously misfiled reports for questions, preserving the source."""
+    return {**read, "messages": [
+        message for message in read.get("messages") or []
+        if report_in_scope(message.get("text") or "", project, sales_project)
+    ]}
+
+
 def append_message(read: dict[str, Any] | None, day: str, author: str,
                    text: str, chat: str = "") -> dict[str, Any]:
     """Дописать сообщение к источнику «чат отдела продаж».

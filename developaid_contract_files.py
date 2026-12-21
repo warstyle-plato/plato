@@ -170,7 +170,12 @@ def _named_in_scan(record: dict, row: dict) -> bool:
 
 def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native_only: bool = False, revised_annex: bool = False) -> dict:
     try:
-        if revised_annex and native_only:
+        if not content.startswith(b'%PDF') and Path(filename).suffix.lower() in {'.xls', '.xlsx'}:
+            if native_only:
+                raise ContractFilesProblem('Книга КС-2 не является исходником РДС или ГПР.')
+            import developaid_contract_spreadsheet_acts as spreadsheet_acts
+            read = spreadsheet_acts.document(filename, content)
+        elif revised_annex and native_only:
             read = documents.read(content, native_only=True, revised_annex=True)
         else:
             read = documents.read(content, native_only=True) if native_only else documents.read(content)
@@ -192,6 +197,7 @@ def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native
         raise _EstimateLayoutProblem(str(exc)) from None
     except ValueError as exc:
         raise ContractFilesProblem(str(exc)) from None
+    extra = read.pop("_additional_work_annex", False)
     record = {"sha256": sha, "filename": filename, "uploaded_at": uploaded_at,
               "reader": documents.READER_VERSION, **read}
     if (record.get('schedule') or {}).get('calendar_basis') == 'month_review':
@@ -207,6 +213,20 @@ def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native
         coverage = {key: record['estimate_layout'].get(key) for key in
             ('source_pdf_sha256','page_count','pages_inspected','coverage','method')}
         record.update(_relative_start_native_patch(record,native_texts,coverage))
+    if extra and not native_only:
+        import developaid_contract_estimate_composition as composition
+        retained = {**record, 'estimates': []}
+        retained.pop('estimate_layout', None)
+        try:
+            patch = estimate_discovery.observation_patch(retained, record, sha, max_pages=documents.MAX_PAGES,
+                estimate_reader=documents.ESTIMATE_READER_VERSION, composition_reader=composition.READER_VERSION)
+        except estimate_discovery.DiscoveryProblem as exc:
+            raise _EstimateDiscoveryProblem(str(exc)) from None
+        record = {**retained, **patch}
+        record['estimate_discovery']['additional_work'] = True
+        record['estimate_discovery']['warnings'] = [
+            'Дополнительные работы по ДС. Основная РДС не заменена. Проверьте выполнение отдельно.',
+            *record['estimate_discovery']['warnings'][1:]]
     return record
 
 
@@ -228,13 +248,14 @@ def store(project: str, row: dict, filename: str, content: bytes, *, source_poli
 
 
 def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow_restore=True, before_write=None) -> dict:
-    """Keep one contract PDF or a validated disk act workbook; the same file twice is one file."""
+    """Read and keep one document of `row`; the same file twice is one file."""
     folder = _directory(project, row.get("id"))
     if not content or len(content) > MAX_BYTES:
-        raise ContractFilesProblem("Выберите непустой PDF размером не больше 20 МБ.")
-    workbook = before_write is not None and filename.lower().endswith('.xlsx') and content.startswith(b'PK')
-    extension = '.xlsx' if workbook else '.pdf'
-    if not workbook and not content.startswith(b"%PDF"):
+        raise ContractFilesProblem("Выберите непустой PDF или книгу КС-2 XLS/XLSX размером не больше 20 МБ.")
+    suffix = '.pdf' if content.startswith(b'%PDF') else Path(str(filename)).suffix.lower()
+    import developaid_contract_act_xlsx as act_xlsx
+    workbook = before_write is not None and act_xlsx.has_kc2_sheet(content, filename)
+    if suffix not in {'.pdf', '.xls', '.xlsx'}:
         raise ContractFilesProblem("Файл не открылся как PDF. Сохраните документ в PDF заново, например выгрузкой из системы электронного документооборота, и загрузите ещё раз.")
     sha = hashlib.sha256(content).hexdigest()
     folder = _document_folder(project, row.get('id'), sha, {'document_source_ids': row.get('document_source_ids') or []})
@@ -242,7 +263,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
     # Identity inventory/CAS shares this native lock, including first upload.
     with _locked(folder):
         existing = folder / f"{sha}.json"
-        if existing.exists() and (folder / (sha+extension)).exists():
+        if existing.exists() and (folder / f"{sha}{suffix}").exists():
             if not allow_restore:
                 record = _preserved_record(folder, sha)
                 return {**_summary(record), "already": True, "restored": False,
@@ -266,6 +287,12 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
             reason = _same_contract(record.get("contract"), row)
             if reason:
                 raise ContractFilesProblem(reason)
+            if record.get('original_format') in {'xls', 'xlsx'}:
+                import developaid_contract_spreadsheet_acts as spreadsheet_acts
+                try:
+                    spreadsheet_acts.require_identity(record, row)
+                except ValueError as exc:
+                    raise ContractFilesProblem(str(exc)) from None
         if (record.get('schedule') or {}).get('lines') and any(
                 (prior.get('schedule') or {}).get('lines') and not prior.get('removed_at')
                 for prior in _all_records(_folders(project, row['id'], row))):
@@ -279,7 +306,7 @@ def _store_core(project: str, row: dict, filename: str, content: bytes, *, allow
         from developaid_contract_disk_auto import visible_from
         if visible_from.get():
             record['disk_visible_from'] = visible_from.get()
-        _write(folder / (sha+extension), content)
+        _write(folder / (sha+suffix), content)
         _json(existing, record)
         return {**_summary(record), "already": False, "restored": False}
 
@@ -314,16 +341,24 @@ def identity_store_digest(value):
 
 def _preserved_record(folder: Path, sha: str) -> dict:
     import developaid_contract_identity_store as namespace
-    suffix = '.xlsx' if (folder/(sha+'.xlsx')).exists() else '.pdf'
-    raw = namespace.read_bytes(folder/(sha+suffix), MAX_BYTES)
     metadata = namespace.read_bytes(folder/(sha+'.json'), 16*1024*1024)
-    if not raw or hashlib.sha256(raw).hexdigest() != sha or not metadata:
+    if not metadata:
         raise ContractFilesProblem('Сохранённый исходник не совпал с отпечатком; автоматический приём остановлен.')
     record = namespace.strict_json(metadata)
     if (not isinstance(record, dict) or record.get('sha256') != sha
-            or bool(record.get('act_workbook')) != (suffix == '.xlsx')):
+            or (record.get('act_workbook') and record.get('original_format') not in (None, 'xlsx'))):
         raise ContractFilesProblem('Сохранённая карточка исходника не подтверждена.')
+    raw = namespace.read_bytes(folder/(sha+original_suffix(record)), MAX_BYTES)
+    if not raw or hashlib.sha256(raw).hexdigest() != sha:
+        raise ContractFilesProblem('Сохранённый исходник не совпал с отпечатком; автоматический приём остановлен.')
     return record
+
+
+def original_suffix(record: dict) -> str:
+    kind = 'xlsx' if record.get('act_workbook') else record.get('original_format', 'pdf')
+    if type(kind) is not str or kind not in {'pdf', 'xls', 'xlsx'}:
+        raise ContractFilesProblem('Формат сохранённого оригинала не подтверждён.')
+    return '.' + kind
 
 
 def _store_preserving_sources(project, row, filename, content, expected):
@@ -336,9 +371,9 @@ def _store_preserving_sources(project, row, filename, content, expected):
             or expected.get('family') != family
             or any(not re.fullmatch(r'[0-9a-f]{64}', str(expected.get(key) or '')) for key in ('bindings_sha256','archive_revision','decision_head'))):
         raise ContractFilesProblem('Проверка исходников относится к другому составу карточек.')
-    workbook = filename.lower().endswith('.xlsx') and content and content.startswith(b'PK')
-    if not content or len(content) > MAX_BYTES or not (content.startswith(b'%PDF') or workbook):
-        raise ContractFilesProblem('Выберите непустой PDF размером не больше 20 МБ.')
+    suffix = '.pdf' if isinstance(content, bytes) and content.startswith(b'%PDF') else Path(str(filename)).suffix.lower()
+    if not content or len(content) > MAX_BYTES or suffix not in {'.pdf', '.xls', '.xlsx'}:
+        raise ContractFilesProblem('Выберите непустой PDF или книгу КС-2 XLS/XLSX размером не больше 20 МБ.')
     sha = hashlib.sha256(content).hexdigest()
     # Identity/project lock is held by the caller. Acquire the complete family
     # in native global order before choosing a storage target or pinning state.
@@ -350,7 +385,7 @@ def _store_preserving_sources(project, row, filename, content, expected):
     lock = contextlib.nullcontext() if wanted.issubset(held) else identity._binding_locks(project, family, correction=True)
     with lock:
         folder = _document_folder(project, row['id'], sha, row)
-        if (folder/(sha+'.json')).exists() or (folder/(sha+('.xlsx' if workbook else '.pdf'))).exists():
+        if (folder/(sha+'.json')).exists() or (folder/(sha+suffix)).exists():
             record = _preserved_record(folder, sha)
             return {**_summary(record), 'already': True, 'restored': False,
                     'preserved_removed': bool(record.get('removed_at')),
@@ -447,6 +482,12 @@ def _requires_refresh(record: dict) -> bool:
         if not record.get('act') or record.get('schedule') or record.get('estimates'):
             raise ContractFilesProblem('Сохранённая книга КС-2 требует повторной проверки.')
         return False
+    if record.get('original_format') in {'xls', 'xlsx'}:
+        import developaid_contract_spreadsheet_acts as spreadsheet_acts
+        version = record.get('spreadsheet_reader')
+        if type(version) is not int or not 0 < version <= spreadsheet_acts.READER_VERSION:
+            raise ContractFilesProblem('Версия разбора книги КС-2 не подтверждена; прежний документ сохранён.')
+        return version != spreadsheet_acts.READER_VERSION
     if record.get('scan') is not None:
         return False
     reader = record.get('reader')
@@ -455,6 +496,18 @@ def _requires_refresh(record: dict) -> bool:
                                    'Документ не изменён; требуется проверка версии приложения.')
     fields = _component_refresh_fields(record)
     return reader != documents.READER_VERSION or bool(fields)
+
+
+def _requires_selected_refresh(record: dict, selected: bool, retry_scan_body: bool = False) -> bool:
+    if record.get('scan') is not None:
+        if not selected or record.get('removed_at'):
+            return False
+        try:
+            current = scan.body_current(record)
+            return not current or retry_scan_body and bool((record.get('scan_body') or {}).get('errors'))
+        except ValueError as exc:
+            raise ContractFilesProblem(str(exc)) from None
+    return _requires_refresh(record)
 
 
 def _current(folder: Path, sha: str) -> dict:
@@ -483,10 +536,38 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
             _metadata_read=None, _stage=False) -> dict:
     import developaid_contract_ownership as ownership
     ownership.require_unpinned_refresh(folder.name)
-    path, pdf = folder / f"{sha}.json", folder / f"{sha}.pdf"
+    path, pdf = folder / f"{sha}.json", folder / (sha + original_suffix(record))
     if record.get('reader') == documents.READER_VERSION and type(record.get('reader')) is not int:
         raise ContractFilesProblem('Тип версии сохранённого разбора не подтверждён.')
-    cache_only = record.get('reader') == documents.READER_VERSION
+    if record.get('scan') is not None:
+        import developaid_contract_gpr as gpr
+        import developaid_contract_identity_store as namespace
+        protected = (gpr._read_bytes(gpr.retained_source(record)),
+                     gpr._read_bytes(gpr.retained_schedule(record)))
+        raw = verified_bytes if verified_bytes is not None else namespace.read_bytes(pdf, MAX_BYTES)
+        if raw is None or hashlib.sha256(raw).hexdigest() != sha:
+            raise ContractFilesProblem('Исходный PDF скана изменился. Текст не обновлён.')
+        if type(record.get('pages')) is not int or not 0 < record['pages'] <= documents.MAX_PAGES:
+            raise ContractFilesProblem('Число страниц сохранённого скана не подтверждено.')
+        body = scan.read_body(raw, record['pages'])
+        if set(body) != scan.BODY_COMPONENT_FIELDS:
+            raise ContractFilesProblem('Разбор скана изменил поля вне компонента текста и предложений.')
+        fresh = copy.deepcopy(record)
+        fresh.update(body)
+        if protected != (gpr._read_bytes(gpr.retained_source(fresh)),
+                         gpr._read_bytes(gpr.retained_schedule(fresh))):
+            raise ContractFilesProblem('Разбор текста скана изменил действующий источник; прежний разбор сохранён.')
+        try:
+            fresh_bytes = json.dumps(fresh, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as exc:
+            raise ContractFilesProblem('Метаданные текста скана не сериализуются; прежний разбор сохранён.') from exc
+        if len(fresh_bytes) > 4*1024*1024:
+            raise ContractFilesProblem('Метаданные документа превышают 4 МиБ; прежний разбор сохранён.')
+        if _stage:
+            return fresh
+        _publish_reread(path, fresh, expected_metadata_sha256, _metadata_read)
+        return fresh
+    cache_only = record.get('reader') == documents.READER_VERSION and original_suffix(record) == '.pdf'
     protected_before = None
     if cache_only:
         import developaid_contract_gpr as gpr
@@ -613,6 +694,8 @@ def _reread(folder: Path, sha: str, record: dict, verified_bytes: bytes | None =
 def _publish_reread(path, fresh, expected_metadata_sha256, metadata_read=None):
     import developaid_contract_ownership as ownership
     ownership.require_unpinned_refresh(path.parent.name)
+    import document_processing
+    document_processing.check()
     if expected_metadata_sha256:
         import developaid_contract_identity_store as namespace
         current = (metadata_read.read(path) if metadata_read is not None else namespace.read_bytes(path, 4*1024*1024))
@@ -629,10 +712,10 @@ def observation_revision():
     return getattr(_held, 'observation_revision', 0)
 
 
-def _verify_refresh_pdf(folder, sha, verified):
+def _verify_refresh_pdf(folder, sha, verified, record=None):
     import developaid_contract_identity_store as namespace
     try:
-        raw = namespace.read_bytes(folder/(sha+'.pdf'), len(verified))
+        raw = namespace.read_bytes(folder/(sha+original_suffix(record or {})), len(verified))
     except namespace.IdentityProblem:
         raise ContractFilesProblem('Исходный PDF изменился во время обновления разбора.') from None
     if raw is None or hashlib.sha256(raw).hexdigest() != sha:
@@ -641,7 +724,8 @@ def _verify_refresh_pdf(folder, sha, verified):
 
 def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]], budget: dict | None = None,
                         approvals: dict | None = None, *, selected_documents: frozenset | None = None,
-                        _proof_budget=None, _future_price_passes=None) -> dict | None:
+                        _proof_budget=None, _future_price_passes=None, raw_document_id: str | None = None,
+                        _preserve_missing_folders=False, retry_scan_body: bool = False) -> dict | None:
     """Refresh bounded derived caches BEFORE the first ownership binding pin.
 
     The caller passes only already relevant native identity groups. Existing
@@ -653,10 +737,22 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
     import developaid_contract_identity_store as namespace
     budget = budget if budget is not None else {'files': 0, 'bytes': 0, 'metadata_files': 0, 'metadata_bytes': 0}
     approvals = approvals or {}
+    if type(retry_scan_body) is not bool or retry_scan_body and selected_documents is None:
+        raise ContractFilesProblem('Повторное чтение возможно только для одного выбранного скана.')
     before_read, after_read = None, None
     scan_read = _proof_budget.phase() if _proof_budget is not None else None
-    groups = [(tuple(identity.correction_ids(list(members)) if correction else identity._ids(list(members))), correction)
-              for members, correction in groups]
+    if raw_document_id is not None:
+        raw_ids=identity._ids([raw_document_id],pair=False)
+        if (groups or approvals or len(raw_ids)!=1 or not isinstance(selected_documents,frozenset)
+                or len(selected_documents)!=1 or any(not isinstance(key,tuple) or len(key)!=2
+                    or key[0]!=raw_document_id or not isinstance(key[1],str)
+                    or not re.fullmatch(r'[0-9a-f]{64}',key[1]) for key in selected_documents)):
+            raise ContractFilesProblem('Состав отдельного обновления исходной карточки не подтверждён.')
+        # Internal iterator only: inventory dispatch below retains explicit raw semantics.
+        groups=[((raw_document_id,),False)]
+    else:
+        groups = [(tuple(identity.correction_ids(list(members)) if correction else identity._ids(list(members))), correction)
+                  for members, correction in groups]
     if selected_documents is not None and (len(selected_documents) != 1 or any(
             not isinstance(item, tuple) or len(item) != 2
             or not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) for value in item)
@@ -688,23 +784,30 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
                 if selected_documents is not None and (folder.name, path.stem) not in selected_documents:
                     continue
                 value, _ = cached(path, scan_read)
-                if _requires_refresh(value):
+                if _requires_selected_refresh(value, selected_documents is not None, retry_scan_body):
                     stale.add(folder.name)
     groups = [(members, correction) for members, correction in groups if stale.intersection(members)]
     if not groups:
         return
     identifiers = sorted({identifier for members, _ in groups for identifier in members})
     folders = [identity._safe_path(project, 'contract_documents', identifier) for identifier in identifiers]
+    if _preserve_missing_folders:
+        # Preparation owns the project lock and pins absence before/after its job.
+        if _proof_budget is None or namespace._HELD_IDENTITY_LOCK.get() is None:
+            raise ContractFilesProblem('Блокировка подготовки документов не подтверждена.')
+        lock_folders=[folder for folder in folders if folder.exists()]
+    else:
+        lock_folders=folders
     held = {str(Path(value).absolute()) for value in _held.__dict__.get('folders', set())}
     for value in namespace._HELD_NATIVE_LOCKS.get():
         path = Path(value)
         if path.name == '.lock' and path.parent.parent.name == 'contract_documents':
             held.add(str(path.parent.absolute()))
-    if held and not {str(folder.absolute()) for folder in folders} <= held:
+    if held and not {str(folder.absolute()) for folder in lock_folders} <= held:
         raise ContractFilesProblem('Для обновления разборов нужна полная блокировка исходных карточек. '
                                    'Обновите реестр перед повторной операцией.')
     with contextlib.ExitStack() as locks:
-        for folder in sorted(folders):
+        for folder in sorted(lock_folders):
             locks.enter_context(_locked(folder))
         if _proof_budget is not None:
             # All are reserved before any own write. None shares cached
@@ -717,8 +820,10 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         # Validate under native locks, before reading or writing derived data.
         before_by_group = {}
         for members, correction in groups:
-            inventory = identity.metadata_inventory(project, list(members), correction=correction,
-                _read=before_read.inventory() if before_read is not None else None)
+            inventory_read=before_read.inventory() if before_read is not None else None
+            inventory = (identity.raw_document_metadata_inventory(project,raw_document_id,_read=inventory_read)
+                if raw_document_id is not None else identity.metadata_inventory(project,list(members),
+                    correction=correction,_read=inventory_read))
             before_by_group[members] = inventory
             if before_read is None:
                 budget['metadata_files'] += inventory['metadata_files_read']
@@ -737,9 +842,9 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
                 if selected_documents is not None and (folder.name, path.stem) not in selected_documents:
                     continue
                 record, metadata = cached(path, before_read)
-                if not _requires_refresh(record):
+                if not _requires_selected_refresh(record, selected_documents is not None, retry_scan_body):
                     continue
-                pdf = folder/(path.stem+'.pdf')
+                pdf = folder/(path.stem+original_suffix(record))
                 if not pdf.exists():
                     raise ContractFilesProblem('Исходный PDF для обновления разбора не найден. Проверьте хранилище проекта.')
                 # The parser receives these exact no-follow descriptor bytes.
@@ -797,13 +902,13 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
             passes = (4+any(not correction for _, correction in groups)
                       if _future_price_passes is None else _future_price_passes)
             _proof_budget.reserve_price_proofs(future_pdfs, passes, after_pdfs)
-            for folder, sha, _, verified, _, _ in candidates:
-                _verify_refresh_pdf(folder, sha, verified)
+            for folder, sha, record, verified, _, _ in candidates:
+                _verify_refresh_pdf(folder, sha, verified, record)
             for path, fresh, previous_metadata in staged:
                 _publish_reread(path, fresh, previous_metadata, write_read)
         else:
-            for folder, sha, _, verified, _, _ in candidates:
-                _verify_refresh_pdf(folder, sha, verified)
+            for folder, sha, record, verified, _, _ in candidates:
+                _verify_refresh_pdf(folder, sha, verified, record)
 
         def sealed(inventory, *, after=False):
             observed = copy.deepcopy(inventory)
@@ -828,8 +933,10 @@ def refresh_parse_cache(project: str, groups: list[tuple[tuple[str, ...], bool]]
         # An owner deadline/links/header or any other metadata edit during
         # parsing cannot be absorbed into the first ownership binding pin.
         for members, correction in groups:
-            after = identity.metadata_inventory(project, list(members), correction=correction,
-                _read=after_read.inventory() if after_read is not None else None)
+            inventory_read=after_read.inventory() if after_read is not None else None
+            after = (identity.raw_document_metadata_inventory(project,raw_document_id,_read=inventory_read)
+                if raw_document_id is not None else identity.metadata_inventory(project,list(members),
+                    correction=correction,_read=inventory_read))
             if after_read is None:
                 budget['metadata_files'] += after['metadata_files_read']
                 budget['metadata_bytes'] += after['metadata_bytes_read']
@@ -909,6 +1016,41 @@ def _folders(project: str, contract_id: str, found: dict | None = None) -> list[
     return [_directory(project, identifier) for identifier in dict.fromkeys(identifiers)]
 
 
+def _weekly_material_reference(observations, folders, cut):
+    """Recheck a single original page without migrating stored observations."""
+    import pymupdf
+    import developaid_contract_identity_store as namespace
+    from developaid_contract_terms import printed_material_start
+
+    if len(observations) != 1:
+        return None
+    obs = observations[0]
+    candidate = obs.get('candidate') or {}
+    schedule = candidate.get('schedule') or {}
+    pages = schedule.get('pages') or []
+    sha = obs.get('source_pdf_sha256')
+    if (not candidate.get('agreement') or schedule.get('relative_unit') != 'week'
+            or len(pages) != 1 or type(pages[0]) is not int or pages[0] < 1
+            or not re.fullmatch('[a-f0-9]{64}', sha or '')
+            or pages[0] not in (obs.get('coverage') or {}).get('pages_inspected', [])):
+        return None
+    try:
+        paths = [folder / (sha+'.pdf') for folder in folders if (folder / (sha+'.pdf')).exists()]
+        if len(paths) != 1:
+            return None
+        raw = namespace.read_bytes(paths[0], MAX_BYTES)
+        if not raw or hashlib.sha256(raw).hexdigest() != sha:
+            return None
+        with pymupdf.open(stream=raw, filetype='pdf') as pdf:
+            if len(pdf) != obs['coverage'].get('page_count') or pages[0] > len(pdf):
+                return None
+            day = printed_material_start(pdf[pages[0]-1].get_text())
+    except (OSError, namespace.IdentityProblem, RuntimeError, ValueError, pymupdf.FileDataError):
+        return None
+    if day and day <= cut:
+        return dict(sha256=sha, page=pages[0], day=day)
+
+
 def _all_records(folders: list[Path], cut=None) -> list[dict]:
     records = {}
     for folder in reversed(folders):
@@ -948,6 +1090,17 @@ def _in_force(records: list[dict]):
                     and not awaits_confirmation(active)):
                 for member in source["estimate_composition"]["sources"]:
                     shared[member["sha256"], member["estimate_index"]] = active
+    # A separately uploaded signed chart can follow its estimate in the
+    # very same amendment. The last plan edition already uses that chart.
+    accepted = {}
+    for record in records:
+        if ((record.get('schedule') or {}).get('lines') and record.get('agreement')
+                and record.get('gpr_status') == 'accepted' and not record.get('removed_at')
+                and not record.get('withdrawal_observed') and not awaits_confirmation(record)):
+            identity = composition._identity(record)
+            number = str(record['agreement'].get('number') or '')
+            if identity is not None and number.isdigit() and int(number) > 0:
+                accepted.setdefault((identity, number), []).append(record)
     current = None
     for record in records:
         if (record.get("schedule") or {}).get("lines"):
@@ -955,7 +1108,78 @@ def _in_force(records: list[dict]):
         if record.get('schedule_withdrawal'):
             current = None
         for index, estimate in enumerate(record.get("estimates") or []):
-            yield record, index, estimate, shared.get((record.get("sha256"), index), current)
+            schedule = shared.get((record.get("sha256"), index), current)
+            if (accepted and record.get('agreement') and not record.get('schedule_withdrawal')
+                    and not record.get('withdrawal_observed') and not (record.get('estimate_composition') or {}).get('declarations')):
+                identity = composition._identity(record), str(record['agreement'].get('number') or '')
+                candidates = accepted.get(identity, [])
+                if len(candidates) == 1 and (not current or _edition(current) < _edition(record)):
+                    schedule = candidates[0]
+            yield record, index, estimate, schedule
+
+
+def _daily_exact_links(record, estimate, schedule, result, chosen):
+    """Promote only unique, balanced operations in one signed, selected edition."""
+    if (not schedule or record is not schedule or record.get('gpr_status') != 'accepted'
+            or not record.get('gpr_choice_event_id') or estimate.get('scope') != 'full'
+            or len(record.get('estimates') or []) != 1 or record.get('withdrawal_observed')
+            or record.get('schedule_withdrawal') or record.get('estimate_composition')):
+        return
+    chart = schedule['schedule']
+    lines = chart.get('lines') or []
+    if not lines or not all('daily_plan' in line for line in lines):
+        return
+    positions = result['positions']
+    occupied = {line['code'] for item in positions for line in item['lines']}
+    bad = links.unfit(chart)
+    for item, source in zip(positions, estimate['positions'], strict=True):
+        if (item['status'] != 'review' or len(item['suggested']) != 1 or item['key'] in chosen
+                or not item['amount'] or item['amount'] <= 0 or item['part'] or item.get('carry')):
+            continue
+        code, = item['suggested']
+        if code in bad or code in occupied:
+            continue
+        line = next(row for row in lines if row['code'] == code)
+        name = item['name']
+        # A shared bar (e.g. pressing including drilling) is never an exact operation.
+        if (not name or name != line['name'] or len(name.split()) < 5
+                or line.get('corrected') or line.get('parent')
+                or line.get('dates_from') != {'start': 'daily_plan', 'finish': 'daily_plan'}):
+            continue
+        scope = set(item['buildings'])
+        if len(scope) > 1:
+            continue
+        group = (source.get('group') or {}).get('name')
+        # Avoid inferring an object or a floor from a generic section.
+        if source.get('section') or links.floors(name):
+            continue
+        if scope:
+            heading = r'Испытание свай[.]? *Корпус *№? *[0-9]+'
+            if (not all(re.fullmatch(heading, text or '') and links.buildings(text) == scope
+                        for text in (group, line.get('section')))
+                    or not name.startswith('Полевые контрольные испытания грунтов сваями ')
+                    or item['unit'] != 'шт' or line['unit'] != 'шт'):
+                continue
+        elif (line.get('section') or group != 'Сопутствующие работы'
+              or not name.startswith(('Мобилизация комплекса ', 'Работа одного комплекта спецтехники '))):
+            continue
+
+        def competes(other, buildings):
+            return (links._text(other['name']).casefold() == links._text(name).casefold()
+                    and (not buildings or not scope or not scope.isdisjoint(buildings)))
+
+        if (sum(competes(other, other['buildings']) for other in positions) != 1
+                or sum(competes(other, links.buildings(other.get('section'))) for other in lines) != 1):
+            continue
+        segments = links.dated_segments(line)
+        if not segments or plan._daily_share(line, segments, segments[-1][1], None) != 1:
+            continue
+        item.update(status='proposed', lines=links.linked([line]), suggested=[],
+                    reason='Совпадают работа, объект, единица и объём по дням одной редакции.')
+        occupied.add(code)
+    import developaid_contract_pile_review as pile_review
+    pile_review.annotate(positions, estimate["positions"], chart)
+    result.update(links.summary(positions, chart))
 
 
 def _proposal(record: dict, estimate: dict, schedule: dict | None) -> dict:
@@ -1075,6 +1299,22 @@ def listing(project: str, contract_id: str, cut: str = "", acts: dict | None = N
         return _listing(project, contract_id, cut, acts)
 
 
+def _project_for_links(every, folders, cut, estimate_previews=None, *, project=None):
+    import developaid_contract_gpr as gpr
+    history = sorted(gpr.visible_history(folders, cut),
+                     key=lambda event: (event['recorded_at'], event['event_id']))
+    active = [r for r in every if not r.get("removed_at")]
+    records = gpr.project_records(gpr.adopted_records(active, history, project, folders), history)
+    from developaid_contract_withdrawal import amended_scope, original_scope
+    if any(r.get('agreement') and r.get('pages') == 1 and not r.get('estimates') for r in records):
+        original_scope(records, folders, cut, price.resolve(records, cut) or {})
+    if any(r.get('agreement') and r.get('pages') == 2 and (r.get('terms') or {}).get('changes_deadline') for r in records):
+        replaced = amended_scope(records, folders, cut, price.resolve(records, cut))
+        if replaced and estimate_previews is not None:
+            estimate_previews[:] = [v for v in estimate_previews if v['source']['sha256'] != replaced]
+    return records
+
+
 def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = None) -> dict:
     """Every document in the card with its links, the accumulated plan and fact on `cut` and the removed files.
 
@@ -1098,17 +1338,10 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         start_condition_previews = relative_start.previews(every)
     except (estimate_discovery.DiscoveryProblem, gpr.ReadObservationProblem, relative_start.ConditionProblem) as exc:
         raise _EstimateDiscoveryProblem(str(exc)) from None
-    import developaid_contract_gpr as gpr
-    history = sorted((event for folder in folders for event in gpr.events(folder)),
-                     key=lambda event: (event['recorded_at'], event['event_id']))
-    records = gpr.project_records([r for r in every if not r.get("removed_at")], history)
-    from developaid_contract_withdrawal import amended_scope, original_scope
-    if any(r.get('agreement') and r.get('pages') == 1 and not r.get('estimates') for r in records):
-        original_scope(records, folders, cut, price.resolve(records, cut) or {})
-    if any(r.get('agreement') and r.get('pages') == 2 and (r.get('terms') or {}).get('changes_deadline') for r in records):
-        replaced = amended_scope(records, folders, cut, price.resolve(records, cut))
-        if replaced:
-            estimate_previews = [v for v in estimate_previews if v['source']['sha256'] != replaced]
+    records = _project_for_links(every, folders, cut, estimate_previews, project=project)
+    if gpr_read_previews:
+        remaining = {r['sha256'] for r in records if gpr.READ_OBSERVATION in r}
+        gpr_read_previews = [v for v in gpr_read_previews if v['source']['sha256'] in remaining]
     # Display notes below normalize old warning containers. Diagnose only the
     # retained list, before a malformed mapping can become a list of its keys.
     scan_table_limitation = _scan_table_limitation(records)
@@ -1121,8 +1354,37 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         'sha256': r.get('sha256'), 'filename': r.get('filename'),
         'reason': 'скан, значения не подтверждены'}
         for r in records if awaits_confirmation(r) and r.get('act'))
+    from developaid_contract_termination_hint import accepted_hint
+    hints = {r['sha256']: accepted_hint(r) for r in records if (r.get('scan') or {}).get('kind') == 'termination'}
+    import developaid_contract_spreadsheet_acts as sheets
+    import developaid_contract_identity_store as namespace
+    compare_budget = 2
     for record in records:
+        if record.get('scan') is not None:
+            try:
+                needed = _requires_selected_refresh(record, True)
+            except ContractFilesProblem:
+                needed = False
+            record['scan_body_refresh'] = {'raw_id': _document_folder(project, contract_id, record['sha256'], acts).name,
+                'document_sha256': record['sha256'], 'needed': needed,
+                'can_retry': not needed and (record.get('scan_body') or {}).get('reader_version') == scan.BODY_VERSION
+                    and bool((record.get('scan_body') or {}).get('errors'))}
         notes = _scan_notes(record) if record.get("scan") else []
+        suspect = sheets.distant_cost_row(record)
+        if suspect:
+            message = None
+            if compare_budget:
+                compare_budget -= 1
+                try:
+                    sha = record['sha256']
+                    if re.fullmatch(r'[0-9a-f]{64}', sha):
+                        folder = next(f for f in folders if (f/(sha+'.json')).exists())
+                        raw = namespace.read_bytes(folder/(sha+original_suffix(record)), MAX_BYTES)
+                        message = sheets.compare_retained_cost(record, raw)
+                except (ValueError, OSError, StopIteration, KeyError, IndexError, TypeError):
+                    pass
+            notes.append(message or 'Проверьте сумму КС-2 в оригинале. Графы объёма и стоимости '
+                         'разнесены, принадлежность суммы текущему акту не подтверждена.')
         if not record.get("contract"):
             notes.append("Номер договора в документе не прочитан: документ привязан к договору по выбору "
                          "в карточке.")
@@ -1148,6 +1410,7 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     chosen = {key: value for candidate in reversed(folders) for key, value in _choices(candidate).items()}
     for record, _, estimate, schedule in _in_force(counted):
         result = choices.apply(_proposal(record, estimate, schedule), chosen, schedule and schedule["schedule"])
+        _daily_exact_links(record, estimate, schedule, result, chosen)
         estimate["links"] = {**result, "schedule": schedule["title"] if schedule else "",
                              "schedule_sha256": schedule["sha256"] if schedule else ""}
     removed = [{"sha256": r["sha256"], "filename": r.get("filename", ""), "title": r["title"],
@@ -1165,6 +1428,9 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         closed = closures[0]
         result['control']['termination'] = dict(date=closed['scan']['termination_date'],
                                                 sha256=closed['sha256'], contract=closed['contract'])
+        hint = hints.get(closed['sha256'])
+        if hint:
+            result['control']['termination']['accepted_hint'] = hint
     if not closures:
         from developaid_contract_withdrawal import completion_review
         completion = completion_review(records, folders, planned, cut)
@@ -1183,11 +1449,42 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     for record in records:
         if record.get('schedule_withdrawal'):
             result['gpr']['withdrawal_sources'] = [record['schedule_withdrawal']['source'], record['sha256']]
+    if gpr_read_previews and (offer := gpr.read_offer(every, folders, cut)):
+        result['gpr']['read_confirmation'] = {
+            'source': gpr.source_key(offer), 'filename': offer['filename'], 'can_activate': True,
+            'title': 'Повторно прочитанный календарный ГПР. Сверьте даты и подпись в PDF.'}
     result['gpr']['read_observations'] = gpr_read_previews
+    if reference := _weekly_material_reference(gpr_read_previews, folders, cut):
+        result['gpr']['weekly_material_reference'] = reference
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
+    import developaid_contract_scan_quotes as scan_quotes
+    try:
+        result['scan_source_quotes'] = scan_quotes.previews(records)
+    except scan_quotes.QuoteProblem as exc:
+        # A broken optional text observation cannot suppress the financial card.
+        result['scan_source_quotes'] = []
+        result['scan_source_quote_error'] = str(exc)
+    import developaid_contract_scan_table_observations as scan_tables
+    try:
+        result['scan_table_observations'] = scan_tables.previews(records)
+    except scan_tables.TableLimit:
+        result['scan_table_observations'] = []
+        result['scan_table_observation_error'] = ('Объём сохранённых таблиц скана превышает предел одного просмотра. '
+            'Исходные данные сохранены; расчёт не изменён.')
+    except scan_tables.TableProblem:
+        result['scan_table_observations'] = []
+        result['scan_table_observation_error'] = 'Предложение разбора таблицы скана не подтверждено. Расчёт не изменён.'
+    import developaid_contract_scan_rds_review as scan_rds_review
+    result[scan_rds_review.KEY] = scan_rds_review.prepare(records)
+    if gpr_read_previews and estimate_previews:
+        from developaid_contract_lift_review import preview as lift_preview
+        if lift_rows := lift_preview(result, folders):
+            result['gpr']['lift_review'] = lift_rows
     from developaid_contract_physical_audit import performed_positions
+    from developaid_contract_hvac_review import add_hints
+    add_hints(result, every, chosen)
     count = performed_positions(result, cut)
     if count:
         result['control']['performed_positions'] = count
@@ -1199,13 +1496,13 @@ def _scan_table_limitation(records: list[dict]) -> dict | None:
     sources = [{"sha256": record["sha256"], "filename": record.get("filename", "")}
                for record in records if not record.get("removed_at")
                and isinstance(record.get("warnings"), list)
-               and scan.TABLES_NOT_READ in record["warnings"]
+               and any(warning in record["warnings"] for warning in (scan.TABLES_NOT_READ, scan.TABLES_UNAPPLIED))
                and isinstance(record.get("sha256"), str)
                and re.fullmatch(r"[0-9a-f]{64}", record["sha256"])]
     if not sources:
         return None
     return {"code": "TABLES_NOT_READ", "count": len(sources),
-            "reason": scan.TABLES_NOT_READ, "sources": sources}
+            "reason": scan.TABLES_UNAPPLIED, "sources": sources}
 
 
 _SCAN_FIELDS = (("contract", "number", "номер договора"), ("contract", "date", "дата договора"),
@@ -1496,6 +1793,61 @@ def save_links(project: str, contract_id: str, sha256: str, estimate: int, picke
             raise ContractFilesProblem("Расчёт не найден среди документов карточки: обновите карточку.")
         record, current, schedule = found
         positions = _proposal(record, current, schedule)["positions"]
+        stored, now = _choices(folder), _now()
+        for choice in picked:
+            index = choice.get("index")
+            if not isinstance(index, int) or not 0 <= index < len(positions):
+                raise ContractFilesProblem("Позиция не найдена в расчёте: обновите карточку.")
+            item = positions[index]
+            if clear:
+                stored[item['key']] = None  # An explicit clear masks lower-priority source folders.
+                continue
+            try:
+                stored[item["key"]] = choices.decide(item, schedule and schedule["schedule"], choice.get("lines"),
+                                                     choice.get("shares"), now)
+            except choices.LinkChoiceProblem as exc:
+                raise ContractFilesProblem(str(exc)) from None
+        _json(folder / CHOICES, {"version": 1, "choices": stored})
+    return listing(project, contract_id, cut, acts)
+
+
+@after_source_write(project_position=0, project_keyword='project')
+def save_editor_links(project: str, contract_id: str, sha256: str, estimate: int, picked: list[dict],
+               clear: bool = False, cut: str = "", acts: dict | None = None, *,
+               expected_schedule: str | None = None) -> dict:
+    """Validate against the projected schedule displayed at the editor cut under the card lock."""
+    source_folder = _document_folder(project, contract_id, sha256, acts)
+    if not (source_folder / (sha256+'.json')).is_file():
+        # No documents, no card folder: an id without a card does not get an empty folder.
+        raise ContractFilesProblem("Расчёт не найден среди документов карточки: обновите карточку.")
+    # Choices belong to the visible card/position, not to the PDF's physical
+    # folder. This primary overlay can also suppress inherited source choices.
+    folder = _directory(project, contract_id)
+    with _locked(folder):
+        import developaid_contract_gpr as gpr
+        folders = _folders(project, contract_id, acts)
+        cut = cut or dt.date.today().isoformat()
+        visible = _project_for_links(_all_records(folders, cut), folders, cut, project=project)
+        records = gpr.counted([r for r in visible if not awaits_confirmation(r)])
+        found = next(((record, current, schedule) for record, index, current, schedule in _in_force(records)
+                      if record["sha256"] == sha256 and index == estimate), None)
+        if found is None:
+            raise ContractFilesProblem("Расчёт не найден среди документов карточки: обновите карточку.")
+        record, current, schedule = found
+        actual = schedule['sha256'] if schedule else ''
+        if (expected_schedule is not None and actual != expected_schedule
+                or expected_schedule is None and schedule and schedule.get('gpr_pending')):
+            raise ContractFilesProblem('График изменился. Откройте карточку заново и проверьте выбранные строки.')
+        proposal = _proposal(record, current, schedule)
+        if schedule and schedule.get('gpr_choice_event_id') and any(
+                'daily_plan' in line for line in schedule['schedule']['lines']):
+            chosen = {key: value for candidate in reversed(folders) for key, value in _choices(candidate).items()}
+            overlay = choices.apply(copy.deepcopy(proposal), chosen, schedule["schedule"])
+            _daily_exact_links(record, current, schedule, overlay, chosen)
+            for index, item in enumerate(overlay['positions']):
+                if item['status'] == 'proposed':
+                    proposal['positions'][index] = item
+        positions = proposal['positions']
         stored, now = _choices(folder), _now()
         for choice in picked:
             index = choice.get("index")

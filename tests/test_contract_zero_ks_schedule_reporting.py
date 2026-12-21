@@ -201,3 +201,17 @@ def test_old_projection_fails_visible_calendar_bound_assertion(monkeypatch):
     sheet = workbook(cached, data_only=True)
     with pytest.raises(AssertionError):
         assert sheet['T7'].value == 28 and sheet['V7'].value == 28
+
+
+def test_float_residue_preserves_accepted_finish_and_real_remainder_keeps_forecast():
+    import math
+    cached = source_card(quantity=math.nextafter(179.45, 0))
+    row = first(cached)
+    assert row['forecast_kind'] == 'actual'
+    assert row['forecast_finish'] == '2026-10-26'
+    assert row['schedule_reporting']['finish']['kind'] == 'actual'
+    sheet = workbook(cached, data_only=True)
+    assert sheet['U7'].value.date().isoformat() == '2026-10-26'
+    assert sheet['V7'].value == -5
+    partial = first(source_card(quantity=179.449))
+    assert partial['forecast_kind'] == 'physical_remaining_forecast'
