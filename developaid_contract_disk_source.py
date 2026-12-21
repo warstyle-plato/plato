@@ -6,6 +6,7 @@ source removal, signature confirmation, or filename-based financial identity.
 from __future__ import annotations
 
 from developaid_reports_cache_events import after_source_write
+from contextvars import ContextVar
 import datetime as dt
 import hashlib
 import io
@@ -655,6 +656,11 @@ def _closed_periods(parsed, cut, row):
     return result
 
 
+# The native writer re-reads each original under the source lock. Give that
+# validation the request's effective date without changing the commit protocol.
+_apply_limit = ContextVar('ks6_apply_limit', default=None)
+
+
 def check_ks6(entry, raw, row, *, cut=None, preview_row=None):
     import developaid_monitor_ledgers as ledgers
     import developaid_monitor_contracts as contracts
@@ -671,7 +677,11 @@ def check_ks6(entry, raw, row, *, cut=None, preview_row=None):
                  bool(ledger.get('customer')) and contracts._party_norm(ledger.get('customer')) == contracts._party_norm(row.get('customer')) and
                  ledger.get('contract_date') == row.get('contract_date'),
                  'Реквизиты внутри КС-6а не совпадают с договором. Имя папки не подтверждает принадлежность файла.')
-    preview = _closed_periods(parsed, cut, preview_row or row) if cut and not common else None
+    checking_commit = cut is None
+    limit = _apply_limit.get() if checking_commit else cut
+    preview = None if common else _closed_periods(parsed, limit, preview_row or row)
+    if checking_commit and preview:
+        need(not preview.get('hold'), preview.get('hold'))
     return dict(kind='ks6', **({'period_preview': preview} if preview else {}), files=parsed['files'], ledgers=len(parsed['ledgers']), summary_contracts=len(parsed['summary_contracts']))
 
 
@@ -1094,10 +1104,7 @@ def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=No
             if entry['family'] in ('pdf', 'act_book'):
                 check_document(entry,raw,document_row(entry,row),project)
             else:
-                limit = min(staged['cut'], ns.day(taken_at) or staged['cut'])
-                proof = check_ks6(entry, raw, native_owner(row, execution=True), cut=limit)
-                hold = (proof.get('period_preview') or {}).get('hold')
-                need(not hold, hold)
+                check_ks6(entry,raw,native_owner(row,execution=True))
             pending.append((entry,raw,row))
         documents = [(entry,raw,row) for entry,raw,row in pending if entry['family'] in ('pdf', 'act_book')]
         books = [(entry,raw) for entry,raw,_ in pending if entry['family']=='ks6']
@@ -1150,7 +1157,26 @@ def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=No
             outcomes.extend(dict(id=entry['id'],filename=entry['filename'],status='imported',sha256=entry['sha256'],snapshot_id=snapshot['snapshot_id']) for entry,_ in books)
         except (ledgers.LedgerProblem,DiskSourceProblem) as exc:
             outcomes.extend(dict(id=entry['id'],filename=entry['filename'],status='review',reason=str(exc),sha256=entry['sha256']) for entry,_ in books)
-    history_ok = not any(e['family']=='ks6' for e in ready) or _ks_record(project, staged['catalog_revision'], outcomes)
     return dict(scope=staged['scope'],scope_notice=scope_notice(staged['scope']),entries=outcomes,review=[x for x in staged['entries'] if x['status'] != 'ready'],
-                notice='Обработаны только проверенные источники. Строки со статусом «Требует сверки» не применены. Подпись и редакция ГПР подтверждаются в карточке договора. Прежние версии сохранены.'
-                + ('' if history_ok else ' Результат не записан в журнал КС-6а.'))
+                notice='Обработаны только проверенные источники. Строки со статусом «Требует сверки» не применены. Подпись и редакция ГПР подтверждаются в карточке договора. Прежние версии сохранены.')
+
+
+def apply_checked(project, stage_token, *, taken_at='', row_provider=None, document_commit=None, book_commit=None):
+    """Bind the date to the verified stage, then journal only native outcomes."""
+    need(isinstance(stage_token, str) and HASH.fullmatch(stage_token), 'Номер проверки файлов неверен.')
+    with ns.locked(project):
+        staged = load(folder(project)/'stages'/(stage_token+'.json'))
+        need(staged.get('schema') == SCHEMA, 'Проверка выполнена прежней версией. Проверьте исходники заново.')
+        need(staged.get('project_scope') == ns.project_scope(project) and ns.digest(staged) == stage_token,
+             'Проверка исходников не подтверждена для этого проекта.')
+    cut = staged['cut']
+    token = _apply_limit.set(min(cut, ns.day(taken_at) or cut))
+    try:
+        result = apply(project, stage_token, taken_at=taken_at, row_provider=row_provider,
+                       document_commit=document_commit, book_commit=book_commit)
+    finally:
+        _apply_limit.reset(token)
+    if any(e['family'] == 'ks6' and e['status'] == 'ready' for e in staged['entries']):
+        if not _ks_record(project, staged['catalog_revision'], result['entries']):
+            result['notice'] += ' Результат не записан в журнал КС-6а.'
+    return result

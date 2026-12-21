@@ -878,7 +878,7 @@ def _monitor_cumulative_dispatch(operation: str, payload: dict, archive: bytes =
         try:
             function = {'disk-source-scan': disk_source.scan,
                         'disk-source-stage': disk_source.stage,
-                        'disk-source-apply': disk_source.apply}[operation]
+                        'disk-source-apply': disk_source.apply_checked}[operation]
             with disk_source.ns.namespace(payload['project']):
                 kwargs = {'row_provider': _monitor_contract_disk_rows}
                 if operation=='disk-source-apply':

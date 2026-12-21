@@ -404,7 +404,7 @@ def test_partial_ks_history_is_scoped_to_book_and_does_not_authorize_import(setu
     a,b,c = sorted(v['entries'], key=lambda e:e['contract_id'])
     checked = disk.stage('Fixture', v['revision'], [a['id'], c['id']], client=client)
     assert checked['counts'] == {'ready': 1, 'review': 1}
-    applied = disk.apply('Fixture', checked['stage_token'], taken_at='2026-11-25')
+    applied = disk.apply_checked('Fixture', checked['stage_token'], taken_at='2026-11-25')
     assert [r['id'] for r in applied['entries']] == [a['id']]
     second = scan()
     aa,bb,cc = sorted(second['entries'], key=lambda e:e['contract_id'])
@@ -441,11 +441,16 @@ def test_lifetime_closed_preview_does_not_import_future_or_allow_backdating(setu
     assert same['same_basis'] and same['difference'] == 200
     assert preview['through'] == '2025-12-31'
     with pytest.raises(disk.DiskSourceProblem):
-        disk.apply('Fixture', early['stage_token'], taken_at='2026-01-30')
+        disk.apply_checked('Fixture', early['stage_token'], taken_at='2026-01-30')
     ready = stage('2026-01-31')
     assert ready['entries'][0]['proof']['period_preview']['amount'] == 500
     with pytest.raises(disk.DiskSourceProblem, match='31.01.2026'):
+        disk.apply_checked('Fixture', ready['stage_token'], taken_at='2026-01-30')
+    assert not ledgers.list_snapshots('Fixture')
+    assert disk._apply_limit.get() is None
+    with pytest.raises(disk.DiskSourceProblem, match='Сверьте дату'):
         disk.apply('Fixture', ready['stage_token'], taken_at='2026-01-30')
     assert not ledgers.list_snapshots('Fixture')
-    disk.apply('Fixture', ready['stage_token'], taken_at='2026-01-31')
+    disk.apply_checked('Fixture', ready['stage_token'], taken_at='2026-01-31')
+    assert disk._apply_limit.get() is None
     assert ledgers.latest_snapshot('Fixture','2026-01-30') is None
