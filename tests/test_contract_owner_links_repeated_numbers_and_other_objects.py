@@ -165,3 +165,71 @@ def test_a_fixed_numbering_brings_the_choice_back_to_the_owner(card):
     assert fence["status"] != "confirmed" and fence["carry"].startswith(
         "Подтверждённая ранее связь не перенесена: в действующем графике нет строки 1.1, повтор «(ОГ-1) Ограждение "
         "балконов»")
+
+
+def test_repeated_code_explains_unique_building_but_leaves_choice_to_owner():
+    section = 'Раздел 1. Водоснабжение. Корпус 1'
+    pos = dict(number='1.1', name='Монтаж крана', unit='шт', section=section)
+    first = dict(code='1.1', name=pos['name'], section=section, page=2,
+                 start='2026-03-01', finish='2026-03-09', parent=None)
+    other = dict(first, printed='1.1', code='1.1, повтор', name='Другая работа',
+                 section='Раздел 1. Пожаротушение. Корпус 3')
+    def propose(second):
+        result = links.propose({'positions': [pos]}, {'lines': [first, second]}, agreement=True)
+        item, = result['positions']
+        assert item['status'] == 'review' and item['lines'] == []
+        return item
+    assert 'на стр. 2' in propose(other)['reason']
+    assert propose(other)['suggested'] == ['1.1']
+    for change in (dict(section=None), dict(section=section), dict(name=first['name']),
+                   dict(name='Другая работа Корпус 1')):
+        assert 'на стр. 2' not in propose(dict(other, **change))['reason']
+
+
+def test_editor_uses_unique_accepted_graph_from_same_amendment_even_when_uploaded_last():
+    old = dict(sha256='a'*64, contract=dict(number='A-1', date='2026-01-01'),
+               schedule=dict(lines=[dict(code='1.1', name='Старая строка')]))
+    estimate = dict(sha256='b'*64, agreement=dict(number='2', date='2026-02-01'),
+                    contract=old['contract'], estimates=[dict(positions=[])])
+    graph = dict(sha256='c'*64, agreement=estimate['agreement'], contract=old['contract'],
+                 gpr_status='accepted', schedule=dict(lines=[dict(code='1.1', name='Новая строка')]))
+
+    def selected(*charts):
+        return list(files._in_force([old, estimate, *charts]))[0][-1]
+
+    assert selected(graph) is graph
+    assert selected(graph, dict(graph, sha256='d'*64)) is old
+    for changes in (dict(gpr_status='pending_signed_confirmation'), dict(gpr_status='conflicting_edition'),
+                    dict(removed_at='2026-03-01'), dict(withdrawal_observed='2026-02-02'),
+                    dict(contract=dict(old['contract'], number='A-2')),
+                    dict(agreement=dict(estimate['agreement'], number='3')),
+                    dict(agreement=dict(estimate['agreement'], date='2026-02-02'))):
+        assert selected(dict(graph, **changes)) is old
+
+
+def test_stale_graph_cannot_write_a_choice_for_the_same_code(card):
+    path = files._directory(PROJECT, CONTRACT) / files.CHOICES
+    before = path.read_bytes() if path.exists() else None
+    with pytest.raises(files.ContractFilesProblem, match='График изменился'):
+        files.save_editor_links(PROJECT, CONTRACT, card, 0, [{'index': 0, 'lines': ['1.1']}],
+                         cut='2026-02-04', expected_schedule='f'*64)
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+def test_document_links_dispatch_checks_the_displayed_schedule(card, monkeypatch):
+    import main
+    import developaid_monitor_contracts as contracts
+
+    cut = '2026-02-04'
+    monkeypatch.setattr(contracts, 'build', lambda *a, **kw: {'rows': [dict(ROW)], 'cut': cut})
+    path = files._directory(PROJECT, CONTRACT) / files.CHOICES
+    current = next(d for d in files.listing(PROJECT, CONTRACT, cut)['documents'] if d['sha256'] == card)['estimates'][0]['links']['schedule_sha256']
+    payload = dict(project=PROJECT, contract_id=CONTRACT, cut=cut, sha256=card, estimate=0,
+                   clear=False, choices=[{'index': 0, 'lines': ['1.1, повтор']}])
+    rejected = main.core._monitor_cumulative_execute('document-links', dict(payload, schedule_sha256='f'*64))
+    assert not rejected['ok'] and 'График изменился' in rejected['detail']
+    assert not path.exists()
+    saved = main.core._monitor_cumulative_execute('document-links', dict(payload, schedule_sha256=current))
+    assert saved['ok'], saved.get('detail')
+    assert path.is_file()
+    assert _positions(saved) == _positions(files.listing(PROJECT, CONTRACT, cut))

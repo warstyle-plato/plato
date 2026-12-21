@@ -398,3 +398,443 @@ def test_disk_routes_by_sheet_and_preserves_original(setup, name):
         assert disk.apply('Fixture', staged['stage_token'])['entries'][0]['status'] == 'imported'
         original = hashlib.sha256(raw).hexdigest()+'.'+name.split('.')[-1]
         assert (files._directory('Fixture', ROW['id'])/original).read_bytes() == raw
+
+
+def combined_act(*, offset=0, reference='По договору', wrong=False, serial=None):
+    book = load_workbook(io.BytesIO(workbook(offset=offset)))
+    sheet = book.active
+    sheet.merge_cells(start_row=11, start_column=5+offset, end_row=11, end_column=7+offset)
+    sheet.cell(11, 8+offset, reference)
+    sheet.cell(12, 8+offset, 'кол-во')
+    sheet.cell(12, 9+offset, 'стоимость, руб.')
+    sheet.cell(13, 8+offset, 700)
+    sheet.cell(13, 9+offset, 90000)
+    sheet.cell(13, 1+offset).value = serial
+    if wrong:
+        sheet.cell(12, 7+offset).value = 'остаток'
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize('offset,reference', [(0,'По договору'), (2,'Сметный расчёт'), (0,'Сметный объём')])
+def test_act_uses_only_labelled_current_values_with_reference_columns(offset, reference):
+    raw = combined_act(offset=offset, reference=reference)
+    act = ks2.document('Combined.xlsx', raw)['act']
+    assert len(act['positions']) == 1
+    position = act['positions'][0]
+    assert position['number'] == '4.8' and position['quantity'] == 2
+    assert position['source']['row_basis'] == 'worksheet_row'
+    assert position['source']['row'] == 13
+    assert position['source']['cells']['quantity'] == ('G13' if offset else 'E13')
+    assert position['amount']['total'] == act['total'] == 200
+    assert not act['unread_positions']
+
+
+def test_combined_act_rejects_mislabeled_cost_and_retains_size_bound(monkeypatch):
+    with pytest.raises(ks2.KS2WorkbookProblem, match='графы'):
+        ks2.document('Combined.xlsx', combined_act(wrong=True))
+    monkeypatch.setattr(ks2, 'MAX_PREVIEW_BYTES', 300)
+    with pytest.raises(ks2.KS2WorkbookProblem, match='размер'):
+        ks2.document('Combined.xlsx', combined_act(serial=3))
+
+
+@pytest.mark.parametrize('quantity,cost', [(7,None), (None,0), (0,0)])
+def test_no_serial_preserves_incomplete_line_or_explicit_zero(quantity, cost):
+    book = load_workbook(io.BytesIO(combined_act()))
+    sheet = book.active
+    sheet.insert_rows(14)
+    for col, value in enumerate((None, '4.9', 'Дополнительная позиция', 'м', quantity, 100, cost), 1):
+        sheet.cell(14, col, value)
+    out = io.BytesIO()
+    book.save(out)
+    act = ks2.document('Combined.xlsx', out.getvalue())['act']
+    rows = act['positions'] if quantity == cost == 0 else act['unread_positions']
+    found = next(x for x in rows if x['number'] == '4.9')
+    assert found['source']['row'] == 14
+    if quantity == cost == 0:
+        assert found['quantity'] == found['amount']['total'] == 0
+
+
+def test_combined_group_without_serial_needs_numbered_child():
+    book = load_workbook(io.BytesIO(combined_act()))
+    sheet = book.active
+    sheet.insert_rows(13)
+    for col, value in enumerate((None, '4', 'Группа', None, 0, None, 0), 1):
+        sheet.cell(13, col, value)
+    for number, expected in [('4.8', 0), ('5.8', 1)]:
+        sheet['B14'] = number
+        out = io.BytesIO()
+        book.save(out)
+        act = ks2.document('Combined.xlsx', out.getvalue())['act']
+        assert len(act['unread_positions']) == expected
+        assert len(act['positions']) == 1
+
+
+def test_current_act_section_without_serial_disambiguates_identical_numbers():
+    import developaid_contract_fact as fact
+    book = load_workbook(io.BytesIO(combined_act()))
+    sheet = book.active
+    sheet.insert_rows(13)
+    for col, value in enumerate((None, '-', 'Раздел 2. Сети', None, 0, None, 0), 1):
+        sheet.cell(13, col, value)
+    out = io.BytesIO()
+    book.save(out)
+    act = ks2.document('Combined.xlsx', out.getvalue())['act']
+    p = act['positions'][0]
+    assert p['section'] == 'Раздел 2. Сети'
+    assert p['source']['current_act_group'] == 'E11'
+    row = {**p, 'act_section': p['section']}
+    wrong = {**p, 'section': 'Раздел 1. Сети'}
+    correct = {**p, 'unit': 'м.'}
+    estimates = [{'positions': [wrong, correct]}]
+    assert fact.match(row, estimates) == (0, 1, 'number')
+    for change in ({'unit': 'м2'}, {'act_section': ''}, {'name': 'Другая работа'}):
+        assert isinstance(fact.match({**row, **change}, estimates), str)
+    estimates[0]['positions'].append(correct)
+    assert isinstance(fact.match(row, estimates), str)
+    estimates[0]['positions'] = [correct]
+    estimates[0]['structure'] = [{**correct, 'source_only_unknown': True}]
+    assert isinstance(fact.match(row, estimates), str)
+
+
+@pytest.mark.parametrize('other', [None, 'Раздел 2. Другой корпус'])
+def test_combined_acts_never_inherit_section_from_another_act(other):
+    import developaid_contract_fact as fact
+    records = []
+    for n, section in enumerate(('Раздел 2. Сети', other), 1):
+        book = load_workbook(io.BytesIO(combined_act()))
+        sheet = book.active
+        sheet['D8'] = n
+        if section:
+            sheet.insert_rows(13)
+            sheet['C13'] = section
+        out = io.BytesIO()
+        book.save(out)
+        record = ks2.document('Combined.xlsx', out.getvalue())
+        record['sha256'] = hashlib.sha256(out.getvalue()).hexdigest()
+        records.append(record)
+    performed = acts.accumulated(records, '2026-03-01')
+    assert len(performed['positions']) == 2
+    inputs = fact.from_acts(performed)
+    assert len(inputs) == 2
+    target = [{'positions': [records[0]['act']['positions'][0]]}]
+    assert sum(isinstance(fact.match(x, target), tuple) for x in inputs) == 1
+
+
+def test_blocked_book_can_show_separate_act_volumes_without_promoting_fact():
+    import copy
+    import developaid_contract_rds as rds
+    book = load_workbook(io.BytesIO(combined_act()))
+    sheet = book.active
+    sheet.insert_rows(13)
+    sheet['C13'] = 'Раздел 2. Сети'
+    out = io.BytesIO()
+    book.save(out)
+    record = ks2.document('Combined.xlsx', out.getvalue())
+    record['sha256'] = hashlib.sha256(out.getvalue()).hexdigest()
+    cut = '2026-03-01'
+    performed = acts.accumulated([record], cut)
+    fact = dict(cut=cut, source=None, source_incomplete=True, note='Проверьте выбор',
+                act_evidence=performed['evidence'])
+    listed = dict(fact=fact, performed=performed)
+    document = dict(sha256='a'*64, estimates=[dict(positions=record['act']['positions'])])
+    current = dict(estimate_sha256=document['sha256'], date='2026-01-01')
+    original = copy.deepcopy(listed)
+    def review():
+        return rds._act_volume_review(listed, current, document, cut)
+    item = review()[0]['items'][0]
+    assert (item['cell'], item['quantity'], item['review']) == ('E14', 2, '')
+    assert listed == original
+    fact['source'] = 'ks6a'
+    assert review() is None
+    fact['source'] = None
+    current['date'] = '2026-01-10'
+    assert review() is None
+    current['date'] = '2026-01-01'
+    part = performed['positions'][0]['parts'][0]
+    for bad_cell in ('E15', 'F14'):
+        part['source']['cells']['quantity'] = bad_cell
+        assert review() is None
+    part['source']['cells']['quantity'] = 'E14'
+    performed['positions'][0]['parts'].append(copy.deepcopy(part))
+    assert review() is None
+
+
+def _variant_header(*, wide=False, extra=None, label='позиции по расчёту'):
+    book = load_workbook(io.BytesIO(workbook()))
+    sheet = book.active
+    if wide:
+        sheet.unmerge_cells('D11:D12')
+        sheet.move_range('E11:G15', cols=1)
+        sheet.merge_cells('D11:E12')
+        sheet.merge_cells('F11:H11')
+        sheet['K12'] = 'исправлена нумерация по порядку'
+        sheet['E13'] = extra
+        sheet['C16'], sheet['E16'] = 'ДАВАЛЬЧЕСКИЙ МАТЕРИАЛ', 'Кол-во'
+        sheet['E17'] = 999
+    else:
+        sheet.merge_cells('E11:G11')
+        sheet['B12'] = label
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize('wide', [False, True])
+def test_printed_estimate_and_wide_unit_headers_keep_actual_cells(wide):
+    act = ks2.document('Act.xlsx', _variant_header(wide=wide))['act']
+    position, = act['positions']
+    assert position['number'] == '4.8' and position['quantity'] == 2
+    assert position['unit'] == 'м' and position['amount']['total'] == act['total'] == 200
+    assert not act['unread_positions']
+    source = position['source']
+    assert source['headers']['unit'] == ['D11']
+    assert source['headers']['number'] == ['B12']
+    assert source['cells']['quantity'] == ('F13' if wide else 'E13')
+    assert 'current_act_group' not in source
+
+
+def test_new_header_variants_do_not_guess_extra_values_or_reference_numbers():
+    with pytest.raises(ks2.KS2WorkbookProblem, match='вне подтверждённых'):
+        ks2.document('Act.xlsx', _variant_header(wide=True, extra=7))
+    with pytest.raises(ks2.KS2WorkbookProblem, match='не распознаны'):
+        ks2.document('Act.xlsx', _variant_header(label='позиции по накладной'))
+
+
+@pytest.mark.parametrize('subtotal,amount', [('Итого по разделу', 200), ('Итого', None)])
+def test_wide_unit_conflict_after_subtotal_blocks_the_act(subtotal, amount):
+    book = load_workbook(io.BytesIO(_variant_header(wide=True)))
+    sheet = book.active
+    sheet.insert_rows(14, 2)
+    sheet['A14'], sheet['H14'] = subtotal, amount
+    for col, value in enumerate((10, '4.9', 'Монтаж трубы', 'м', 'шт', 3, 10, 30), 1):
+        sheet.cell(15, col, value)
+    sheet['H16'] = 230
+    out = io.BytesIO()
+    book.save(out)
+    with pytest.raises(ks2.KS2WorkbookProblem, match='вне подтверждённых'):
+        ks2.document('Act.xlsx', out.getvalue())
+
+
+def test_compact_preview_keeps_all_evidence_at_the_exact_utf8_limit(monkeypatch):
+    raw = combined_act()
+    preview = ks2.read('Акт.xlsx', raw)
+    encoded = json.dumps(preview, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+    assert len(encoded) < len(json.dumps(preview, ensure_ascii=False).encode())
+    monkeypatch.setattr(ks2, 'MAX_PREVIEW_BYTES', len(encoded))
+    assert ks2.read('Акт.xlsx', raw) == preview
+    monkeypatch.setattr(ks2, 'MAX_PREVIEW_BYTES', len(encoded)-1)
+    with pytest.raises(ks2.KS2WorkbookProblem, match='размер'):
+        ks2.read('Акт.xlsx', raw)
+
+
+@pytest.mark.parametrize('unit,ending', [('п.м.', ''), ('пог. м', ' - - -'), ('п.м.', ' - - -')])
+def test_combined_linear_metres_preserve_building_and_unique_section(unit, ending):
+    import developaid_contract_fact as fact
+    heading = 'Раздел 3. Сети. Корпус 2'
+    row = dict(number='3.2', name='Монтаж трубы', unit=unit, act_section=heading,
+               source=dict(current_act_group='E11', sheet='Акт'))
+    target = dict(number='3.2', name='Монтаж трубы', unit='пог. м', section=heading+ending)
+    other = dict(target, section='Раздел 3. Сети. Корпус 1'+ending)
+    def match(*positions):
+        return fact.match(row, [dict(positions=positions)])
+    assert match(other, target) == (0, 1, 'number')
+    assert isinstance(match(other), str)
+    assert isinstance(match(target, dict(target, section=heading)), str)
+    for change in (dict(section=heading+' - - 0'), dict(unit='100 пог. м'),
+                   dict(unit='п.м./ч'), dict(name='Монтаж арматуры'), dict(number='3.3')):
+        assert isinstance(match(dict(target, **change)), str)
+
+
+@pytest.mark.parametrize('form', ['ответственностью', 'отвественностью'])
+def test_spreadsheet_two_explicit_contractor_names_must_both_match(form):
+    value = f'Общество с ограниченной {form} "Учебный подрядчик" (ООО «Учебный подрядчик»)'
+    record = ks2.document('КС-2.xlsx', workbook(contractor=value))
+    ks2.require_identity(record, ROW)
+    assert record['spreadsheet_identity']['contractor'] == value
+    for wrong in (dict(ROW, contract_date='2026-01-03'), dict(ROW, customer='ООО «Другой»'),
+                  dict(ROW, contract='B-12'), dict(ROW, contractor='ООО «Иной»')):
+        with pytest.raises(ks2.KS2WorkbookProblem):
+            ks2.require_identity(record, wrong)
+    for conflict in (value.replace('"Учебный подрядчик"', '"Иной"'),
+                     value.replace('«Учебный подрядчик»', '«Иной»'), value + ' / филиал'):
+        other = ks2.document('КС-2.xlsx', workbook(contractor=conflict))
+        with pytest.raises(ks2.KS2WorkbookProblem):
+            ks2.require_identity(other, ROW)
+
+
+def _split_book(broken=None):
+    book = load_workbook(io.BytesIO(workbook()))
+    sheet = book.active
+    for col, title in enumerate(('Кол-во материалов', 'Кол-во СМР',
+            'Цена материалов за ед. изм., с НДС, руб.', 'Цена СМР за ед. изм., с НДС, руб.',
+            'Стоимость материалов, с НДС, руб.', 'Стоимость СМР, с НДС, руб.',
+            'Общая стоимость, с НДС, руб.'), 5):
+        sheet.cell(11, col).value = title
+        sheet.merge_cells(start_row=11, end_row=12, start_column=col, end_column=col)
+    sheet['L11'] = 'Сметный расчет'
+    sheet.merge_cells('L11:R11')
+    for col, text in enumerate(('Кол-во', 'Цена материалов', 'Цена СМР', 'Цена',
+                                'Стоимость материалов', 'Стоимость СМР', 'Общая стоимость'), 12):
+        sheet.cell(12, col).value = text
+    for col, val in enumerate((3, 2, 20, 70, 60, 140, 200, 30, 20, 70, 90, 600, 2100, 2700), 5):
+        sheet.cell(13, col).value = val
+    sheet['G14'], sheet['K14'], sheet['R14'], sheet['S14'] = None, 200, 2700, 2500
+    sheet['I14'], sheet['J14'] = 60, 140
+    if broken == 'merge':
+        sheet.unmerge_cells('L11:R11')
+    if broken == 'label':
+        sheet['K11'] = 'Остаток'
+    if broken == 'blank':
+        sheet['K14'] = None
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def test_split_work_act_never_uses_estimate_or_remaining_balance():
+    act = ks2.document('Combined.xlsx', _split_book())['act']
+    pos, = act['positions']
+    assert (pos['quantity_material'], pos['quantity']) == (3, 2)
+    assert pos['amount'] == dict(material=60, work=140, total=200)
+    assert pos['source']['cells']['money'] == ['G13', 'H13', 'I13', 'J13', 'K13']
+    assert act['total'] == act['table_total'] == 200
+    assert ks2.document('Combined.xlsx', _split_book('blank'))['act']['total'] is None
+
+
+@pytest.mark.parametrize('bad', ['merge', 'label'])
+def test_split_work_act_rejects_unclear_boundary(bad):
+    with pytest.raises(ks2.KS2WorkbookProblem):
+        ks2.document('Combined.xlsx', _split_book(bad))
+
+
+@pytest.mark.parametrize('label', ['Итого по странице', 'Всего работ:', 'Итого по акту'])
+def test_split_book_cannot_end_before_last_position(label):
+    book = load_workbook(io.BytesIO(_split_book()))
+    sheet = book.active
+    sheet.insert_rows(14, 2)
+    sheet['A14'], sheet['K14'] = label, 200
+    for col in range(1, 12):
+        sheet.cell(15, col).value = sheet.cell(13, col).value
+    sheet['A15'], sheet['K16'] = 10, 400
+    out = io.BytesIO()
+    book.save(out)
+    with pytest.raises(ks2.KS2WorkbookProblem):
+        ks2.document('Combined.xlsx', out.getvalue())
+
+
+@pytest.mark.parametrize('work,price,amount,basis', [
+    ('-', 100, 200, 'material'), (None, 100, 200, 'work'), (0, 100, 200, 'work'),
+    ('-', 100, 300, 'work'), ('-', 0, 200, 'work'),
+    ('-', 100, 200.01, 'material'), ('-', 100, 200.02, 'work'),
+])
+@pytest.mark.parametrize('title', ['Количество', 'Количество СМР', 'Кол-во работ', 'Количество по смете'])
+def test_single_quantity_with_explicit_material_cost_and_work_dashes(work, price, amount, basis, title):
+    book = load_workbook(io.BytesIO(workbook()))
+    sheet = book.active
+    sheet['E11'] = title
+    if title != 'Количество':
+        basis = 'work'
+    sheet.merge_cells('E11:E12')
+    for col, label in [(6, 'Стоимость ед. изм. с НДС, руб.'), (8, 'Стоимость всего с НДС, руб.')]:
+        sheet.cell(11, col).value = label
+        sheet.merge_cells(start_row=11, end_row=11, start_column=col, end_column=col+1)
+        sheet.cell(12, col).value = 'материалы, оборудование, инвентарь, (МТР)'
+        sheet.cell(12, col+1).value = 'СМР/ПНР'
+    sheet['F13'], sheet['G13'], sheet['H13'], sheet['I13'] = price, work, amount, work
+    sheet['G14'], sheet['H14'] = None, amount
+    out = io.BytesIO()
+    book.save(out)
+    act = ks2.document('delivery.xlsx', out.getvalue())['act']
+    pos, = act['positions']
+    assert pos['quantity_basis'] == basis and pos['quantity'] == 2
+    assert pos['quantity_material'] == (2 if basis == 'material' else None)
+    assert pos['amount']['total'] == amount
+
+
+def test_document_compacts_repeated_combined_source_without_losing_cells(monkeypatch):
+    book = load_workbook(io.BytesIO(combined_act(serial=9)))
+    sheet = book.active
+    sheet.insert_rows(14, 30)
+    for i in range(14, 44):
+        for col, v in enumerate((i, f'5.{i}', 'Тестовая труба', 'м', 0, 100, 0), 1):
+            sheet.cell(i, col, v)
+    out = io.BytesIO()
+    book.save(out)
+    name, raw = 'Combined.xlsx', out.getvalue()
+    full = ks2.read(name, raw)
+    original = ks2.document(name, raw)
+    compact = ks2._compact_preview(full)
+
+    def size(obj):
+        return len(json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode())
+
+    assert size(full) > size(compact) >= size(full) / 2
+    monkeypatch.setattr(ks2, 'MAX_PREVIEW_BYTES', size(compact))
+    with pytest.raises(ks2.KS2WorkbookProblem, match='размер'):
+        ks2.read(name, raw)
+    restored = ks2.document(name, raw)
+    assert restored == original
+    rows = restored['act']['positions']
+    assert len(rows) == 31 and rows[-1]['source']['cells']['quantity'] == 'E43'
+    rows[-1]['source']['headers']['quantity'].clear()
+    assert rows[0]['source']['headers']['quantity']
+    monkeypatch.setattr(ks2, 'MAX_PREVIEW_BYTES', size(compact)-1)
+    with pytest.raises(ks2.KS2WorkbookProblem, match='размер'):
+        ks2.document(name, raw)
+
+
+@pytest.mark.parametrize('variant', ['pair', 'blank', 'conflict', 'duplicate', 'other_column', 'formula'])
+def test_act_agreement_is_only_a_reference(variant):
+    book = load_workbook(io.BytesIO(workbook()))
+    sheet = book.worksheets[0]
+    sheet['B9'], sheet['B10'] = 'Дополнительное соглашение', 'Дата'
+    sheet['D9'], sheet['D10'] = 8, dt.datetime(2026, 1, 14)
+    if variant == 'blank':
+        sheet['D9'] = None
+    elif variant == 'conflict':
+        sheet['E9'] = 9
+    elif variant == 'duplicate':
+        sheet['A5'] = 'Дополнительное соглашение'
+    elif variant == 'other_column':
+        sheet['E10'], sheet['D10'] = sheet['D10'].value, None
+    elif variant == 'formula':
+        sheet['D9'] = '=4+4'
+    out = io.BytesIO()
+    book.save(out)
+    doc = ks2.document('act.xlsx', out.getvalue())
+    assert doc['agreement'] is None
+    assert doc['act']['number'] == '7'
+    expected = {'number': '8', 'date': '2026-01-14', 'cells': {'number': 'D9', 'date': 'D10'}}
+    assert doc['act'].get('agreement_reference') == (expected if variant == 'pair' else None)
+
+
+def test_retained_cost_review_only_in_card_with_verified_original(setup):
+    raw = _split_book()
+    saved = files.store('Fixture', ROW, 'Акт.xlsx', raw)
+    folder = files._directory('Fixture', ROW['id'])
+    path = folder / (saved['sha256']+'.json')
+    old = json.loads(path.read_bytes())
+    assert ks2.distant_cost_row(old) is None
+    act = old['act']
+    position, = act['positions']
+    source = position['source']
+    source.pop('current_act_group')
+    source['cells']['money'] = ['P13', 'Q13', 'R13']
+    position['amount']['total'] = act['total'] = act['table_total'] = 2700
+    metadata = json.dumps(old).encode()
+    path.write_bytes(metadata)
+    for _ in range(2):
+        view = files.listing('Fixture', ROW['id'], '2026-02-02')
+        item, = view['documents']
+        warning = item['warnings'][0]
+        assert all(token in warning for token in ('2 700,00 ₽', '200,00 ₽', 'R13', 'K13'))
+        assert item['act'] == act
+        assert path.read_bytes() == metadata
+    assert ks2.compare_retained_cost(old, raw+b'changed') is None
+    position['amount']['total'] = 200
+    assert ks2.compare_retained_cost(old, raw) is None
+    position['amount']['total'] = 2700
+    act['number'] = 'other'
+    assert ks2.compare_retained_cost(old, raw) is None

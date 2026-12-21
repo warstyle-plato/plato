@@ -413,3 +413,37 @@ def test_separate_work_and_material_columns_with_a_printed_total(split, printed)
     assert position['amount'] == dict(work=20, material=30, total=50)
     header[-1] = 'НДС'
     assert documents._act_layout([above, header]) == (1, None)
+
+
+@pytest.mark.parametrize('label,amount,expected', [
+    ('Всего работ:', '4 000,00', 4000), ('Всего работ:', '4 000,01', None),
+    ('Всего работ:', '4 00 0,00', None), ('Всего работ:', '', None),
+    ('Всего работ:', '4 000,00 1,00', None), ('Всего работ по разделу:', '4 000,00', None),
+])
+def test_separate_works_footer_requires_matching_positions(label, amount, expected):
+    from tests.test_contract_documents_are_read_from_their_tables import _page
+    import pymupdf
+    with pymupdf.open(stream=act_pdf(total=''), filetype='pdf') as pdf:
+        page = _page(pdf)
+        page.insert_text((290, 60), label, fontname='cyr')
+        if amount:
+            page.insert_text((480, 60), amount, fontname='cyr')
+        page.insert_text((290, 77), 'в том числе НДС (22%) 721,31', fontname='cyr')
+        assert documents.read(pdf.tobytes())['act']['total'] == expected
+
+
+@pytest.mark.parametrize('vat,extra', [
+    ('НДС 22% 880,00', 'Всего с НДС 4 880,00'),
+    ('в том числе НДС (22%) 721,31', 'Итого к оплате 4 880,00'),
+    ('в том числе НДС (22%) 880,00', ''),
+    ('', ''),
+])
+def test_separate_works_footer_rejects_exclusive_missing_or_conflicting_tax(vat, extra):
+    from tests.test_contract_documents_are_read_from_their_tables import _page
+    import pymupdf
+    with pymupdf.open(stream=act_pdf(total=''), filetype='pdf') as pdf:
+        page = _page(pdf)
+        for y, text in [(60, 'Всего работ: 4 000,00'), (77, vat), (94, extra)]:
+            if text:
+                page.insert_text((290, y), text, fontname='cyr')
+        assert documents.read(pdf.tobytes())['act']['total'] is None

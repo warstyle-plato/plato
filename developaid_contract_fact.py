@@ -111,6 +111,7 @@ def acts(row: dict | None) -> dict | None:
         dated_periods = [{**p,'source':statement_components.period_source(item,p)} for p in item.get('periods') or []]
         periods = dated_periods + [{**p,'source':statement_components.period_source(item,p)} for p in item.get('undated_periods') or []]
         item_basis = item.get('quantity_basis') if item.get('quantity_basis') in ('work', 'material') else 'work'
+        plan_evidence = _lifetime_plan(item)
         signatures = []
         for p in periods:
             basis = p.get('quantity_basis') if p.get('quantity_basis') in ('work', 'material') else item_basis
@@ -121,14 +122,14 @@ def acts(row: dict | None) -> dict | None:
                 p.get('material_quantity'), {'work': p.get('work_amount'),
                 'material': p.get('material_amount'), 'total': p.get('amount')},
                 p.get('source'), p.get('quantity_basis') or 'explicit_quantity'))
-        period_catalog.append({'item': index, 'number': item.get('position') or '',
+        period_catalog.append({**plan_evidence, **({'basis': item_basis} if plan_evidence else {}), 'item': index, 'number': item.get('position') or '',
             'name': item.get('name') or '', 'unit': item.get('unit') or '', 'signatures': signatures})
         for period in periods if not blocked(item) else []:
             if period.get("amount") is not None:
                 sums[period.get("label") or ""] = sums.get(period.get("label") or "", 0.0) + period["amount"]
         if blocked(item) or item.get("completed_quantity") is None and item_basis != 'material':
             # Periods named by an act only may still be dated by the act (developaid_contract_act_dates).
-            unread.append({"number": item.get("position") or "", "name": item.get("name") or "",
+            unread.append({**plan_evidence, "basis": item_basis, "number": item.get("position") or "", "name": item.get("name") or "",
                            "unit": item.get("unit") or "", "reason": (item.get('period_source_selection') or {}).get('reason') or item.get("quantity_basis") or "",
                            **({'period_source_selection': item['period_source_selection']} if blocked(item) else {}),
                            "source": item.get("source") or {}, "item": index,
@@ -143,7 +144,7 @@ def acts(row: dict | None) -> dict | None:
                                         "end": p.get("date_end"), "source": p.get("source") or {}}
                                        for p in periods]})
             continue
-        works.append({"item": index, "number": item.get("position") or "", "name": item.get("name") or "",
+        works.append({**plan_evidence, "item": index, "number": item.get("position") or "", "name": item.get("name") or "",
                       "unit": item.get("unit") or "", "plan_quantity": item.get("plan_quantity"),
                       "basis": item_basis})
         for period in dated_periods:
@@ -151,7 +152,7 @@ def acts(row: dict | None) -> dict | None:
             quantity = period.get('quantity')
             if period_basis == 'material' and quantity is None:
                 quantity = period.get('material_quantity')
-            observation = {**_annex_plan(item), "number": item.get("position") or "", "name": item.get("name") or "",
+            observation = {**plan_evidence, **_annex_plan(item), "number": item.get("position") or "", "name": item.get("name") or "",
                           "unit": item.get("unit") or "", "quantity": quantity,
                           "basis": period_basis,
                           'physical_quantity_basis':period.get('quantity_basis') or 'explicit_quantity',
@@ -177,7 +178,7 @@ def acts(row: dict | None) -> dict | None:
             'physical_groups': groups, 'source_positions':source_positions,
             'source_period_catalog': period_catalog,
             'physical_source_rows': [{key:item[key] for key in (
-                'position','name','unit','plan_quantity','source','snapshot_date',
+                'position','name','unit','plan_quantity','planned_amount','source','file_sha256','snapshot_date',
                 'reported_completed_quantity','completed_quantity','reported_material_quantity','material_quantity',
                 'period_year','period_scope','quantity_cut','future_periods_excluded','quantity_basis',
                 'reported_completed_amount','completed_amount','completed_amount_derivation',
@@ -297,11 +298,160 @@ def _separate_annex_match(act, estimates, candidates):
 
 def _linear_meter_pair(left, right):
     # Keep stored work identities and scaled/compound units unchanged.
+    # The history normalizer folds «п.м» into «м». Require the printed
+    # abbreviation here so plain metres don't become a new alias.
+    if {str(v or '').strip().casefold() for v in (left, right)} == {'п.м', 'пог. м'}:
+        return True
     return {_unit(left), _unit(right)} in ({'м.п', 'пог. м'}, {'м.п.', 'пог. м'}, {'п.м.', 'пог. м'})
 
 
 def _printed_unit_pair(left, right):
     return _linear_meter_pair(left, right) or {_unit(left), _unit(right)} == {'компл', 'компл.'}
+
+
+def _printed_model(value):
+    model = re.sub(r'([a-zа-я]{2,}-) +(?=\d)', r'\1', _printed_name(value))
+    # A line break can follow the hyphen in a standard's year or in
+    # a multipart equipment code. Preserve every digit and all separators.
+    model = re.sub(r'(\bгост [0-9]{3,6}-) +(?=[0-9]{2}(?:[0-9]{2})?\b)', r'\1', model)
+    model = re.sub(r'(\b[a-zа-я]{2,}-[a-zа-я]{2,}-[0-9]+(?:-[a-zа-я])? ?-) +'
+                   r'(?=[0-9]{2,3}-[a-zа-я]{2}-[0-9]+[хx][0-9]+-)', r'\1', model)
+    # Wrapped valve settings and three-part catalogue codes in equipment names.
+    model = re.sub(r'(\b[a-z]{2,5}[0-9]+-[a-z]{2,5}[0-9]+ [0-9]{1,2}-) +'
+                   r'(?=[0-9]{1,2} anglet[0-9]+\b)', r'\1', model)
+    model = re.sub(r'(\(без кмч\), [0-9]{2}-) +(?=[0-9]{2}-[0-9]{3}\b)', r'\1', model)
+    # Some combined sheets join the material noun to the PF grade. Require
+    # the complete printed grade, without dropping any suffix or colour.
+    return re.sub(r'^эмаль(?=пф-[0-9]{2,4}$)', 'эмаль ', model)
+
+
+def _repeated_pump_code(act, position):
+    """Require a complete first designation and an identical second one in the act."""
+    if (act.get('unit') != 'компл' or position.get('unit') != act['unit']
+            or position.get('quantity') != 1 or not (act.get('source') or {}).get('file_sha256')
+            or not statement_components.numeric(act.get('quantity')) or act['quantity'] != 0
+            or not statement_components.numeric(act.get('act_amount')) or act['act_amount'] != 0):
+        return False
+    amounts = act.get('amount_components') or {}
+    if (act.get('basis', 'work') != 'work' or not isinstance(amounts, dict)
+            or any(value is not None and (not statement_components.numeric(value) or value != 0)
+                   for value in (act.get('quantity_material'), *amounts.values()))):
+        return False
+    price = (act.get('unit_price') or {}).get('total')
+    if (not statement_components.numeric(price) or price <= 0
+            or (position.get('unit_price') or {}).get('total') != price):
+        return False
+    title = _printed_model(act['name'])
+    printed = _printed_model(position.get('name') or '')
+    if not printed.endswith('-') or not title.startswith(printed):
+        return False
+    match = re.fullmatch(
+        r'модульная насосная установка \(пожаротушение\) (co \d+ mvl \d+/sk)ffs'
+        r'(-j\d+-mb-x\d+-(?:pn\d+-)?r-cs) q=\d+(?:[.,]\d+)? м3/ч, h=\d+ м\. '
+        r'\(\d+ раб, \d+ рез\)(?: \d+квт)?, (\1-ffs\2), вило', title)
+    return bool(match and len(printed) >= match.start(3) + len(match[1] + '-ffs-')
+                and len(printed) < match.end(3))
+
+
+def _combined_act_match(act, estimates, numbered):
+    """Match the current part of a combined sheet, never a sibling with the same code."""
+    source = act.get('source') or {}
+    if not source.get('current_act_group') or not source.get('sheet'):
+        return None
+    section = _norm(act.get('act_section') or '')
+    if not section or not act.get('number') or not act.get('name') or not act.get('unit'):
+        return 'Для проверки позиции совмещённого акта не хватает раздела или реквизитов строки.'
+    def unit(value):
+        token = _unit(value)
+        return {'м.': 'м', 'т.': 'т', 'комп.': 'компл', 'компл.': 'компл'}.get(token, token)
+    def agrees(p):
+        # In a PDF section row the three blank cost columns can be
+        # printed as dashes. Keep all other text, including the building.
+        heading = _norm(p.get('section') or '')
+        section_matches = (section == heading or
+                           (section.startswith('раздел ') and heading == section + ' - - -'))
+        return (section_matches
+                and _printed_model(act['name']) == _printed_model(p.get('name') or '')
+                and (unit(act['unit']) == unit(p.get('unit') or '')
+                     or _linear_meter_pair(act['unit'], p.get('unit') or '')))
+    for estimate in estimates:
+        if any(s.get('source_only_unknown') and _code(s.get('number') or '') == _code(act['number'])
+               and _printed_model(s.get('name') or '') == _printed_model(act['name']) for s in estimate.get('structure') or []):
+            return 'В РДС есть строка без подтверждённой стоимости. Объём акта сохранён для сверки.'
+    if (_printed_model(act['name']).startswith('модульная насосная установка (пожаротушение)')
+            and any(_repeated_pump_code(act, estimates[e]['positions'][i]) for e, i in numbered)):
+        # Reject ambiguous rows even if only one printed price matches.
+        candidates = [(e, i) for e, i in numbered
+                      if _norm(estimates[e]['positions'][i].get('section') or '') in (section, section + ' - - -')]
+        if len(candidates) == 1 and not any(
+                row.get('source_only_unknown') and _code(row.get('number') or '') == _code(act['number'])
+                for estimate in estimates for row in estimate.get('structure') or []):
+            e, i = candidates[0]
+            if (_norm(estimates[e]['positions'][i].get('section') or '') == section
+                    and _repeated_pump_code(act, estimates[e]['positions'][i])):
+                return e, i, 'number'
+    found = [(e, i) for e, i in numbered if agrees(estimates[e]['positions'][i])]
+    if len(found) == 1:
+        return (*found[0], 'number')
+    return 'Нет единственного совпадения раздела, номера, названия и единицы строки КС-2 с РДС.'
+
+
+def _lifetime_plan(item):
+    if (item.get('period_scope') == 'construction_lifetime'
+            and statement_components._source_valid(statement_components.position_source(item)['source'])):
+        return {'lifetime_plan': (item.get('plan_quantity'), item.get('planned_amount'))}
+    return {}
+
+
+def statement_identity(item):
+    return {**_lifetime_plan(item), 'number': item.get('position') or '',
+            'name': item.get('name') or '', 'unit': item.get('unit') or '',
+            'basis': 'material' if item.get('quantity_basis') == 'material' else 'work'}
+
+
+def lifetime_unit_pair(left, right):
+    return {str(v).strip().casefold() for v in (left, right)} in (
+        {'м.', 'м'}, {'т.', 'т'}, {'комп.', 'компл.'}, {'комп.', 'компл'})
+
+
+def _lifetime_leaf(act, estimates, numbered):
+    """A repeated number can point to another section with a different printed unit."""
+    if len(numbered) > 1 and (not _norm(act.get('name') or '') or not _unit(act.get('unit') or '')):
+        return 'Для повторяющегося номера нужны название и единица измерения.'
+    plan = act.get('lifetime_plan')
+    if (not isinstance(plan, (tuple, list)) or len(plan) != 2 or len(estimates) != 1
+            or estimates[0].get('scope') != 'full' or not act.get('number') or not act.get('name')):
+        return None
+    name = _printed_model(act['name'])
+    if not name:
+        return None
+    estimate = estimates[0]
+    if any(p.get('source_only_unknown') and _code(p.get('number')) == _code(act['number'])
+           and _printed_model(p.get('name') or '') == name for p in estimate.get('structure') or []):
+        return 'Для этой строки КС-6а в РДС нет отдельной цены. Объём не перенесён на другую работу.'
+    if not numbered or not act.get('unit') or act.get('basis') != 'work':
+        return None
+    exact = [(e, i) for e, i in numbered if _printed_model(estimate['positions'][i]['name']) == name]
+    if not exact and len(numbered) == 1:
+        return None
+    if len(exact) != 1:
+        return 'Для повторяющегося номера нет единственного совпадения названия. Сверьте раздел КС-6а.'
+    e, i = exact[0]
+    p = estimate['positions'][i]
+    left, right = (str(v).strip().casefold() for v in (p['unit'], act['unit']))
+    alias = lifetime_unit_pair(left, right)
+    if not alias and _unit(left) == _unit(right) and _norm(p['name']) == _norm(act['name']):
+        return None
+    if not alias and _unit(left) != _unit(right):
+        if len(numbered) == 1:
+            return None
+        return 'Название работы совпало, единицы в КС-6а и РДС различаются. Сверьте раздел.'
+    qty, amount = plan
+    total = (p.get('amount') or {}).get('total')
+    if (all(type(v) in (int, float) and v > 0 for v in (qty, amount, p.get('quantity'), total))
+            and abs(qty - p['quantity']) <= 1e-6 and abs(amount - total) < .005):
+        return e, i, 'number'
+    return 'Для совпадающих номера и названия не подтверждены плановый объём и стоимость по РДС.'
 
 
 def match(act: dict, estimates: list[dict]):
@@ -311,8 +461,19 @@ def match(act: dict, estimates: list[dict]):
              for i, _ in enumerate(estimate.get("positions") or [])]
     position = lambda c: estimates[c[0]]["positions"][c[1]]
     numbered = [c for c in every if number and _code(position(c)["number"]) == number]
+    combined = _combined_act_match(act, estimates, numbered)
+    if combined is not None:
+        return combined
+    if 'lifetime_plan' in act:
+        leaf = _lifetime_leaf(act, estimates, numbered)
+        if leaf is not None:
+            return leaf
     same = [c for c in numbered if _unit(position(c)["unit"]) == unit]
     named = [c for c in every if _norm(position(c)["name"]) == name and _unit(position(c)["unit"]) == unit]
+    if (same and name and str(act['unit']).strip().casefold() == 'п.м'
+            and any(_norm(position(c)['name']) == name
+                    and _linear_meter_pair(position(c)['unit'], act['unit']) for c in numbered)):
+        return f"Несколько вариантов единицы для позиции № {number}. Уточните строку расчёта."
     if len(same) > 1:
         if not named and act.get('annex_plan'):
             exact = _separate_annex_match(act, estimates, same)
@@ -744,6 +905,7 @@ def from_acts(performed: dict | None) -> list[dict]:
             if part["quantity"] is None and not part.get('quantity_material'):
                 continue
             rows.append({"number": position["number"], "name": part["name"] or position["name"],
+                         **({'act_section': part.get('act_section')} if (part.get('source') or {}).get('current_act_group') else {}),
                          "unit": position["unit"], "quantity": part["quantity"], "act_amount": part["amount"],
                          "basis": part.get('basis') or position.get('basis') or 'work',
                          "quantity_material": part.get('quantity_material'),
@@ -799,15 +961,101 @@ def confirmation(performed: dict | None, found: dict | None, cut: str, reconcili
         issues.append(found['source_selection']['reason'])
     differs = bool(issues or reconciliation and (reconciliation['differs'] or reconciliation['only_ks2']
                                                  or reconciliation['only_ks6a']))
-    verified = bool(reconciliation and not differs and not found.get('unread')
+    review = (reconciliation or {}).get('zero_review', 0)
+    verified = bool(reconciliation and not review and not differs and not found.get('unread')
                     and not (performed or {}).get('excluded'))
     message = ('Загрузите КС-2' + (' № ' + ', '.join(missing) if missing else '') + ' для подтверждения.'
                if upload else 'КС-2 и КС-6а расходятся: проверьте сверку.' if differs else
+               f'Совпало по объёму работ — {reconciliation["same"]}. Отдельно проверяются нули КС-2 — {review}.' if review else
                'Объёмы работ по КС-6а совпадают с КС-2.' if verified else
                'КС-2 загружены; для подтверждения проверьте даты и позиции актов.')
     return {'state': 'pending' if upload else 'differs' if differs else 'confirmed' if verified else 'review',
             'expected_acts': sorted(expected), 'missing_acts': missing,
             'upload_required': upload, 'message': message, 'issues': issues}
+
+
+def _floor_conflicts(acts, periods, cut):
+    """Report one-to-one period evidence only. Never transfer quantities between floors."""
+    floors = re.compile(r'(?<![\w.,/–—-])([1-9]\d{0,2})\s+этажа?\b')
+    def index(rows, statement):
+        groups = {}
+        for row in rows:
+            start, end, qty = row.get('start'), row.get('end'), row.get('quantity')
+            if (not start or not end or not start <= end <= cut or row.get('preliminary')
+                    or row.get('basis') == 'material' or type(qty) not in (int, float)
+                    or not math.isfinite(qty) or qty <= 0 or not row.get('unit')):
+                continue
+            label = str(row.get('label') or '')
+            number = _period_act(label)
+            if statement and not number:
+                match = re.fullmatch(r'Выполнение\s+№\s*(\d+)\s*\((\d\d\.\d\d\.\d{4})\s*[-–]\s*(\d\d\.\d\d\.\d{4})\)', label, re.I)
+                if match and ['-'.join(d.split('.')[::-1]) for d in match.groups()[1:]] == [start, end]:
+                    number = match[1]
+            if number:
+                groups.setdefault((number, start, end, qty, _unit(row['unit'])), []).append(row)
+        return groups
+
+    left, right = index(acts, False), index(periods, True)
+    issues = []
+    for key, candidates in left.items():
+        if len(candidates) != 1 or len(right.get(key, ())) != 1:
+            continue
+        a, b = candidates[0], right[key][0]
+        if not _code(a.get('number')) or not _code(b.get('number')) or _code(a['number']) == _code(b['number']):
+            continue
+        names = [_norm(x.get('name') or '') for x in (a, b)]
+        # Only a single standalone floor following a work description.
+        # A trailing number in a range/list is not an individual floor.
+        if any(not re.fullmatch(r'[^0-9]*(?:[а-яё]{3}|\))\s+[1-9]\d{0,2}\s+этажа?\b.*', n)
+               or len(re.findall(r'\bэтаж[а-яё]*\b', n)) != 1 for n in names):
+            continue
+        matches = [floors.findall(n) for n in names]
+        if (any(len(m) != 1 for m in matches) or matches[0] == matches[1]
+                or floors.sub('#', names[0]) != floors.sub('#', names[1])):
+            continue
+        src = b.get('source') or {}
+        cell = src.get('quantity_cell')
+        if not src.get('sheet') or not re.fullmatch('[A-Z]{1,3}[1-9][0-9]{0,6}', str(cell or '')):
+            continue
+        issues.append(dict(act=key[0], quantity=key[3], unit=a['unit'], act_number=a['number'],
+                           statement_number=b['number'], act_floor=matches[0][0], statement_floor=matches[1][0],
+                           sheet=src['sheet'], cell=cell))
+    return issues
+
+
+def _zero_work_evidence(act, statement, cut):
+    """Explain a zero from the act half of a combined book without filling blank periods."""
+    source = act.get('source') or {}
+    origin = statement.get('source') or {}
+    if (not source.get('current_act_group') or source.get('uncached_formulas')
+            or act.get('preliminary') or not act.get('start') or not act.get('end')
+            or not act['start'] <= act['end'] <= cut or act.get('quantity') != 0
+            or act.get('act_amount') != 0 or (act.get('amount_components') or {}).get('work') != 0
+            or statement.get('quantity_cut') != cut or statement.get('completed_quantity') != 0
+            or statement.get('reported_completed_quantity') not in (None, 0)
+            or statement.get('future_periods_excluded') or statement.get('undated_periods')
+            or statement.get('period_source_selection') or statement.get('period_scope') != 'construction_lifetime'
+            or any(not source.get(k) or source[k] != origin.get(k) for k in ('file_sha256', 'sheet', 'row'))
+            or not act.get('unit') or not act.get('name') or act['name'] != statement.get('name')):
+        return None
+    periods = statement.get('periods') or []
+    ends = set()
+    for period in periods:
+        start, end = period.get('date_start'), period.get('date_end')
+        src = period.get('source') or {}
+        if (not start or not end or not start <= end <= cut or end in ends
+                or period.get('quantity') not in (None, 0) or period.get('amount_split') is not True
+                or period.get('work_amount') != 0 or src.get('origin_problem')
+                or any(src.get(k) != origin[k] for k in ('file_sha256', 'sheet', 'row'))):
+            return None
+        ends.add(end)
+    if not periods or max(ends) != act['end'] or not any(
+            p['date_start'] == act['start'] and p['date_end'] == act['end'] for p in periods):
+        return None
+    current = next(p for p in periods if p['date_end'] == act['end'])
+    if current.get('quantity') == 0:
+        return 'explicit_zero'
+    return 'materials_only' if any(p.get('material_quantity') for p in periods) else 'empty_periods'
 
 
 def reconcile(performed: dict | None, found: dict | None, cut: str) -> dict | None:
@@ -819,7 +1067,12 @@ def reconcile(performed: dict | None, found: dict | None, cut: str) -> dict | No
     if not (performed or {}).get("positions") or not ks6a:
         return None
     sums = {}
-    for side, rows in (("ks2", from_acts(performed)), ("ks6a", ks6a)):
+    acts = from_acts(performed)
+    by_key = {}
+    for statement in found.get('physical_source_rows') or []:
+        by_key.setdefault((_code(statement.get('position')), _unit(statement.get('unit'))), []).append(statement)
+    parts = {}
+    for side, rows in (("ks2", acts), ("ks6a", ks6a)):
         for row in rows:
             if row.get('basis') == 'material':
                 continue
@@ -828,15 +1081,27 @@ def reconcile(performed: dict | None, found: dict | None, cut: str) -> dict | No
                 continue  # A work without its number in the estimate is not the same work by its name alone.
             item = sums.setdefault(key, {"number": row["number"], "name": row["name"], "unit": row["unit"],
                                          "ks2": None, "ks6a": None})
+            if side == 'ks2':
+                parts.setdefault(key, []).append(row)
             item[side] = (item[side] or 0.0) + row["quantity"]
     rows = []
-    for item in sums.values():
+    review = 0
+    for key, item in sums.items():
+        if (item['ks2'] == 0 and item['ks6a'] is None and len(parts[key]) == 1
+                and len(by_key.get(key, [])) == 1):
+            evidence = _zero_work_evidence(parts[key][0], by_key[key][0], cut)
+            if evidence:
+                item['zero_review'] = evidence
+                review += 1
         both = item["ks2"] is not None and item["ks6a"] is not None
         item["same"] = both and abs(item["ks2"] - item["ks6a"]) <= max(_QUANTITY, abs(item["ks6a"]) * 1e-6)
         rows.append(item)
-    return {"rows": rows, "same": sum(1 for r in rows if r["same"]),
+    conflicts = _floor_conflicts(acts, ks6a, cut)
+    return {**({'floor_conflicts': conflicts} if conflicts else {}),
+            "rows": rows, "same": sum(1 for r in rows if r["same"]),
             "differs": sum(1 for r in rows if r["ks2"] is not None and r["ks6a"] is not None and not r["same"]),
-            "only_ks2": sum(1 for r in rows if r["ks6a"] is None),
+            **({'zero_review': review} if review else {}),
+            "only_ks2": sum(1 for r in rows if r["ks6a"] is None) - review,
             "only_ks6a": sum(1 for r in rows if r["ks2"] is None)}
 
 
@@ -934,6 +1199,7 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         result["before"] = {"start": current["start"], "count": 0, "amount": 0.0, "unpriced": 0}
     links_now = {p["key"]: p for e in current["estimates"] if e.get("scope") != "accepted"
                  for p in (e.get("links") or {}).get("positions") or []}
+    outside_items = set()
     lines, volumes, positions, dated_money = {}, {}, {}, []
     dated_known_money = []
     known_lines = {}
@@ -1088,6 +1354,8 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
                 _accumulate_money(result, money, 'total', 'known_total', components['known_total'])
             else:
                 result["outside"][place]["count"] += 1
+                if result['source'] == 'ks6a':
+                    outside_items.add(act.get('item'))
                 _accumulate_money(result['outside'][place], money, known_value=components['known_total'])
         if components['material_quantity'] or components['material_amount'] or (
                 components['reason'] and (_price(position, 'material') or act.get('basis') == 'material')):
@@ -1225,6 +1493,9 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
                         "last": last.get(code), "complete": complete(code) and not uncertain.get(code, {}).get('quantity_incomplete'),
                         **uncertain.get(code, {})}
                        for code in order if code in lines]
+    if material_projection.get('unread_empty_groups'):
+        result.setdefault('known_total', result['total'])
+        result['total'] = None
     if material_projection.get('undated_component_unknown'):
         result['known_total']=result.get('known_total',result['total'])
         result['total']=None
@@ -1237,6 +1508,8 @@ def build(editions: list[dict], in_force: str | None, found: dict | None, cut: s
         result['review'].append({'number':'','name':'Периоды КС-6а','reason':reason,
             'source_event_ids':material_projection.get('conflicting_ids') or []})
     result['component_gaps'] = list(dict.fromkeys(result['component_gaps']))
+    if outside_items and all(type(index) is int and index >= 0 for index in outside_items):
+        result['outside_ks6_items'] = len(outside_items)
     result["positions"] = list(positions.values())
     result['rds_positions'] = list(rds_positions.values())
     if result['source'] == 'ks6a':

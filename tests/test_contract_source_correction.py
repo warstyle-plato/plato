@@ -339,3 +339,44 @@ def test_revoked_source_roles_cannot_reactivate_through_new_strict_event(pair):
     assert row['logical_ownership']['decision_id']==strict['event_id']
     assert row['amount'] is None and row['completed'] is None
     assert contracts.raw_rows(view)==pair['before']['rows']
+
+
+def test_raw_history_upload_reseals_only_its_locked_family(pair, monkeypatch):
+    import main
+    import developaid_contract_files as files
+
+    confirm(pair)
+    owner = pair['old']
+    import developaid_contract_ownership as ownership
+    final_seals = []
+    check = ownership.ReadContext.check
+
+    def observe_seal(context, *args, **kwargs):
+        if kwargs.get('final') and calls:
+            final_seals.append(set(journal._HELD_NATIVE_LOCKS.get()))
+        return check(context, *args, **kwargs)
+
+    monkeypatch.setattr(ownership.ReadContext, 'check', observe_seal)
+    calls = []
+
+    def store_document(project, native_row, filename, data):
+        assert native_row['id'] == owner
+        folder = pair['root']/'contract_documents'/owner
+        folder.mkdir(parents=True, exist_ok=True)
+        with files._locked(folder):
+            (folder/('b'*64+'.json')).write_text(json.dumps({'sha256':'b'*64, 'filename':'source.pdf'}))
+        calls.append(set(journal._HELD_NATIVE_LOCKS.get()))
+        return {'sha256':'b'*64}
+
+    monkeypatch.setattr(files, 'store', store_document)
+    monkeypatch.setattr(files, 'listing', lambda project, target, cut, acts: {'contract_id':target, 'documents':[]})
+    payload = dict(project=PROJECT, cut=CUT, contract_id=owner, filename='source.pdf')
+    result = main.core._monitor_cumulative_execute('document-upload', payload, b'%PDF-1.4\nSynthetic')
+    assert result['ok'], result.get('detail')
+    assert result['contract_id'] == owner and 'source_correction' not in result
+    assert len(calls) == 1
+    assert final_seals and all(held == calls[0] for held in final_seals)
+    assert not journal._HELD_NATIVE_LOCKS.get()
+    assert '_raw_upload_locks' not in payload
+    for target in (pair['new'], pair['old']):
+        assert str(pair['root']/'contract_documents'/target/'.lock') in calls[0]

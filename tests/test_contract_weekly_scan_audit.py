@@ -56,3 +56,52 @@ def test_unrelated_scan_or_unknown_revision_never_reaches_ocr():
     card['documents'].append(estimate)
     with pytest.raises(ValueError, match='документы'):
         grid.audit(card, sample)
+
+
+def test_scope_and_internal_scan_links_survive_excel_round_trip():
+    import io
+    from openpyxl import load_workbook
+    position = dict(number='9.5.1', name='Кран', unit='шт', section='=1+1',
+                    group=dict(number='9.5', name='Арматура Т3 и Т4'))
+    estimate = dict(sha256='a'*64, estimates=[dict(positions=[position])])
+    row = dict(position, estimate=0, index=0, source_sha256='a'*64)
+    line = dict(code='9.5', days=14, start='2026-01-05', finish='2026-01-12')
+    scan = dict(pages=[dict(page=1, rows=[dict(line, code='8.1')]), dict(page=2, rows=[line])])
+    book = Workbook()
+    book.active.title = 'ГПР — скан'
+    rows = [row, dict(row, index=-1), dict(row, source_sha256='b'*64),
+            dict(row, name='Другой'), dict(row, number='9.7.1')]
+    _weekly_code_review(book, scan, rows, estimate)
+    stream = io.BytesIO()
+    book.save(stream)
+    sheet = load_workbook(stream).worksheets[-1]
+    assert sheet['J4'].value == '=1+1' and sheet['J4'].data_type == 's'
+    assert sheet['K4'].value == 'Арматура Т3 и Т4' and 'срок Т4' in sheet['I4'].value
+    assert sheet['L4'].hyperlink.location == "'ГПР — скан'!D5" and sheet['L4'].hyperlink.target is None
+    assert all(not sheet[f'{col}{i}'].value for i in range(5, 9) for col in 'JK')
+    assert sheet['L8'].hyperlink is None and not sheet['G8'].value
+
+
+def test_review_questions_keep_scopes_separate_and_unresolved_weeks_blank():
+    import io
+    from openpyxl import load_workbook
+    line = dict(code='9.5', days=14, start='2026-01-05', finish='2026-01-12')
+    scan = dict(pages=[dict(page=1, rows=[line])])
+    positions = [dict(number=n, name='=1+1', unit='шт', section=section,
+                      group=dict(number='9.5', name='Арматура Т3 и Т4'))
+                 for n, section in [('9.5.1', 'А'), ('9.5.2', 'А'), ('9.5.3', 'Б'), ('8.4', 'Б')]]
+    estimate = dict(sha256='a'*64, estimates=[dict(positions=positions)])
+    rows = [dict(p, estimate=0, index=i, source_sha256='a'*64) for i, p in enumerate(positions)]
+    before = copy.deepcopy(rows)
+    book = Workbook()
+    _weekly_code_review(book, scan, rows, estimate)
+    detail = book.worksheets[-1]
+    grid._review_questions(book, detail)
+    stream = io.BytesIO()
+    book.save(stream)
+    q = load_workbook(stream)['Вопросы ПТО']
+    assert q.max_row == 6 and q['A4'].value == '9.5.1, 9.5.2' and q['A5'].value == '9.5.3'
+    assert q['A5'].hyperlink.location == "'Сверка РДС с неделями'!A6"
+    assert 'Т4' in q['F4'].value and q['B6'].data_type == 's'
+    assert all(q[f'{col}6'].value is None for col in 'CDEG')
+    assert rows == before

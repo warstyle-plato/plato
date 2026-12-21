@@ -81,6 +81,17 @@ def test_final_act_qualifies_discrepancy_only_after_visible_approval(monkeypatch
     result = review(record)
     assert result['date'] == '2025-03-01' and result['source'] == record['sha256']
     assert '01.03.2025' in result['note']
+    price = '1 250 000 000 (Один миллион двести пятьдесят тысяч) рублей'
+    changed = dict(record, text=record['text'].replace('Замечания', price + ' Замечания'))
+    warning = review(changed)
+    assert '1 250 000 000' in warning['note'] and 'КС-3' in warning['note']
+    assert {**warning, 'note': result['note']} == result
+    assert not review(changed, cut='2025-03-02')
+    assert review(dict(changed, text=changed['text'].replace('1 250 000 000', '1 250 000'))) == result
+    assert review(dict(record, text=record['text'] + price)) == result
+    assert not withdrawal._act_price_warning('120 000 (аванс не уплачен) рублей')
+    assert not withdrawal._act_price_warning('1 000 (Одна тысяча) рублей')
+    assert '1 000,30' in withdrawal._act_price_warning('1 000,30 (Один миллион) рублей')
     assert not review(record, cut='2025-03-02')
     assert not review(record, start='2025-03-02')
     assert not review(record, dict(record, sha256='e'*64))

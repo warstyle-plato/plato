@@ -4,6 +4,7 @@ import base64
 import hashlib
 import re
 import subprocess
+import time
 
 import numpy as np
 from PIL import Image
@@ -20,7 +21,16 @@ def _lines(score, threshold):
             np.split(ids, np.flatnonzero(np.diff(ids) > 1) + 1) if len(group)]
 
 
-def _ocr(crops, alternate=False):
+def _timeout(seconds, deadline):
+    if deadline is None:
+        return seconds
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    return min(seconds, remaining)
+
+
+def _ocr(crops, alternate=False, deadline=None):
     # One line per source cell. A missing OCR line must never shift its neighbours.
     tile, height = 620, 80
     canvas = Image.new('L', (tile, height * len(crops)), 255)
@@ -37,7 +47,7 @@ def _ocr(crops, alternate=False):
     canvas.save(stream, format='PNG')
     proc = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'eng' if alternate else 'rus', '--psm', '6',
                            '-c', 'tessedit_create_tsv=1'],
-                          input=stream.getvalue(), stdout=subprocess.PIPE, check=True, timeout=30)
+                          input=stream.getvalue(), stdout=subprocess.PIPE, check=True, timeout=_timeout(30, deadline))
     texts = [''] * len(crops)
     for line in proc.stdout.decode().splitlines()[1:]:
         parts = line.split('\t')
@@ -48,12 +58,12 @@ def _ocr(crops, alternate=False):
     return texts
 
 
-def _single(crop, ratio):
+def _single(crop, ratio, deadline=None):
     image = Image.fromarray(crop)
     stream = io.BytesIO()
     image.resize((int(image.width*ratio), int(image.height*ratio))).save(stream, format='PNG')
     proc = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'rus', '--psm', '7'],
-                          input=stream.getvalue(), stdout=subprocess.PIPE, check=True, timeout=5)
+                          input=stream.getvalue(), stdout=subprocess.PIPE, check=True, timeout=_timeout(5, deadline))
     return proc.stdout.decode().strip()
 
 
@@ -62,7 +72,7 @@ def _code(text):
         return text.rstrip('.')
 
 
-def _weekly_table(page):
+def _weekly_table(page, deadline=None):
     """A4 weekly chart with vertical Monday labels, code and duration columns."""
     import datetime as dt
     import pymupdf
@@ -95,8 +105,8 @@ def _weekly_table(page):
     weeks = []
     for l, r in zip(xs, xs[1:]):
         token = np.rot90(a[ys[1]-83:ys[1]+1,l+6:r-6], -1)
-        label = _single(token, 2)
-        if not re.fullmatch(r'[0-9]{2}\.[0-9]{2}\.[0-9]{2}', label) or label != _single(token, 3):
+        label = _single(token, 2, deadline)
+        if not re.fullmatch(r'[0-9]{2}\.[0-9]{2}\.[0-9]{2}', label) or label != _single(token, 3, deadline):
             return
         try:
             day = dt.datetime.strptime(label, '%d.%m.%y').date()
@@ -120,7 +130,7 @@ def _weekly_table(page):
             im = Image.fromarray(crop)
             cells.append(np.pad(np.asarray(im.resize((im.width*2, im.height*2))),
                                 ((3,3),(8,8)), constant_values=255))
-        return _ocr(cells, True)
+        return _ocr(cells, True, deadline)
 
     codes = column(left+6, code_end-6, 4)
     durations = column(qty+5, first-5, 7)
@@ -174,17 +184,38 @@ def _weekly_marks(patches, days):
 
 
 
-def _weekly_code_review(book, scan, rows):
+def _source_scope(row, estimate):
+    """Only show a heading bound to the exact exported position."""
+    if not estimate or not row.get('source_sha256') or row['source_sha256'] != estimate.get('sha256'):
+        return None, None
+    e, i = row.get('estimate'), row.get('index')
+    tables = estimate.get('estimates') or []
+    if type(e) is not int or not 0 <= e < len(tables):
+        return None, None
+    positions = tables[e].get('positions') or []
+    if type(i) is not int or not 0 <= i < len(positions):
+        return None, None
+    position = positions[i]
+    if any(not row.get(k) or row[k] != position.get(k) for k in ('number', 'name', 'unit')):
+        return None, None
+    group = position.get('group') or {}
+    name = group.get('name') if group.get('number') == row['number'].rpartition('.')[0] else None
+    return position.get('section'), name
+
+
+def _weekly_code_review(book, scan, rows, estimate=None):
     """Compare literal codes in the exported selection only. Never assign a date."""
     if not scan or not rows:
         return
     by_code = {}
+    scan_row = 3
     for page in scan['pages']:
         for line in page['rows']:
             code = line.get('code')
             if not code or not line.get('days'):
                 return
-            by_code.setdefault(code, []).append((page['page'], line))
+            scan_row += 1
+            by_code.setdefault(code, []).append((page['page'], line, scan_row))
     if not by_code:
         return
     sheet = book.create_sheet('Сверка РДС с неделями')
@@ -194,17 +225,18 @@ def _weekly_code_review(book, scan, rows):
     sheet.merge_cells('A2:I2')
     sheet['A2'] = 'Указаны понедельники первой и последней недель. Они не задают сроки позиции и не участвуют в расчёте.'
     sheet.append(['№ РДС', 'Работа по РДС', 'Ед.', 'Объём РДС', 'Код ГПР', 'Стр. скана',
-                  'Первая неделя', 'Последняя неделя', 'Что проверить'])
-    for j, width in enumerate((13, 61, 10, 14, 14, 12, 16, 16, 42), 1):
+                  'Первая неделя', 'Последняя неделя', 'Что проверить', 'Раздел РДС', 'Группа РДС', 'Строка ГПР из скана'])
+    for j, width in enumerate((13, 61, 10, 14, 14, 12, 16, 16, 42, 42, 34, 30), 1):
         sheet.column_dimensions[get_column_letter(j)].width = width
     for row in rows:
+        section, group = _source_scope(row, estimate)
         number = str(row.get('number') or '').strip()
         parent = number.rpartition('.')[0]
         codes = [k for k in (number, parent) if k in by_code] if re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', number) else []
         matches = [item for k in codes for item in by_code[k]]
         code = page_no = start = end = None
         if len(matches) == 1:
-            page_no, line = matches[0]
+            page_no, line, target = matches[0]
             code = line['code']
             start, end = _date(line['start']), _date(line['finish'])
             note = ('Совпал номер. Совпадает ли работа?' if code == number else
@@ -213,10 +245,19 @@ def _weekly_code_review(book, scan, rows):
             note = 'Несколько совпадений. Уточните строку графика.'
         else:
             note = 'Код позиции или её раздела не найден. Укажите строку ГПР.'
+        if code == parent and code and group and 'Т3 и Т4' in group:
+            note = 'В РДС объединены Т3 и Т4. В строке ГПР указаны обе системы? Если только Т3, уточните срок Т4.'
+        elif code and section and not group:
+            note = 'Группа РДС не подтверждена. Сверьте работу и систему по скану.'
         sheet.append([number, row.get('name'), row.get('unit'), row.get('contract_quantity'),
-                      code, page_no, start, end, note])
+                      code, page_no, start, end, note, section, group, None])
+        if code and 'ГПР — скан' in book.sheetnames:
+            from openpyxl.worksheet.hyperlink import Hyperlink
+            link = sheet.cell(sheet.max_row, 12, f'ГПР {code} · открыть строку скана')
+            link.hyperlink = Hyperlink(ref=link.coordinate, location=f"'ГПР — скан'!D{target}")
+            link.font = Font(color='185B94', underline='single')
         i = sheet.max_row
-        sheet.row_dimensions[i].height = min(405, max(58, 16*(2+len(str(row.get('name') or ''))//48)))
+        sheet.row_dimensions[i].height = min(405, max(78, 16*(2+len(str(row.get('name') or ''))//48)))
         for cell in sheet[i]:
             if isinstance(cell.value, str):
                 cell.value = _text(cell.value)
@@ -231,7 +272,7 @@ def _weekly_code_review(book, scan, rows):
             cell.font = Font(bold=True, color='FFFFFF')
             cell.fill = PatternFill('solid', fgColor='173551' if i < 3 else '186B67')
             cell.alignment = Alignment(wrap_text=True, vertical='center')
-    sheet.auto_filter.ref = f'A3:I{sheet.max_row}'
+    sheet.auto_filter.ref = f'A3:L{sheet.max_row}'
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = 'landscape'
     sheet.page_setup.fitToWidth = 1
@@ -274,7 +315,7 @@ def _scan_sheet(book, scan):
             page.add_image(image, 'D'+str(n))
 
 
-def audit(card, pdf):
+def audit(card, pdf, *, deadline=None):
     """Only an exact retained single-page original against one identified amended estimate."""
     import pymupdf
     comparison = card.get('rds_comparison') or {}
@@ -293,16 +334,81 @@ def audit(card, pdf):
             or not estimate.get('estimates') or not (estimate.get('agreement') or {}).get('date')):
         raise ValueError('Проверьте основной договор и редакцию РДС.')
     with pymupdf.open(stream=pdf, filetype='pdf') as doc:
-        table = _weekly_table(doc[0]) if len(doc) == 1 else None
+        table = _weekly_table(doc[0], deadline) if len(doc) == 1 else None
     if not table:
         raise ValueError('Не подтверждены недельная шкала, коды или длительность.')
     scan = dict(filename=chart['filename'], sha256=sha, pages=[dict(page=1, rows=table['rows'])])
     book = Workbook()
     book.remove(book.active)
     _scan_sheet(book, scan)
-    _weekly_code_review(book, scan, comparison['rows'])
+    _weekly_code_review(book, scan, comparison['rows'], estimate)
     sheet = book.worksheets[-1]
-    sheet['A1'] = 'Скан без подтверждения. График и РДС по ДС от ' + estimate['agreement']['date'] + '. Проверьте применимость графика и состав работ на листе «ГПР — скан».'
+    sheet['A1'] = 'Сверка по номерам. ГПР из договора и РДС по ДС от ' + estimate['agreement']['date'] + '. Проверьте корпус, систему и состав работ на листе «ГПР — скан».'
     sheet['A1'].comment = Comment(comparison['estimate_sha256'], 'DevelopAid')
+    _review_questions(book, sheet)
     book.active = sheet
     return book
+
+
+def _review_questions(book, detail):
+    """Group related checks without treating a code as a confirmed match."""
+    from openpyxl.worksheet.hyperlink import Hyperlink
+    groups = {}
+    for i, row in enumerate(detail.iter_rows(min_row=4, values_only=True), 4):
+        number, _, _, _, code, _, first, last, note, section, group, _ = row
+        parent = str(number or '').rpartition('.')[0]
+        key = (section, group, code, first, last, note, parent if parent and section else i)
+        groups.setdefault(key, []).append((i, number, row[1]))
+    sheet = book.create_sheet('Вопросы ПТО')
+    sheet.freeze_panes = 'B4'
+    sheet.merge_cells('A1:G1')
+    sheet['A1'] = 'Сверка по номерам. Состав этапа проверьте по скану. Даты обозначают начало первой и последней недель.'
+    sheet.merge_cells('A2:G2')
+    sheet['A2'] = 'Нажмите на номера РДС, чтобы открыть первую позицию. Запишите ответ в жёлтой ячейке. Ответы не изменяют график в Мониторе.'
+    sheet.append(['Позиции РДС', 'Раздел и группа РДС', 'Код ГПР', 'Первая неделя',
+                  'Последняя неделя', 'Что проверить', 'Ответ ПТО'])
+    for col, width in enumerate((27, 39, 13, 16, 16, 43, 32), 1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+    for (section, group, code, first, last, note, _), positions in groups.items():
+        # Bound the size of a group so the entire list remains visible.
+        for offset in range(0, len(positions), 12):
+            part = positions[offset:offset+12]
+            numbers = ', '.join(str(n or '—') for _, n, _ in part)
+            scope = '\n'.join(x for x in (section, group) if x)
+            if not group and len(part) == 1:
+                scope = '\n'.join(filter(None, (scope, part[0][2])))
+            question = note
+            if code and group and 'Т3 и Т4' in group:
+                question = f'Включает ли этап {code} обе системы Т3 и Т4? Если нет, укажите отдельный этап и недели для Т4.'
+            elif code:
+                question = (f'Какие позиции входят в этап {code} в указанные недели? '
+                            'Для остальных укажите этап и недели.')
+            elif not first and not last:
+                question = 'Укажите лист, код этапа и недели для этих позиций. Если этапа нет, отметьте это в ответе.'
+            sheet.append([numbers, scope, code, first, last, question, None])
+            i = sheet.max_row
+            cell = sheet.cell(i, 1)
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{detail.title}'!A{part[0][0]}")
+            cell.font = Font(color='185B94', underline='single')
+            sheet.row_dimensions[i].height = min(405, max(96, 17*(2+max(len(numbers)//19, len(scope)//31))))
+            for cell in sheet[i]:
+                if isinstance(cell.value, str):
+                    cell.value = _text(cell.value)
+                    cell.data_type = 's'
+                if cell.column in (4, 5):
+                    cell.number_format = 'dd.mm.yyyy'
+                cell.alignment = Alignment(wrap_text=True, vertical='center')
+                cell.fill = PatternFill('solid', fgColor='FFF0C9' if cell.column == 7 else
+                                        'EDF5FA' if i % 2 else 'FFFFFF')
+    for i in (1, 2, 3):
+        sheet.row_dimensions[i].height = 36
+        for cell in sheet[i]:
+            cell.font = Font(bold=True, color='FFFFFF')
+            cell.fill = PatternFill('solid', fgColor='173551' if i < 3 else '186B67')
+            cell.alignment = Alignment(wrap_text=True, vertical='center')
+    sheet.auto_filter.ref = f'A3:G{sheet.max_row}'
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.orientation = 'landscape'
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_title_rows = '1:3'

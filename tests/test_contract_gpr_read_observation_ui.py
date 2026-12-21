@@ -26,6 +26,9 @@ def test_pending_gpr_is_literal_readonly_and_zero_is_not_unknown(width):
         page.evaluate('(item)=>document.querySelector("main").innerHTML=contractGprReadObservationsHtml([item])',item)
         page.locator('summary').click()
         assert 'ожидает проверки'in page.locator('summary').inner_text()
+        archived=page.evaluate('item=>contractGprReadObservationsHtml([item],true)',item)
+        assert 'для справки' in archived and 'ожидает проверки' not in archived
+        assert 'Действующий график' not in archived and 'не включены в план' in archived
         cells=page.locator('tbody td').all_inner_texts()
         assert cells==['1','1','<img src=x onerror=alert(1)>','—','0','—','—']
         assert page.locator('main script,main img,main button,main input').count()==0

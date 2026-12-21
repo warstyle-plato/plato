@@ -495,3 +495,63 @@ def test_old_zero_material_price_is_not_a_zero_supply_proof_for_new_material_sco
     assert measured['components']['work']['readiness']==0
     assert measured['components']['material']['readiness'] is None
     assert measured['total'] is None
+
+
+def _unread_with_empty_columns():
+    edition, row = case()
+    item = row['physical_items'][-1]
+    item['completed_quantity'] = None
+    item['periods'] = [{'source': dict(item['source'], quantity_cell='Z13'), 'label': ''}]
+    return edition, row
+
+
+def test_empty_unlabelled_columns_are_not_unidentified_events_or_confirmed_zero():
+    edition, row = _unread_with_empty_columns()
+    before = copy.deepcopy(row)
+    actual, _ = calculate(edition, row)
+    assert actual['statement_components']['unbound'] == 0
+    assert actual['unread'] and actual['rds_unread']
+    assert actual['total'] is None
+    assert row == before
+
+
+@pytest.mark.parametrize('field,value', [
+    ('quantity', 0), ('material_quantity', 0), ('work_amount', 0),
+    ('material_amount', 1), ('amount', -1), ('date_end', CUT), ('date_start', CUT),
+])
+def test_unlabelled_period_with_any_evidence_still_requires_review(field, value):
+    edition, row = _unread_with_empty_columns()
+    row['physical_items'][-1]['periods'][0][field] = value
+    actual, _ = calculate(edition, row)
+    assert actual['statement_components']['unbound'] == 1
+    assert actual['total'] is None
+
+
+@pytest.mark.parametrize('linked', [True, False])
+def test_unread_blank_groups_preserve_partial_money_even_without_a_schedule_link(linked):
+    edition, row = _unread_with_empty_columns()
+    if not linked:
+        edition['estimates'][0]['links']['positions'][-1].update(status='review', lines=[])
+    actual, _ = calculate(edition, row)
+    projection = actual['statement_components']
+    assert projection['unbound'] == 0
+    assert actual['total'] is None and actual['money_incomplete']
+    assert actual['known_total'] is not None
+    assert projection['cash']['source']['known_total'] == 300
+    for part in projection['cash'].values():
+        assert all(part[key] is None for key in ('work', 'material', 'total'))
+    assert not actual['note']
+
+
+def test_unmatched_unread_row_cannot_certify_full_money_from_other_positions():
+    edition, row = _unread_with_empty_columns()
+    for item in row['physical_items'][:-1]:
+        item.update(completed_quantity=10, reported_completed_quantity=10)
+        item['periods'][0].update(quantity=10, work_amount=10, amount=10,
+                                  material_quantity=0, material_amount=0)
+    row['physical_items'][-1].update(position='99999', name='Неизвестный вид работ',
+                                     reported_completed_quantity=50)
+    actual, _ = calculate(edition, row)
+    assert actual['unread'] and not actual['rds_unread']
+    assert actual['total'] is None and actual['known_total'] == 30
+    assert actual['statement_components']['cash']['source']['total'] is None

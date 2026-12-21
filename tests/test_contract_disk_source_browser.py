@@ -65,6 +65,10 @@ def test_economist_bulk_date_error_and_native_review_are_visible(width):
         entries=[dict(id=str(i)*64,sha256=str(i)*64,filename=f'book{i}.xlsx',family='ks6',
                       locations=[dict(role='Экономист',path=f'/Party/Contract{i}/КС-6а/book.xlsx')],status='new')
                  for i in [1,2]]
+        entries[0]['ks_history'] = [
+            dict(at='2026-11-25T10:00:00+00:00', status='not_selected'),
+            dict(at='2026-11-24T09:00:00+00:00', status='imported', snapshot_id='2026-11-24-'+'d'*64),
+        ]
         native_reason='В накопительной не распознаны колонки количества выполненных работ.'
         def handle(route):
             body=route.request.post_data_json;path=urlparse(route.request.url).path
@@ -75,7 +79,9 @@ def test_economist_bulk_date_error_and_native_review_are_visible(width):
             elif path.endswith('/stage'):
                 assert body['item_ids']==['1'*64,'2'*64]
                 value=dict(stage_token='d'*64,entries=[{**entries[0],'status':'ready'},
-                           {**entries[1],'status':'review','reason':native_reason}],notice='Проверка завершена')
+                           {**entries[1],'status':'review','reason':native_reason,
+                            'proof':dict(period_preview=dict(through='2026-10-31',amount=500,
+                                         previous_date='2026-09-30',previous=0,same_basis=False))}],notice='Проверка завершена')
             elif not body.get('taken_at'):
                 route.fulfill(status=400,json={'detail':'Укажите дату снимка КС-6а.'});return
             else:
@@ -91,9 +97,16 @@ def test_economist_bulk_date_error_and_native_review_are_visible(width):
         page.locator('#contractDiskScan').click()
         expect(page.locator('.contract-disk-choice')).to_have_count(2)
         expect(page.locator('#contractDiskScope')).to_contain_text('Экономист')
+        history = page.locator('#contractDiskList details:has(> summary:text-is("История проверки КС-6а"))').filter(has_text='История проверки КС-6а')
+        expect(history).to_have_count(1)
+        history.locator('summary').click()
+        expect(history).to_contain_text('13:00:00 МСК · Не выбрана в этой проверке')
+        expect(history).to_contain_text('снимок от 24.11.2026')
         page.locator('#contractDiskSelectVisible').click()
         page.locator('#contractDiskStage').click()
         expect(page.locator('#contractDiskList')).to_contain_text(native_reason)
+        expect(page.locator('#contractDiskList')).to_contain_text('Сводная от 30.09.2026 — 0 ₽. База НДС не сверена.')
+        expect(page.locator('#contractDiskList')).to_contain_text('Подписи по книге не проверены.')
         expect(page.locator('#contractDiskApply')).to_be_enabled()
         page.locator('#contractDiskDate').fill('')
         page.locator('#contractDiskApply').click()

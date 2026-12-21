@@ -561,6 +561,89 @@ def _separate_day_starts(schedule):
                 == {'signed_site_handover', 'paid_advance'})
 
 
+def _with_read_schedule(record):
+    projected = {**record, 'schedule': copy.deepcopy(record[READ_OBSERVATION]['candidate']['schedule']),
+                 'gpr_pending': True}
+    del projected[READ_OBSERVATION]
+    return projected
+
+
+def read_offer(records, folders, cut):
+    """One empty slot on a base contract. Do not arbitrate amendments or competing sources."""
+    from developaid_contract_files import _date, _now, awaits_confirmation
+    if len(folders) != 1 or cut != _now()[:10] or events(folders[0]):
+        return None
+    reads = [r for r in records if READ_OBSERVATION in r]
+    if len(reads) != 1:
+        return None
+    record, = reads
+    if any(r.get('schedule') or r.get('agreement') or r.get('schedule_withdrawal')
+           or r.get('removed_at') or r.get('disk_visible_from', '') > cut
+           or awaits_confirmation(r) or r.get('contract') != record.get('contract') for r in records):
+        return None
+    estimates = [e for r in records for e in r.get('estimates') or []]
+    if len(estimates) != 1 or estimates[0].get('scope') != 'full' or not estimates[0].get('positions'):
+        return None
+    if not read_observation_current(record):
+        return None
+    candidate = record[READ_OBSERVATION]['candidate']
+    if (any(candidate[k] != record.get(k) for k in ('contract', 'agreement', 'signature_evidence'))
+            or (candidate['signature_evidence'] or {}).get('state') != 'observed'):
+        return None
+    schedule = candidate['schedule'] or {}
+    lines = schedule.get('lines') or []
+    if (not lines or any(schedule.get(k) for k in ('calendar_basis', 'warnings', 'repeats', 'corrections', 'unfit'))
+            or any(not isinstance(line.get('code'), str) or not line['code'].strip() or not day(line.get('start')) or not day(line.get('finish'))
+                   or line['start'] > line['finish'] or line.get('corrected') for line in lines)
+            or len({line['code'] for line in lines}) != len(lines)):
+        return None
+    offer = _with_read_schedule(record)
+    if _admissible(offer) and _date(offer) and _date(offer) <= cut:
+        return offer
+
+
+def _verify_read(record, folder):
+    import developaid_contract_documents as documents
+    import developaid_contract_identity_store as namespace
+    from developaid_contract_files import ContractFilesProblem, MAX_BYTES
+    raw = namespace.read_bytes(folder / (record['sha256'] + '.pdf'), MAX_BYTES)
+    if not raw or hashlib.sha256(raw).hexdigest() != record['sha256']:
+        raise ContractFilesProblem('Исходный PDF ГПР изменился.')
+    try:
+        parsed = documents.read(raw, native_only=True)
+        observe_read(record, {**parsed, 'sha256': record['sha256'], 'reader': documents.READER_VERSION})
+    except (ValueError, ReadObservationProblem) as exc:
+        raise ContractFilesProblem('Повторный разбор ГПР не совпал с предложением. Проверьте источник.') from exc
+
+
+def visible_history(folders, cut):
+    return [event for folder in folders for event in events(folder)
+            if 'read_adoption' not in event or event['recorded_at'][:10] <= cut]
+
+
+def adopted_records(records, history, project, folders):
+    from developaid_contract_files import _directory
+    for event in history:
+        if ('read_adoption' not in event or not event.get('project')
+                or (project is not None and event['project'] != project)
+                or _directory(event['project'], folders[0].name) != folders[0]
+                or event.get('contract_id') != folders[0].name):
+            continue
+        for record in records:
+            if (record.get('schedule') or READ_OBSERVATION not in record
+                    or record['sha256'] != event['source']['sha256']
+                    or event['read_adoption'] != _read_hash(_read_observation(record))):
+                continue
+            trial = [_with_read_schedule(r) if r is record else r for r in records]
+            if _valid_choice(event, trial, history):
+                for r in trial:
+                    if r['sha256'] == record['sha256']:
+                        r['warnings'] = [w for w in r.get('warnings') or []
+                            if w != 'График производства работ упомянут, но его таблица не найдена.']
+                return trial
+    return records
+
+
 def project_records(records, history):
     """A copy only: original cells, financial facts and saved parses are untouched."""
     from developaid_contract_files import _edition
@@ -709,7 +792,7 @@ def view(project, contract_id, records, folders, cut):
                          'choice_required': len(candidates) > 1 or record['gpr_status'] == 'conflicting_edition',
                          'discovery': record.get('gpr_discovery')}
                         for record in pending],
-            'history': [event for folder in folders for event in events(folder)]}
+            'history': visible_history(folders, cut)}
 
 
 def require_current(binding, *, verify_pdf=False):
@@ -743,6 +826,48 @@ def require_current(binding, *, verify_pdf=False):
                 raise ContractFilesProblem('Исходный PDF ГПР не соответствует сохранённой версии. Обновите карточку.')
     except (KeyError, OSError):
         raise ContractFilesProblem('Источники ГПР недоступны. Откройте карточку заново.') from None
+
+
+@after_source_write(project_position=0, project_keyword='project')
+def confirm_read(project, row, cut, source_sha256, expected_guard, note, actor, counterparty_signed, acts=None):
+    """Accept only the first calendar for an empty slot, never an existing edition."""
+    from developaid_contract_files import (_folders, _all_records, _locked, _json, _now, _same_contract,
+                                          listing, ContractFilesProblem)
+    if (not isinstance(actor, str) or not actor or counterparty_signed is not True
+            or not isinstance(note, str) or not 5 <= len(note.strip()) <= 1000):
+        raise ContractFilesProblem('Проверьте подпись контрагента и укажите основание выбора ГПР.')
+    folders = _folders(project, row['id'], acts)
+    if len(folders) != 1:
+        raise ContractFilesProblem('Сначала проверьте принадлежность документов договору.')
+    folder = folders[0]
+    with _locked(folder):
+        if guard(folders) != expected_guard:
+            raise ContractFilesProblem('Источники ГПР изменились. Обновите карточку.')
+        records = _all_records(folders)
+        offer = read_offer(records, folders, cut)
+        if not offer or offer['sha256'] != source_sha256 or _same_contract(offer['contract'], row):
+            raise ContractFilesProblem('Этот ГПР недоступен для подтверждения на выбранную дату.')
+        record = next(r for r in records if r['sha256'] == source_sha256)
+        _verify_candidate_pdfs(folders, [offer])
+        _verify_read(record, folder)
+        candidates = [_candidate(offer)]
+        ids, witness = _history_witness([])
+        event = {'sequence': 1, 'previous': '', 'schema': SCHEMA, 'project': project,
+                 'contract_id': row['id'], 'source': source_key(offer), 'action': 'activate',
+                 'recorded_at': _now(), 'actor': actor, 'origin': 'manual_document_reference',
+                 'note': note.strip(), 'handover_date': '', 'advance_date': '',
+                 'counterparty_signed': True, 'counterparty': row.get('contractor') or '',
+                 'cryptographically_validated': False, 'signature_evidence': record['signature_evidence'],
+                 'read_adoption': _read_hash(record[READ_OBSERVATION]),
+                 'source_choice': {'schema': SOURCE_CHOICE_SCHEMA, 'candidates': candidates,
+                     'candidates_sha256': digest(candidates), 'guard_before': expected_guard,
+                     'history_event_ids_before': ids, 'history_sha256_before': witness}}
+        event['event_id'] = digest(event)
+        if (event['recorded_at'][:10] != cut or not _valid_choice(event, [offer], [event])
+                or events(folder) or guard(folders) != expected_guard):
+            raise ContractFilesProblem('Обновите карточку. Дата или источники ГПР изменились.')
+        _json(folder / EVENTS, [event])
+        return listing(project, row['id'], cut, acts)
 
 
 @after_source_write(project_position=0, project_keyword='project')

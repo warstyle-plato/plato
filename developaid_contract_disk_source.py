@@ -6,6 +6,7 @@ source removal, signature confirmation, or filename-based financial identity.
 from __future__ import annotations
 
 from developaid_reports_cache_events import after_source_write
+from contextvars import ContextVar
 import datetime as dt
 import hashlib
 import io
@@ -465,6 +466,63 @@ def scope_notice(scope):
     return text
 
 
+def _ks_history(root, project):
+    path = root/'ks6_history.json'
+    if not path.exists():
+        return []
+    value = load(path)
+    need(value.get('project') == ns.project_scope(project) and isinstance(value.get('events'), list),
+         'Журнал проверок КС-6а недоступен.')
+    return value['events']
+
+
+def _ks_record(project, revision, entries, *, selection=None):
+    """Diagnostic only. Never feed an earlier decision back into eligibility."""
+    try:
+        with ns.locked(project):
+            root = folder(project)
+            view = load(root/'catalogs'/(revision+'.json'))
+            need(ns.digest(view) == revision and view.get('project_scope') == ns.project_scope(project),
+                 'Каталог проверки КС-6а изменился.')
+            books = [e for e in view['entries'] if e.get('family') == 'ks6']
+            results = {e['id']: e for e in entries}
+            now = dt.datetime.now(dt.timezone.utc).isoformat()
+            added = []
+            for book in books:
+                item = results.get(book['id'])
+                if item is None:
+                    if selection is None or book['id'] in selection or book['status'] not in ('new','changed'):
+                        continue
+                    item = {'status': 'not_selected'}
+                added.append(dict(at=now, source=ns.digest(view['source']), revision=revision,
+                                  id=book['id'], status=item['status'],
+                                  reason=str(item.get('reason') or '')[:240] if item['status']=='review' else '',
+                                  snapshot_id=item.get('snapshot_id')))
+            if added:
+                events = (_ks_history(root, project) + added)[-1000:]
+                save(root/'ks6_history.json', dict(project=ns.project_scope(project), events=events))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
+def _ks_recent(root, project, source, entries):
+    try:
+        source_id = ns.digest(source)
+        by_id = {}
+        for event in reversed(_ks_history(root, project)):
+            if event['source'] == source_id:
+                recent = by_id.setdefault(event['id'], [])
+                if len(recent) < 3:
+                    recent.append({key:event[key] for key in ('at','status','reason','snapshot_id')})
+        for entry in entries:
+            if entry['family'] == 'ks6' and entry['id'] in by_id:
+                entry['ks_history'] = by_id[entry['id']]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
 def scan(project, source, cut, *, client=None, row_provider=None):
     source = source_url(source)
     coverage = {}
@@ -534,9 +592,11 @@ def classify(project, source, cut, candidates, files, coverage, *, manual=False)
         save(root/'catalogs'/(revision+'.json'), body)
         if manual:
             save(root/'latest.json', dict(source=source, revision=revision, locations=files))
+        history_ok = not manual or _ks_recent(root, project, source, entries)
         return dict(revision=revision, scope=coverage, scope_notice=scope_notice(coverage), checked_at=dt.datetime.now(dt.timezone.utc).isoformat(), entries=entries, issues=issues,
                     missing_previous_files=[p for p in old if p not in {x['path'] for x in files}],
-                    notice='Проверка каталога не меняет Монитор. Исчезнувшие файлы не удаляются из принятых источников.')
+                    notice='Проверка каталога не меняет Монитор. Исчезнувшие файлы не удаляются из принятых источников.'
+                    + ('' if history_ok else ' Журнал проверок КС-6а недоступен.'))
 
 def archive_bytes(files):
     stream = io.BytesIO()
@@ -547,7 +607,61 @@ def archive_bytes(files):
     need(stream.tell() <= MAX_FILE, 'Совокупный ZIP превышает20МБ. Выберите меньше ведомостей.')
     return stream.getvalue()
 
-def check_ks6(entry, raw, row):
+def _closed_periods(parsed, cut, row):
+    """Preview intact source periods. Never create an edited workbook or infer signatures."""
+    from developaid_monitor_ledger_lifetime import valid_scope, work_projection
+    books = parsed['ledgers']
+    if not any(t.get('period_scope') == 'construction_lifetime' for t in books):
+        return None
+    if not ns.day(cut) or not all(valid_scope(t) for t in books):
+        return dict(hold='Сверьте дату среза и состав листов КС-6а.')
+    periods = set()
+    for book in books:
+        projected = work_projection(book, parsed.get('customer_material_blocks', []))
+        for item in projected['items']:
+            for p in item.get('periods') or []:
+                if p.get('invalid_fields'):
+                    return dict(hold='Не прочитаны значения периода КС-6а. Сверьте исходные ячейки.')
+                if not any(p.get(k) for k in ('quantity', 'material_quantity', 'amount',
+                                               'work_amount', 'material_amount')):
+                    continue
+                start, end = ns.day(p.get('date_start')), ns.day(p.get('date_end'))
+                if not start or not end or start > end:
+                    return dict(hold='Есть выполнение без корректного периода. Сверьте даты в КС-6а.')
+                periods.add((start, end))
+    future = sorted(end for _, end in periods if end > cut)
+    closed = sorted(end for _, end in periods if end <= cut)
+    result = dict(hold=('В книге есть выполнение по ' + dt.date.fromisoformat(future[0]).strftime('%d.%m.%Y') + '. Для этого среза выберите предыдущую редакцию без будущего выполнения.')
+                  if future else '')
+    if len(books) != 1 or not closed:
+        return result
+    book = work_projection(books[0], parsed.get('customer_material_blocks', []))
+    if not book.get('financial_source_complete'):
+        return result
+    from developaid_contract_execution_books import _summary
+    summary = _summary(book, closed[-1])
+    if summary['completed'] is None:
+        return result
+    result.update(through=closed[-1], amount=round(summary['completed'], 2))
+    prior = row.get('summary_progress') or {}
+    previous = prior.get('completed')
+    if (prior.get('origin') == 'closing_summary_statement' and previous is not None
+            and ns.day(row.get('summary_source_date')) and row['summary_source_date'] <= cut
+            and row['summary_source_date'] <= closed[-1]):
+        result['same_basis'] = (summary['completed_basis'] in ('with_vat', 'without_vat')
+                                and prior.get('completed_amount_basis') == summary['completed_basis'])
+        result.update(previous_date=row['summary_source_date'], previous=previous)
+        if result['same_basis']:
+            result['difference'] = round(result['amount'] - previous, 2)
+    return result
+
+
+# The native writer re-reads each original under the source lock. Give that
+# validation the request's effective date without changing the commit protocol.
+_apply_limit = ContextVar('ks6_apply_limit', default=None)
+
+
+def check_ks6(entry, raw, row, *, cut=None, preview_row=None):
     import developaid_monitor_ledgers as ledgers
     import developaid_monitor_contracts as contracts
     parsed = ledgers.parse_archive(archive_bytes([(entry['filename'],raw)]), 'Проверка.zip')
@@ -563,7 +677,12 @@ def check_ks6(entry, raw, row):
                  bool(ledger.get('customer')) and contracts._party_norm(ledger.get('customer')) == contracts._party_norm(row.get('customer')) and
                  ledger.get('contract_date') == row.get('contract_date'),
                  'Реквизиты внутри КС-6а не совпадают с договором. Имя папки не подтверждает принадлежность файла.')
-    return dict(kind='ks6', files=parsed['files'], ledgers=len(parsed['ledgers']), summary_contracts=len(parsed['summary_contracts']))
+    checking_commit = cut is None
+    limit = _apply_limit.get() if checking_commit else cut
+    preview = None if common else _closed_periods(parsed, limit, preview_row or row)
+    if checking_commit and preview:
+        need(not preview.get('hold'), preview.get('hold'))
+    return dict(kind='ks6', **({'period_preview': preview} if preview else {}), files=parsed['files'], ledgers=len(parsed['ledgers']), summary_contracts=len(parsed['summary_contracts']))
 
 
 def check_ks2(entry, raw, row):
@@ -911,10 +1030,13 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
             if entry['family'] in ('pdf', 'act_book', 'ks2'):
                 need(entry.get('source_family') == native_family(project,row), 'Состав исходных карточек изменился. Проверьте каталог заново.')
             before = capture_source_guard(project,row,pdf=entry['family'] in ('pdf', 'act_book', 'ks2'))
-            proof = check_document(entry,raw,document_row(entry,row),project) if entry['family'] in ('pdf', 'act_book', 'ks2') else check_ks6(entry,raw,native_owner(row,execution=True))
+            proof = check_document(entry,raw,document_row(entry,row),project) if entry['family'] in ('pdf', 'act_book', 'ks2') else check_ks6(
+                entry, raw, native_owner(row, execution=True), cut=view['cut'], preview_row=row)
             after = capture_source_guard(project,row,pdf=entry['family'] in ('pdf', 'act_book', 'ks2'))
             need(before == after, 'Источники изменились во время разбора. Повторите проверку.')
             entry.update(status='ready',proof=proof,source_policy=after)
+            if (proof.get('period_preview') or {}).get('hold'):
+                entry.update(status='review', reason=proof['period_preview']['hold'])
         except _MatchingAct as exc:
             entry.update(status='matching_act', reason=str(exc))
         except ValueError as exc:
@@ -949,6 +1071,8 @@ def stage(project, revision, item_ids, *, client=None, row_provider=None):
     if repeats:
         counts['matching_act'] = repeats
         notice += f' Совпали с актами карточки и пропущены: {repeats}.'
+    if any(e['family']=='ks6' for e in checked) and not _ks_record(project, revision, checked, selection=item_ids):
+        notice += ' Проверка не записана в журнал КС-6а.'
     return dict(stage_token=token,scope=view['scope'],scope_notice=scope_notice(view['scope']),
                 entries=checked,counts=counts,notice=notice)
 
@@ -1035,3 +1159,24 @@ def apply(project,stage_token,*,taken_at='',row_provider=None,document_commit=No
             outcomes.extend(dict(id=entry['id'],filename=entry['filename'],status='review',reason=str(exc),sha256=entry['sha256']) for entry,_ in books)
     return dict(scope=staged['scope'],scope_notice=scope_notice(staged['scope']),entries=outcomes,review=[x for x in staged['entries'] if x['status'] != 'ready'],
                 notice='Обработаны только проверенные источники. Строки со статусом «Требует сверки» не применены. Подпись и редакция ГПР подтверждаются в карточке договора. Прежние версии сохранены.')
+
+
+def apply_checked(project, stage_token, *, taken_at='', row_provider=None, document_commit=None, book_commit=None):
+    """Bind the date to the verified stage, then journal only native outcomes."""
+    need(isinstance(stage_token, str) and HASH.fullmatch(stage_token), 'Номер проверки файлов неверен.')
+    with ns.locked(project):
+        staged = load(folder(project)/'stages'/(stage_token+'.json'))
+        need(staged.get('schema') == SCHEMA, 'Проверка выполнена прежней версией. Проверьте исходники заново.')
+        need(staged.get('project_scope') == ns.project_scope(project) and ns.digest(staged) == stage_token,
+             'Проверка исходников не подтверждена для этого проекта.')
+    cut = staged['cut']
+    token = _apply_limit.set(min(cut, ns.day(taken_at) or cut))
+    try:
+        result = apply(project, stage_token, taken_at=taken_at, row_provider=row_provider,
+                       document_commit=document_commit, book_commit=book_commit)
+    finally:
+        _apply_limit.reset(token)
+    if any(e['family'] == 'ks6' and e['status'] == 'ready' for e in staged['entries']):
+        if not _ks_record(project, staged['catalog_revision'], result['entries']):
+            result['notice'] += ' Результат не записан в журнал КС-6а.'
+    return result

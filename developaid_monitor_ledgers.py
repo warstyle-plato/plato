@@ -1156,6 +1156,7 @@ def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | N
         elif weight_basis == 'unspecified':
             weight_basis = rate_basis
     items = []
+    blank_formula_rows = set()
     scope = ''
     section_stack, locations, context_headings, structured_headings = [], [], [], []
     errors = []
@@ -1235,6 +1236,7 @@ def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | N
                         and all(at(col) is None and (ri, col) not in formulas for col in work_cols)):
                     actual = None
                     empty_sum = True
+                    blank_formula_rows.add(ri)
                     item_warnings.append('Все объёмы по периодам пусты. Ноль в формуле итога не подтверждает выполнение.')
         if not unit_known:
             item_warnings.append('Единица измерения не подтверждена; строка сохранена для проверки состава ведомости.')
@@ -1307,6 +1309,15 @@ def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | N
                     item_warnings.append('У формулы нет сохранённого результата. Пересчитайте и сохраните книгу в Excel; формула не вычислялась.')
         else:
             completed_amount = _number(at(amount_col))
+        # A malformed cross-year formula can also cache zero. It supplies
+        # neither an observed quantity nor evidence for the other rows.
+        if (actual == 0 and not split and len(periods) == 2
+                and getattr(rows, 'formulas', {}).get((ri, actual_col))
+                and all(at(col) is None and (ri, col) not in rows.formulas for col in period_cols)
+                and all(str(p.get('date_start') or '').startswith(f'{y}-')
+                        for p, y in zip(periods, (int(year_label[:4])-1, int(year_label[:4]))))):
+            actual = None
+            item_warnings.append('Периоды пусты. Формула итога не подтверждает объём за два года.')
         planned_total = _number(at(cost_col))
         completed_derivation = None
         # A blank amount is not zero. An explicitly reported zero quantity can
@@ -1423,9 +1434,23 @@ def _annual_ledger(filename: str, sheet: str, rows: list[list[Any]]) -> dict | N
                         ('plan_quantity', 'completed_quantity', 'planned_amount', 'completed_amount'))
                      for item in aggregation_members(items))
     proof = None
-    if not incomplete and not split and not errors and not verified_duplicate_sources(items):
-        proof = _cross_year_sum(rows, items, period_cols, int(year_label[:4]), actual_col, amount_col)
-    return {**meta, 'empty_sum_checked': True, 'cross_year_checked': True, **({'cross_year_sum': proof} if proof else {}),
+    # A cached zero from two blank quantities can prove the formula layout,
+    # never the fact. Keep both the original row and source completeness intact.
+    proof_items = items
+    if incomplete and blank_formula_rows:
+        proof_items = [
+            dict(item, completed_quantity=0) if item['source']['row'] in blank_formula_rows
+            and not item.get('is_group') and item.get('completed_quantity') is None
+            and item.get('completed_amount') == 0 else item for item in items]
+    eligible = not incomplete or (proof_items is not items and all(
+        item.get('unit') and all(_number(item.get(key)) is not None for key in
+            ('plan_quantity', 'completed_quantity', 'planned_amount', 'completed_amount'))
+        for item in aggregation_members(proof_items)))
+    if eligible and not split and not errors and not verified_duplicate_sources(items):
+        proof = _cross_year_sum(rows, proof_items, period_cols, int(year_label[:4]), actual_col, amount_col)
+    proof_key = 'cross_year_populated_sum' if incomplete else 'cross_year_sum'
+    return {**meta, 'empty_sum_checked': True, 'cross_year_checked': True, 'cross_year_blank_checked': True,
+            **({proof_key: proof} if proof else {}),
             'document_form': declared_form, 'period_year': int(year_label[:4]), 'items': items,
             'source_complete': incomplete == 0, 'incomplete_rows_count': incomplete,
             'duplicate_rows_count': len(verified_duplicate_sources(items)),
@@ -1661,6 +1686,10 @@ def parse_archive(data: bytes, filename: str = '') -> dict:
                     ledger['file_sha256'] = hashlib.sha256(payload).hexdigest()
                     if ledger.get('period_scope') == 'construction_lifetime':
                         ledger['scope_proof']['file_sha256'] = ledger['file_sha256']
+                        from developaid_monitor_ledger_lifetime import customer_material_block
+                        block = customer_material_block(rows, ledger)
+                        if block:
+                            result.setdefault('customer_material_blocks', []).append(block)
                     result['ledgers'].append(ledger)
                     if (sum(len(l['items']) for l in result['ledgers']) > MAX_ITEMS
                             or sum(len(i['periods']) for l in result['ledgers'] for i in l['items']) > MAX_PERIOD_VALUES):
@@ -2245,8 +2274,16 @@ def _needs_month_review(ledger):
     # Older schema-7 archives never checked both printed total formulas.
     # A negative check is also final. Never infer a sum from month labels.
     year = ledger.get('period_year')
-    if (ledger.get('cross_year_checked') is True or type(year) is not int
-            or ledger.get('source_complete') is not True):
+    retry_blanks = (ledger.get('source_complete') is False and not ledger.get('cross_year_blank_checked')
+                    and any(item.get('completed_quantity') is None and item.get('completed_amount') == 0
+                            and not item.get('is_group') for item in ledger.get('items') or []))
+    if (ledger.get('source_complete') is True and not ledger.get('cross_year_blank_checked')
+            and any(item.get('completed_quantity') == 0 and len(item.get('periods') or []) == 2
+                    and all(p.get('quantity') is None for p in item['periods'])
+                    for item in ledger.get('items') or [])):
+        retry_blanks = True
+    if type(year) is not int or (not retry_blanks and (
+            ledger.get('cross_year_checked') is True or ledger.get('source_complete') is not True)):
         return False
     for item in ledger.get('items') or []:
         if item.get('is_group'):
@@ -2451,8 +2488,12 @@ def read_snapshot(project: str, snapshot_id: str) -> dict:
         snapshot = _read_manifest(path)
     except (OSError, ValueError):
         raise LedgerProblem('Сохранённый архив не читается. Обратитесь к администратору.') from None
-    if not basis_metadata_current(snapshot) or any(_needs_month_review(ledger) or _needs_empty_sum_review(ledger)
-                                                   for ledger in snapshot.get("ledgers") or []):
+    from developaid_monitor_ledger_lifetime import has_customer_header
+    # Rebuild material boundaries only from the verified original, including legacy imports.
+    snapshot.pop('customer_material_blocks', None)
+    if (not basis_metadata_current(snapshot)
+            or any(has_customer_header(ledger) or _needs_month_review(ledger) or _needs_empty_sum_review(ledger)
+                   for ledger in snapshot.get("ledgers") or [])):
         parsed = verified_archive(project, snapshot_id, snapshot.get('filename') or '')
         if parsed is not None:
             parsed = _preserve_source_indices(snapshot, parsed)

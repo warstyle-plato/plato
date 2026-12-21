@@ -410,6 +410,8 @@ def previews(records):
         if found is None:
             continue
         estimates = copy.deepcopy(found['payload']['estimates'])
+        if found.get('additional_work') is True and len(estimates) == 1:
+            estimates[0]['scope'] = 'additional'
         groups = {(index, _digest(p['group'])) for index, estimate in enumerate(estimates) for p in estimate.get('positions') or []
                   if isinstance(p.get('group'), dict)}
         totals = [{'estimate_index': i, 'label': t.get('label'), 'page': t.get('page'),

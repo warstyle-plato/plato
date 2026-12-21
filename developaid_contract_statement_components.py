@@ -120,6 +120,11 @@ def _event_signature(act,found):
         act.get('dated_by') or '',act.get('preliminary') is True,identity)
 
 
+def _empty_group(period):
+    from developaid_contract_period_stream import FACTS
+    return not period.get('label') and all(period.get(key) is None for key in (*FACTS, 'start', 'end'))
+
+
 def source_observations(found):
     """The one admitted candidate set for both reconciliation and valuation."""
     rows = list((found or {}).get('acts') or []) + list((found or {}).get('zero_acts') or [])
@@ -131,7 +136,10 @@ def source_observations(found):
             'quantity':p.get('quantity'),'quantity_material':p.get('material_quantity'),
             'amount_components':{'work':p.get('work_amount'),'material':p.get('material_amount'),'total':p.get('amount')},
             'act_amount':p.get('amount'),'start':p.get('start'),'end':p.get('end'),'label':p.get('label') or '',
-            'source':p.get('source') or item.get('source') or {}} for p in item.get('periods') or [])
+            'source':p.get('source') or item.get('source') or {}} for p in item.get('periods') or []
+            # An unused column group on an unread row has coordinates only.
+            # Keep the row unread and retain even explicit zero observations.
+            if not _empty_group(p))
     return [act for act in rows if (act.get('period_source_selection') or {}).get('state') != 'unknown']
 
 
@@ -274,7 +282,13 @@ def project(found, current, cut):
         if record['quantity'] < -QUANTITY_TOLERANCE:
             record['reason']='Накопленный объём поставки после корректировок отрицателен.'
             record['quantity']=None
-    if conflicts or unbound or out.get('unobserved'):
+    # Removing a placeholder from event identity must not certify a full
+    # monetary total, including when the unread position has no current link.
+    from developaid_contract_period_stream import blocked
+    if any(_empty_group(p) for item in (found or {}).get('unread') or []
+           if not blocked(item) for p in item.get('periods') or []):
+        out['unread_empty_groups'] = True
+    if conflicts or unbound or out.get('unobserved') or out.get('unread_empty_groups'):
         for bucket in out['cash'].values():
             bucket.update(work=None,material=None,total=None)
     if selection and selection.get('state') == 'unknown':

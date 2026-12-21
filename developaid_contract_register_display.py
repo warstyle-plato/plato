@@ -432,6 +432,8 @@ def gpr_plan_fact(row, cut):
         return {**empty, 'withdrawn': True, 'why': control['note']}
     if not component:
         note = control.get('note')
+        if isinstance(note, str) and len(note) > 160:
+            note = note.removeprefix('Отклонение от плана не рассчитано, потому что нет факта. ')
         return {**empty, 'why': note if isinstance(note, str) and 0 < len(note) <= 160 else
                 'Расчёт работ по ГПР недоступен; причина указана в карточке договора.' if note else empty['why']}
     coverage = control.get('coverage') or {}
@@ -451,6 +453,12 @@ def gpr_plan_fact(row, cut):
         return {**empty, 'why': 'Состав сопоставленных работ ГПР не подтверждён.'}
     amount, planned, counted, plan_ratio, fact_ratio = (component.get(key) for key in
         ('amount', 'planned', 'counted', 'plan_share', 'readiness'))
+    if counted is None and fact_ratio is None and _ratio(plan_ratio, planned, amount) and 0 <= plan_ratio <= 1:
+        note = control.get('note')
+        if (isinstance(note, str) and len(note) <= 160
+                and note.startswith('Готовность сопоставленных работ не рассчитана:')
+                and note in (control.get('data_gaps') or [])):
+            return {**empty, 'why': note}
     if (not _ratio(plan_ratio, planned, amount) or not _ratio(fact_ratio, counted, amount)
             or not 0 <= plan_ratio <= 1 or not 0 <= fact_ratio <= 1):
         return {**empty, 'why': 'Нет сопоставимой стоимости работ для плана и факта по ГПР.'}
