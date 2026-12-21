@@ -5,13 +5,31 @@
       "reason": "Общий текст обеспеченности и передача причин пропуска из расчётного требования; built/required/ratio не меняются, нормативный вход не добавлен.",
       "ids": [
         "engine/norms.py:071d4c3b00e289a2d6cb:1",
+        "engine/norms.py:0f07e7f58b690bbc36e2:1",
+        "engine/norms.py:140fa60f3b04a881b133:1",
+        "engine/norms.py:162f88639daa531e459e:1",
         "engine/norms.py:1b14e1d1f9a89d4ba428:1",
         "engine/norms.py:20685f236226e8f8a36f:1",
+        "engine/norms.py:2e789d8adce52d79543d:1",
+        "engine/norms.py:44ea9378e0781775a55d:1",
+        "engine/norms.py:45d34778b683cb60fd88:1",
         "engine/norms.py:46f509ede4fd7afa3e28:1",
+        "engine/norms.py:48d06a9a3f779054b6ab:1",
+        "engine/norms.py:5e56d1ef84b4d894552d:1",
         "engine/norms.py:795edff3ae19984392f0:1",
-        "engine/norms.py:7aa1b304f67c6dc5280d:1",
+        "engine/norms.py:86f1336540acaf7372d3:1",
+        "engine/norms.py:980882beaae587fd84eb:1",
+        "engine/norms.py:98634b86f6a73f751b6c:1",
+        "engine/norms.py:9f4cbab668f73706edd1:1",
+        "engine/norms.py:ae2e8f38645da4db7bfe:1",
         "engine/norms.py:b03228ffa6e1d22d3e21:1",
-        "engine/norms.py:f3b4e6e25827cd54e176:1"
+        "engine/norms.py:c92dd876e9c3737d9b34:1",
+        "engine/norms.py:d978bbba252abdd11df8:1",
+        "engine/norms.py:e67323c5373ab57b06ae:1",
+        "engine/norms.py:f106711a8fda88dd3479:1",
+        "engine/norms.py:f3b4e6e25827cd54e176:1",
+        "engine/norms.py:fba33617e22ddaaf9f16:1",
+        "engine/norms.py:fd96966f007bb8a0fbb0:1"
       ]
     },
     "engine/report_pdf.py": {
@@ -24,9 +42,10 @@
     "engine/xlsx_book_v4_sheets.py": {
       "reason": "Передача общей причины basis_note в книгу вместе с существующими числами движка; не новая норма/ставка.",
       "ids": [
+        "engine/xlsx_book_v4_sheets.py:072b01044df918ff3bb5:1",
         "engine/xlsx_book_v4_sheets.py:3ed9656424fd7d666292:1",
+        "engine/xlsx_book_v4_sheets.py:66c865415f002e1710fe:1",
         "engine/xlsx_book_v4_sheets.py:b68e63df9687bf2579f9:1",
-        "engine/xlsx_book_v4_sheets.py:f40148a73f08a970bfb5:1",
         "engine/xlsx_book_v4_sheets.py:fa572f9048522f5d54ca:1"
       ]
     },
@@ -36,7 +55,9 @@
         "v4_dashboard.py:3c0403a84c73cc33d24d:1",
         "v4_dashboard.py:47cfaf00efc8adbd3f46:1",
         "v4_dashboard.py:4891946430ad0a8ad965:1",
+        "v4_dashboard.py:63548febe1fb60fa3917:1",
         "v4_dashboard.py:8e6355c85baa158b6f2f:1",
+        "v4_dashboard.py:a50de0c2d8e028c80bde:1",
         "v4_dashboard.py:b04844127e24acb21c11:1"
       ]
     }
@@ -48,5 +69,13 @@
       "engine/norms.py:736b16f2fc46d7dff6f8:1"
     ],
     "reason": "Readiness reasons now accompany numeric missing; previous technical bindings remain historical and are not extended to new code."
+  },
+  "legacy_gap_followup": {
+    "parent": "47563396cf2545daa9616d7495581660d6dc55a9",
+    "retired_carrier_ids": [
+      "engine/norms.py:7aa1b304f67c6dc5280d:1",
+      "engine/xlsx_book_v4_sheets.py:f40148a73f08a970bfb5:1"
+    ],
+    "reason": "Lost rows/method remain unknown, None is distinct from known0, average method is an explicit scenario; numeric formulas unchanged."
   }
 }

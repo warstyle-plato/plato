@@ -664,6 +664,7 @@ def underground_parking_requirement(inputs: dict[str, Any],
         if permanent <= 0:
             return None
         return {"permanent": permanent, "guest": 0.0, "mfc": 0.0, "spaces": permanent,
+                "estimate": False,
                 "basis": (f"РНГП Московской области: {program['population']} чел. от "
                           + f"{apartments:,.0f}".replace(",", " ")
                           + " м² квартир, только постоянное хранение"),
@@ -673,6 +674,7 @@ def underground_parking_requirement(inputs: dict[str, Any],
     imported_mfc = _underground_number(normalized, "mfc_parking_spaces")
     if imported_permanent + imported_guest + imported_mfc > 0:
         permanent, guest = imported_permanent, imported_guest
+        estimate = False
         basis = "норматив ГлавАПУ по нормативному ТЭП"
         if apartments > 0 and not glavapu_apartments_unchanged(normalized, apartment_row):
             # Квартиры правили после выгрузки — места пересчитываются нормой от
@@ -682,6 +684,7 @@ def underground_parking_requirement(inputs: dict[str, Any],
             # что без выгрузки: пункт 2 по средней квартире, второй формулы нет.
             places, basis = moscow_permanent_parking_by_average(
                 apartments, _underground_number(apartment_row, "units"))
+            estimate = _underground_number(apartment_row, "units") > 0
             permanent = float(places)
             guest = float(math.ceil(permanent * _PARKING_GUEST_SHARE))
         mfc = imported_mfc
@@ -699,7 +702,8 @@ def underground_parking_requirement(inputs: dict[str, Any],
         if imported_mfc > 0 and mfc == imported_mfc:
             mfc_area = _underground_number(normalized, "mfc_parking_area_sqm") or mfc * per
         return {"permanent": permanent, "guest": guest, "mfc": mfc, "spaces": spaces,
-                "basis": basis, "gns": (permanent + guest) * per + mfc_area}
+                "basis": basis, "gns": (permanent + guest) * per + mfc_area,
+                "estimate": estimate}
     if apartments <= 0:
         return None
     permanent_places, basis = moscow_permanent_parking_by_average(
@@ -711,7 +715,8 @@ def underground_parking_requirement(inputs: dict[str, Any],
         return None
     return {"permanent": permanent, "guest": guest, "mfc": 0.0, "spaces": spaces,
             "basis": basis + "; приобъектные места нежилья не учтены",
-            "gns": spaces * per}
+            "gns": spaces * per,
+            "estimate": _underground_number(apartment_row, "units") > 0}
 
 
 def underground_parking_by_hand(inputs: dict[str, Any]) -> bool:
@@ -1972,40 +1977,57 @@ def project_parking_requirement(inputs: dict[str, Any], tep: dict[str, Any],
         "attached": attached,
         "social": social,
         "parts": parts,
+        "estimate": (residents.get("estimate") if residents else False),
+        "estimate_note": str(residents.get("basis") or "") if residents.get("estimate") is True else "",
         "missing": list(demand.get("missing") or []) + list(demand.get("social_missing") or []),
         "basis_readiness": parking_basis_readiness(demand),
     }
 
 
-def parking_provision(built: float, requirement: dict[str, Any] | None) -> dict[str, Any]:
+def parking_provision(built: float | None, requirement: dict[str, Any] | None) -> dict[str, Any]:
     """Обеспеченность парковкой: все места проекта / вся потребность.
 
     Одна функция на все поверхности — страница, отчёт, PDF, тизер, Платон и
     книга читают её ответ, а не делят сами. Подпись несёт обе величины: «во
     сколько раз» без «чего на что» не проверить глазами.
     """
-    required = float((requirement or {}).get("total") or 0.0)
+    required_value = (requirement or {}).get("total")
+    required = None if required_value is None else float(required_value)
     missing = list(dict.fromkeys(str(line) for line in
                    ((requirement or {}).get("missing") or []) if line))
     readiness = (requirement or {}).get("basis_readiness") or {}
     basis_gaps = list(readiness.get("gaps") or [])
     reasons = list(dict.fromkeys(missing + [str(gap["message"]) for gap in basis_gaps
                                            if gap.get("message")]))
+    method = (requirement or {}).get("estimate")
+    estimate_note = (str((requirement or {}).get("estimate_note") or
+                         "Оценка по средней квартире; состав квартир не задан") if method is True else "")
+    if method is not True and method is not False and (requirement or {}).get("residents_permanent"):
+        estimate_note = "Метод расчёта потребности жителей неизвестен; нужен пересчёт"
     basis_note = "Требует проверки: " + "; ".join(reasons) if reasons else ""
-    built = float(built or 0.0)
-    ratio = built / required if required > 0 else None
+    if estimate_note:
+        basis_note = (basis_note + ". " if basis_note else "") + "Основание метода: " + estimate_note
+    built = None if built is None else float(built)
+    ratio = built / required if built is not None and required is not None and required > 0 else None
     if ratio is None:
-        label = (f"{_parking_count_text(built)} мест / нормативная потребность не посчитана"
-                 if built else "")
+        if required is None:
+            label = (f"{_parking_count_text(built)} мест / расчётная потребность неизвестна"
+                     if built is not None else "Число построенных мест и расчётная потребность неизвестны"
+                     if basis_note else "")
+        else:
+            numerator = f"{_parking_count_text(built)} мест" if built is not None else "Число построенных мест неизвестно"
+            label = f"{numerator} / расчётная потребность {_parking_count_text(required)} мест"
+            if required == 0:
+                label += "; соотношение не определено: нулевая расчётная потребность"
     else:
-        basis = "в расчётном сценарии" if reasons else "по норме"
+        basis = "в расчётном сценарии" if reasons or estimate_note else "по норме"
         label = (f"{_parking_count_text(built)} мест / {_parking_count_text(required)} {basis} = "
                  + f"{ratio:.2f}".replace(".", ",") + "×")
     if basis_note:
         label = (label or "Потребность в парковке не посчитана") + ". " + basis_note
     return {"built": built, "required": required, "ratio": ratio, "label": label,
-            "scenario": bool(reasons), "missing": missing, "basis_note": basis_note,
-            "basis_readiness": readiness}
+            "scenario": bool(reasons or estimate_note), "missing": missing, "basis_note": basis_note,
+            "basis_readiness": readiness, "estimate_note": estimate_note}
 
 
 def _parking_count_text(value: float) -> str:
@@ -2303,7 +2325,25 @@ def parking_basis_readiness(demand: dict[str, Any]) -> dict[str, Any]:
             message = f"{label}: {title} — " + ("не подтверждено" if value is False else "состояние неизвестно")
             gaps.append({"kind": kind, "state": state, "tep_key": str(row.get("tep_key") or ""),
                          "message": message})
-    if "rows" not in demand and "social_rows" not in demand:
+    # Пустые/потерянные строки не подтверждают сохранённый положительный итог.
+    # Подтверждённый пустой состав отличается явными нулевыми итогами объектов;
+    # положительное требование жителей само по себе к этим строкам не относится.
+    project_required = demand.get("project_required") or {}
+    known_empty = (isinstance(demand.get("rows"), list)
+                   and isinstance(demand.get("social_rows"), list) and not rows
+                   and all(type(value) in (int, float) and value == 0 for value in (
+                       demand.get("required_total"), demand.get("social_required_total")))
+                   and (("provision" not in demand and "project_required" not in demand)
+                        or all(type(value) in (int, float) and value == 0 for value in (
+                            project_required.get("attached"), project_required.get("social")))))
+    detail_missing = (not rows and not known_empty) or any(
+        row.get("required_spaces") is None for row in rows)
+    if detail_missing:
+        for kind, title in (("source", "Сверка источника норматива"),
+                            ("current", "Действующая редакция норматива"),
+                            ("applicability", "Применимость норматива к проекту")):
+            gaps.append({"kind": kind, "state": "unknown", "tep_key": "",
+                         "message": title + " — состояние неизвестно"})
         gaps.append({"kind": "evidence", "state": "unknown", "tep_key": "",
                      "message": PARKING_BASIS_LEGACY_NOTE})
     return {"status": ("unconfirmed" if any(g["state"] == "unconfirmed" for g in gaps)
@@ -2317,7 +2357,7 @@ def parking_provision_view(parking: dict[str, Any], built: float | None = None) 
     строки, а если они потеряны — оставляем unknown. Исходный результат не меняем.
     """
     if not parking:
-        return parking_provision(built or 0.0, None)
+        return parking_provision(built, None)
     previous = parking.get("provision") or {}
     requirement = dict(parking.get("project_required") or {})
     requirement.setdefault("total", previous.get("required"))

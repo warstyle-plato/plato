@@ -1,7 +1,9 @@
 """Finite status carriers cannot admit a future business input."""
 from copy import deepcopy
+import ast
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -16,9 +18,20 @@ def _check(path, raw, record):
     assert hashlib.sha256(raw).hexdigest() == record["sha256"]
     actual = dict(candidates(path, raw))
     lines = raw.decode().splitlines()
-    for group in record["groups"].values():
+    owners = {node.name: (node.lineno, node.end_lineno) for node in ast.parse(raw.decode()).body
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    if path in ("engine/page_js_inputs.py", "engine/page_js_tep.py"):
+        source = raw.decode()
+        for declaration in re.finditer(r"\bfunction\s+([A-Za-z_$][\w$]*)\s*\(", source):
+            end = source.find("\n}", declaration.end())
+            if end >= 0:
+                owners[declaration.group(1)] = (source.count("\n", 0, declaration.start())+1,
+                                               source.count("\n", 0, end)+2)
+    for owner, group in record["groups"].items():
         assert group["reason"].strip()
+        start, end = owners[owner]
         for site in group["sites"]:
+            assert start <= site["line"] <= end
             assert actual[site["id"]] == site["line"]
             assert lines[site["line"]-1].strip() == site["text"]
             assert BINDINGS[site["id"]] == "technical"
@@ -54,10 +67,33 @@ def test_new_business_input_inside_readiness_helper_remains_unknown_after_hash_r
 def test_new_context_and_numeric_default_do_not_inherit_bindings():
     path = "engine/norms.py"
     raw = (ROOT / path).read_bytes()
-    changed = raw.replace(b"return parking_provision(built or 0.0, None)",
-                          b"return parking_provision(built or 0.21, None)")
+    changed = raw.replace(b"value == 0 for value in (", b"value == 0.21 for value in (", 1)
     fresh = {key for key, _ in candidates(path, changed)} - dict(candidates(path, raw)).keys()
     assert fresh and not fresh & BINDINGS.keys()
     moved = {key for key, _ in candidates("engine/new_business_rules.py", raw)}
     assert moved and not moved & BINDINGS.keys()
     assert all(key not in BINDINGS for key in REVIEW["excluded_new_docstring_ids"])
+
+
+def test_a_reviewed_carrier_moved_to_another_owner_is_not_admitted_by_hash_refresh():
+    path = "engine/norms.py"
+    raw = (ROOT / path).read_bytes()
+    line = b'    return parking_provision(previous.get("built") if built is None else built, requirement)'
+    assert raw.count(line) == 1
+    changed = raw.replace(line, b'    return None\n\ndef unrelated_business_carrier():\n' + line, 1)
+    record = deepcopy(REVIEW["modules"][path])
+    record["sha256"] = hashlib.sha256(changed).hexdigest()
+    now = dict(candidates(path, changed))
+    for group in record["groups"].values():
+        for site in group["sites"]:
+            site["line"] = now[site["id"]]
+    with pytest.raises(AssertionError):
+        _check(path, changed, record)
+
+
+def test_numeric_area_carriers_are_not_admitted_as_caption_technical():
+    for site in REVIEW["unclassified_numeric_carriers"]:
+        path = site["id"].split(":", 1)[0]
+        actual = dict(candidates(path, (ROOT / path).read_bytes()))
+        assert actual[site["id"]] == site["line"]
+        assert site["id"] not in BINDINGS and site["reason"].strip()

@@ -25,7 +25,7 @@ def test_reviewed_contract():
     ("engine/bot_telegram.py","mo = mo_calculate_via_core(","mo = social_override(15) or mo_calculate_via_core("),
     ("engine/nspd.py","    k1: float = 1.0","    k1: float = 0.9"),
     ("data/moscow_parking_k2.csv",'Можайский,,,"0,7"','Можайский,,,"0,9"'),
-    ("engine/norms.py",'basis = "в расчётном сценарии" if reasons else "по норме"','basis = "по норме"'),
+    ("engine/norms.py",'basis = "в расчётном сценарии" if reasons or estimate_note else "по норме"','basis = "по норме"'),
     ("engine/xlsx_book_v4_sheets.py",'"basis_note": str(_provision.get("basis_note") or "")','"basis_note": ""'),
     ("v4_dashboard.py",'text=str((parking or {}).get("basis_note") or "")','text=""'),
 ])

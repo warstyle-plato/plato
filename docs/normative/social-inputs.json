@@ -12,26 +12,29 @@
   "engine/mo_calc.py:mo_calculate": "398b36019e9b005a15ea42219f074a60123d018e44b56ef0080a87d678e722fd",
   "engine/mo_calc.py:mo_social_program": "bfa687df2a85b028dd4ac19c368b0d7bfb7b9e34b5264e2e3d595bed032d6bdb",
   "engine/norms.py:PARKING_2118_PARAMS": "3159924f553256e08287b8023fad0c1938a8aa4d1df4e45f4f21ea2bf464dc45",
+  "engine/norms.py:PARKING_BASIS_LEGACY_NOTE": "780e4516b485ab93a12b22659fa1d2fa66360d4bff8c9e0c0fe7b1d4253aa35f",
   "engine/norms.py:SOCIAL_NORMS_PER_1000": "ee1c2b05d20c46526c72c94d6059c5fa0f57f08c6bd922ea240b53f6d5dc0afc",
   "engine/norms.py:moscow_parking_band": "eef8f3589892b82007e7ff1947abc41289f940c72b14c62fa25e7b464b226bd2",
   "engine/norms.py:moscow_permanent_parking_2118": "f35053b419f1b2522bcb8580269597fc81487bca81729e1f76212914b841c0af",
   "engine/norms.py:moscow_permanent_parking_by_average": "11a5832c0ea3c6b6f79cf3537fa3c8471ac8c0d830b20fe8ae13c56474f8cea7",
   "engine/norms.py:moscow_permanent_parking_by_mix": "948523cfdc4b56cb70ded53908d0589a373311f98b10ba318643204f3bacf19a",
   "engine/norms.py:moscow_social_population": "faf6599892677de093b5891ec421f29275aa50849b4ad73bfa17962f3aa3fd74",
+  "engine/norms.py:parking_basis_readiness": "9d0da182b88d6c1fe8b007fcf9a1632ac945fa443cedccc849dbf155ba46ecf1",
   "engine/norms.py:parking_demand": "54535557f3d5ab67218ac3d4b8d581b6cf6f9748740d0c242ba45413e7c3c0dc",
-  "engine/norms.py:parking_provision": "f92894e27b7b9b217ad585e1484b5ddfa8fb5f390c8f0985d86d17a4fdce9473",
-  "engine/norms.py:project_parking_requirement": "c1a47b8d7612e0909784ce0484efc541745798f7a917c4243d9a4e74f4f815f7",
+  "engine/norms.py:parking_provision": "4106654e44df3250fbcf63238cf414df2e3a12095a585054e9658084281fde3e",
+  "engine/norms.py:parking_provision_view": "09724d0d450d5ff70f02ce0b493a2bff80d239672b553e74d2180bcb9a84d6b4",
+  "engine/norms.py:project_parking_requirement": "ae14d6cbb192c0e55c0e006f5451f6cc9594b12998b7f585fdbce8f0775acbfe",
   "engine/norms.py:recalculate_from_glavapu_baseline": "8431215f3899b9ef2bd0edb1e55ac1e7308eecf08f8c25aa1e09e4851caabc19",
   "engine/norms.py:tep_derived_norms": "5aab68df24605a6f06bbb24f7a84bfaad888f784a8d34780d74578bcb3027c77",
-  "engine/norms.py:underground_parking_requirement": "5aabb320a21177d253adb93034b032b6e853ca101f2eda2541c4ffa03c5978d7",
+  "engine/norms.py:underground_parking_requirement": "1dfc657503a503489d8452c4f279a59680964385967745f97d52f0c78511277a",
   "engine/nspd.py:TepBySiteRequest": "82a4f6838656b3332801d11c283974507f6bc9af00f9aed67986d50427f9e19b",
   "engine/nspd.py:TepDerivedRequest": "58cb9a21a2b055c7341fcd09483685310b71002521f5eefac39dd1b2c6dcb150",
   "engine/nspd.py:tep_derived": "3e030c92e0c10abd3fbb1b6f0382eee2eeb2078495178682b3774f07846c94ce",
   "engine/nspd.py:tep_derived_by_site": "088ebd622d01e67baf72b1f057fa54b633adb46b7bd2f24ec099624679a464b0",
   "engine/page_build.py": "0e82a2e868f968b91c8e74bec0e8d7e0b9d961fddf7e72ebe792ef761b467f6d",
-  "engine/page_js_inputs.py": "d61a5e3f3c217ec58a6e19bc20ab1662feaaa5290512f40902bf7f20764cbe80",
+  "engine/page_js_inputs.py": "67c818f031f186079d90ba3af63de330582534104ee5c63ef3e818e8dff00c8d",
   "engine/page_js_mo_glavapu.py": "4a0c6f88903a9f5d5defe0e5a4503b7496f9b040d61d42f568df1082228527e6",
-  "engine/page_js_tep.py": "048264072f675de65575832b15553b095f62e0d8c543b3cb09297f835d8504a0",
+  "engine/page_js_tep.py": "ea9a4639ea6a267a5cfeddf0faf5f568a29d8edcd4b7a0f3f8b29a57fd711dac",
   "engine/tep_import.py:district_zone_two": "a4ca68070980df11683b39bfa0061be302326fb5e249b4e8ecedd2b190df2a9c",
   "engine/tep_import.py:moscow_social_area_per_place": "4f13060c7ac2de24b5c95d1e8ef49030dc12b3e10934e09e9d374bc22ca7c73b",
   "engine/tep_import.py:moscow_social_places": "407d12bbb747cac6d1883dd578d230212ae59d9584e0e6f8af9c987d93f357ee",
@@ -40,7 +43,7 @@
   "engine/vri_tep.py:_build_glavapu_xlsx_from_rows": "32db6bca06d685bbdc32217c2f0072925efb02898902b9347991834afeb71e29",
   "engine/vri_tep.py:glavapu_recommended_density": "5d21c43f1a620add70fa7d894b3498ee7356e12ea8df8cf1b8e532d47bb26dab",
   "engine/vri_tep.py:vri_tep_quick": "f619ff71fb6ca3e799495777b10b497ca3a98eb2bd11b2209f7f2e99ec15bfd0",
-  "engine/xlsx_book_v4_sheets.py:_v4_finance_hints": "78ef6de16dac667388b21f1800acfe8793f5a567e780db6646fee13d1a505bb9",
+  "engine/xlsx_book_v4_sheets.py:_v4_finance_hints": "94729ff29d5235e5489d00e468af0641c0cec67cdf048d7ec49a0f6dbb65b5eb",
   "engine/xlsx_book_v4_social.py:_v4_apply_landscaping_base": "9b510cacd98c7171ddcdf62216fae053b2af8168271c0863a515eac0b8bf5eb8",
   "engine/xlsx_book_v4_social.py:_v4_landscaping_rows_xml": "0782e7dd9442201f80d61a605900fe2ad0ee63190eb4628929e09741b3261173",
   "engine/xlsx_book_v4_social.py:_v4_social_rows_xml": "d3bb7f71b17395b76fd9f83791a5fdd5ddd93ea919a649d503492161c33088cb",
@@ -59,7 +62,7 @@
   "parking_norms.py:moscow_required": "7b46df366cb22b325e8b7e097f47067c9cc6465880a24980dd5f659f39c5fde1",
   "parking_norms.py:moscow_x2": "65fe8c4f1763afa955c058c8422c95ae0481ac6a63b1d3393c508c7cfa3e8373",
   "v4_dashboard.py:build_dashboard_sheet": "d8d8dce89bceb60b1f7a756ec750b69cd88bfd0578cb9a872dd1764aa72837fb",
-  "v4_dashboard.py:build_data_sheet": "27e8dd186f0b39d8605985b56d6c6a13a05869eff2ee06a80438b1ddea0d482a"
+  "v4_dashboard.py:build_data_sheet": "7cc0231973ef117dce647b0883c7cec19112e2a7b34136fd3b4019a0ab7acaf0"
  },
  "columns": [
   "value",
@@ -3975,133 +3978,133 @@
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1069,
+   1074,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1151,
+   1156,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1152,
+   1157,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1182,
+   1187,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1183,
+   1188,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1234,
+   1239,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1234,
+   1239,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1235,
+   1240,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1302,
+   1307,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1308,
+   1313,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1309,
+   1314,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1316,
+   1321,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1317,
+   1322,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1389,
+   1394,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1391,
+   1396,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1393,
+   1398,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1421,
+   1426,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1422,
+   1427,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1436,
+   1441,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1438,
+   1443,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1439,
+   1444,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1440,
+   1445,
    "precision-review",
    3
   ],
@@ -4221,43 +4224,43 @@
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   876,
-   "index",
-   0
-  ],
-  [
-   "v4_dashboard.py:build_dashboard_sheet",
    878,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   952,
+   880,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   989,
+   954,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   1126,
+   991,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   1126,
+   1128,
+   "index",
+   0
+  ],
+  [
+   "v4_dashboard.py:build_dashboard_sheet",
+   1128,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_data_sheet",
-   649,
+   651,
    "index",
    0
   ]

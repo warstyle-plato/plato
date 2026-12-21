@@ -78,11 +78,13 @@ def test_confirmed_and_healthy_moscow_and_inactive_zero_are_preserved():
     demand = core.parking_demand(dict(core.DEFAULT_INPUTS, vri_region="moscow"),
                                  {"offices": {"total_area": 1000}})
     assert core.parking_basis_readiness(demand)["status"] == "confirmed"
-    for rows in ([], [{"jurisdiction": core.parking_norms.MOSCOW_OBLAST, "required_spaces": None}]):
-        assert core.parking_basis_readiness({"rows": rows})["status"] == "confirmed"
+    empty_demand = {"rows": [], "social_rows": [], "required_total": 0, "social_required_total": 0}
+    assert core.parking_basis_readiness(empty_demand)["status"] == "confirmed"
+    assert core.parking_basis_readiness({"rows": [{"required_spaces": None}]})["status"] == "unknown"
     zero = core.parking_provision(0, {"total": 0, "missing": [],
-          "basis_readiness": core.parking_basis_readiness({"rows": []})})
-    assert zero["required"] == 0 and zero["ratio"] is None and zero["label"] == ""
+          "basis_readiness": core.parking_basis_readiness(empty_demand)})
+    assert zero["required"] == 0 and zero["ratio"] is None
+    assert "нулевая расчётная потребность" in zero["label"]
     assert zero["scenario"] is False
 
 

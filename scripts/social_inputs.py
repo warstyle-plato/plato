@@ -19,7 +19,7 @@ REPORT = ROOT / "docs/normative/social-inputs.json"
 # требует повторного анализа. Формулы, сгенерированные динамически, тестируем отдельно.
 BOUNDARY = {
     "engine/mo_calc.py": "MO_NORMS_DEFAULT _mo_norms _mo_ceil mo_social_program mo_calculate MoCalculateRequest _mo_tep_and_inputs",
-    "engine/norms.py": "PARKING_2118_PARAMS SOCIAL_NORMS_PER_1000 moscow_parking_band moscow_social_population moscow_permanent_parking_by_average moscow_permanent_parking_2118 moscow_permanent_parking_by_mix underground_parking_requirement tep_derived_norms recalculate_from_glavapu_baseline parking_demand project_parking_requirement parking_provision",
+    "engine/norms.py": "PARKING_2118_PARAMS SOCIAL_NORMS_PER_1000 moscow_parking_band moscow_social_population moscow_permanent_parking_by_average moscow_permanent_parking_2118 moscow_permanent_parking_by_mix underground_parking_requirement tep_derived_norms recalculate_from_glavapu_baseline parking_demand project_parking_requirement parking_provision parking_basis_readiness parking_provision_view PARKING_BASIS_LEGACY_NOTE",
     "engine/vri_tep.py": "vri_tep_quick glavapu_recommended_density _build_glavapu_xlsx_from_rows",
     "engine/glavapu.py": "vri_tep_moscow _glavapu_formula_drift",
     "engine/tep_import_routes.py": "analyze_cadastral_territory",

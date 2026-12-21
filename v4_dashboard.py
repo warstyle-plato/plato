@@ -520,8 +520,10 @@ def build_data_sheet(origin: dict[str, Any], llcr_target: float, last_column: st
                      else _cell(f"C{r}", text="не считается"))
         elif key == "parking_provision":
             value = _cell(f"C{r}", formula=(
+                f'IF(COUNT(C{DATA_ROWS["parking_built_total"]},'
+                f'C{DATA_ROWS["parking_required_total"]})=2,'
                 f'IFERROR(C{DATA_ROWS["parking_built_total"]}'
-                f'/C{DATA_ROWS["parking_required_total"]},"")'))
+                f'/C{DATA_ROWS["parking_required_total"]},""),"")'))
         elif key == "parking_basis_note":
             value = _cell(f"C{r}", text=str((parking or {}).get("basis_note") or ""))
         else:
