@@ -384,6 +384,31 @@ def _same_name(one, other, words=6):
     return bool(head) and any(long[i:i + len(head)] == head for i in range(len(long) - len(head) + 1))
 
 
+def _repeated_section_hint(position, same, numbered, where, side, own_floors):
+    """Explain one section-backed choice. Repeated numbers still require owner review."""
+    if len(same) != 1 or len(where) != 1:
+        return None
+    sign = same[0]
+    line = sign["line"]
+    section = _text(position.get("section"))
+    if (not section or _text(line.get("section")) != section or buildings(section) != where
+            or sign["buildings"] != where or (side and sign["part"] and side != sign["part"])
+            or _floor_scope_reason(own_floors, sign["floor_scope"], line["code"])
+            or not line.get("start") or not line.get("finish") or _days(line) <= 0):
+        return None
+    for other in numbered:
+        if other["code"] == line["code"]:
+            continue
+        places = buildings(other.get("section") or "")
+        if not places or places & where or buildings(other.get("name") or "") & where:
+            return None
+    page = line.get("page")
+    location = f" на стр. {page}" if type(page) is int and page > 0 else ""
+    return (f"Номер {printed(line)} повторяется. В РДС и ГПР совпадает раздел «{section}». "
+            f"Проверьте строку «{line['code']}»{location} "
+            f"перед подтверждением. Проверьте нумерацию с подрядчиком.")
+
+
 def _numbered(position, signs, lines):
     """Leaf lines numbered and named like the position, else like the heading it is numbered under.
 
@@ -688,7 +713,10 @@ def propose(estimate, schedule, *, agreement=False):
         group = (position.get("group") or {}).get("name")
         names = (position.get("name"), group, position.get("section"))
         key, label = kind(position.get("name"))
-        if key is None:
+        # "Стеновой" describes the damper mounting, not a structural wall.
+        if re.match(r"^клапан противопожарный\b", _text(position.get("name")).lower()):
+            key, label = None, None
+        elif key is None:
             key, label = kind(group)
         where = _first(buildings, *names) or set()
         side = _first(part, *names)
@@ -785,6 +813,10 @@ def propose(estimate, schedule, *, agreement=False):
                 lines_word = "строки" if copies % 10 in (2, 3, 4) and copies % 100 not in (12, 13, 14) else "строк"
                 alike = [s["line"]["code"] for s in same]
                 item["suggested"] = alike
+                hint = _repeated_section_hint(position, same, numbered, where, side, own_floors)
+                if hint:
+                    item["reason"] = hint
+                    continue
                 item["reason"] = (f"В графике {copies} {lines_word} с номером {printed(line)}: "
                                   + "; ".join(f"«{x['code']}» {_text(x['name'])[:60]}" for x in numbered)
                                   + ". По номеру связь не определить: выберите строку вручную"

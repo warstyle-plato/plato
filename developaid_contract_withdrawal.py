@@ -224,6 +224,37 @@ def original_scope(records, folders, cut, price):
 
 
 
+def _act_price_warning(text):
+    """Flag conflicting orders of magnitude only. Never infer a corrected amount."""
+    import unicodedata
+    field = ' '.join(unicodedata.normalize('NFKC', text).lower().split())
+    match = re.match(
+        r'(\d{1,3}(?: \d{3}){1,4}|\d{4,15})([,.]\d{2})? '
+        r'\(([а-яё ]{2,240})\) руб(?:ль|ля|лей)\b', field)
+    if not match:
+        return ''
+    digits, decimal, words = match.groups()
+    scales = {'тысяча': 1, 'тысячи': 1, 'тысяч': 1, 'миллион': 2, 'миллиона': 2,
+              'миллионов': 2, 'миллиард': 3, 'миллиарда': 3, 'миллиардов': 3,
+              'триллион': 4, 'триллиона': 4, 'триллионов': 4}
+    tokens = words.split()
+    if not tokens or any(word not in scales and word not in _NUMERALS for word in tokens):
+        return ''
+    order = max(scales.get(word, 0) for word in tokens)
+    if int(digits.replace(' ', '')) and order != (len(digits.replace(' ', '').lstrip('0')) - 1) // 3:
+        return (f' На стр. 1 сумма цифрами «{digits}{decimal or ""}» не совпадает с суммой прописью. '
+                'Сверьте итоговый акт с КС-3.')
+    return ''
+
+
+_NUMERALS = frozenset("""
+ноль один одна два две три четыре пять шесть семь восемь девять десять одиннадцать двенадцать
+тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать двадцать
+тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто сто двести триста четыреста
+пятьсот шестьсот семьсот восемьсот девятьсот
+""".split())
+
+
 def completion_review(records, folders, plan, cut):
     """A dated full-scope statement can qualify a balance, never replace KS evidence."""
     from developaid_contract_documents import _date, _shown
@@ -268,6 +299,8 @@ def completion_review(records, folders, plan, cut):
             continue
         note = (f"В итоговом акте от {_shown(day)} указано полное выполнение. "
                 "Расхождения РДС и КС сами по себе не определяют остаток работ.")
+        price_field = text.split('Фактические сроки окончания работ', 1)[1].split('Замечания отсутствуют', 1)[0]
+        note += _act_price_warning(price_field.partition(dates[0])[2])
         found.append(dict(source=record['sha256'], page=1, date=day, approved=approved, note=note))
     if len(found) == 1:
         return found[0]

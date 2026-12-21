@@ -267,3 +267,13 @@ def test_a_month_before_the_first_fact_shows_zero_and_the_plan_stays_reached(car
             page.locator('.contract-methodology > summary').click()
             expect(page.locator('.contract-comparison-money')).to_contain_text('план 11 000 ₽, факт '+money)
         assert not errors
+
+
+def test_unlinked_statement_row_with_two_periods_is_counted_once(card):
+    row = _item("2.1", "Устройство лестниц", (0.25, 500, "2026-02-01", "2026-02-02"),
+                (0.25, 500, "2026-02-03", "2026-02-04"))
+    source = fact.acts({**ROW, "physical_items": [row]})
+    data = files.listing("Учебный", CONTRACT, "2026-02-04", source)
+    assert data["fact"]["outside"]["review"] == {"count": 2, "amount": 1000.0}
+    assert data["fact"]["outside_ks6_items"] == 1
+    assert "Без привязки к ГПР осталось строк КС-6а: 1. Записей по периодам: 2." in data["control"]["data_gaps"]

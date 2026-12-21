@@ -41,7 +41,7 @@ import math
 import developaid_contract_plan as plan
 from developaid_monitor_statement_union import _unit
 
-CALCULATION_REVISION = 'contract-gpr-source-material-components-v12'
+CALCULATION_REVISION = 'contract-gpr-source-material-components-v13'
 BOOK_READ_ADMISSION_REVISION = CALCULATION_REVISION+'-book-seal-v2'
 
 
@@ -529,7 +529,11 @@ def _data_gaps(fact):
         gaps.append(f'Работ КС-6а без подтверждённой истории выполнения: {len(fact["unread"])}.')
     outside = sum(v.get('count', 0) for v in (fact.get('outside') or {}).values())
     if outside:
-        gaps.append(f'Выполнение по {outside} позициям не сопоставлено с действующим планом.')
+        items = fact.get('outside_ks6_items')
+        if fact.get('source') == 'ks6a' and type(items) is int and 0 < items <= outside:
+            gaps.append(f'Без привязки к ГПР осталось строк КС-6а: {items}. Записей по периодам: {outside}.')
+        else:
+            gaps.append(f'Записей выполнения без привязки к ГПР: {outside}.')
     return gaps
 
 

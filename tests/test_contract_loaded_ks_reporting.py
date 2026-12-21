@@ -379,3 +379,23 @@ def test_retained_v8_ticket_is_rejected_immutable_and_fresh_click_executes_curre
     _current_guard()(refreshed)
     assert rds.reporting_row(refreshed['rds_comparison']['rows'][1])['fact_quantity'] == 0
     assert store._meta(old_ticket) == frozen
+
+
+@pytest.mark.parametrize('quantity', [0, 3])
+@pytest.mark.parametrize('suffix', ['Сеть', '250'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_unresolved_renumbered_wrapped_model_never_reports_absence(quantity, suffix, reverse):
+    first, second = native_card()['documents'][0]['estimates'][0]['positions']
+    names = ['Учебный прибор ДМ-' + gap + suffix for gap in (' ', '')]
+    if reverse:
+        names.reverse()
+    def wrapped(positions):
+        positions[1]['name'] = names[0]
+    conflict = record({**second, 'name': names[1], 'number': '98.7',
+                       'unit': 'другая'}, sha='e', number='2', quantity=quantity)
+    cached = card(records=[record(first), conflict], positions_change=wrapped)
+    row = cached['rds_comparison']['rows'][1]
+    assert cached['fact']['review']
+    assert row['fact_quantity'] is None
+    assert rds.reporting_row(row)['fact_quantity'] is None
+    assert rds.reporting_row(row)['fact'] is None

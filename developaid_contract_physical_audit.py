@@ -4,7 +4,7 @@ import math
 import copy
 import datetime as dt
 from collections import Counter
-from developaid_contract_fact import match, _printed_unit_pair
+from developaid_contract_fact import match, _printed_unit_pair, statement_identity, lifetime_unit_pair
 from developaid_monitor_statement_union import _unit
 
 
@@ -14,7 +14,7 @@ def numeric(value):
 
 def _matched_sources(current, fact):
     for item in fact.get('physical_source_rows') or []:
-        evidence = {'number':item.get('position') or '', 'name':item.get('name') or '', 'unit':item.get('unit') or ''}
+        evidence = statement_identity(item)
         yield item, evidence, match(evidence, current.get('estimates') or [])
 
 
@@ -162,7 +162,9 @@ def _position_audit(position, identity, current, fact, observed, binding, cut, m
             'match':linked if isinstance(linked,str) else linked[2],
             'match_status':'rejected' if isinstance(linked,str) else 'linked',
             'conversion':'1:1' if (_unit(evidence['unit']) == _unit(position.get('unit'))
-                or (not isinstance(linked, str) and _printed_unit_pair(evidence['unit'], position.get('unit'))))
+                or (not isinstance(linked, str) and (
+                    _printed_unit_pair(evidence['unit'], position.get('unit'))
+                    or ('lifetime_plan' in evidence and lifetime_unit_pair(evidence['unit'], position.get('unit'))))))
                 else 'unit_conflict'})
     known = bool(observed and observed.get('work_observed') and numeric(observed.get('work_quantity')))
     quantity = observed.get('work_quantity') if known else None

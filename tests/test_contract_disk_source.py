@@ -383,3 +383,69 @@ def test_repacked_act_cannot_add_volume_or_hide_a_changed_edition(setup):
     path.write_text(json.dumps(dict(record,removed_at='2026-03-01')))
     with pytest.raises(disk.DiskSourceProblem,match='Сверьте редакцию'):
         disk._check_act_number('Fixture', ROW, act)
+
+
+def test_partial_ks_history_is_scoped_to_book_and_does_not_authorize_import(setup, monkeypatch):
+    books = {}
+    rows = []
+    for index, number in enumerate(('A-12', 'B-24', 'C-36')):
+        raw = ks(number=number)
+        ledger = ledgers.parse_archive(disk.archive_bytes([('K.xlsx', raw)]), 'fixture.zip')['ledgers'][0]
+        row = {**ROW, 'id': 'abc'[index]*64,
+               **{k: ledger[k] for k in ('contractor','customer','contract','contract_date')}}
+        rows.append(row)
+        path = '/Сметчик/'+row['contractor']+'/'+number+'/КС-6а/K.xlsx'
+        books[path] = raw if index < 2 else ks(number='D-48')
+    monkeypatch.setattr(disk, 'rows', lambda *args: rows)
+    client = Client(books)
+    def scan(url=URL):
+        return disk.scan('Fixture', url, '2026-11-25', client=client)
+    v = scan()
+    a,b,c = sorted(v['entries'], key=lambda e:e['contract_id'])
+    checked = disk.stage('Fixture', v['revision'], [a['id'], c['id']], client=client)
+    assert checked['counts'] == {'ready': 1, 'review': 1}
+    applied = disk.apply('Fixture', checked['stage_token'], taken_at='2026-11-25')
+    assert [r['id'] for r in applied['entries']] == [a['id']]
+    second = scan()
+    aa,bb,cc = sorted(second['entries'], key=lambda e:e['contract_id'])
+    assert [r['status'] for r in aa['ks_history']] == ['imported', 'ready']
+    assert aa['ks_history'][0]['snapshot_id'] == applied['entries'][0]['snapshot_id']
+    assert bb['ks_history'][0]['status'] == 'not_selected' and bb['status'] == 'new'
+    assert cc['ks_history'][0]['status'] == 'review' and cc['ks_history'][0]['reason']
+    assert all('ks_history' not in e for e in scan(URL+'2')['entries'])
+    repeated = disk.stage('Fixture', second['revision'], [cc['id']], client=client)
+    assert repeated['counts']['ready'] == 0
+    assert len(ledgers.list_snapshots('Fixture')) == 1
+    assert not ledgers.latest_snapshot('Fixture','2026-11-24')
+    assert URL not in (disk.folder('Fixture')/'ks6_history.json').read_text()
+
+
+def test_lifetime_closed_preview_does_not_import_future_or_allow_backdating(setup, monkeypatch):
+    from test_ks6_construction_lifetime import parsed
+    ledger, raw = parsed()
+    row = {**ROW, **{k:ledger[k] for k in ('contractor','customer','contract','contract_date')},
+           'summary_source_date':'2025-12-01',
+           'summary_progress': {'origin':'closing_summary_statement', 'completed':0}}
+    monkeypatch.setattr(disk, 'rows', lambda *args: [row])
+    client = Client({'/Сметчик/'+row['contractor']+'/'+row['contract']+'/КС-6а/KS.xlsx':raw})
+    def stage(day):
+        view = disk.scan('Fixture', URL, day, client=client)
+        return disk.stage('Fixture', view['revision'], [view['entries'][0]['id']], client=client)
+    early = stage('2026-01-30')
+    item, = early['entries']
+    assert item['status'] == 'review' and '31.01.2026' in item['reason']
+    preview = item['proof']['period_preview']
+    assert preview['amount'] == 200 and 'difference' not in preview and preview['previous'] == 0
+    row['summary_progress']['completed_amount_basis'] = ledger['items'][0]['periods'][0]['amount_basis']
+    same = stage('2026-01-30')['entries'][0]['proof']['period_preview']
+    assert same['same_basis'] and same['difference'] == 200
+    assert preview['through'] == '2025-12-31'
+    with pytest.raises(disk.DiskSourceProblem):
+        disk.apply('Fixture', early['stage_token'], taken_at='2026-01-30')
+    ready = stage('2026-01-31')
+    assert ready['entries'][0]['proof']['period_preview']['amount'] == 500
+    with pytest.raises(disk.DiskSourceProblem, match='31.01.2026'):
+        disk.apply('Fixture', ready['stage_token'], taken_at='2026-01-30')
+    assert not ledgers.list_snapshots('Fixture')
+    disk.apply('Fixture', ready['stage_token'], taken_at='2026-01-31')
+    assert ledgers.latest_snapshot('Fixture','2026-01-30') is None
