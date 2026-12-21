@@ -149,3 +149,34 @@ def test_missing_accepted_marker_does_not_mask_future_header_version():
     old['estimate_layout'] = discovery.bound_layout(old, layout)
     with pytest.raises(discovery.DiscoveryProblem):
         discovery.current(old, **OPTIONS)
+
+
+@pytest.mark.parametrize('title', ['на выполнение дополнительных работ', 'дополнительных работ',
+                                   'на дополнительные работы'])
+def test_additional_work_annex_stays_pending_on_first_upload(title):
+    import developaid_contract_files as files
+    raw = sample(title=title, agreement=True, base=True,
+                 price_header='Цена за ед. изм., руб., с НДС')
+    sha = hashlib.sha256(raw).hexdigest()
+    record = files._record(sha, 'table.pdf', raw, '2026-06-02')
+    assert not record['estimates'] and '_additional_work_annex' not in record
+    item, = discovery.previews([record])
+    assert item['estimates'][0]['scope'] == 'additional'
+    assert item['position_count'] == 2 and item['financial_adoption'] is False
+    assert 'Дополнительные работы' in item['warnings'][0]
+    assert not files._editions([record], {})
+    assert not files._requires_refresh(record)
+    assert discovery.current(record, **OPTIONS)
+    assert not discovery.previews([{**record, 'removed_at': '2026-06-03'}])
+
+
+def test_extra_work_filename_cannot_demote_full_estimate():
+    import developaid_contract_files as files
+    raw = sample(title='на выполнение основных работ', agreement=True,
+                 price_header='Цена за ед. изм., руб., с НДС')
+    with pm.open(stream=raw, filetype='pdf') as pdf:
+        _text(pdf[0], 40, 260, 'См. Расчет договорной стоимости на выполнение дополнительных работ')
+        raw = pdf.tobytes()
+    record = files._record(hashlib.sha256(raw).hexdigest(), 'РДС на выполнение дополнительных работ.pdf',
+                           raw, '2026-06-02')
+    assert len(record['estimates']) == 1 and not discovery.previews([record])

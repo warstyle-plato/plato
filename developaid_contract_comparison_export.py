@@ -294,6 +294,10 @@ def _weekly_review_sheet(book, rows):
     sheet = book.create_sheet('Сверка ДС по неделям')
     sheet.append(['Для сверки. В расчёт не включено. Пусто — нет подтверждённых данных.'])
     sheet.merge_cells('A1:J1')
+    if rows[0].get('start_notice'):
+        sheet['A1'].value += ' ' + _text(rows[0]['start_notice'])
+        sheet['A1'].alignment = Alignment(wrap_text=True, vertical='center')
+        sheet.row_dimensions[1].height = 58
     sheet.append(['№ РДС', 'Работа', 'Ед.', 'Объём РДС', 'По КС-6а', 'Дата КС-6а', '№ ГПР',
                   'Недели', 'Сверка', 'Файл ДС'])
     sheet.freeze_panes = 'C3'
@@ -699,7 +703,7 @@ def workbook(meta: dict, comparison: dict, rows: list[dict], *, query: str = "",
     pending_export.append_review_sheet(book, meta.get('estimate_discoveries') or [],
         text=_text, number=_number, problem=ExportProblem)
     pending_export.append_gpr_review_sheet(book, meta.get('gpr_read_observations') or [],
-        text=_text, number=_number, problem=ExportProblem)
+        withdrawn=comparison.get('schedule_withdrawn') is True, text=_text, number=_number, problem=ExportProblem)
     scan_quote_export.append_scan_review_sheets(book,meta,meta.get('scan_source_quotes') or [],
         text=_text,problem=ExportProblem)
     pending_export.append_relative_start_conditions(book, meta.get('relative_start_conditions') or [],

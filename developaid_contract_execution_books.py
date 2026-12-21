@@ -262,7 +262,16 @@ def _summary(ledger, cut):
     completed, basis = contracts._cumulative_money(views, [])
     if ledger.get('period_scope') == 'construction_lifetime' and ledger.get('financial_source_complete') is not True:
         completed, basis = None, 'unspecified'
-    return {'completed': completed, 'completed_basis': basis, 'cut': cut}
+    result = {'completed': completed, 'completed_basis': basis, 'cut': cut}
+    if ledger.get('period_scope') != 'construction_lifetime' and ledger.get('source_complete') is False:
+        # Printed annual quantities are evidence about the book, not progress at cut.
+        rows = ledgers.aggregation_members(ledger.get('items') or [])
+        quantities = [ledgers._number(row.get('completed_quantity')) for row in rows]
+        result['book_quantities'] = {
+            'rows': len(rows), 'positive': sum(q is not None and q > 0 for q in quantities),
+            'zero': quantities.count(0), 'unknown': quantities.count(None),
+            'negative': sum(q is not None and q < 0 for q in quantities)}
+    return result
 
 
 def select_sources(project, raw_id, cut, ledger_items):

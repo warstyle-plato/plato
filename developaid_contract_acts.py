@@ -171,10 +171,15 @@ def accumulated(records: list[dict], cut: str) -> dict:
             own = () if p.get("number") else (record.get("sha256"), p.get("row"))
             key = (p.get("number") or "", "" if p.get("number") else _name(p.get("name")), p.get("unit") or "",
                    p.get("quantity_basis") or "work", section(p.get("section")), *own)
+            combined = (p.get('source') or {}).get('current_act_group')
+            if combined:
+                # The section number alone can recur in another building.
+                key = (*key[:4], ('combined', _name(p.get('section')), _name(p.get('name'))), *own)
             found = positions.setdefault(key, {
                 "number": key[0], "name": p.get("name") or "", "unit": key[2], "basis": key[3],
                 "section": p.get("section"), "group": p.get("group"), "parts": []})
             found["parts"].append({"act": act.get("number"), "name": p.get("name") or "", "day": day,
+                                   **({'act_section': p.get('section')} if combined else {}),
                                    "start": act.get("start"),
                                    "preliminary": bool(preliminary),
                                    "quantity": p["quantity"], "amount": p["amount"]["total"],
@@ -190,7 +195,7 @@ def accumulated(records: list[dict], cut: str) -> dict:
     warnings = []
     for key in [k for k in positions if k[0] and not k[4]]:
         # A position read without its section joins the one section of the card with the same position.
-        homes = [k for k in positions if k[:4] == key[:4] and k[4]]
+        homes = [k for k in positions if k[:4] == key[:4] and k[4] and not isinstance(k[4], tuple)]
         if len(homes) == 1:
             positions[homes[0]]["parts"] += positions.pop(key)["parts"]
         elif homes:

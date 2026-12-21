@@ -629,9 +629,14 @@ def _physical(item: dict, ledger: dict, cut: str, *, _duplicates=None) -> dict:
         and not int(period['date_start'][:4]) <= period_year <= int(period['date_end'][:4])
         and any((_number(period.get(field)) or 0) != 0 for field in ('quantity', 'material_quantity', 'amount'))
         for period in periods)
-    month_sum = (len(periods) == 2 and ledger.get('source_complete') is True
+    month_proof = ledger.get('cross_year_sum') if ledger.get('source_complete') is True else None
+    if (ledger.get('source_complete') is False and ledger.get('cross_year_blank_checked') is True
+            and not item.get('is_group') and _number(item.get('completed_quantity')) is not None
+            and any(_number(p.get('quantity')) is not None for p in periods)):
+        month_proof = ledger.get('cross_year_populated_sum')
+    month_sum = (len(periods) == 2
                  and ledger.get('cross_year_checked') is True
-                 and ledger.get('cross_year_sum') == [[p.get('date_start'), p.get('date_end')] for p in periods])
+                 and month_proof == [[p.get('date_start'), p.get('date_end')] for p in periods])
     if year_conflict and month_sum:
         year_conflict = False
         result["warnings"].append("Заголовок итога указывает один год. Формулы объёма и суммы "
@@ -1174,6 +1179,13 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
             if ledger.get('kind') != 'ledger':
                 continue
             import developaid_monitor_ledgers as ledgers
+            from developaid_monitor_ledger_lifetime import work_projection
+            archive = by_snapshot.get(ledger.get('archive_snapshot_id')) or {}
+            native = ledger
+            ledger = work_projection(native, archive.get('customer_material_blocks') or [])
+            if ledger is not native:
+                count = len(native['items']) - len(ledger['items']) - 1
+                row_warnings.append(f'Давальческие материалы ({count} поз.) сохранены отдельно от выполнения работ.')
             duplicates = ledgers.verified_duplicate_sources(ledger.get('items') or [])
             with stage_profile.measure('physical_projection'):
                 physical_sources.append((ledger, [_physical(item, ledger, cut, _duplicates=duplicates)
@@ -1441,8 +1453,9 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                 "text": (f"Подробные КС на {_ru_date(row_snapshot.get('taken_at'))}. "
                          f"Сводная обновлена на {_ru_date(row.get('summary_source_date'))}; прежние ведомости сохранены."
                          if row.get('summary_source_date') and row['summary_source_date'] > str(row_snapshot.get('taken_at') or '')
-                         else f"Данные на {_ru_date(row_snapshot.get('taken_at'))}: в архиве от "
-                              f"{_ru_date(archive_day)} этого договора нет.")}
+                         else ("Сводная по закрытию" if summary_only else "Накопительная КС-6а")
+                              + f" на {_ru_date(row_snapshot.get('taken_at'))}. "
+                              + f"Загрузка КС от {_ru_date(archive_day)} не обновила эти данные.")}
         if deadline_documents and deadline_documents['history']:
             row['deadline_documents'] = deadline_documents
         if amount_documents and amount_documents['history']:

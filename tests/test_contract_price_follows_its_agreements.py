@@ -334,3 +334,53 @@ def test_coverage_percent_keeps_its_own_basis_next_to_a_new_price_in_every_consu
         expect(brief.locator('.contract-share-basis')).to_be_visible()
         expect(brief.locator('.contract-share-basis')).to_contain_text('1 020 ₽')
         expect(brief.locator('.contract-full-share-unknown')).to_be_visible()
+
+
+_SPLIT = (
+    '2.5. Стоимость работ (Цена Договора) по настоящему Договору определена Сторонами '
+    'на основании следующих расчетов: - Приложение № 7.1. к Договору - Расчет договорной '
+    'стоимости на выполненные и принятые работы за период с 01.01.2025 по 31.12.2025 '
+    'на сумму 100 (Сто) рублей 25 копеек, в том числе НДС 20%; - Приложение № 7.2. '
+    'к Договору - Расчет договорной стоимости на завершение работ на сумму '
+    '201 (Двести один) рубль 81 копейка, в том числе НДС 22 %, и составляет общую сумму '
+    '302 (Триста два) рубля 06 копеек с учетом НДС».')
+
+
+def test_printed_total_of_accepted_and_remaining_scope_has_its_own_tax_and_date():
+    records = [_record('Цена Договора составляет 200 рублей с НДС.'),
+               _record(_SPLIT, 1, '2026-03-01')]
+    assert price.resolve(records, '2026-02-28')['amount'] == 200
+    current = price.resolve(records, '2026-03-01')
+    assert current['amount'] == 302.06 and current['amount_basis'] == 'with_vat'
+    assert current['source']['vat_rate'] is None
+    assert current['source']['clause'] == '2.5'
+    assert current['source']['page'] == 1
+    assert len(current['history']) == 2
+
+
+@pytest.mark.parametrize('bad', [
+    'Исключить пункт 2.5. «' + _SPLIT[5:],
+    _SPLIT.replace('Стоимость работ', 'По этапу 1 Стоимость работ'),
+    'Пункт 2.6. Договора изменить и изложить в следующей редакции: «' + _SPLIT,
+    _SPLIT.replace('06 копеек', '07 копеек'),
+    _SPLIT.replace('7.2.', '8.2.'),
+    _SPLIT.split('и составляет')[0],
+    _SPLIT.replace('с учетом НДС', 'без НДС'),
+    _SPLIT.replace('общую сумму', 'аванс'),
+    _SPLIT.replace('100 (Сто)', '1 00 (Сто)'),
+    _SPLIT.replace('Стоимость работ', 'Предварительная стоимость работ'),
+])
+def test_unconfirmed_split_price_never_reuses_old_price(bad):
+    current = price.resolve([_record('Цена Договора составляет 200 рублей с НДС.'),
+                             _record(bad, 1, '2026-03-01')], '2026-03-01')
+    assert current['amount'] is None and current['warnings']
+
+
+def test_split_price_replacement_cannot_be_a_quoted_withdrawal():
+    replacement = 'Пункт 2.5. Договора изменить и изложить в следующей редакции: «' + _SPLIT
+    assert price.read([replacement])['candidates'][0]['value'] == 302.06
+    for pages in (['Исключить из соглашения следующий текст: «' + replacement],
+                  ['Исключить из договора следующий пункт:', _SPLIT],
+                  ['Исключить из договора следующий пункт:', replacement]):
+        result = price.read(pages)
+        assert result['warnings'] and result['candidates'][0]['value'] is None

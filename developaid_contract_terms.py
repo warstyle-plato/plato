@@ -30,12 +30,13 @@ def read(texts: list[str]) -> dict:
                               r'(\d{1,4})\s*(?:\([^)]{1,100}\))?\s*'
                               r'(?:(календарн\w*|рабоч\w*)\s+)?дн(?:ей|я|ь)\s+с\s+дат[ыа]\s+начала\s+работ', re.I)
         for match in duration.finditer(text):
-            start = re.search(r'срок\s+начала\s+работ\s*[–—:\-]\s*([^.;]{1,500})', text, re.I)
+            start = re.search(r'срок\s+начала\s+работ\s*[–—:\-]\s*(\d{2}\.\d{2}\.\d{4}[^.;]{0,490}|[^.;]{1,500})', text, re.I)
             quote = (start[0]+'. ' if start else '') + match[0]
             triggers = []
-            if start and re.search(r'оплат\w*\s+аванс', start[1], re.I):
+            dated = start and re.match(r'\d{2}\.\d{2}\.\d{4}', start[1])
+            if start and not dated and re.search(r'оплат\w*\s+аванс', start[1], re.I):
                 triggers.append('paid_advance')
-            if start and re.search(r'акт\w*\s+передач\w*\s+строительн\w*\s+площадк', start[1], re.I):
+            if start and not dated and re.search(r'акт\w*\s+передач\w*\s+строительн\w*\s+площадк', start[1], re.I):
                 triggers.append('signed_site_handover')
             kind = 'working' if match[2] and match[2].lower().startswith('рабоч') else 'calendar' if match[2] else 'unspecified'
             candidates.append({'value': None, 'page': page, 'clause': '', 'quote': quote,
@@ -198,3 +199,18 @@ def resolve(records: list[dict], cut: str) -> dict:
                                   'Оба источника сохранены; срок договора не заменён датой графика.')
     result['warnings'] = list(dict.fromkeys(result['warnings']))
     return result
+
+
+def printed_material_start(text):
+    """Only a standalone dated material handover in the weekly chart footer."""
+    if len(re.findall(r'срок\s+начала\s+работ', text, re.I)) != 1:
+        return None
+    match = re.search(
+        r'^\s*\*?\s*срок начала работ\s*[-–—:]\s*(\d{2}\.\d{2}\.\d{4}) '
+        r'\(дата передачи генподрядчиком подрядчику давальческого материала\)\.?\s*'
+        r'\n\s*\*?\s*срок окончания работ\b', text, re.I | re.M)
+    if match:
+        try:
+            return dt.datetime.strptime(match[1], '%d.%m.%Y').date().isoformat()
+        except ValueError:
+            return None

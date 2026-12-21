@@ -125,3 +125,40 @@ def test_general_contract_reference_is_not_the_agreement_dateline():
     assert documents.identity(annex) == expected
     with pytest.raises(documents.ContractHeaderAmbiguity):
         documents.identity('Договор генерального подряда № УЧ-43 ' + annex)
+
+
+def _short_amendment(reference='Т-12 от 02.03.2026', dateline='г. Москва «08» апреля 2026 года'):
+    return (f'Договор подряда № Т-12 от 02.03.2026\nДополнительное соглашение № 2\n'
+            f'к Договору № {reference}\n{dateline}\n'
+            'Стороны заключили соглашение к Договору подряда № Т-12 от 02.03.2026. Срок до 30.12.2026.')
+
+
+def test_short_amendment_title_reads_city_date_before_body_reference():
+    result = documents.identity(_short_amendment())
+    assert result['contract'] == dict(number='Т-12', date='2026-03-02')
+    assert result['agreement'] == dict(number='2', date='2026-04-08')
+
+
+@pytest.mark.parametrize('reference', ['Т-13 от 02.03.2026', 'Т-12 от 03.03.2026',
+                                       'Т - 13 от 02.03.2026г.', 'Т-12 без даты'])
+def test_short_reference_must_agree_with_contract(reference):
+    with pytest.raises(documents.ContractHeaderAmbiguity):
+        documents.identity(_short_amendment(reference))
+
+
+@pytest.mark.parametrize('dateline', ['', 'г. Москва 31.04.2026', 'Оплачено 02.04.2026',
+                                      'г. Москва Оплачено 02.04.2026', 'г.\nОплачено 02.04.2026'])
+def test_short_amendment_does_not_borrow_another_date(dateline):
+    assert documents.identity(_short_amendment(dateline=dateline))['agreement']['date'] is None
+
+
+def test_short_amendment_needs_a_full_reference_and_accepts_other_city():
+    title = _short_amendment(dateline='г. Санкт-Петербург 08.04.2026')
+    assert documents.identity(title)['agreement']['date'] == '2026-04-08'
+    short_only = title.splitlines()[1:4]
+    assert documents.identity(' '.join(short_only))['agreement']['date'] is None
+
+
+def test_short_reference_spaced_number_and_year_suffix():
+    title = _short_amendment('Т - 12 от 02.03.2026г.')
+    assert documents.identity(title)['agreement']['date'] == '2026-04-08'

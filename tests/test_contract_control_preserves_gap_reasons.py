@@ -25,3 +25,10 @@ def test_distinct_component_causes_survive_alongside_other_native_gaps():
         'Выполнение рассчитано по загруженным КС-2; полнота комплекта актов не подтверждена.',
         'Актов КС-2 без прочитанных позиций: 2; их объёмы в расчёт не вошли.',
     ]
+
+
+def test_no_statement_row_count_inferred_from_periods_or_act_entries():
+    outside = {'review': {'count': 2}, 'missing': {'count': 1}}
+    for source, count in [('ks2', 1), ('ks6a', None), ('ks6a', True), ('ks6a', 4)]:
+        data = dict(source=source, outside=outside, outside_ks6_items=count)
+        assert control._data_gaps(data) == ['Записей выполнения без привязки к ГПР: 3.']

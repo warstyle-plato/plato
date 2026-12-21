@@ -197,6 +197,7 @@ def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native
         raise _EstimateLayoutProblem(str(exc)) from None
     except ValueError as exc:
         raise ContractFilesProblem(str(exc)) from None
+    extra = read.pop("_additional_work_annex", False)
     record = {"sha256": sha, "filename": filename, "uploaded_at": uploaded_at,
               "reader": documents.READER_VERSION, **read}
     if (record.get('schedule') or {}).get('calendar_basis') == 'month_review':
@@ -212,6 +213,20 @@ def _record(sha: str, filename: str, content: bytes, uploaded_at: str, *, native
         coverage = {key: record['estimate_layout'].get(key) for key in
             ('source_pdf_sha256','page_count','pages_inspected','coverage','method')}
         record.update(_relative_start_native_patch(record,native_texts,coverage))
+    if extra and not native_only:
+        import developaid_contract_estimate_composition as composition
+        retained = {**record, 'estimates': []}
+        retained.pop('estimate_layout', None)
+        try:
+            patch = estimate_discovery.observation_patch(retained, record, sha, max_pages=documents.MAX_PAGES,
+                estimate_reader=documents.ESTIMATE_READER_VERSION, composition_reader=composition.READER_VERSION)
+        except estimate_discovery.DiscoveryProblem as exc:
+            raise _EstimateDiscoveryProblem(str(exc)) from None
+        record = {**retained, **patch}
+        record['estimate_discovery']['additional_work'] = True
+        record['estimate_discovery']['warnings'] = [
+            'Дополнительные работы по ДС. Основная РДС не заменена. Проверьте выполнение отдельно.',
+            *record['estimate_discovery']['warnings'][1:]]
     return record
 
 
@@ -1001,6 +1016,41 @@ def _folders(project: str, contract_id: str, found: dict | None = None) -> list[
     return [_directory(project, identifier) for identifier in dict.fromkeys(identifiers)]
 
 
+def _weekly_material_reference(observations, folders, cut):
+    """Recheck a single original page without migrating stored observations."""
+    import pymupdf
+    import developaid_contract_identity_store as namespace
+    from developaid_contract_terms import printed_material_start
+
+    if len(observations) != 1:
+        return None
+    obs = observations[0]
+    candidate = obs.get('candidate') or {}
+    schedule = candidate.get('schedule') or {}
+    pages = schedule.get('pages') or []
+    sha = obs.get('source_pdf_sha256')
+    if (not candidate.get('agreement') or schedule.get('relative_unit') != 'week'
+            or len(pages) != 1 or type(pages[0]) is not int or pages[0] < 1
+            or not re.fullmatch('[a-f0-9]{64}', sha or '')
+            or pages[0] not in (obs.get('coverage') or {}).get('pages_inspected', [])):
+        return None
+    try:
+        paths = [folder / (sha+'.pdf') for folder in folders if (folder / (sha+'.pdf')).exists()]
+        if len(paths) != 1:
+            return None
+        raw = namespace.read_bytes(paths[0], MAX_BYTES)
+        if not raw or hashlib.sha256(raw).hexdigest() != sha:
+            return None
+        with pymupdf.open(stream=raw, filetype='pdf') as pdf:
+            if len(pdf) != obs['coverage'].get('page_count') or pages[0] > len(pdf):
+                return None
+            day = printed_material_start(pdf[pages[0]-1].get_text())
+    except (OSError, namespace.IdentityProblem, RuntimeError, ValueError, pymupdf.FileDataError):
+        return None
+    if day and day <= cut:
+        return dict(sha256=sha, page=pages[0], day=day)
+
+
 def _all_records(folders: list[Path], cut=None) -> list[dict]:
     records = {}
     for folder in reversed(folders):
@@ -1040,6 +1090,17 @@ def _in_force(records: list[dict]):
                     and not awaits_confirmation(active)):
                 for member in source["estimate_composition"]["sources"]:
                     shared[member["sha256"], member["estimate_index"]] = active
+    # A separately uploaded signed chart can follow its estimate in the
+    # very same amendment. The last plan edition already uses that chart.
+    accepted = {}
+    for record in records:
+        if ((record.get('schedule') or {}).get('lines') and record.get('agreement')
+                and record.get('gpr_status') == 'accepted' and not record.get('removed_at')
+                and not record.get('withdrawal_observed') and not awaits_confirmation(record)):
+            identity = composition._identity(record)
+            number = str(record['agreement'].get('number') or '')
+            if identity is not None and number.isdigit() and int(number) > 0:
+                accepted.setdefault((identity, number), []).append(record)
     current = None
     for record in records:
         if (record.get("schedule") or {}).get("lines"):
@@ -1047,7 +1108,78 @@ def _in_force(records: list[dict]):
         if record.get('schedule_withdrawal'):
             current = None
         for index, estimate in enumerate(record.get("estimates") or []):
-            yield record, index, estimate, shared.get((record.get("sha256"), index), current)
+            schedule = shared.get((record.get("sha256"), index), current)
+            if (accepted and record.get('agreement') and not record.get('schedule_withdrawal')
+                    and not record.get('withdrawal_observed') and not (record.get('estimate_composition') or {}).get('declarations')):
+                identity = composition._identity(record), str(record['agreement'].get('number') or '')
+                candidates = accepted.get(identity, [])
+                if len(candidates) == 1 and (not current or _edition(current) < _edition(record)):
+                    schedule = candidates[0]
+            yield record, index, estimate, schedule
+
+
+def _daily_exact_links(record, estimate, schedule, result, chosen):
+    """Promote only unique, balanced operations in one signed, selected edition."""
+    if (not schedule or record is not schedule or record.get('gpr_status') != 'accepted'
+            or not record.get('gpr_choice_event_id') or estimate.get('scope') != 'full'
+            or len(record.get('estimates') or []) != 1 or record.get('withdrawal_observed')
+            or record.get('schedule_withdrawal') or record.get('estimate_composition')):
+        return
+    chart = schedule['schedule']
+    lines = chart.get('lines') or []
+    if not lines or not all('daily_plan' in line for line in lines):
+        return
+    positions = result['positions']
+    occupied = {line['code'] for item in positions for line in item['lines']}
+    bad = links.unfit(chart)
+    for item, source in zip(positions, estimate['positions'], strict=True):
+        if (item['status'] != 'review' or len(item['suggested']) != 1 or item['key'] in chosen
+                or not item['amount'] or item['amount'] <= 0 or item['part'] or item.get('carry')):
+            continue
+        code, = item['suggested']
+        if code in bad or code in occupied:
+            continue
+        line = next(row for row in lines if row['code'] == code)
+        name = item['name']
+        # A shared bar (e.g. pressing including drilling) is never an exact operation.
+        if (not name or name != line['name'] or len(name.split()) < 5
+                or line.get('corrected') or line.get('parent')
+                or line.get('dates_from') != {'start': 'daily_plan', 'finish': 'daily_plan'}):
+            continue
+        scope = set(item['buildings'])
+        if len(scope) > 1:
+            continue
+        group = (source.get('group') or {}).get('name')
+        # Avoid inferring an object or a floor from a generic section.
+        if source.get('section') or links.floors(name):
+            continue
+        if scope:
+            heading = r'Испытание свай[.]? *Корпус *№? *[0-9]+'
+            if (not all(re.fullmatch(heading, text or '') and links.buildings(text) == scope
+                        for text in (group, line.get('section')))
+                    or not name.startswith('Полевые контрольные испытания грунтов сваями ')
+                    or item['unit'] != 'шт' or line['unit'] != 'шт'):
+                continue
+        elif (line.get('section') or group != 'Сопутствующие работы'
+              or not name.startswith(('Мобилизация комплекса ', 'Работа одного комплекта спецтехники '))):
+            continue
+
+        def competes(other, buildings):
+            return (links._text(other['name']).casefold() == links._text(name).casefold()
+                    and (not buildings or not scope or not scope.isdisjoint(buildings)))
+
+        if (sum(competes(other, other['buildings']) for other in positions) != 1
+                or sum(competes(other, links.buildings(other.get('section'))) for other in lines) != 1):
+            continue
+        segments = links.dated_segments(line)
+        if not segments or plan._daily_share(line, segments, segments[-1][1], None) != 1:
+            continue
+        item.update(status='proposed', lines=links.linked([line]), suggested=[],
+                    reason='Совпадают работа, объект, единица и объём по дням одной редакции.')
+        occupied.add(code)
+    import developaid_contract_pile_review as pile_review
+    pile_review.annotate(positions, estimate["positions"], chart)
+    result.update(links.summary(positions, chart))
 
 
 def _proposal(record: dict, estimate: dict, schedule: dict | None) -> dict:
@@ -1167,6 +1299,22 @@ def listing(project: str, contract_id: str, cut: str = "", acts: dict | None = N
         return _listing(project, contract_id, cut, acts)
 
 
+def _project_for_links(every, folders, cut, estimate_previews=None, *, project=None):
+    import developaid_contract_gpr as gpr
+    history = sorted(gpr.visible_history(folders, cut),
+                     key=lambda event: (event['recorded_at'], event['event_id']))
+    active = [r for r in every if not r.get("removed_at")]
+    records = gpr.project_records(gpr.adopted_records(active, history, project, folders), history)
+    from developaid_contract_withdrawal import amended_scope, original_scope
+    if any(r.get('agreement') and r.get('pages') == 1 and not r.get('estimates') for r in records):
+        original_scope(records, folders, cut, price.resolve(records, cut) or {})
+    if any(r.get('agreement') and r.get('pages') == 2 and (r.get('terms') or {}).get('changes_deadline') for r in records):
+        replaced = amended_scope(records, folders, cut, price.resolve(records, cut))
+        if replaced and estimate_previews is not None:
+            estimate_previews[:] = [v for v in estimate_previews if v['source']['sha256'] != replaced]
+    return records
+
+
 def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = None) -> dict:
     """Every document in the card with its links, the accumulated plan and fact on `cut` and the removed files.
 
@@ -1190,17 +1338,10 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         start_condition_previews = relative_start.previews(every)
     except (estimate_discovery.DiscoveryProblem, gpr.ReadObservationProblem, relative_start.ConditionProblem) as exc:
         raise _EstimateDiscoveryProblem(str(exc)) from None
-    import developaid_contract_gpr as gpr
-    history = sorted((event for folder in folders for event in gpr.events(folder)),
-                     key=lambda event: (event['recorded_at'], event['event_id']))
-    records = gpr.project_records([r for r in every if not r.get("removed_at")], history)
-    from developaid_contract_withdrawal import amended_scope, original_scope
-    if any(r.get('agreement') and r.get('pages') == 1 and not r.get('estimates') for r in records):
-        original_scope(records, folders, cut, price.resolve(records, cut) or {})
-    if any(r.get('agreement') and r.get('pages') == 2 and (r.get('terms') or {}).get('changes_deadline') for r in records):
-        replaced = amended_scope(records, folders, cut, price.resolve(records, cut))
-        if replaced:
-            estimate_previews = [v for v in estimate_previews if v['source']['sha256'] != replaced]
+    records = _project_for_links(every, folders, cut, estimate_previews, project=project)
+    if gpr_read_previews:
+        remaining = {r['sha256'] for r in records if gpr.READ_OBSERVATION in r}
+        gpr_read_previews = [v for v in gpr_read_previews if v['source']['sha256'] in remaining]
     # Display notes below normalize old warning containers. Diagnose only the
     # retained list, before a malformed mapping can become a list of its keys.
     scan_table_limitation = _scan_table_limitation(records)
@@ -1213,6 +1354,11 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         'sha256': r.get('sha256'), 'filename': r.get('filename'),
         'reason': 'скан, значения не подтверждены'}
         for r in records if awaits_confirmation(r) and r.get('act'))
+    from developaid_contract_termination_hint import accepted_hint
+    hints = {r['sha256']: accepted_hint(r) for r in records if (r.get('scan') or {}).get('kind') == 'termination'}
+    import developaid_contract_spreadsheet_acts as sheets
+    import developaid_contract_identity_store as namespace
+    compare_budget = 2
     for record in records:
         if record.get('scan') is not None:
             try:
@@ -1224,6 +1370,21 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
                 'can_retry': not needed and (record.get('scan_body') or {}).get('reader_version') == scan.BODY_VERSION
                     and bool((record.get('scan_body') or {}).get('errors'))}
         notes = _scan_notes(record) if record.get("scan") else []
+        suspect = sheets.distant_cost_row(record)
+        if suspect:
+            message = None
+            if compare_budget:
+                compare_budget -= 1
+                try:
+                    sha = record['sha256']
+                    if re.fullmatch(r'[0-9a-f]{64}', sha):
+                        folder = next(f for f in folders if (f/(sha+'.json')).exists())
+                        raw = namespace.read_bytes(folder/(sha+original_suffix(record)), MAX_BYTES)
+                        message = sheets.compare_retained_cost(record, raw)
+                except (ValueError, OSError, StopIteration, KeyError, IndexError, TypeError):
+                    pass
+            notes.append(message or 'Проверьте сумму КС-2 в оригинале. Графы объёма и стоимости '
+                         'разнесены, принадлежность суммы текущему акту не подтверждена.')
         if not record.get("contract"):
             notes.append("Номер договора в документе не прочитан: документ привязан к договору по выбору "
                          "в карточке.")
@@ -1249,6 +1410,7 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     chosen = {key: value for candidate in reversed(folders) for key, value in _choices(candidate).items()}
     for record, _, estimate, schedule in _in_force(counted):
         result = choices.apply(_proposal(record, estimate, schedule), chosen, schedule and schedule["schedule"])
+        _daily_exact_links(record, estimate, schedule, result, chosen)
         estimate["links"] = {**result, "schedule": schedule["title"] if schedule else "",
                              "schedule_sha256": schedule["sha256"] if schedule else ""}
     removed = [{"sha256": r["sha256"], "filename": r.get("filename", ""), "title": r["title"],
@@ -1266,6 +1428,9 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         closed = closures[0]
         result['control']['termination'] = dict(date=closed['scan']['termination_date'],
                                                 sha256=closed['sha256'], contract=closed['contract'])
+        hint = hints.get(closed['sha256'])
+        if hint:
+            result['control']['termination']['accepted_hint'] = hint
     if not closures:
         from developaid_contract_withdrawal import completion_review
         completion = completion_review(records, folders, planned, cut)
@@ -1284,7 +1449,13 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
     for record in records:
         if record.get('schedule_withdrawal'):
             result['gpr']['withdrawal_sources'] = [record['schedule_withdrawal']['source'], record['sha256']]
+    if gpr_read_previews and (offer := gpr.read_offer(every, folders, cut)):
+        result['gpr']['read_confirmation'] = {
+            'source': gpr.source_key(offer), 'filename': offer['filename'], 'can_activate': True,
+            'title': 'Повторно прочитанный календарный ГПР. Сверьте даты и подпись в PDF.'}
     result['gpr']['read_observations'] = gpr_read_previews
+    if reference := _weekly_material_reference(gpr_read_previews, folders, cut):
+        result['gpr']['weekly_material_reference'] = reference
     result['gpr']['start_condition_observations'] = start_condition_previews
     result['gpr']['document_source_ids'] = (acts or {}).get('document_source_ids') or []
     result['gpr']['staffing'] = gpr.staffing(result['gpr'].get('schedule'), date=cut)
@@ -1307,7 +1478,13 @@ def _listing(project: str, contract_id: str, cut: str = "", acts: dict | None = 
         result['scan_table_observation_error'] = 'Предложение разбора таблицы скана не подтверждено. Расчёт не изменён.'
     import developaid_contract_scan_rds_review as scan_rds_review
     result[scan_rds_review.KEY] = scan_rds_review.prepare(records)
+    if gpr_read_previews and estimate_previews:
+        from developaid_contract_lift_review import preview as lift_preview
+        if lift_rows := lift_preview(result, folders):
+            result['gpr']['lift_review'] = lift_rows
     from developaid_contract_physical_audit import performed_positions
+    from developaid_contract_hvac_review import add_hints
+    add_hints(result, every, chosen)
     count = performed_positions(result, cut)
     if count:
         result['control']['performed_positions'] = count
@@ -1616,6 +1793,61 @@ def save_links(project: str, contract_id: str, sha256: str, estimate: int, picke
             raise ContractFilesProblem("Расчёт не найден среди документов карточки: обновите карточку.")
         record, current, schedule = found
         positions = _proposal(record, current, schedule)["positions"]
+        stored, now = _choices(folder), _now()
+        for choice in picked:
+            index = choice.get("index")
+            if not isinstance(index, int) or not 0 <= index < len(positions):
+                raise ContractFilesProblem("Позиция не найдена в расчёте: обновите карточку.")
+            item = positions[index]
+            if clear:
+                stored[item['key']] = None  # An explicit clear masks lower-priority source folders.
+                continue
+            try:
+                stored[item["key"]] = choices.decide(item, schedule and schedule["schedule"], choice.get("lines"),
+                                                     choice.get("shares"), now)
+            except choices.LinkChoiceProblem as exc:
+                raise ContractFilesProblem(str(exc)) from None
+        _json(folder / CHOICES, {"version": 1, "choices": stored})
+    return listing(project, contract_id, cut, acts)
+
+
+@after_source_write(project_position=0, project_keyword='project')
+def save_editor_links(project: str, contract_id: str, sha256: str, estimate: int, picked: list[dict],
+               clear: bool = False, cut: str = "", acts: dict | None = None, *,
+               expected_schedule: str | None = None) -> dict:
+    """Validate against the projected schedule displayed at the editor cut under the card lock."""
+    source_folder = _document_folder(project, contract_id, sha256, acts)
+    if not (source_folder / (sha256+'.json')).is_file():
+        # No documents, no card folder: an id without a card does not get an empty folder.
+        raise ContractFilesProblem("Расчёт не найден среди документов карточки: обновите карточку.")
+    # Choices belong to the visible card/position, not to the PDF's physical
+    # folder. This primary overlay can also suppress inherited source choices.
+    folder = _directory(project, contract_id)
+    with _locked(folder):
+        import developaid_contract_gpr as gpr
+        folders = _folders(project, contract_id, acts)
+        cut = cut or dt.date.today().isoformat()
+        visible = _project_for_links(_all_records(folders, cut), folders, cut, project=project)
+        records = gpr.counted([r for r in visible if not awaits_confirmation(r)])
+        found = next(((record, current, schedule) for record, index, current, schedule in _in_force(records)
+                      if record["sha256"] == sha256 and index == estimate), None)
+        if found is None:
+            raise ContractFilesProblem("Расчёт не найден среди документов карточки: обновите карточку.")
+        record, current, schedule = found
+        actual = schedule['sha256'] if schedule else ''
+        if (expected_schedule is not None and actual != expected_schedule
+                or expected_schedule is None and schedule and schedule.get('gpr_pending')):
+            raise ContractFilesProblem('График изменился. Откройте карточку заново и проверьте выбранные строки.')
+        proposal = _proposal(record, current, schedule)
+        if schedule and schedule.get('gpr_choice_event_id') and any(
+                'daily_plan' in line for line in schedule['schedule']['lines']):
+            chosen = {key: value for candidate in reversed(folders) for key, value in _choices(candidate).items()}
+            overlay = choices.apply(copy.deepcopy(proposal), chosen, schedule["schedule"])
+            _daily_exact_links(record, current, schedule, overlay, chosen)
+            for index, item in enumerate(overlay['positions']):
+                if item['status'] == 'proposed':
+                    proposal['positions'][index] = item
+        positions = proposal['positions']
         stored, now = _choices(folder), _now()
         for choice in picked:
             index = choice.get("index")

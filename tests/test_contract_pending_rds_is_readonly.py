@@ -118,3 +118,47 @@ def test_pending_source_rows_and_printed_totals_remain_separate_and_readonly(wid
         assert page.locator(".contract-modal-scroll").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         assert calls == ["documents"] and errors == []
     assert (document, discovery) == before
+
+
+def test_pending_volume_preview_only_for_one_consistent_source():
+    cut = '2026-07-12'
+    positions = [dict(number=str(i), name='Работа '+str(i), unit='м', quantity=5) for i in range(1, 4)]
+    item = dict(pending(), estimates=[dict(scope='full', positions=positions, structure=[])], position_count=3)
+    rows = [dict(position=p['number'], name=p['name'], unit=p['unit'], plan_quantity=5, quantity_cut=cut,
+                 completed_quantity=q, source=dict(sheet='КС', row=int(p['number']), snapshot_id='version', file_sha256='b'*64,
+                                                    completed_quantity_cell='F'+p['number']))
+            for p, q in zip(positions, [0, None, 4])]
+    rows[2]['name'] = '<script>wrong()</script>'
+    card = dict(plan=dict(editions=[]), documents=[dict(sha256=SHA)], comparison=dict(cut=cut),
+                rds_comparison=dict(available=False), estimate_discoveries=[item],
+                fact=dict(source='ks6a', cut=cut, physical_source_rows=rows))
+    with browser_page(390) as (page, _, errors):
+        def preview(value):
+            return page.evaluate('''x=>{
+              const before=JSON.stringify(x), html=contractPendingVolumeReview(x);
+              if(before!==JSON.stringify(x))throw Error('mutated');
+              return html;
+            }''', value)
+        html = preview(card)
+        assert 'объём по 1 из 3' in html and 'Нет подтверждённого объёма · 1' in html
+        assert 'Различаются названия работ · 1' in html and '<script>' not in html
+        assert 'F1' in html and 'F2' in html and 'F3' in html and '<button' not in html
+        assert '0 м (' in html
+        tiny = copy.deepcopy(card)
+        tiny['fact']['physical_source_rows'][0]['completed_quantity'] = 0.0001
+        assert '0,0001 м (' in preview(tiny)
+        ambiguous = copy.deepcopy(card)
+        ambiguous['estimate_discoveries'][0]['estimates'][0]['structure'] = [
+            dict(number='1', source_only_unknown=True)]
+        assert not preview(ambiguous)
+        for changes in [dict(source_correction=dict(fresh=False)), dict(estimate_discoveries=[item, item]),
+                        dict(plan=dict(editions=[{}])), dict(rds_comparison=dict(available=True)),
+                        dict(comparison=dict(cut='2026-07-11')), dict(documents=[])]:
+            assert not preview(dict(card, **changes))
+        for key, value in [('period_source_selection', dict(state='unknown')),
+                           ('source', dict(rows[1]['source'], row=7)), ('position', '1'), ('unit', 'шт'), ('plan_quantity', 6), ('quantity_cut', '2026-07-11'),
+                           ('source', dict(rows[1]['source'], sheet='Другой')), ('source', rows[0]['source'])]:
+            changed = copy.deepcopy(card)
+            changed['fact']['physical_source_rows'][1][key] = value
+            assert not preview(changed)
+        assert not errors
