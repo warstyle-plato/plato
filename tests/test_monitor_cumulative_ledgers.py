@@ -451,7 +451,7 @@ def test_oversized_individual_text_cell_is_rejected_before_ledger_normalization(
     assert not called
 
 
-def _two_month_sum(broken=None, *, slot=2, return_archive=False):
+def _two_month_sum(broken=None, *, slot=2, return_archive=False, blank_second=False):
     """Use cached numeric cells and simple same-row Excel formula evidence."""
     import re
     data = openpyxl.load_workbook(io.BytesIO(book()))
@@ -459,6 +459,8 @@ def _two_month_sum(broken=None, *, slot=2, return_archive=False):
     sheet['B4'] = dt.date(2025, 1, 1)
     sheet['H7'] = 'Ноябрь 2025 г.'
     sheet['K7'] = 'Февраль 2026 г.'
+    if blank_second:
+        sheet['H10'], sheet['K10'] = None, None
     if slot != 2:
         sheet['H9'], sheet['I9'] = 4, 400
         sheet['K9'], sheet['L9'] = slot, 0
@@ -589,3 +591,23 @@ def test_saved_blank_sum_rechecked_from_original_without_replacing_history(tmp_p
         first, second = restored['ledgers'][0]['items']
         assert first['completed_quantity'] is None and second['completed_quantity'] == 0
         assert manifest.read_bytes() == original
+
+
+@pytest.mark.parametrize('broken', [None, 'N9', 'N10', 'O9', 'O10'])
+def test_two_month_blank_formula_row_does_not_supply_zero_or_hide_verified_fact(broken):
+    import developaid_monitor_contracts as contracts
+    ledger = _two_month_sum(broken, blank_second=True)
+    first, blank = ledger['items']
+    assert not ledger['source_complete'] and ledger['incomplete_rows_count'] == 1
+    assert 'cross_year_sum' not in ledger
+    assert blank['completed_quantity'] is None
+    assert contracts._physical(blank, ledger, '2026-03-01')['completed_quantity'] is None
+    actual = contracts._physical(first, ledger, '2026-03-01')
+    if broken:
+        assert 'cross_year_populated_sum' not in ledger
+        assert actual['completed_quantity'] is None
+    else:
+        assert actual['completed_quantity'] == 4 and actual['completed_amount'] == 400
+        assert contracts._physical(first, ledger, '2026-01-31')['completed_quantity'] == 2
+        assert not ledgers._needs_month_review(ledger)
+        assert ledgers._needs_month_review(dict(ledger, cross_year_blank_checked=False))

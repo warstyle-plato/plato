@@ -225,3 +225,63 @@ def test_bulk_import_keeps_other_contract_and_allows_separate_explicit_book_choi
         assert all(row['execution_book_choice']['state']=='selected' and row['completed']==500 for row in rows)
         assert sum(path.endswith('/execution-book-confirm') for path, _ in calls) == 2
         assert not errors
+
+
+def test_incomplete_annual_shows_quantities_before_preview(mixed, monkeypatch):
+    from test_contract_execution_books import annual
+    w = openpyxl.load_workbook(io.BytesIO(annual()))
+    for cell in ('H9', 'K9', 'N9'):
+        w.active[cell].value = None
+    content = io.BytesIO()
+    w.save(content)
+    cut = '2026-02-02'
+    ledgers.store_archive(PROJECT, archive([('incomplete.xlsx', content.getvalue())]), cut)
+    inventory = books.inventory(PROJECT, mixed['id'], cut)
+    candidate = next(x for x in inventory['candidates'] if x['source']['filename']=='incomplete.xlsx')
+    assert candidate['summary']['book_quantities']['unknown'] == 1
+    with pytest.raises(books.BookProblem, match='Общий итог'):
+        books.preview(PROJECT, mixed['id'], cut, book_token=candidate['token'])
+    with browser_page(390) as (page, responses, errors):
+        calls = native_routes(page, monkeypatch)
+        open_review(page, mixed, cut)
+        page.locator('#executionBookToken').select_option(candidate['token'])
+        expect(page.locator('[data-book-issue]')).to_contain_text('без подтверждённого объёма — 1')
+        expect(page.locator('#executionBooksPreview')).to_be_disabled()
+        assert not any(path.endswith('execution-book-preview') for path, _ in calls)
+        valid = next(x for x in inventory['candidates'] if x['financial_source_complete'])
+        page.locator('#executionBookToken').select_option(valid['token'])
+        expect(page.locator('[data-book-issue]')).to_have_count(0)
+        expect(page.locator('#executionBooksPreview')).to_be_enabled()
+        assert not errors
+    assert books.load(PROJECT)['revision'] == 0
+
+
+def test_changed_read_identifies_only_exact_previous_book_without_selecting_it():
+    with browser_page() as (page, responses, errors):
+        result = page.evaluate("""() => {
+          const source={filename:'Тест.xlsx',sheet:'Лист',source_date:'2026-02-01',
+            snapshot_id:'2026-02-01-'+'a'.repeat(64),file_sha256:'b'.repeat(64)};
+          const book={source,content_token:'c'.repeat(64),raw_id:'raw'};
+          const candidate={...book,content_token:'d'.repeat(64),token:'new',financial_source_complete:false,
+            summary:{book_quantities:{rows:5,positive:3,zero:0,unknown:2}}};
+          const inventory={current:{state:'stale',book,raw_id:'raw',reason:'Нужна проверка'},
+            raw_id:'raw',candidates:[candidate],cut:'2026-02-01',server_day:'2026-02-01'};
+          const other=[{...candidate,raw_id:'other'},book,...Object.keys(source).map(
+            key=>({...candidate,source:{...source,[key]:'other'}}))];
+          const misses=other.every(x=>!executionBookReview({...inventory,candidates:[x]}));
+          const duplicate=executionBookReview({...inventory,candidates:[candidate,candidate]});
+          const host=document.createElement('div');
+          host.id='contractExecutionBooks';document.body.append(host);
+          const saved=executionBooksCurrent;
+          try {
+            executionBooksCurrent=()=>true;
+            renderExecutionBooks({inventory,token:'',busy:false});
+            return [misses,duplicate,host.textContent,host.querySelector('select').value,
+                    host.querySelector('select').options[1].text,host.querySelector('#executionBooksPreview').disabled];
+          } finally {executionBooksCurrent=saved;host.remove()}
+        }""")
+        assert result[:2] == [True, None]
+        assert 'Файл не изменился' in result[2] and 'Без подтверждённого объёма — 2 из 5' in result[2]
+        assert 'Выберите книгу, чтобы увидеть причину' not in result[2]
+        assert result[3] == '' and 'Ранее выбрана' in result[4] and result[5]
+        assert not errors

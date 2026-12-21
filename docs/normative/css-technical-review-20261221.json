@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "reviewed_on": "2026-12-21",
-  "base_head": "584d13a663b53f23ac3e99bf0be51cebbcfdc4fb",
-  "scope": "Конечные 924 строки четырёх прочитанных CSS-блоков; без допуска к юридическим/финансовым входам, без правила для будущего CSS, JS, разметки или подставляемых плейсхолдеров.",
+  "base_head": "a00aee5d5d8e9d7ad0e38e9ce6f5fb771b0fe522",
+  "scope": "Конечные 932 строки четырёх прочитанных CSS-блоков; без допуска к юридическим/финансовым входам, без правила для будущего CSS, JS, разметки или подставляемых плейсхолдеров.",
   "modules": {
     "engine/page_styles.py": {
       "sha256": "0f19941b8c04e7f67007d8c1332f2122456210fe75ca7a649d05d48b0c6136e5",
@@ -877,28 +877,28 @@
       ]
     },
     "developaid_monitor_page.py": {
-      "sha256": "c72f2f183e9e95d8d2a3bee0b527d89dfa1cf8065ba3c5b4ef7c3c5d72861a83",
+      "sha256": "fe1a7acdb4548efdd563a46fbb5163d602cb4ef1aa5c38c7d1c0b2ebaa200bb5",
       "owner": {
         "target": "MONITOR_PAGE",
         "kind": "Assign",
         "lines": [
           21,
-          2819
+          3201
         ],
         "value_kind": "Call"
       },
       "literal_lines": [
         21,
-        2819
+        3201
       ],
-      "literal_sha256": "45272dc30e9d47144db7ffda0cc51403e64ab7627c9e29c831a9433cf4fc30c3",
+      "literal_sha256": "8d005270cc0bb23ff59229c997acf6775e45e2bfe37556680326c54fa778d86b",
       "style_lines": [
         27,
-        160
+        169
       ],
-      "css_sha256": "f4a760ca65fe75152fd822796c1e3b770cdf73b722d56933b8349ab3f4a94ba8",
-      "candidates": 115,
-      "reason": "Оформление монитора стройки и карточек договоров: сетки, типографика, полосы/легенды, мобильные таблицы и печать. 12.5% — шаг фоновой сетки, 27%/30% — ширины колонок, 100 и 1cqw в calc — экранная позиция подписи даты; эти числа не задают прогресс, срок, ковенант, стоимость или принятие факта.",
+      "css_sha256": "ffa2fc18478af4c0f5f64d5a4eff7d816ea8861fea5bb88f0d26da40bee4f3e6",
+      "candidates": 123,
+      "reason": "Оформление монитора стройки и карточек договоров: сетки, типографика, полосы/легенды, мобильные таблицы и печать. 12.5% — шаг фоновой сетки, 27%/30% — ширины колонок, 100 и 1cqw в calc — экранная позиция подписи даты; эти числа не задают прогресс, срок, ковенант, стоимость или принятие факта. Добавления main1325: мобильная полоса карточки, перенос кнопки и оформление раскрывающихся календарной/лифтовой сверок; новые восемь точных ID разобраны отдельно в main_integration.",
       "custom_properties": {
         "--bg": "#f5f6f8",
         "--card": "#fff",
@@ -948,22 +948,26 @@
           "value": "attr(data-label)"
         },
         {
-          "line": 120,
+          "line": 124,
           "value": "attr(data-label)"
         },
         {
-          "line": 137,
+          "line": 146,
           "value": "\"▸\""
         },
         {
-          "line": 137,
+          "line": 146,
           "value": "\"▾\""
         }
       ],
       "consumer_refs": [
         "developaid_monitor_page.py:marks",
         "developaid_report_page.py:_STYLE",
-        "engine/page_build.py:MONITOR_PAGE_HTML"
+        "engine/page_build.py:MONITOR_PAGE_HTML",
+        "developaid_monitor_page.py:contractLiftReviewHtml",
+        "developaid_monitor_page.py:contractAdditionalReview",
+        "developaid_monitor_page.py:contractCalendarReviewHtml",
+        "developaid_monitor_page.py:renderContractComparison"
       ],
       "ids": [
         "developaid_monitor_page.py:7681f551e91f891fa898:1",
@@ -1048,12 +1052,20 @@
         "developaid_monitor_page.py:ac8f8402d5e4fd1bb557:1",
         "developaid_monitor_page.py:3c1260bf9434a0504d49:1",
         "developaid_monitor_page.py:4b5b9f0e2df76e0bedb9:1",
+        "developaid_monitor_page.py:637bc062e2eef30bfa53:1",
+        "developaid_monitor_page.py:cfc30cb6180ee760b95a:1",
+        "developaid_monitor_page.py:91c4b1190f7d2796a1b4:1",
         "developaid_monitor_page.py:c1cddbd92179f46aa5ea:1",
         "developaid_monitor_page.py:9804d35fcf35e2a61f0f:1",
         "developaid_monitor_page.py:584bd56c73b9deb8157c:1",
         "developaid_monitor_page.py:5ea7a34ac206e46c9f4c:1",
         "developaid_monitor_page.py:4451884f8a29cfb3af52:1",
         "developaid_monitor_page.py:1547cbd8c8487207cac6:1",
+        "developaid_monitor_page.py:74f2776d65fb387f0b33:1",
+        "developaid_monitor_page.py:b312a64ef58ce5886a97:1",
+        "developaid_monitor_page.py:56a9b110710b34eb2767:1",
+        "developaid_monitor_page.py:8b865116d021b5283fba:1",
+        "developaid_monitor_page.py:23e86505f1c96e01cee4:1",
         "developaid_monitor_page.py:6d99875f33da0e995e06:1",
         "developaid_monitor_page.py:4413fdeac9903a5dcad3:1",
         "developaid_monitor_page.py:0cb3f193dd69b8b7ad12:1",
@@ -1063,7 +1075,7 @@
         "developaid_monitor_page.py:b3470fe4d71c94d5bc4b:1",
         "developaid_monitor_page.py:9473607622a15df9506d:1",
         "developaid_monitor_page.py:00c71796301ca8ab5108:1",
-        "developaid_monitor_page.py:637bc062e2eef30bfa53:1",
+        "developaid_monitor_page.py:637bc062e2eef30bfa53:2",
         "developaid_monitor_page.py:30adc9ffe1e14a123016:1",
         "developaid_monitor_page.py:7da33acc15ac535a0d11:1",
         "developaid_monitor_page.py:30c4cce25949a0462d1c:1",
@@ -1081,7 +1093,180 @@
         "developaid_monitor_page.py:20fcc2935868c1c584ec:1",
         "developaid_monitor_page.py:dbd22e3469fe66013100:1",
         "developaid_monitor_page.py:5e4117ea8905b4866062:1"
-      ]
+      ],
+      "main_integration": {
+        "main_head": "a00aee5d5d8e9d7ad0e38e9ce6f5fb771b0fe522",
+        "previous_review_head": "d23d3b13989ba67a4b4f4358645c82a97bf30b44",
+        "previous_source_sha256": "c72f2f183e9e95d8d2a3bee0b527d89dfa1cf8065ba3c5b4ef7c3c5d72861a83",
+        "previous_css_sha256": "f4a760ca65fe75152fd822796c1e3b770cdf73b722d56933b8349ab3f4a94ba8",
+        "previous_ids": [
+          "developaid_monitor_page.py:7681f551e91f891fa898:1",
+          "developaid_monitor_page.py:c15dd0269a38aa01828b:1",
+          "developaid_monitor_page.py:c03ef58f6f7d40d3ed36:1",
+          "developaid_monitor_page.py:dc4d0d788a28efb11056:1",
+          "developaid_monitor_page.py:e84e3cf7e2ec233a3763:1",
+          "developaid_monitor_page.py:b233da759173868b8539:1",
+          "developaid_monitor_page.py:70d9a968c62470e3315b:1",
+          "developaid_monitor_page.py:f1dcaab8d51644880227:1",
+          "developaid_monitor_page.py:856569608374a16c6acb:1",
+          "developaid_monitor_page.py:7921d2e335c8a03a19b1:1",
+          "developaid_monitor_page.py:a60977f4b7df6a464621:1",
+          "developaid_monitor_page.py:eb94b7b4d2ee229c5b07:1",
+          "developaid_monitor_page.py:824fe05183ec2f3d0daf:1",
+          "developaid_monitor_page.py:7be90454fff7e067a9dc:1",
+          "developaid_monitor_page.py:75da6932c96bc9b16b75:1",
+          "developaid_monitor_page.py:8bfe3b596757215cd84a:1",
+          "developaid_monitor_page.py:ee010977ba95a81216ad:1",
+          "developaid_monitor_page.py:520419f9815de1eb1fb7:1",
+          "developaid_monitor_page.py:0465f4d6e86cf5c6b1d9:1",
+          "developaid_monitor_page.py:23d13fe6eaec1d3bee18:1",
+          "developaid_monitor_page.py:a21f6434d71e81e85829:1",
+          "developaid_monitor_page.py:a0be36348726ee7c7892:1",
+          "developaid_monitor_page.py:b341f1fa8d6b8783dea2:1",
+          "developaid_monitor_page.py:afc8c2995b0de5d7c648:1",
+          "developaid_monitor_page.py:5ebeb20522d02dcc6d55:1",
+          "developaid_monitor_page.py:1c299d405413c14942f2:1",
+          "developaid_monitor_page.py:c16f6e25c5a4cf801966:1",
+          "developaid_monitor_page.py:998715a73c012b63a501:1",
+          "developaid_monitor_page.py:5e57ff1359a7ea8e32b7:1",
+          "developaid_monitor_page.py:9b1dfe11078cce5ca309:1",
+          "developaid_monitor_page.py:d58db076f252f5c3c5b3:1",
+          "developaid_monitor_page.py:6725bf549facc36a6a58:1",
+          "developaid_monitor_page.py:48cc65cd64083bb2cafa:1",
+          "developaid_monitor_page.py:ede65d6d66b082b830c4:1",
+          "developaid_monitor_page.py:d57126b267909fe05c7d:1",
+          "developaid_monitor_page.py:d2904fb7d309a3bb3f7b:1",
+          "developaid_monitor_page.py:b7f4cef4c204866ec575:1",
+          "developaid_monitor_page.py:49b66d25fc5089bc2191:1",
+          "developaid_monitor_page.py:039396a82080901623da:1",
+          "developaid_monitor_page.py:397e95bc752ed9a41203:1",
+          "developaid_monitor_page.py:3277ab0c0ef389a715db:1",
+          "developaid_monitor_page.py:cb79dedea89d1e390484:1",
+          "developaid_monitor_page.py:80684bc04a9b8ec50ec8:1",
+          "developaid_monitor_page.py:58575e25344c1013bbb0:1",
+          "developaid_monitor_page.py:6eb8d511c98eec4fd5e0:1",
+          "developaid_monitor_page.py:4eb0bb66a0da6e76d524:1",
+          "developaid_monitor_page.py:ebdb7f495fe4c636a46d:1",
+          "developaid_monitor_page.py:30315b3b7749bbbbe5cd:1",
+          "developaid_monitor_page.py:f7ddaa6f0647ed0d19f9:1",
+          "developaid_monitor_page.py:7a0ce3c0a13990ec8404:1",
+          "developaid_monitor_page.py:277a45e57a7cb1b8f0ed:1",
+          "developaid_monitor_page.py:1744f4624a263b45b556:1",
+          "developaid_monitor_page.py:0b4f0469fb4b110a099e:1",
+          "developaid_monitor_page.py:3938f421d99a6b272dd8:1",
+          "developaid_monitor_page.py:ffb47b334eaa7ac60ae2:1",
+          "developaid_monitor_page.py:b3af244ca7f903007ba1:1",
+          "developaid_monitor_page.py:63dd2da5e3dc2b2a70ea:1",
+          "developaid_monitor_page.py:7d60238a67224deae244:1",
+          "developaid_monitor_page.py:91b077c840aa5053cf6a:1",
+          "developaid_monitor_page.py:47255eb7dd67f1808c8f:1",
+          "developaid_monitor_page.py:224d9221677495bb0551:1",
+          "developaid_monitor_page.py:608a75d71930b7f73f26:1",
+          "developaid_monitor_page.py:7b1ddf875749b2caac86:1",
+          "developaid_monitor_page.py:7967232428f44ccb7635:1",
+          "developaid_monitor_page.py:55a63b4ef80ad16558eb:1",
+          "developaid_monitor_page.py:712a340c16ef76b08a12:1",
+          "developaid_monitor_page.py:3df8530a5c10afad7b8c:1",
+          "developaid_monitor_page.py:4c897c9cd41df410c0cf:1",
+          "developaid_monitor_page.py:0a797fd52236ce7ee110:1",
+          "developaid_monitor_page.py:3a9667df2cf0bf89cc36:1",
+          "developaid_monitor_page.py:4b728f3d422a2796b3c1:1",
+          "developaid_monitor_page.py:8f8dc7f09daa699d2934:1",
+          "developaid_monitor_page.py:52f87e285364b50e9a91:1",
+          "developaid_monitor_page.py:c1bd746c13b64e174e47:1",
+          "developaid_monitor_page.py:41c8931721d6ddf25a35:1",
+          "developaid_monitor_page.py:a281ad00cc06cb4158cd:1",
+          "developaid_monitor_page.py:63eae937d3f1300916d2:1",
+          "developaid_monitor_page.py:d54cd6a3342926dba876:1",
+          "developaid_monitor_page.py:b98c62cb2deb663fcced:1",
+          "developaid_monitor_page.py:ac8f8402d5e4fd1bb557:1",
+          "developaid_monitor_page.py:3c1260bf9434a0504d49:1",
+          "developaid_monitor_page.py:4b5b9f0e2df76e0bedb9:1",
+          "developaid_monitor_page.py:c1cddbd92179f46aa5ea:1",
+          "developaid_monitor_page.py:9804d35fcf35e2a61f0f:1",
+          "developaid_monitor_page.py:584bd56c73b9deb8157c:1",
+          "developaid_monitor_page.py:5ea7a34ac206e46c9f4c:1",
+          "developaid_monitor_page.py:4451884f8a29cfb3af52:1",
+          "developaid_monitor_page.py:1547cbd8c8487207cac6:1",
+          "developaid_monitor_page.py:6d99875f33da0e995e06:1",
+          "developaid_monitor_page.py:4413fdeac9903a5dcad3:1",
+          "developaid_monitor_page.py:0cb3f193dd69b8b7ad12:1",
+          "developaid_monitor_page.py:18d06c6ee4a1a5ea5a60:1",
+          "developaid_monitor_page.py:b5ffd117611598fe6761:1",
+          "developaid_monitor_page.py:0f4206322b3a16050741:1",
+          "developaid_monitor_page.py:b3470fe4d71c94d5bc4b:1",
+          "developaid_monitor_page.py:9473607622a15df9506d:1",
+          "developaid_monitor_page.py:00c71796301ca8ab5108:1",
+          "developaid_monitor_page.py:637bc062e2eef30bfa53:1",
+          "developaid_monitor_page.py:30adc9ffe1e14a123016:1",
+          "developaid_monitor_page.py:7da33acc15ac535a0d11:1",
+          "developaid_monitor_page.py:30c4cce25949a0462d1c:1",
+          "developaid_monitor_page.py:2a7d1d341b813bab1be2:1",
+          "developaid_monitor_page.py:5a6fb62fb567f65a5d82:1",
+          "developaid_monitor_page.py:f94fe4fda47908f682f6:1",
+          "developaid_monitor_page.py:a31c492083b1e1dbde32:1",
+          "developaid_monitor_page.py:3a96803e1138ca426398:1",
+          "developaid_monitor_page.py:081bc65c8b38fb6ea40b:1",
+          "developaid_monitor_page.py:b1a132cdad586ddbf575:1",
+          "developaid_monitor_page.py:d16b933bfca05a249c4d:1",
+          "developaid_monitor_page.py:20e91fe67a0b012a24f9:1",
+          "developaid_monitor_page.py:0ae75551f2fe1e406494:1",
+          "developaid_monitor_page.py:f35eb8f1a1e4590d45d0:1",
+          "developaid_monitor_page.py:20fcc2935868c1c584ec:1",
+          "developaid_monitor_page.py:dbd22e3469fe66013100:1",
+          "developaid_monitor_page.py:5e4117ea8905b4866062:1"
+        ],
+        "added_ids": [
+          "developaid_monitor_page.py:cfc30cb6180ee760b95a:1",
+          "developaid_monitor_page.py:91c4b1190f7d2796a1b4:1",
+          "developaid_monitor_page.py:74f2776d65fb387f0b33:1",
+          "developaid_monitor_page.py:b312a64ef58ce5886a97:1",
+          "developaid_monitor_page.py:56a9b110710b34eb2767:1",
+          "developaid_monitor_page.py:8b865116d021b5283fba:1",
+          "developaid_monitor_page.py:23e86505f1c96e01cee4:1",
+          "developaid_monitor_page.py:637bc062e2eef30bfa53:2"
+        ],
+        "added_source_lines": [
+          {
+            "line": 120,
+            "text": "@media(max-width:700px){"
+          },
+          {
+            "line": 121,
+            "text": " .contract-card-pill:has([data-additional-review]){grid-column:1/-1}"
+          },
+          {
+            "line": 122,
+            "text": " .contract-card-pill:has([data-additional-review]) .contract-physical-open{height:auto;min-height:36px;margin-top:6px;white-space:normal}"
+          },
+          {
+            "line": 123,
+            "text": "}"
+          },
+          {
+            "line": 132,
+            "text": ".contract-calendar-review details summary{padding:11px 0;border-top:1px solid #dae4ed;cursor:pointer}"
+          },
+          {
+            "line": 133,
+            "text": ".contract-calendar-review details p{overflow-wrap:anywhere}"
+          },
+          {
+            "line": 134,
+            "text": ".contract-lift-review{padding:10px;background:#f6f9fc;border-radius:8px;line-height:1.45;overflow-wrap:anywhere}"
+          },
+          {
+            "line": 135,
+            "text": ".contract-lift-review summary{cursor:pointer;padding:11px 0;color:#234865;font-weight:600}"
+          },
+          {
+            "line": 136,
+            "text": ".contract-lift-review details{border-top:1px solid #dae4ed}"
+          }
+        ],
+        "reason": "Девять строк из main1325 задают только узкую мобильную сетку, высоту и перенос кнопки, отступы, границы, цвета, толщину шрифта, курсор и перенос текста календарной/лифтовой сверки. Селектор data-additional-review выбирает оформление уже созданной карточки; CSS не изменяет данные, права или признание выполнения. Само вычисление сверки этим списком не подтверждается.",
+        "occurrence_note": "Все прежние115 ID сохранены внутри CSS. Новая строка @media(max-width:700px){ стала первым вхождением того же текста (ID ...:1); прежнее первое вхождение стало вторым (новый ID ...:2 на строке147). Оба остаются одинаковым условием ширины окна внутри того же CSS-блока; порядковый ID не выдаётся за неизменную физическую строку."
+      }
     },
     "developaid_management_report.py": {
       "sha256": "068edf5ce602bdae59682c3e118345b6e727fd108e150f6850aff1860cea814a",

@@ -96,7 +96,10 @@ def test_native_mailing_tick_enqueues_preparation_without_waiting(monkeypatch):
     import developaid_report_mailing as mailing
     import time
     core, calls = main.core, []
-    monkeypatch.setattr(mailing, 'build_due', lambda make: calls.append('mailing'))
+    def mailing_build(make):
+        assert calls == ['publication'], 'mailing must not gate PWA initial preparation'
+        calls.append('mailing')
+    monkeypatch.setattr(mailing, 'build_due', mailing_build)
     monkeypatch.setattr(core.app.state, '_reports_prepare_due', lambda: calls.append('publication'), raising=False)
     def stop_after_tick(seconds):
         assert seconds == 120
@@ -104,4 +107,4 @@ def test_native_mailing_tick_enqueues_preparation_without_waiting(monkeypatch):
     monkeypatch.setattr(time, 'sleep', stop_after_tick)
     with pytest.raises(SystemExit):
         core._mailing_loop()
-    assert calls == ['mailing', 'publication']
+    assert calls == ['publication', 'mailing']

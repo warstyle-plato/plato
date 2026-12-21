@@ -159,6 +159,9 @@ class MonitorContractComparisonExport(MonitorContractDocuments):
     ticket: str = _CumulativeField(pattern=r"^[0-9a-f]{32}$")
     revision: str = _CumulativeField(pattern=r"^[0-9a-f]{64}$")
     selected_tokens: list[str] = _CumulativeField(max_length=10_000)
+    calendar_scan: str | None = _CumulativeField(default=None, pattern=r"^[0-9a-f]{64}$")
+    calendar_page: int | None = _CumulativeField(default=None, ge=1, le=500, strict=True)
+    weekly_scan: str | None = _CumulativeField(default=None, pattern=r"^[0-9a-f]{64}$")
     query: str = _CumulativeField(default="", max_length=200)
     filter: str = _CumulativeField(default="all", pattern=r"^(all|behind|ahead|overdue|done|unknown)$")
 
@@ -177,6 +180,7 @@ class MonitorContractGprChange(MonitorContractDocuments):
     action: str = _CumulativeField(pattern=r'^(anchor|activate)$')
     handover_date: str = _CumulativeField(default='', max_length=10)
     advance_date: str = _CumulativeField(default='', max_length=10)
+    confirm_calendar_read: bool = False
     handover_is_day_one: bool = False
     counterparty_signed: bool = False
     note: str = _CumulativeField(min_length=5, max_length=1000)
@@ -346,6 +350,7 @@ class MonitorContractLinkChoice(BaseModel):
 
 
 class MonitorContractDocumentLinks(MonitorContractDocuments):
+    schedule_sha256: str | None = _CumulativeField(default=None, pattern=r"^(?:[0-9a-f]{64})?$")
     sha256: str = _CumulativeField(pattern=r"^[0-9a-f]{64}$")
     estimate: int = _CumulativeField(ge=0, le=100, strict=True)
     choices: list[MonitorContractLinkChoice] = _CumulativeField(min_length=1, max_length=5000)
@@ -680,6 +685,23 @@ def monitor_schedule_gpr_physical_save(req: MonitorGprPhysicalSave) -> Response:
     return _monitor_schedule_gpr_physical(req, save=True)
 
 
+def _monitor_manual_act_owner(register, owner, active, selected, filename, content):
+    """Use the verified execution identity for an external work label only."""
+    import developaid_contract_correction as correction
+    if (not selected or selected.get('fresh') is not True
+            or selected.get('source_policy') != correction.SOURCE_POLICY
+            or selected.get('role_freshness', {}).get('execution') is not True
+            or not str(filename).lower().endswith(('.xls', '.xlsx'))
+            or content.startswith(b'%PDF')):
+        return owner
+    import developaid_monitor_contracts as contracts
+    import developaid_contract_disk_source as disk
+    execution = contracts.find_raw_row(register, selected['roles']['execution_raw_id'])
+    if not execution or disk.legal_identity(active) != disk.legal_identity(execution):
+        return owner
+    return disk.act_owner(owner, execution)
+
+
 def _monitor_contract_document_context(register, payload, operation):
     """One native raw/operational document owner resolver, also used by Disk intake."""
     import developaid_monitor_contracts as contracts
@@ -822,13 +844,41 @@ def _monitor_contract_disk_book_commit(project, cut, books, taken_at, archive, p
 
 
 def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: bytes = b"") -> dict:
+    # Operational and intake writes already own their family in the outer scope.
+    if (operation != 'document-upload' or payload.get('view') == 'operational'
+            or payload.get('_source_policy') is not None):
+        return _monitor_cumulative_dispatch(operation, payload, archive)
+
+    # This stack belongs to the outer source-write scope. Never expose
+    # runtime lock handles to the dispatcher or a subsequent refresh.
+    locks = payload.pop('_raw_upload_locks')
+    import developaid_contract_ownership as ownership
+    import developaid_contract_identity as identity
+    import developaid_contract_identity_store as journal
+    # Reuse the caller's read scope. Only the original card's own family
+    # may change during this upload. The outer seal rechecks every pin.
+    with ownership.read_scope(payload['project'], payload['cut']) as context:
+        family = context.pairs.get(payload['contract_id'])
+        if not family:
+            return _monitor_cumulative_dispatch(operation, payload, archive)
+        locks.enter_context(journal.locked(context.project))
+        context.check()
+        locks.enter_context(identity._binding_locks(context.project, family, correction=True))
+        result = _monitor_cumulative_dispatch(operation, payload, archive)
+        if result.get('ok') and family in context.binding_pins:
+            context.binding_pins[family] = journal.digest(identity.metadata_inventory(
+                context.project, list(family), correction=family in context.corrections))
+        return result
+
+
+def _monitor_cumulative_dispatch(operation: str, payload: dict, archive: bytes = b"") -> dict:
     if operation.startswith('disk-source-'):
         import developaid_contract_disk_source as disk_source
         values = {k: v for k, v in payload.items() if k != 'cut' or operation == 'disk-source-scan'}
         try:
             function = {'disk-source-scan': disk_source.scan,
                         'disk-source-stage': disk_source.stage,
-                        'disk-source-apply': disk_source.apply}[operation]
+                        'disk-source-apply': disk_source.apply_checked}[operation]
             with disk_source.ns.namespace(payload['project']):
                 kwargs = {'row_provider': _monitor_contract_disk_rows}
                 if operation=='disk-source-apply':
@@ -1004,12 +1054,14 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                     result = {"document": contract_files.store(payload["project"],owner_row,payload["filename"],archive,
                                                                source_policy=payload['_source_policy'])}
                 else:
-                    result = {"document": contract_files.store(payload["project"],owner_row,payload["filename"],archive),
+                    upload_owner = _monitor_manual_act_owner(
+                        register, owner_row, row, correction_state, payload["filename"], archive)
+                    result = {"document": contract_files.store(payload["project"],upload_owner,payload["filename"],archive),
                               **contract_files.listing(payload["project"],payload["contract_id"],payload["cut"],acts)}
             elif operation == "document-links":
-                result = contract_files.save_links(payload["project"], payload["contract_id"], payload["sha256"],
+                result = contract_files.save_editor_links(payload["project"], payload["contract_id"], payload["sha256"],
                                                    payload["estimate"], payload["choices"], payload["clear"],
-                                                   payload["cut"], acts)
+                                                   payload["cut"], acts, expected_schedule=payload.get("schedule_sha256"))
             elif operation == "document-confirm":
                 if row is None:
                     raise contracts.ContractProblem("Договор не найден в данных выбранного проекта на эту дату.")
@@ -1022,7 +1074,15 @@ def _monitor_cumulative_execute_raw(operation: str, payload: dict, archive: byte
                 if owner_row is None:
                     raise contracts.ContractProblem('Договор не найден на выбранную дату.')
                 import developaid_contract_gpr as gpr
-                if payload.get('handover_is_day_one'):
+                if payload.get('confirm_calendar_read'):
+                    if (payload['action'] != 'activate' or payload.get('handover_is_day_one')
+                            or payload['handover_date'] or payload['advance_date']):
+                        raise contracts.ContractProblem('Подтвердите календарный ГПР отдельно от даты начала.')
+                    result = gpr.confirm_read(
+                        payload['project'], owner_row, payload['cut'], payload['source_sha256'],
+                        payload['expected_guard'], payload['note'], payload['actor'],
+                        payload['counterparty_signed'], acts)
+                elif payload.get('handover_is_day_one'):
                     if payload['action'] != 'anchor':
                         raise contracts.ContractProblem('Подтвердите первый день только для действующего ГПР.')
                     result = gpr.confirm_day_one(
@@ -1145,6 +1205,12 @@ def _monitor_cumulative_source_write(project, operation, payload, archive):
     # Only accepted inner domain commits enqueue changes. This outermost scope
     # flushes them after every identity/binding/ownership lock has unwound,
     # including a later presentation failure or exception after a saved write.
+    if (operation == 'document-upload' and payload.get('view') != 'operational'
+            and payload.get('_source_policy') is None):
+        import contextlib
+        with contextlib.ExitStack() as locks:
+            return _monitor_cumulative_execute_scoped(
+                operation, dict(payload, _raw_upload_locks=locks), archive)
     return _monitor_cumulative_execute_scoped(operation, payload, archive)
 
 
@@ -1442,7 +1508,8 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                     payload["contract_id"] = req.contract_id
                 elif operation == "document-links":
                     payload.update(contract_id=req.contract_id, sha256=req.sha256, estimate=req.estimate,
-                                   choices=[choice.model_dump() for choice in req.choices], clear=req.clear)
+                                   choices=[choice.model_dump() for choice in req.choices], clear=req.clear,
+                                   schedule_sha256=req.schedule_sha256)
                 elif operation == "document-remove":
                     payload.update(contract_id=req.contract_id, sha256=req.sha256, restore=req.restore)
                 elif operation == "document-confirm":
@@ -1455,6 +1522,7 @@ def _monitor_cumulative_job(req, *, family: str, operation: str = "", card_deliv
                     payload.update(contract_id=req.contract_id, source_sha256=req.source_sha256,
                                    expected_guard=req.expected_guard, action=req.action, handover_date=req.handover_date,
                                    advance_date=req.advance_date, counterparty_signed=req.counterparty_signed,
+                                   confirm_calendar_read=getattr(req, 'confirm_calendar_read', False),
                                    handover_is_day_one=getattr(req, 'handover_is_day_one', False),
                                    note=req.note, actor=owner)
                 elif operation == "term":
@@ -2007,13 +2075,26 @@ def _monitor_contract_comparison_xlsx(req, *, card_delivery=False):
             meta, comparison, rows = comparison_export.select_snapshot(
                 cached, project, cut, req.contract_id, req.revision, req.selected_tokens)
             comparison_export.require_current_sources(meta)
-            raw = comparison_export.workbook(meta, comparison, rows, query=req.query, filter=req.filter)
+            if ((req.calendar_scan is None) != (req.calendar_page is None)
+                    or (req.weekly_scan and req.calendar_scan)):
+                raise comparison_export.ExportProblem('Выберите один скан и страницу графика.')
+            if req.weekly_scan or req.calendar_scan:
+                if not card_delivery:
+                    raise comparison_export.ExportProblem('Откройте актуальную карточку договора.')
+                import developaid_contract_weekly_download as weekly_download
+                try:
+                    raw = (weekly_download.download(meta, cached, req.calendar_scan, req.calendar_page)
+                           if req.calendar_scan else weekly_download.download(meta, cached, req.weekly_scan))
+                except weekly_download.WeeklyProblem as exc:
+                    raise HTTPException(exc.status, str(exc), headers=private) from None
+            else:
+                raw = comparison_export.workbook(meta, comparison, rows, query=req.query, filter=req.filter)
             if card_delivery:
                 comparison_export.require_current_sources(meta)
             _monitor_contract_export_current(cached, seal)
             return Response(raw, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             headers={**private, "Content-Disposition":
-                                     f'attachment; filename="contract-{"source-review" if meta.get("mode") == "source_review" else "plan-fact"}-{cut}.xlsx"'})
+                                     f'attachment; filename="contract-{"calendar-review" if req.calendar_scan else "weekly-review" if req.weekly_scan else "source-review" if meta.get("mode") == "source_review" else "plan-fact"}-{cut}.xlsx"'})
     except comparison_export.ExportProblem as exc:
         raise HTTPException(exc.status, str(exc), headers=private) from None
     except jobs.JobProblem as exc:

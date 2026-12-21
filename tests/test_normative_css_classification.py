@@ -135,7 +135,7 @@ def test_finite_css_review_cannot_admit_another_consumer_or_semantic_class():
 
 def test_css_review_leaves_actual_source_values_and_financial_predicates_outside():
     reviewed = {key for record in REVIEW["modules"].values() for key in record["ids"]}
-    assert len(reviewed) == 924
+    assert len(reviewed) == 932
     examples = {
         # Existing model entry retains its own inventory ID.
         "data/normatives/registry.json:a2fa7eed54fd43f284d8:1": "msk.own",
@@ -148,3 +148,49 @@ def test_css_review_leaves_actual_source_values_and_financial_predicates_outside
         path = key.rsplit(":", 2)[0]
         assert key in dict(candidates(path, (ROOT / path).read_bytes()))
         assert key not in reviewed and BINDINGS.get(key) == classification
+
+
+def test_prior_finite_monitor_set_does_not_accept_new_main_css_after_hash_rebinding():
+    path = "developaid_monitor_page.py"
+    raw = (ROOT / path).read_bytes()
+    record = deepcopy(REVIEW["modules"][path])
+    delta = record["main_integration"]
+    previous, added = set(delta["previous_ids"]), set(delta["added_ids"])
+    assert len(previous) == 115 and len(added) == 8 and not previous & added
+    assert previous | added == set(record["ids"])
+    lines = raw.decode().splitlines()
+    assert len(delta["added_source_lines"]) == 9
+    assert all(lines[item["line"] - 1] == item["text"]
+               for item in delta["added_source_lines"])
+    # The current source/AST/CSS hashes alone cannot silently expand the
+    # previously reviewed115-ID set. The eight additions require explicit IDs.
+    record["ids"] = delta["previous_ids"]
+    record["candidates"] = len(previous)
+    with pytest.raises(AssertionError):
+        _validate(path, raw, record, BINDINGS)
+
+
+@pytest.mark.parametrize("declaration", [
+    ".contract-calendar-review details p{overflow-wrap:anywhere}",
+    ".contract-lift-review{padding:10px;background:#f6f9fc;border-radius:8px;line-height:1.45;overflow-wrap:anywhere}",
+])
+def test_new_main_css_binding_does_not_follow_declaration_outside_style(declaration):
+    path = "developaid_monitor_page.py"
+    raw = (ROOT / path).read_bytes()
+    record = deepcopy(REVIEW["modules"][path])
+    lines = raw.splitlines(keepends=True)
+    offset = next(i for i, line in enumerate(lines) if line.decode().strip() == declaration)
+    moved_id = next(key for key, line in candidates(path, raw) if line == offset + 1)
+    assert moved_id in record["main_integration"]["added_ids"]
+    moved = lines.pop(offset)
+    lines.insert(record["style_lines"][1] - 1, moved)
+    changed = b"".join(lines)
+    owner, literal, bounds, css = _coordinates(changed, record)
+    assert dict(candidates(path, changed))[moved_id] > bounds[1]
+    record.update(sha256=hashlib.sha256(changed).hexdigest(),
+                  literal_sha256=hashlib.sha256(literal.value.encode()).hexdigest(),
+                  css_sha256=hashlib.sha256(css.encode()).hexdigest(), style_lines=bounds)
+    record["owner"]["lines"] = [owner.lineno, owner.end_lineno]
+    record["literal_lines"] = [literal.lineno, literal.end_lineno]
+    with pytest.raises(AssertionError):
+        _validate(path, changed, record, BINDINGS)

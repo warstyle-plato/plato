@@ -44,6 +44,11 @@ def numeric(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
+def quantity_reached(fraction):
+    # Allow only rounding noise from summing accepted volumes and dividing.
+    return fraction >= 1 or math.isclose(fraction, 1, rel_tol=4 * math.ulp(1.0))
+
+
 def _state(fraction, planned, date, finish):
     if finish and date > finish and fraction < 1-1e-9:
         return 'overdue'
@@ -130,7 +135,7 @@ def project(line, progress, parts, origin, cut):
             or progress.get('planned_fraction') is None):
         if date and progress:
             _quantity_without_plan(result,line,progress,date)
-        if date and first and finish and date>finish and not (progress and progress.get('fraction',0)>=1):
+        if date and first and finish and date>finish and not (progress and quantity_reached(progress.get('fraction',0))):
             _overdue_unclosed(result,first,finish,date)
         return result
     cut_offset = (date-first).days
@@ -254,7 +259,7 @@ def project(line, progress, parts, origin, cut):
             '; '+str((date-finish).days)+' календарных дней после окончания ГПР. '
             'Подтверждение незавершённости: '+late_confirmation['date']+
             '; до этой даты показана ретроспективная оценка, а не новые ежедневные наблюдения.')
-    if not late_confirmation and date>finish and progress['fraction']<1:
+    if not late_confirmation and date>finish and not quantity_reached(progress['fraction']):
         _overdue_unclosed(result,first,finish,date)
     result['forecast']=remaining_forecast(line,progress,cut,events,valid,result['last_confirmed_at'])
     if result['forecast']:
@@ -314,7 +319,7 @@ def remaining_forecast(line, progress, cut, events, history_valid, confirmed_at)
     """Forecast unfinished overdue quantity; neither work dates nor a new fact."""
     at,begin,finish,confirmed=day(cut),day(line.get('start')),day(line.get('finish')),day(confirmed_at)
     if (not at or not begin or not finish or not confirmed or at<=finish
-            or not progress or progress['fact_quantity']<=0 or progress['fraction']>=1):
+            or not progress or progress['fact_quantity']<=0 or quantity_reached(progress['fraction'])):
         return None
     remaining=progress['contract_quantity']-progress['fact_quantity']
     eligible=[item for item in events if history_valid and item.get('date_basis')=='reported_period'

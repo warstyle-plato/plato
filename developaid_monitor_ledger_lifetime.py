@@ -261,9 +261,7 @@ def parse(filename, sheet, rows):
     for number in sorted(descendants,key=lambda r:len(descendants[r])):
         parent=by_row[number];children=[by_row[r]for r in descendants[number]if not by_row[r]['is_group']]
         parent['group_basis']=l.group_basis(parent,children);parent['is_group']=bool(parent['group_basis'])
-    members=l.aggregation_members(items)
-    incomplete=sum(not x['unit']or any(l._number(x.get(k))is None for k in ('plan_quantity','completed_quantity','planned_amount','completed_amount'))
-                   or any(period.get('invalid_fields')for period in x['periods'])for x in members)
+    incomplete = _incomplete_count(items)
     footer=footer_evidence(rows,p,items)
     for check in footer:
         if check['state']=='unknown':
@@ -318,7 +316,7 @@ def observe_formats(rows, cells, row_number):
         while len(rows.footer_precision)>10:del rows.footer_precision[min(rows.footer_precision)]
 
 
-def footer_evidence(rows, p, items):
+def footer_evidence(rows, p, items, *, through_row=None):
     import developaid_monitor_ledgers as l
     last=max(x['source']['row']for x in items)
     members=l.aggregation_members(items)
@@ -329,7 +327,12 @@ def footer_evidence(rows, p, items):
         for key,col in [('planned_amount',p['plan']['total']),('completed_amount',p['cumulative']['total'])]:
             declared=l._number(row[col])if col<len(row)else None
             values=[l._number(x.get(key))for x in members]
-            if not values or any(v is None for v in values):continue
+            if not values or any(v is None for v in values):
+                if through_row is not None:
+                    evidence.append({'field':key,'declared':declared,'derived_rows_total':None,
+                        'difference':None,'state':'unknown','rounding_bound':None,'row_count':len(values),
+                        'cell':l._cell(col+1,ri),'basis':'qualified_source_rows_not_footer_replacement'})
+                continue
             derived=math.fsum(values)
             if declared is None:
                 evidence.append({'field':key,'declared':None,'derived_rows_total':derived,'difference':None,
@@ -349,7 +352,8 @@ def footer_evidence(rows, p, items):
                 'state':state,'rounding_bound':rounding_bound,'rounding_basis':'native_fixed_decimal_formats'if rounding_bound is not None else None,
                 'row_count':len(values),'row_decimal_places':places,'footer_decimal_places':footer_places,
                 'cell':l._cell(col+1,ri),'basis':'qualified_source_rows_not_footer_replacement'})
-        break
+        if through_row is None or ri >= through_row:
+            break
     return evidence
 
 
@@ -381,3 +385,89 @@ def valid_scope(ledger):
         if first is not None and l._day(first)!=first or last is not None and l._day(last)!=last:return False
         if last is not None and (first is None or first>last):return False
     return len(header_cells)==len(set(header_cells)) and header_cells==sorted(header_cells)
+
+
+def _incomplete_count(items):
+    import developaid_monitor_ledgers as l
+    members=l.aggregation_members(items)
+    return sum(not x['unit']or any(l._number(x.get(k))is None for k in ('plan_quantity','completed_quantity','planned_amount','completed_amount'))
+                   or any(period.get('invalid_fields')for period in x['periods'])for x in members)
+
+
+def customer_material_block(rows, ledger):
+    """Recognize only a closed, separately numbered receipt table after work totals."""
+    if not has_customer_header(ledger):
+        return None
+    headers = [i for i, row in enumerate(rows) if len(row) >= 5 and
+               [_n(v) for v in row[:5]] == ['№ п/п', 'основание передачи', 'давальческие материалы',
+                                             'ед. изм.', 'кол-во']]
+    if len(headers) != 1:
+        return None
+    start, = headers
+    if not start:
+        return None
+    total = start - 1
+    if rows[total] and _n(rows[total][0]).startswith('в том числе ндс'):
+        total -= 1
+    if total < 0 or not rows[total]:
+        return None
+    rubles = _n(rows[total][0]) == 'всего работ, с ндс, руб.:'
+    if not rubles and _n(rows[total][0]) != 'всего работ:':
+        return None
+    footer = ('всего давальческих материалов, без ндс, руб.:' if rubles else
+              'всего давальческих материалов, без ндс:')
+
+    def receipt(value):
+        text = _n(value)
+        return text.startswith('накладная ') or (rubles and bool(
+            re.match(r'^накладные по форме № м-15:\s+\S', text)))
+
+    for end in range(start + 1, len(rows)):
+        row = rows[end]
+        if row and _n(row[0]) == footer:
+            break
+        if (len(row) < 4 or type(row[0]) not in (int, float) or row[0] != end - start
+                or not _n(row[2]) or not _n(row[3])
+                or (_n(row[1]) and not receipt(row[1]))):
+            return None
+    else:
+        return None
+    if end <= start + 1 or not receipt(rows[start+1][1]):
+        return None
+    items = ledger['items']
+    work = [x for x in items if x['source']['row'] <= total]
+    if not work or [x['source']['row'] for x in items[len(work):]] != list(range(start+1, end+1)):
+        return None
+    # Preserve all competing totals up to the receipt boundary. More than one pair
+    # cannot certify the work amount, regardless of which pair matches first.
+    checks = footer_evidence(rows, profile(rows), work, through_row=total + 1)
+    return {'file_sha256':ledger['file_sha256'], 'sheet':ledger['source']['sheet'],
+            'filename':ledger['source']['filename'], 'header':start+1, 'last':end, 'footer_evidence':checks}
+
+
+def has_customer_header(ledger):
+    return ledger.get('period_scope') == SCOPE and any(
+        _n(x.get('position')) == 'основание передачи' and _n(x.get('name')) == 'давальческие материалы'
+        and _n(x.get('unit')) == 'ед. изм.' for x in ledger.get('items') or [])
+
+
+def work_projection(ledger, blocks):
+    """Filter only a derived work view. Keep native items and selection tokens intact."""
+    if not has_customer_header(ledger):
+        return ledger
+    matches = [b for b in blocks if b['file_sha256'] == ledger.get('file_sha256')
+               and b['sheet'] == ledger['source']['sheet'] and b['filename'] == ledger['source']['filename']]
+    if len(matches) != 1:
+        return ledger
+    block, = matches
+    first, last = block['header'], block['last']
+    items = ledger['items']
+    work = [x for x in items if x['source']['row'] < first]
+    if not work or [x['source']['row'] for x in items[len(work):]] != list(range(first,last+1)):
+        return ledger
+    checks = block['footer_evidence']
+    complete = ([x['field'] for x in checks] == ['planned_amount', 'completed_amount']
+                and all(x['state'] in ('exact','rounding_difference') for x in checks))
+    incomplete = _incomplete_count(work)
+    return dict(ledger, items=work, footer_evidence=checks, financial_source_complete=complete,
+                incomplete_rows_count=incomplete, source_complete=complete and incomplete == 0)

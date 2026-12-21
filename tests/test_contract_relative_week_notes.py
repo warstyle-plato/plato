@@ -205,3 +205,97 @@ def test_old_chart_notice_requires_exact_inactive_base_preview(case):
     else:
         cut = '2026-02-09'
     assert rds._earlier_chart_notice(card, current, doc, cut) is None
+
+
+def test_pending_annex_section_notes_are_read_only_and_require_both_sources():
+    from developaid_contract_estimate_discovery import READER_VERSION
+
+    card, sha, estimate = example()
+    cut = '2026-03-04'
+    card['documents'][1].pop('estimates')
+    card['plan'] = dict(cut=cut, editions=[])
+    card['gpr']['cut'] = cut
+    card['fact'].update(cut=cut, source='ks6a')
+    row = card['fact']['physical_source_rows'][0]
+    row.update(quantity_cut=cut, completed_quantity=None)
+    item = dict(source=dict(sha256=sha), estimates=[estimate], state='pending', reader_version=READER_VERSION,
+                financial_adoption=False, excluded_from_active_calculation=True)
+    card['estimate_discoveries'] = [item]
+    before = copy.deepcopy(card)
+    result = rds.build(card)
+    assert 'недели 2–3' in result.pop('pending_annex_notes')['5']
+    assert not result['available'] and not result['rows'] and card == before
+    assert not rds._separate_weekly_reviews(card, sha, estimate)
+    for target, key, value in [(card, 'estimate_discoveries', [item, item]), (item, 'reader_version', -1),
+                               (card['gpr'], 'cut', '2026-03-05'), (card['gpr'], 'withdrawal_sources', [sha]),
+                               (row, 'period_source_selection', dict(state='unknown')),
+                               (card['documents'][1], 'removed_at', cut), (row, 'plan_quantity', 6),
+                               (estimate, 'structure', [dict(source_only_unknown=True)])]:
+        old = target.get(key)
+        target[key] = value
+        assert 'pending_annex_notes' not in rds.build(card)
+        target[key] = old
+    estimate['positions'][0]['section'] = 'Корпус 1'
+    card['gpr']['preview']['schedule']['lines'][0]['section'] = 'Корпус 2'
+    assert 'pending_annex_notes' not in rds.build(card)
+
+
+def test_material_handover_is_a_dated_quote_not_a_confirmed_deadline():
+    import developaid_contract_terms as terms
+    text = ('*Срок начала Работ - 12.02.2026 (дата передачи Генподрядчиком Подрядчику давальческого материала)\n'
+            '*Срок окончания Работ - не позднее 30 календарных дней с даты начала Работ.')
+    term, = terms.read([text])['candidates']
+    assert '12.02.2026' in term['start_quote'] and term['value'] is None and not term['start_conditions']
+    assert terms.printed_material_start(text) == '2026-02-12'
+    for invalid in [text + '\n' + text, text.replace('12.02', '31.02'), text.replace('материала', 'участка'),
+                    text.replace('материала)', 'материала) при условии оплаты')]:
+        assert terms.printed_material_start(invalid) is None
+
+
+def test_material_week_dates_require_same_amendment_page_and_clear_bars():
+    import openpyxl
+    import developaid_contract_comparison_export as export
+    card = _embedded()
+    state = card['gpr']
+    state['cut'] = card['plan']['cut']
+    schedule = state['read_observations'][0]['candidate']['schedule']
+    schedule['pages'] = [2]
+    ref = state['weekly_material_reference'] = dict(sha256='a'*64, page=2, day='2026-02-12')
+    original = copy.deepcopy(card)
+    result = rds.build(card)
+    assert card == original and not result['available'] and not result['rows']
+    rows = result['weekly_review']
+    assert '12.02.2026–18.02.2026' in rows[0]['note']
+    assert 'расходится' in rows[1]['note'] and 'По полосе' not in rows[1]['note']
+    book = openpyxl.Workbook()
+    export._weekly_review_sheet(book, rows)
+    assert '12.02.2026' in book['Сверка ДС по неделям']['A1'].value
+    assert book['Сверка ДС по неделям']['I3'].value == rows[0]['note']
+    for key, value in [('sha256', 'b'*64), ('day', '2026-06-01'), ('page', 3), ('day', '2026-01-01')]:
+        state['weekly_material_reference'] = dict(ref, **{key: value})
+        assert 'Передача материала' not in rds.build(card)['weekly_review'][0]['note']
+    state['weekly_material_reference'] = ref
+    card['estimate_discoveries'][0]['estimates'][0]['positions'][0]['section'] = 'Корпус 1'
+    schedule['lines'][0]['section'] = 'Корпус 2'
+    rejected = rds.build(card)['weekly_review'][0]
+    assert not rejected['code'] and not rejected['weeks'] and '12.02.2026' not in rejected['note']
+
+
+def test_material_reference_requires_exact_pdf(tmp_path):
+    import hashlib
+    import developaid_contract_files as files
+    from tests.test_contract_deadline_follows_its_agreements import _pdf
+    raw = _pdf('*Срок начала Работ - 12.02.2026 (дата передачи Генподрядчиком Подрядчику давальческого материала)',
+               '*Срок окончания Работ - не позднее 30 календарных дней с даты начала Работ.')
+    sha = hashlib.sha256(raw).hexdigest()
+    path = tmp_path / (sha + '.pdf')
+    path.write_bytes(raw)
+    obs = _embedded()['gpr']['read_observations']
+    obs[0].update(source_pdf_sha256=sha, coverage=dict(pages_inspected=[1], page_count=1))
+    obs[0]['candidate']['schedule']['pages'] = [1]
+    reference = files._weekly_material_reference
+    assert reference(obs, [tmp_path], '2026-03-01') == dict(sha256=sha, page=1, day='2026-02-12')
+    assert not reference(obs, [tmp_path], '2026-02-11')
+    assert not reference(obs, [tmp_path, tmp_path], '2026-03-01')
+    path.write_bytes(raw+b' ')
+    assert not reference(obs, [tmp_path], '2026-03-01')

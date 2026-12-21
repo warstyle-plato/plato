@@ -606,3 +606,107 @@ def test_material_footer_conflict_cannot_become_known_contract_percent_via_rss_p
                monetary_comparable=True,completion_ratio=.5,completed=500)
     result=display.completion(row,'2026-02-01')
     assert result['ratio']is None and 'итог накопительной'in result['why']
+
+
+def material_block():
+    return {'A10':'в том числе НДС (22%):','A11':'№ п/п','B11':'Основание передачи',
+            'C11':'Давальческие материалы','D11':'Ед. изм.','E11':'Кол-во',
+            'A12':1,'B12':'Накладная № 12','C12':'Плитка','D12':'м2','H12':10,
+            'L12':800,'M12':5,'N12':400,'Q12':5,'R12':400,
+            'A13':'Всего давальческих материалов, без НДС:'}
+
+
+def test_customer_materials_have_separate_source_rows_and_no_work_or_money(context):
+    import developaid_contract_fact as fact
+    data = material_block()
+    row = register(context, changes=data)
+    assert [x['position'] for x in row['physical_items']] == ['1.1']
+    assert row['reported_performance_sources'][0]['completed'] == 500
+    assert row['reported_performance_sources'][0]['planned'] == 1000
+    assert not fact.acts(row)['unread']
+    assert any('Давальческие материалы' in note for note in row['warnings'])
+    ledger,_ = parsed(changes=data)
+    assert [x['source']['row'] for x in ledger['items']] == [8,11,12]
+
+
+@pytest.mark.parametrize('bad', [{'A9':None},{'A13':None},{'B11':'Примечание'},
+                                 {'A12':3},{'B12':'1.2'},{'C11':'Материалы подрядчика'}])
+def test_unproven_customer_material_block_does_not_hide_rows(context,bad):
+    row = register(context, changes={**material_block(),**bad})
+    assert any(x['name']=='Плитка' for x in row['physical_items'])
+
+
+def test_material_projection_requires_verified_original_even_on_cache_hit(context):
+    import json
+    data = archive(workbook(changes=material_block()))
+    sid = ledgers.store_archive('Пример', data, '2026-02-01')['snapshot_id']
+    root = ledgers._root('Пример')
+    path = root / (sid + '.json')
+    saved = json.loads(path.read_text())
+    saved.pop('customer_material_blocks', None)
+    path.write_text(json.dumps(saved))
+    before = path.read_bytes()
+    snap = ledgers.read_snapshot('Пример', sid)
+    native, = snap['ledgers']
+    blocks = snap['customer_material_blocks']
+    work = lifetime.work_projection(native, blocks)
+    assert len(work['items']) == 1 and work['source_complete']
+    assert work['incomplete_rows_count'] == 0
+    assert path.read_bytes() == before and len(native['items']) == 3
+    assert lifetime.work_projection(native, blocks * 2) is native
+    assert lifetime.work_projection(native, [dict(blocks[0], file_sha256='0'*64)]) is native
+    saved['customer_material_blocks'] = blocks
+    path.write_text(json.dumps(saved))
+    (root / (sid + '.zip')).rename(root / 'offline.zip')
+    missing = ledgers.read_snapshot('Пример', sid)
+    assert missing['source_parse_state'] == 'original_unavailable'
+    assert not missing.get('customer_material_blocks')
+
+
+def test_customer_material_projection_does_not_clear_bad_work_total(context):
+    row = register(context, changes={**material_block(), 'R9': 1500})
+    source, = row['reported_performance_sources']
+    assert source['completed'] == 500
+    assert source['financial_source_valid'] is False and source['financial_complete'] is False
+
+
+@pytest.mark.parametrize('first,last', [(500, 900), (900, 500)])
+def test_competing_work_totals_before_receipts_require_review(context, first, last):
+    row = register(context, changes={**material_block(), 'R9': first,
+                                    'A10': 'Всего работ:', 'L10': 1000, 'R10': last})
+    source, = row['reported_performance_sources']
+    assert [x['cell'] for x in source['footer_evidence']] == ['L9', 'R9', 'L10', 'R10']
+    assert source['financial_source_valid'] is False and source['financial_complete'] is False
+    assert [x['position'] for x in row['physical_items']] == ['1.1']
+
+
+def test_repeated_actual_total_cannot_stand_in_for_missing_plan(context):
+    row = register(context, changes={**material_block(), 'L8': None,
+                                    'A10': 'Всего работ:', 'L10': 1500, 'R10': 500})
+    source, = row['reported_performance_sources']
+    assert [(x['cell'], x['state']) for x in source['footer_evidence']] == [
+        ('L9', 'unknown'), ('R9', 'exact'), ('L10', 'unknown'), ('R10', 'exact')]
+    assert source['financial_source_valid'] is False and source['financial_complete'] is False
+
+
+def m15_block():
+    return {**material_block(), 'A9': 'Всего работ, с НДС, руб.:',
+            'B12': 'Накладные \nпо форме № М-15:\nТ-1 от 10.01.2026',
+            'A13': 'Всего давальческих материалов, без НДС, руб.:'}
+
+
+def test_m15_receipts_excluded_only_from_work_projection(context):
+    row = register(context, changes=m15_block())
+    assert [x['position'] for x in row['physical_items']] == ['1.1']
+    source, = row['reported_performance_sources']
+    assert (source['planned'], source['completed']) == (1000, 500)
+    ledger, _ = parsed(changes=m15_block())
+    assert [x['source']['row'] for x in ledger['items']] == [8, 11, 12]
+
+
+@pytest.mark.parametrize('bad', [{'B12': 'Накладные по форме № М-15:'},
+                                 {'B12': 'Накладные по форме № М-16: Т-1'},
+                                 {'A13': None}, {'A12': 2}, {'A9': 'Всего работ:'}])
+def test_unproven_m15_table_is_not_removed(context, bad):
+    row = register(context, changes={**m15_block(), **bad})
+    assert any(x['name'] == 'Плитка' for x in row['physical_items'])

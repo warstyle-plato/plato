@@ -224,3 +224,15 @@ def test_original_descriptor_scalar_boundary_refuses_instead_of_echo(field,value
     monkeypatch.setattr(preparation.store,'project_scope',lambda project:'d'*64)
     with pytest.raises(files.ContractFilesProblem):
         preparation._plan('OWNED','2026-01-03',SimpleNamespace(head='e'*64,active_events={}),[(pair,True,'correction')],Held(),{})
+
+
+def test_withdrawn_schedule_keeps_review_rows_without_claiming_an_active_plan():
+    old, parsed = values()
+    record = {**old, gpr.READ_OBSERVATION: gpr.observe_read(old, parsed)}
+    book = Workbook()
+    pending.append_gpr_review_sheet(book, gpr.read_observation_previews([record]),
+        text=export._text, number=export._number, problem=export.ExportProblem, withdrawn=True)
+    sheet = book[pending.GPR_TITLE]
+    assert 'исключён' in sheet['A1'].value and 'Действующий ГПР' not in sheet['A1'].value
+    assert 'ожидает проверки' not in sheet['A1'].value
+    assert sheet['F3'].value == 0
