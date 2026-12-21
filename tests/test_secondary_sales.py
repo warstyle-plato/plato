@@ -85,6 +85,31 @@ def test_no_duplicate_and_default_off(client,monkeypatch):
     assert not secondary_sales.available(PAIR)
 
 
+@pytest.mark.parametrize('damage', ['foreign_project', 'missing_project', 'broken_json'])
+def test_inbound_report_preserves_a_source_that_reading_refuses(client, monkeypatch, tmp_path, damage):
+    bot, where = setup_pair(monkeypatch, tmp_path)
+    core.monitor_site_chat_authorize(core.SiteChatAccessRequest(
+        chat_id=bot.chat['id'], project=PAIR['primary'],
+        key='synthetic-test-owner-key', secondary_sales=PAIR['secondary']))
+    isolated = secondary_sales.directory()
+    saved = sales_store.save(isolated, PAIR['secondary'],
+                             {'ledger': {'identity': 'unconfirmed-project'}}, 'test')
+    path = sales_store._path(isolated, PAIR['secondary'])
+    if damage == 'foreign_project':
+        saved['project'] = 'Другой проект'
+    elif damage == 'missing_project':
+        saved.pop('project')
+    path.write_text('{' if damage == 'broken_json' else json.dumps(saved), encoding='utf-8')
+    before = path.read_bytes()
+    primary = sales_store._path(where, PAIR['primary']).read_bytes()
+    assert client.get('/cabinet/sales/summary', params={'project': PAIR['secondary']}).status_code == 409
+    send(bot, PAIR['secondary'], '88')
+    assert path.read_bytes() == before
+    assert sales_store._path(where, PAIR['primary']).read_bytes() == primary
+    assert client.get('/cabinet/sales/summary', params={'project': PAIR['secondary']}).status_code == 409
+    assert not bot.said
+
+
 def test_switch_real_sales_screen(client, monkeypatch, tmp_path):
     import main_registry
     from browser import chromium_or_skip, serve

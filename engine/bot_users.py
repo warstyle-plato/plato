@@ -1586,6 +1586,8 @@ def _apply_sales_chat(req: SalesChatRequest, project: str) -> dict[str, Any]:
                 where = secondary_sales.directory()
                 with sales_questions.lock(where, target):
                     kept = sales_store.load(where, target)
+                    if not secondary_sales.valid_snapshot(kept, target):
+                        raise HTTPException(409, "Проверьте источник отчёта.")
                     current = ((kept.get("sources") or {}).get("salesroom") or {}).get("data")
                     updated = salesroom.append_message(current, str(req.taken_at or "")[:10],
                                                        str(req.author or ""), req.text)

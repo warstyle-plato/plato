@@ -1224,7 +1224,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
                 raise HTTPException(403, "Нет доступа к отчёту.")
             project = pair["secondary"]
             kept = await run_in_threadpool(sales_store.load, secondary_sales.directory(), project)
-            if kept.get("broken") or kept.get("project") != project:
+            if not secondary_sales.valid_snapshot(kept, project):
                 raise HTTPException(409, "Проверьте источник отчёта.")
             got = _sales_view(kept, project)
             got.update(known=known, secondary=True, daily=secondary_sales.daily(kept))

@@ -30,6 +30,10 @@ def directory():
     return sales_store.default_dir() / "private_sales"
 
 
+def valid_snapshot(kept, project):
+    return not kept.get("broken") and kept.get("project") == project
+
+
 def available(pair):
     return bool(pair and not any(matches(pair, p["project"]) for p in sales_store.projects(sales_store.default_dir())))
 
