@@ -100,13 +100,15 @@ function renderResult(){
  // Rental assumptions have one link to their calculator. Document and
  // model-default qualifications still accompany the affected figures.
  const documentQualifier=(r.summary||{}).intake_qualification||{};
- const documentNote=documentQualifier.reason?note(escapeHtml(documentQualifier.reason)):'';
+ const moEvent=classRegion()==='mo'?(inputs._mo_vri_event||r.mo_vri_event):null;
+ const moNote=moEvent?note(escapeHtml((moEvent.reason||'')+' Условная экономика; обязанность по ВРИ, срок и стоимость снятия ограничений не установлены.')):'';
+ const documentNote=(documentQualifier.reason?note(escapeHtml(documentQualifier.reason)):'')+moNote;
  const conditionalNote=documentNote+(modelDefault
   ?note(`условная: в модели дефолт`
    +`${modelDefault.name?' на '+escapeHtml(modelDefault.name):''}`
    +`${modelDefault.when?' в '+modelDefault.when:''}`)
   :'');
- const conditionalShort=documentQualifier.reason?note('предварительно: есть неуточнённые условия документа'):modelDefault?note('при том же допущении'):'';
+ const conditionalShort=(documentQualifier.reason?note('предварительно: есть неуточнённые условия документа'):modelDefault?note('при том же допущении'):'')+moNote;
 
  // Какой поток стоит за NPV, решает движок (`report.layout.npv_basis`).
  const npvHint=reportLayout(r).npv_basis==='hotel'?'npv_hotel':'npv';

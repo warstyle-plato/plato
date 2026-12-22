@@ -279,7 +279,7 @@ def test_calculate_from_cadastral_number(egrn):
     assert result["social"]["apartments_sqm"] == pytest.approx(7.3156 * 8000, abs=0.01)
     assert result["vri"]["scenario"]["formula"] == "методика по участкам ЕГРН"
     assert result["vri"]["event"]["payable_rub"] is None
-    assert result["inputs"]["land_rights_cost_mln"] is None
+    assert result["inputs"]["land_rights_cost_mln"] == result["vri"]["scenario"]["payment_used_mln"]
 
 
 def test_default_density_is_30000(egrn):

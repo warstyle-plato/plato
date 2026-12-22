@@ -545,6 +545,10 @@ def _build_project_workbook(
     # общий vri_relief вычел бы исходный зачёт метров ещё раз при записи B82.
     if (inputs or {}).get("_vri_relief_applied_at_project") is True:
         x["_vri_relief_applied_at_project"] = True
+    # Условный резерв ВРИ не доказывает событие смены базы аренды. Движок и
+    # экспорт должны получить одинаковый маркер при выводе кадастровой даты.
+    if isinstance((inputs or {}).get("_mo_vri_event"), dict):
+        x["_mo_vri_event"] = copy.deepcopy(inputs["_mo_vri_event"])
     # География МПТ берётся из того же разбора/импорта, что у движка. Общий
     # фильтр служебных полей не должен превращать известный район/ТТК в
     # отсутствие данных: переносим только факты канонического site_position.
@@ -1248,15 +1252,23 @@ def _build_project_workbook(
                     f"{_compensation_text} млн ₽, плата не ниже 1 ₽"
                     if _compensation_mln > 0 else ""))
         _event = (inputs or {}).get("_mo_vri_event") or {}
-        if isinstance(_event, dict) and _event.get("status") and not _mo_vri:
+        _conditional_vri_note = ""
+        if isinstance(_event, dict) and _event.get("status"):
             sources_xml, _ = _v4_set_cell(sources_xml, "D7", text="Не подтверждена необходимость смены ВРИ")
-            sources_xml, _ = _v4_set_cell(sources_xml, "I7", text=(
-                "Сценарий по плотности исключён. В модели только вводные проекта. "
-                "Отсутствие суммы не означает освобождения от платы."))
+            _conditional_vri_note = (
+                ("Условная сумма ВРИ включена в экономику. " if n(x, "land_rights_cost_mln") > 0 else
+                 "Условная сумма не включена; это не подтверждает освобождение от платы. ")
+                + str(_event.get("reason") or "") + " "
+                + str(_event.get("model_basis") or "")
+                + " Срок и стоимость снятия ограничений не установлены. ")
+            if (_event.get("model_compensation_rub") and
+                    _event.get("model_amount_mln") == x.get("land_rights_cost_mln")):
+                _conditional_vri_note += "В сценарии учтено условное уменьшение " + str(_event["model_compensation_rub"]) + " руб.; право на вычет не подтверждено. "
+            sources_xml, _ = _v4_set_cell(sources_xml, "I7", text=_conditional_vri_note)
         if _mo_vri.get("benefits"):
             _benefit_rows = _mo_vri["benefits"].get("rows", [])
             sources_xml, _ = _v4_set_cell(sources_xml, "I7", text=(
-                "Предварительная оценка уменьшения ВРИ по 1310-ПП; право требует соглашения. "
+                _conditional_vri_note + "Предварительная оценка уменьшения ВРИ по 1310-ПП; право требует соглашения. "
                 + "; ".join(f"{r['label']}: {r['formula']} = "
                             + (f"{r['amount_rub']:,.2f} ₽. " if r['amount_rub'] is not None
                                else r.get("error", "Оценка не завершена") + ". ")

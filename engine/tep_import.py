@@ -676,8 +676,13 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
             "offices_saleable_sqm": data_norm.get("office_saleable_sqm") or 0,
         })
     input_mapping = {k: v for k, v in input_mapping.items() if v is not None}
-    if _find_parameter(params_rows, "Применимость ВРИ") and data_norm["change_vri_mln"] is None:
-        input_mapping.update(land_rights_cost_mln=None, vri_required=None, _mo_vri_event={"status": "unverified"})
+    mo_basis = _find_parameter(params_rows, "Применимость ВРИ")
+    if mo_basis:
+        fee = data_norm["change_vri_mln"]
+        mode = "scenario" if str(mo_basis).startswith("Сценарий ·") and fee is not None else "unverified"
+        input_mapping.update(land_rights_cost_mln=fee, vri_required=None, _mo_vri_event={
+            "status": "unverified", "payable_rub": None, "model_mode": mode,
+            "model_amount_mln": fee, "model_basis": str(mo_basis)})
 
     tep_mapping: dict[str, dict[str, float]] = {
         "apartments": {
@@ -1042,9 +1047,13 @@ def parse_manual_tep_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
             else 25.0
         ),
     }
-    if land_rights_cost_mln is None:
-        inputs_mapping.update(vri_required=None, _mo_vri_event={"status": "unverified"})
-        transfer_conflicts.append("Плата за смену ВРИ не установлена. Проверьте документы участка.")
+    mo_basis = _find_parameter(rows, "Применимость ВРИ")
+    if mo_basis or land_rights_cost_mln is None:
+        mode = "scenario" if str(mo_basis).startswith("Сценарий ·") and land_rights_cost_mln is not None else "unverified"
+        inputs_mapping.update(vri_required=None, _mo_vri_event={
+            "status": "unverified", "payable_rub": None, "model_mode": mode,
+            "model_amount_mln": land_rights_cost_mln, "model_basis": str(mo_basis or "")})
+        transfer_conflicts.append("Плата за смену ВРИ не установлена. Сумма проекта, если указана, условная.")
     recognized = [
         {
             "key": key,
