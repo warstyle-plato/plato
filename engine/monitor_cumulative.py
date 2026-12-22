@@ -83,6 +83,7 @@ class MonitorContractDiskWeekly(MonitorCumulativeProject):
 
 
 class MonitorContractDiskWeeklySettings(MonitorContractDiskWeekly):
+    include_existing: bool = False
     source: str = _CumulativeField(min_length=1, max_length=512)
     enabled: bool
     expected_revision: str = _CumulativeField(pattern=r'^([0-9a-f]{64})?$')
@@ -887,7 +888,10 @@ def _monitor_cumulative_dispatch(operation: str, payload: dict, archive: bytes =
                 result = function(**values, **kwargs)
                 if operation == 'disk-source-scan':
                     import developaid_contract_disk_weekly as weekly
-                    weekly.request_check(payload['project'], disk_source.source_url(values['source']))
+                    queued = weekly.request_check(payload['project'], disk_source.source_url(values['source']),
+                                                  epoch=_monitor_disk_weekly_epoch)
+                    if queued and _monitor_disk_weekly_ready():
+                        result['automatic_check_requested'] = True
                 return {'ok': True, 'disk_source': result}
         except (disk_source.DiskSourceProblem, ValueError) as exc:
             return {'ok': False, 'detail': str(exc)}
@@ -1804,7 +1808,7 @@ def _monitor_disk_weekly_call(req, operation):
             raise HTTPException(400, 'Выберите проект.')
         common = {'epoch': _monitor_disk_weekly_epoch, 'service_ready': _monitor_disk_weekly_ready()}
         if operation == 'settings':
-            result = weekly.configure(project, req.source, req.enabled, req.expected_revision, **common)
+            result = weekly.configure(project, req.source, req.enabled, req.expected_revision, include_existing=req.include_existing, **common)
         elif operation == 'reviewed':
             result = weekly.acknowledge(project, req.expected_revision, req.pending_revision, req.observation_ids, **common)
         else:

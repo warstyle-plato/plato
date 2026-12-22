@@ -237,3 +237,33 @@ def test_pending_pdf_cannot_follow_reassigned_owner(operational):
     assert not client.downloads
     for owner in ('new', 'old'):
         assert not files._all_records(files._folders(PROJECT, operational[owner]))
+
+
+def test_existing_signed_legal_pdf_opt_in_rechecks_legacy_delta_once(monkeypatch, tmp_path):
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    row = dict(ROW, contract='88-ТСТ', contract_date='2026-02-01', customer=CUSTOMER, contractor=CONTRACTOR)
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = 1800000000
+    base = '/Юрист/Подрядчик Учебный/88-ТСТ/'
+    first, second = base+'ДС.pdf', base+'РДС.pdf'
+    client = Client({first: stamped(native_legal_pdf('agreement'))})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(lambda *args: [row], None))
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start)
+    assert weekly.run_due(now=start+weekly.INTERVAL, **worker) == {'checked': 1}
+    client.files[second] = stamped(native_legal_pdf('rds'))
+    assert weekly.run_due(now=start+2*weekly.INTERVAL, epoch=epoch, client_factory=lambda: client) == {'checked': 1}
+    with weekly._locked(project) as folder:
+        bundle = weekly._read(folder, project)
+        bundle['state'].pop('intake')
+        weekly._write(folder/'connection.json', bundle)
+    assert weekly.run_due(now=start+3*weekly.INTERVAL, **worker) == {'checked': 1}
+    assert client.downloads == [second]
+    old = weekly.view(project, epoch=epoch)
+    now = start+4*weekly.INTERVAL
+    weekly.configure(project, URL, True, old['config_revision'], epoch=epoch, now=now, include_existing=True)
+    assert weekly.run_due(now=now, **worker) == {'checked': 1}
+    assert client.downloads == [second, first]
+    assert weekly.run_due(now=now+weekly.INTERVAL, **worker) == {'checked': 1}
+    assert len(client.downloads) == 2 and len(files._all_records(files._folders(project, row['id']))) == 2

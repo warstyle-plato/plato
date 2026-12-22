@@ -183,7 +183,7 @@ def _storage(project):
 
 
 def _binding(project, config):
-    return {'project_scope': ns.project_scope(project), 'storage_scope': _storage(project),
+    return {**({'include_existing': True} if config.get('include_existing') is True else {}), 'project_scope': ns.project_scope(project), 'storage_scope': _storage(project),
             'source': config['source'], 'generation': config['generation'],
             'source_generation': config['source_generation']}
 
@@ -286,7 +286,7 @@ def _view(folder, bundle, *, service_ready):
     next_check = max(_due(bundle), s.get('retry_after') or 0) if c['enabled'] else None
     status = ('service_off' if not service_ready else 'auth_paused' if s.get('auth_paused') else
               'disabled' if not c['enabled'] else 'checking' if s.get('running') else 'scheduled')
-    return {'configured': True, 'source': c['source'], 'enabled': c['enabled'],
+    return {'configured': True, 'include_existing': c.get('include_existing') is True, 'source': c['source'], 'enabled': c['enabled'],
             'config_revision': _revision(bundle), 'service_ready': service_ready,
             'pending_revision': _pending_revision(bundle), 'pending': pending,
             'files': latest['files'] if latest else [], 'scope': latest['coverage'] if latest else None,
@@ -310,8 +310,8 @@ def view(project, *, epoch, service_ready=True):
         return _view(folder, bundle, service_ready=service_ready)
 
 
-def configure(project, source, enabled, expected_revision, *, epoch, now=None, service_ready=True):
-    if type(enabled) is not bool or not isinstance(expected_revision, str):
+def configure(project, source, enabled, expected_revision, *, epoch, now=None, service_ready=True, include_existing=False):
+    if type(enabled) is not bool or type(include_existing) is not bool or not isinstance(expected_revision, str):
         raise WeeklyProblem('invalid')
     if enabled and not service_ready:
         raise WeeklyProblem('storage', 503)
@@ -323,7 +323,8 @@ def configure(project, source, enabled, expected_revision, *, epoch, now=None, s
         if old is not None:
             trial = copy.deepcopy(old)
             authorized = _auth(trial, project, epoch)
-            if authorized and old['config']['source'] == source and old['config']['enabled'] == enabled:
+            if (authorized and old['config']['source'] == source and old['config']['enabled'] == enabled
+                    and old['config'].get('include_existing', False) == include_existing):
                 return _view(folder, old, service_ready=service_ready)
         changed_source = old is None or old['config']['source'] != source
         state = copy.deepcopy(old['state']) if old else _new_state()
@@ -331,12 +332,16 @@ def configure(project, source, enabled, expected_revision, *, epoch, now=None, s
              'source_generation': secrets.token_hex(16) if changed_source else old['config']['source_generation'],
              'enabled_at': now if old is None or not old['config']['enabled'] or changed_source or not authorized
                                else old['config']['enabled_at']}
+        if include_existing and enabled:
+            c['include_existing'] = True
         c['auth_epoch'] = epoch(_binding(project, c))
         if not c['auth_epoch']:
             raise WeeklyProblem('auth', 403)
         if changed_source:
             state.pop('requested', None)
             state.update(last_success=None, latest_manifest=None, baseline='none', intake={})
+        if enabled and include_existing:
+            state['requested'] = now
         state.update(auth_paused=False, error='', retry_after=None, running=None)
         bundle = {'schema': SCHEMA, 'project': project.strip(), 'project_scope': ns.project_scope(project),
                   'config': c, 'state': state}
@@ -508,6 +513,20 @@ def _merge(bundle, previous, manifest, now):
         event['current'] = bool(event['path'] in current and current[event['path']]['sha256'] == event['sha256']) if same else None
         if event['current']:
             event['last_seen_at'] = _stamp(now)
+            # Discovery predates the intake queue. Recover only still-pending
+            # changes on this connection, never the first inventory or an ACK.
+            legacy = comparable and event['kind'] in ('discovered', 'modified')
+            initial = (config.get('include_existing') is True and event['kind'] == 'baseline'
+                       and (comparable or previous is None))
+            if ((legacy or initial)
+                    and event['path'] not in state['intake']
+                    and event['path'].lower().endswith('.pdf')):
+                item = current[event['path']]
+                loc = disk.location(item.get('classification_path', event['path']))
+                if (loc and loc.get('role') == 'Юрист' and loc.get('kind') == disk.LEGAL_DOCUMENTS
+                        and event.get('classification_path') == item.get('classification_path')
+                        and event.get('source') == config['source']):
+                    state['intake'][event['path']] = {'sha256': item['sha256'], 'result': ''}
 
 
 def _complete(project, revision, run_id, *, epoch, storage, manifest=None, error='', deferred='', now=None,
@@ -598,14 +617,19 @@ def _connections(epoch):
     return sorted(result)
 
 
-def request_check(project, source):
+def request_check(project, source, *, epoch=None):
     """A successful manual check can wake only the same enabled connection."""
     with _locked(project) as folder:
         bundle = _read(folder, project) if folder.exists() else None
         if (bundle and bundle['config']['enabled'] and bundle['config']['source'] == source
                 and not bundle['state'].get('auth_paused')):
+            if epoch is not None and not _auth(bundle, project, epoch):
+                _write(folder/'connection.json', bundle)
+                return False
             bundle['state']['requested'] = _now()
             _write(folder/'connection.json', bundle)
+            return bool(bundle['state'].get('latest_manifest') or bundle['config'].get('include_existing'))
+    return False
 
 
 def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, client_factory, intake):
