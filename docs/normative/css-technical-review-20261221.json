@@ -576,21 +576,21 @@
       ]
     },
     "market_search/cabinet.py": {
-      "sha256": "b9fbd0979c5126cc623a78a04f3d7c2f85143b837fbdfb82474270e0cd517046",
+      "sha256": "e3fca5d906a0782e60c95862ef83e1570dd892c99c21e76d7e0d56ebafcf9764",
       "owner": {
         "target": "CABINET_PAGE",
         "kind": "Assign",
         "lines": [
           207,
-          5196
+          5209
         ],
         "value_kind": "Constant"
       },
       "literal_lines": [
         207,
-        5196
+        5209
       ],
-      "literal_sha256": "c6bb959c1fba686b6b41f743fa7b9f4996331bd220b91bdef86232acb6e9f54e",
+      "literal_sha256": "7a7435ef49ee6e42e10a2f27156b1f724a4eb915314df3aacdbfb72a58f20c8f",
       "style_lines": [
         210,
         554
