@@ -2000,6 +2000,12 @@ def cadastral_tep_server(req: CadastralAnalysisRequest) -> dict[str, Any]:
             logging.info("tep-server rid=%s ядро ответило за %.1f с",
                          req.request_id or "-", time.monotonic() - request_started)
             proof = forwarded.get("source") or {}
+            if not application_date:
+                scenario_day = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+                normalized = forwarded.get("normalized") or {}
+                if (proof.get("scenario") is not True
+                        or (proof.get("as_of") or normalized.get("vri_basis_date")) != scenario_day):
+                    raise ValueError("Ядро не подтвердило дату текущего сценария")
             if application_date and proof.get("application_date") != application_date:
                 raise ValueError("Ядро не подтвердило дату обращения")
             if proof.get("fallback"):

@@ -109,10 +109,16 @@ def test_mishina_full_precision_from_live_analysis():
     assert result["mappings"]["inputs"]["land_rights_cost_mln"] == 1321.746
 
 
-def test_old_core_cannot_restore_the_old_factor(monkeypatch):
+@pytest.mark.parametrize("source", [
+    {"fallback": True},
+    {"format": "Формулы калькулятора ГлавАПУ — серверный расчёт DevelopAid"},
+    {"format": "Штатный калькулятор ГлавАПУ"},
+])
+def test_old_core_cannot_restore_the_old_factor(monkeypatch, source):
     monkeypatch.setattr(core, "_core_api_url", lambda *a: "https://test.invalid")
     monkeypatch.setattr(core, "_core_post", lambda *a: {
-        "source": {"fallback": True}, "normalized": {"change_vri_mln": 851.309}})
+        "source": source, "normalized": {"change_vri_mln": 851.309},
+        "mappings": {"inputs": {"land_rights_cost_mln": 851.309}}})
     monkeypatch.setattr(core, "_GLAVAPU_TEP_CACHE", {})
     monkeypatch.setattr(core, "_glavapu_headless_available", lambda: False)
     monkeypatch.setattr(core, "land_restrictions", lambda *a: {"area_ha": .5808, "restrict_ha": 0})
@@ -120,6 +126,7 @@ def test_old_core_cannot_restore_the_old_factor(monkeypatch):
     answer = core.cadastral_tep_server(core.CadastralAnalysisRequest(cadastral_numbers=CAD))
     assert answer["source"]["scenario"]
     assert answer["normalized"]["change_vri_mln"] == 872.448
+    assert answer["mappings"]["inputs"]["land_rights_cost_mln"] == 872.448
 
 
 @pytest.mark.parametrize("day,amount,net", [
