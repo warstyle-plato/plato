@@ -67,7 +67,7 @@ def test_the_msk_branch_reproduces_the_calculator_export(monkeypatch):
                          "rent": 0.1281, "base_cost_zh_high": 229036.29},
     })
     # Компенсация — ставками дня выгрузки: город их с тех пор поднял.
-    result = core.vri_tep_quick("msk", "77:09:0004014:13", rates_at="2026-08-16")
+    result = core.vri_tep_quick("msk", "77:09:0004014:13", rates_at="2026-08-16", replay=True)
     assert "Москва" in result["card"]
     assert "мини-приложении" in result["card"]
     assert "580,7 млн ₽" in result["card"]
@@ -119,7 +119,7 @@ def test_the_msk_branch_reproduces_the_calculator_export(monkeypatch):
     # от 16.08.2026 по точной площади 0,65091 га даёт 1 289,735; здесь
     # площадь округлена до 0,651.
     expected_vri = round(1.8964 * 0.651 * 35000 * 0.1281 * 229036.29
-                         * core._GLAVAPU_VRI_BASE_INDEXATION / 1.00001 / 1e6, 3)
+                         * 1.0175 / 1.00001 / 1e6, 3)
     expected_text = f"{expected_vri:,.3f}".replace(",", " ").replace(".", ",")
     assert cell("44") == expected_text == "1 289,919"
     vri_row = next(r for r in range(2, 92)
@@ -150,7 +150,7 @@ def test_the_second_export_confirms_the_methodology(monkeypatch):
         "coefficients": {"rail": 0.75, "business_outside_ttc": 0.7,
                          "rent": 0.1161, "base_cost_zh_high": 186939.25},
     })
-    result = core.vri_tep_quick("msk", "77:07:0008006:3")
+    result = core.vri_tep_quick("msk", "77:07:0008006:3", rates_at="2026-08-16", replay=True)
     import io
     import openpyxl
     sheet = openpyxl.load_workbook(io.BytesIO(result["file"]))["ТЭП"]
@@ -216,7 +216,7 @@ def test_both_branches_attach_the_filled_developaid_template(monkeypatch):
         "territory": {"area_ha": 0.651, "district": "Савеловский"},
         "coefficients": {"rail": 0.75, "business_outside_ttc": 0.5},
     })
-    msk = core.vri_tep_quick("msk", "77:09:0004014:13", rates_at="2026-08-16")
+    msk = core.vri_tep_quick("msk", "77:09:0004014:13", rates_at="2026-08-16", replay=True)
     parsed = core.parse_manual_tep_xlsx(msk["template_file"], msk["template_filename"])
     assert parsed["inputs"]["social_compensation_mln"] == pytest.approx(580.668, abs=0.01)
     assert parsed["inputs"]["social_mode"] == "Денежная компенсация"

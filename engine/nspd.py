@@ -3188,11 +3188,15 @@ class LandLotContextRequest(BaseModel):
     session: str = ""
 
 
+from pydantic import Field as _VriField
+
+
 class VriManualRequest(BaseModel):
     """Свой расчёт платы за ВРИ: метры и основания задаёт человек."""
     rows: list[dict[str, Any]] = []
     rent_coeff: float = 0.0
-    index: float | None = None
+    index: float | None = _VriField(default=None, gt=0, allow_inf_nan=False)
+    application_date: date | None = None
     land_right: str = "ownership"
 
 
@@ -3206,7 +3210,7 @@ def vri_manual(req: VriManualRequest) -> dict[str, Any]:
     Поэтому свой расчёт стоит рядом и подписан своим.
     """
     return vri_manual_payment(req.rows, req.rent_coeff, req.index,
-                              land_right=req.land_right)
+                              land_right=req.land_right, rates_at=str(req.application_date or ""))
 
 
 class BaselineRecalcRequest(BaseModel):

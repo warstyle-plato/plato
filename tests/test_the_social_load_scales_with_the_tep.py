@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -122,7 +124,27 @@ def test_the_basis_is_stamped_where_the_numbers_appear() -> None:
     мест значило бы обратить норматив, которого в Подмосковье нет."""
     assert "function stampSocialBasis(" in PAGE
     assert "SOCIAL_SCALED_KEYS.includes(id))stampSocialBasis('введены руками')" in PAGE
-    assert "stampSocialBasis('выгрузка ГлавАПУ')" in PAGE
+    assert "stampSocialBasis('выгрузка ГлавАПУ')" not in PAGE
+    calls = [line.strip() for line in PAGE.splitlines()
+             if "stampSocialBasis(" in line and "_glavapu_import" in line]
+    assert len(calls) == 2
+    js = '''
+const labels = [];
+const stampSocialBasis = label => labels.push(label);
+for (const viaBaseline of [true, false]) {
+  for (const fallback of [false, true]) {
+    const inputs = {_glavapu_import: {source: {fallback}}};
+''' + "\n".join(calls) + '''
+  }
+}
+console.log(JSON.stringify(labels));
+'''
+    result = subprocess.run(["node", "-"], input=js, text=True, capture_output=True, check=True)
+    imported, reserve = "выгрузка ГлавАПУ", "резервный расчёт DevelopAid"
+    assert json.loads(result.stdout) == [
+        imported, imported, reserve, reserve,
+        "нормативы Москвы", imported, "нормативы Москвы", reserve,
+    ]
     assert "stampSocialBasis('нормативы Москвы')" in PAGE
 
 

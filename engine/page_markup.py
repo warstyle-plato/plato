@@ -116,6 +116,10 @@ PAGE += r"""</head>
             <button class="btn" onclick="lookupLand()">Только данные об участке</button>
             <span style="font-size:11px;color:#777">Покажем адрес, площадь, категорию земли, разрешённое использование и кадастровую стоимость — без расчёта ТЭП.</span>
           </div>
+          <label>Москва · дата обращения для k1 ВРИ
+            <input type="date" id="vriApplicationDate" min="2026-07-30" oninput="document.getElementById('glavapuPreview').style.display='none'">
+            <small>Без даты — сценарий на сегодня. Дата меняет только k1.</small>
+          </label>
           <div id="cadastralStatus" class="import-status">Наружу мы отправляем только адрес или кадастровый номер. Ваши цифры и расчёт никуда не уходят.</div>
           <div id="landPreview" class="cadastral-preview" style="display:none">
             <div id="landSummary" class="import-summary"></div>

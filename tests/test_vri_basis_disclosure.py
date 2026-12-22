@@ -39,7 +39,7 @@ def test_the_card_shows_the_three_multipliers():
     assert "vri_msk" in block, "основание должно стоять рядом с самой платой"
     assert "коэфф. аренды квартала" in block
     assert "базовая стоимость" in block
-    assert "1,8964" in block
+    assert "price_k1" in block
 
 
 def test_the_parser_keeps_the_base_cost():
