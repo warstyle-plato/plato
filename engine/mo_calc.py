@@ -1638,7 +1638,8 @@ def _mo_protect_payment(vri, review):
                 "Право на Ксу* и обеспечение гарантией не проверены.")
     if status == "scenario":
         vri["warnings"].append(reason + " " + scenario)
-        vri["payment_basis"] = "Сценарий без участка · " + vri["payment_basis"]
+        if vri.get("payment_used_rub") is not None:
+            vri["payment_basis"] = "Сценарий без участка · " + vri["payment_basis"]
         return
     # Не передаём условную сумму в график, зачёты, повторный импорт и старые клиенты.
     vri["scenario"] = {"basis": scenario, "formula": vri["payment_basis"], "warnings": vri["warnings"]}
