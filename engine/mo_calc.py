@@ -1615,13 +1615,54 @@ def land_lookup_via_core(query: str, limit: int = 30) -> dict[str, Any]:
     return land_lookup(LandLookupRequest(query=query, limit=limit))
 
 
+def _mo_change_review(query, parcels, restrictions):
+    """Скрининг не доказывает ни подачу заявления, ни отсутствие события."""
+    if not query:
+        return "scenario", "Ручной сценарий без участка. Обязанность смены ВРИ не проверена."
+    if (restrictions or {}).get("ban_whole"):
+        return "blocked", "По скринингу строительство запрещено на всём участке. Проверьте основание запрета."
+    if (restrictions or {}).get("ban"):
+        return "restricted", "Нужно проверить границы запрета и допустимость проекта."
+    if not parcels or not (restrictions or {}).get("checked"):
+        return "unverified", "Сведения ЕГРН или результаты проверки ограничений неполны."
+    if all(vri_already_multistorey([p.get("permitted_use")]) for p in parcels):
+        return "same_code", "В ЕГРН указан код 2.6. Проверьте параметры проекта и необходимость изменения ВРИ."
+    return "unverified", "Для МКД проверьте действующий ВРИ, допустимость проекта и заявление собственника."
+
+
+def _mo_protect_payment(vri, review):
+    status, reason = review
+    vri["event"] = {"status": status, "target": "2.6", "reason": reason, "payable_rub": None}
+    scenario = ("Сценарий нового строительства. Площадь квартир рассчитана по плотности. "
+                "Для п. 4.8 нужны ПЗЗ, выписка Градсовета или утверждённые ППТ и ПМТ. "
+                "Право на Ксу* и обеспечение гарантией не проверены.")
+    if status == "scenario":
+        vri["warnings"].append(reason + " " + scenario)
+        vri["payment_basis"] = "Сценарий без участка · " + vri["payment_basis"]
+        return
+    # Не передаём условную сумму в график, зачёты, повторный импорт и старые клиенты.
+    vri["scenario"] = {"basis": scenario, "formula": vri["payment_basis"], "warnings": vri["warnings"]}
+    for key in list(vri):
+        if key.startswith(("payment_", "compensation_")):
+            vri["scenario"][key] = vri[key]
+            vri[key] = None
+    vri["payment_basis"] = reason + " Обязательство не установлено."
+    vri["warnings"] = [vri["payment_basis"] + " " + scenario]
+
+
 @app.post("/mo/calculate")
 def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     """ТЭП, социальная нагрузка и плата за смену ВРИ для участка в Подмосковье."""
     # Пересылаем целиком: кроме запроса пользователь мог задать площадь, округ,
     # плотность, Кср и Кд вручную — потерять их означало бы посчитать не то.
     if _MO_CALC_API_URL:
-        return _core_post(_MO_CALC_API_URL, _core_forward_payload(req), _MO_CALC_TIMEOUT_SECONDS)
+        result = _core_post(_MO_CALC_API_URL, _core_forward_payload(req), _MO_CALC_TIMEOUT_SECONDS)
+        if req.query.strip() and ("inputs" in result or "vri" in result) and (
+                not (result.get("vri") or {}).get("event")
+                or (result.get("vri") or {}).get("payment_used_mln") is not None
+                or (result.get("inputs") or {}).get("land_rights_cost_mln") is not None):
+            raise HTTPException(status_code=503, detail="Ядро не проверило применимость платы за ВРИ.")
+        return result
     warnings: list[str] = []
     parcels: list[dict[str, Any]] = []
     query = _land_text(req.query)
@@ -1770,6 +1811,7 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
                 )
                 + "впишите коэффициент доходности вручную (vri_kd)."
             )
+    review = _mo_change_review(query, parcels, restrictions)
     vri = mo_vri_payment(
         parcels,
         upks_target=upks["upks_land_residential"],
@@ -1786,7 +1828,8 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     vri["market_price_source"] = market_price_source
     vri["market_price_period"] = market_price_period
     vri["market_price_document"] = market_price_document
-    warnings.extend(vri.get("warnings") or [])
+    _mo_protect_payment(vri, review)
+    warnings[:0] = vri.get("warnings") or []
 
     # Ноль в запросе — «не задано», и тогда делитель берётся у РНГП области,
     # а не у числа без источника: 58,75 стояло здесь копией неизвестно чего.
@@ -1803,6 +1846,12 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     inputs_patch["mo_vri_compensation_mln"] = (
         round(vri["compensation_rub"] / 1_000_000.0, 6) if vri.get("compensation_rub") is not None else 0
     )
+    if vri.get("scenario"):
+        inputs_patch.pop("mo_vri_compensation_mln", None)
+        inputs_patch["_mo_vri_event"] = vri["event"]
+        # Пропуск ключа воскресил бы демонстрационную плату DEFAULT_INPUTS.
+        inputs_patch["land_rights_cost_mln"] = None
+        inputs_patch["vri_required"] = None  # не выводить событие аренды из старого флага по умолчанию
     balance = _mo_territory_balance(social, site_area_ha, norms)
     if balance["remaining_ha"] < 0:
         warnings.append(

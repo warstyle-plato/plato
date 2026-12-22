@@ -474,6 +474,7 @@ function moCompensationRub(){
 // Плата после уменьшения бывает 1 ₽: в миллионах с одним знаком это «0,0»,
 // и строка читалась бы как отсутствие платы. Малую сумму пишем в рублях.
 function moFeeText(v){
+ if(v.event&&v.payment_used_rub==null)return "обязательство не установлено";
  const rub=v.payment_used_rub;
  if(rub!=null&&rub>0&&rub<100000)return landNum(rub,0)+' ₽';
  return v.payment_used_mln!=null?landNum(v.payment_used_mln,1)+' млн ₽':'—';
@@ -664,6 +665,7 @@ function renderMo(data){
  const upksSource=(data.upks||{}).source||{};
  const landSource=upksSource.land||{},oksSource=upksSource.oks||{};
  tables.push(moTable('Смена ВРИ',[
+  ...(v.scenario?[['Сценарий нового строительства, вне модели',moFeeText(v.scenario)+' · '+v.scenario.basis]]:[]),
   ['УПКС земли под жильё',(v.upks_target!=null?landNum(v.upks_target,2)+' ₽/м²':'—')+
     (landSource.valuation_date?' · оценка на '+landSource.valuation_date:'')],
   ['УПКС ОКС МКД округа',(v.upks_average_oks!=null?landNum(v.upks_average_oks,2)+' ₽/м²':'—')+
@@ -754,7 +756,7 @@ async function applyMo(options){
  renderInputs();renderTep();renderPhasing();
  if(status){
   status.style.display='';
-  status.innerHTML=silent
+  status.innerHTML=moResult.vri?.scenario?'ТЭП применён. Плата за смену ВРИ не установлена и не перенесена в модель.':silent
    ? '<span class="import-ok">Параметры Подмосковья обновлены и применены к модели.</span>'
    : '<span class="import-ok">ТЭП, социальные мощности и стоимость смены ВРИ применены к модели.</span> Проверьте цены и себестоимость на вкладке «Вводные».';
  }
@@ -1180,7 +1182,7 @@ const TERRITORY_INPUT_KEYS=[
  'purchase_price_mln',
  'site_area_ha','site_density_sqm_per_ha','land_rights_cost_mln','social_compensation_mln',
  // Соглашение о Ксу* заключают на конкретный участок.
- 'mo_vri_compensation_mln',
+ 'mo_vri_compensation_mln','_mo_vri_event',
  'kindergarten_places','school_places','clinic_capacity',
  'social_dou_gba_sqm','social_school_gba_sqm','social_clinic_gba_sqm',
  // Метры и места отдельно стоящих объектов — из реестра движка

@@ -2107,6 +2107,7 @@ function renderInputs(){
      // оказывался выше настоящего: 1,16 вместо 1,07.
      if(type==='checkbox')el.checked=(id in inputs)?!!inputs[id]:!!INPUT_DEFAULT[id];
      if(id==='vri_required'){inputs.vri_required=vriPaymentActive();el.checked=inputs.vri_required}
+     else if(id==='land_rights_cost_mln'&&inputs[id]===null)el.value='';
      else el.value=partialTepMode()?(inputs[id]??''):(inputs[id]??INPUT_DEFAULT[id]??'');
      if(mskQuarter){
       el.disabled=true;

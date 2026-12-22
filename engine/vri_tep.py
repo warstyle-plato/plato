@@ -132,7 +132,7 @@ def _glavapu_rows(values: dict[str, str]) -> list[list[str]]:
 
 
 def _manual_tep_filled_template(project_name: str, region_label: str,
-                                area_ha: float, vri_mln: float, comp_mln: float,
+                                area_ha: float, vri_mln: float | None, comp_mln: float,
                                 products: dict[str, dict[str, float]]) -> bytes:
     """Шаблон DevelopAid, заполненный расчётом: тот же файл, что отдаёт
     /template, — его можно поправить руками и загрузить обратно боту."""
@@ -153,7 +153,10 @@ def _manual_tep_filled_template(project_name: str, region_label: str,
     put("Название проекта", project_name)
     put("Регион / город", region_label)
     put("Площадь территории", round(float(area_ha or 0), 4))
-    put("Смена ВРИ / земельные права", round(float(vri_mln or 0), 3))
+    if vri_mln is None:
+        sheet.cell(row=rows_by_label["Смена ВРИ / земельные права"], column=2).value = "Не установлена"
+    else:
+        put("Смена ВРИ / земельные права", round(float(vri_mln), 6))
     put("Социальная компенсация", round(float(comp_mln or 0), 3))
     columns = {"gns": 3, "total_area": 4, "useful": 5,
                "saleable": 6, "transfer": 7, "units": 8}
@@ -244,7 +247,8 @@ def vri_tep_quick(region: str, query: str,
         area = float(parcel.get("site_area_ha") or site_area_ha or 0)
         apartments = float((tep.get("apartments") or {}).get("saleable") or 0)
         density = float(result.get("density_sqm_per_ha") or 0)
-        vri_mln = float(vri.get("payment_used_mln") or vri.get("payment_mln") or 0)
+        vri_mln = vri.get("payment_used_mln", vri.get("payment_mln"))
+        fee_label = "не установлена" if vri_mln is None else fmt(vri_mln, 1) + " млн ₽"
         dou = float((social.get("kindergarten") or {}).get("places") or 0)
         school = float((social.get("school") or {}).get("places") or 0)
         clinic = float((social.get("clinic") or {}).get("capacity") or 0)
@@ -345,6 +349,7 @@ def vri_tep_quick(region: str, query: str,
             ["Округ", str(parcel.get("district") or ""), "—"],
             ["Плотность застройки", fmt(density, 0), "м² квартир / га"],
             ["Стоимость смены ВРИ", "", ""],
+            ["Применимость ВРИ", vri.get("payment_basis") or "не проверена", ""],
             ["Методика", "Нормативы РНГП МО, УПКС, Кд (Таблица 3)", "—"],
         ]
         card = (
@@ -358,7 +363,7 @@ def vri_tep_quick(region: str, query: str,
             f"• соцобъекты — ДОО {fmt(dou, 0)} мест, СОШ {fmt(school, 0)} мест, "
             f"поликлиника {fmt(clinic, 0)} пос./см.\n"
             f"• подземный паркинг — {fmt(parking, 0)} м/м\n"
-            f"• <b>плата за смену ВРИ — {fmt(vri_mln, 1)} млн ₽</b>\n"
+            f"• <b>плата за смену ВРИ — {fee_label}</b>\n"
         )
         warn = [str(w) for w in (result.get("warnings") or [])][:3]
         if warn:

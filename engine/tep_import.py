@@ -676,6 +676,8 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
             "offices_saleable_sqm": data_norm.get("office_saleable_sqm") or 0,
         })
     input_mapping = {k: v for k, v in input_mapping.items() if v is not None}
+    if _find_parameter(params_rows, "Применимость ВРИ") and data_norm["change_vri_mln"] is None:
+        input_mapping.update(land_rights_cost_mln=None, vri_required=None, _mo_vri_event={"status": "unverified"})
 
     tep_mapping: dict[str, dict[str, float]] = {
         "apartments": {
@@ -1008,10 +1010,9 @@ def parse_manual_tep_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
     project_name = str(_find_parameter(rows, "Название проекта") or "").strip()[:120]
     region = str(_find_parameter(rows, "Регион / город") or "").strip()[:160]
     site_area_ha = _manual_tep_number(_find_parameter(rows, "Площадь территории"), "Площадь территории")
-    land_rights_cost_mln = _manual_tep_number(
-        _find_parameter(rows, "Смена ВРИ / земельные права"),
-        "Смена ВРИ / земельные права",
-    )
+    fee_cell = _find_parameter(rows, "Смена ВРИ / земельные права")
+    land_rights_cost_mln = (None if fee_cell == "Не установлена" else
+                            _manual_tep_number(fee_cell, "Смена ВРИ / земельные права"))
     social_compensation_mln = _manual_tep_number(
         _find_parameter(rows, "Социальная компенсация"),
         "Социальная компенсация",
@@ -1041,6 +1042,9 @@ def parse_manual_tep_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
             else 25.0
         ),
     }
+    if land_rights_cost_mln is None:
+        inputs_mapping.update(vri_required=None, _mo_vri_event={"status": "unverified"})
+        transfer_conflicts.append("Плата за смену ВРИ не установлена. Проверьте документы участка.")
     recognized = [
         {
             "key": key,

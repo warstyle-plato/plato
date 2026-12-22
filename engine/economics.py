@@ -145,6 +145,13 @@ def calculate(req: CalcRequest) -> dict:
         result["mo_vri_benefits_update"] = mo_benefits_update
     if isinstance(result, dict):
         result["office_classes"] = office_class_rows(req.inputs)
+        event = req.inputs.get("_mo_vri_event")
+        if isinstance(event, dict) and project_region(req.inputs) == "mo":
+            result["mo_vri_event"] = {
+                "status": event.get("status"), "payable_rub": None,
+                "model_amount_mln": req.inputs.get("land_rights_cost_mln"),
+                "basis": "Сумма проекта" if vri_payment_active(req.inputs) else "Плата не установлена и не включена",
+            }
     if original is not None and isinstance(result, dict) and result.get("summary"):
         for product, key in STRATEGY_PATH_PRODUCTS:
             if strategy_path_prefixes(original[0], product):

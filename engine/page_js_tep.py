@@ -2326,7 +2326,8 @@ async function applyNormativeTep(densityOverride,keepRows){
   // Плата за ВРИ считается от УПКС конкретных участков; без кадастра расчёта
   // нет, и введённая руками сумма не затирается нулём. Регион ВРИ без
   // кадастра МО тоже остаётся прежним.
-  if(!(Number((data.inputs||{}).land_rights_cost_mln||0)>0)&&keepLand>0)inputs.land_rights_cost_mln=keepLand;
+  if(!(Number((data.inputs||{}).land_rights_cost_mln||0)>0)&&keepLand>0
+     &&(!data.vri?.scenario||isFieldManual('inputs.land_rights_cost_mln')))inputs.land_rights_cost_mln=keepLand;
   if(!parcels&&keepRegion)inputs.vri_region=keepRegion;
   inputs._mo_calc={query:body.query,territory:data.territory||{},
    density_sqm_per_ha:data.density_sqm_per_ha,vri:data.vri||{},social:data.social||{},
@@ -3144,6 +3145,8 @@ function vriFeeWhereFrom(){
  return 'Впишите сумму платы в поле ниже.';
 }
 function vriRequiredNote(){
+ if(inputs._mo_vri_event&&classRegion()==='mo'&&!(Number(inputs.land_rights_cost_mln)>0))
+  return 'Плата за смену ВРИ не установлена. Сумма в финансовый расчёт не включена. Проверьте документы участка.';
  const fee=Number(inputs.land_rights_cost_mln||0);
  const o=(inputs._field_origin||{})['inputs.land_rights_cost_mln'];
  const from=o&&o.source==='glavapu'?' (из ГлавАПУ)':o&&o.source==='manual'?' (вписана вручную)':'';

@@ -1247,6 +1247,12 @@ def _build_project_workbook(
                     f"(1310-ПП, Ксу*), вписанную пользователем: вычтено "
                     f"{_compensation_text} млн ₽, плата не ниже 1 ₽"
                     if _compensation_mln > 0 else ""))
+        _event = (inputs or {}).get("_mo_vri_event") or {}
+        if isinstance(_event, dict) and _event.get("status") and not _mo_vri:
+            sources_xml, _ = _v4_set_cell(sources_xml, "D7", text="Не подтверждена необходимость смены ВРИ")
+            sources_xml, _ = _v4_set_cell(sources_xml, "I7", text=(
+                "Сценарий по плотности исключён. В модели только вводные проекта. "
+                "Отсутствие суммы не означает освобождения от платы."))
         if _mo_vri.get("benefits"):
             _benefit_rows = _mo_vri["benefits"].get("rows", [])
             sources_xml, _ = _v4_set_cell(sources_xml, "I7", text=(
