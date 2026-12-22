@@ -1,0 +1,377 @@
+{
+  "schema": 1,
+  "scope": "Six static print declaration carriers only; no business/conditional/HTML exemption",
+  "source": {
+    "path": "developaid_management_report.py",
+    "sha256": "068edf5ce602bdae59682c3e118345b6e727fd108e150f6850aff1860cea814a",
+    "git_blob": "a006a6d0a60ac832509d5c12d4895eb59aabab3e"
+  },
+  "context": {
+    "owner": "_tiles_html",
+    "owner_kind": "FunctionDef",
+    "owner_lines": [
+      4855,
+      4880
+    ],
+    "literal_lines": [
+      4859,
+      4871
+    ],
+    "style_marker_lines": [
+      4859,
+      4870
+    ],
+    "literal_sha256": "b9ee4c271ba834e74ac7495b743e39b2fe27fb49d8c1d7df0e8a84e4bfdba3b7",
+    "style_sha256": "7c1d781f27b691201238762f3cae02c5f1232ef1b2904909ca6bb336c2a1c540",
+    "static_unconditional_prefix_only": true
+  },
+  "consumer": {
+    "owner": "render_html",
+    "line": 5312,
+    "call": "_tiles_html(cover, tiles_footnote(report))",
+    "ast_sha256": "f99522fbddcba7e008411dd9f1d16ee21b12b4a6e18cc680abbbf57b99fc6818"
+  },
+  "sites": [
+    {
+      "id": "developaid_management_report.py:ca1a1ff9fe22cdac7cbd:1",
+      "line": 4860,
+      "owner": "_tiles_html",
+      "kind": "technical",
+      "text": "ol.toc{columns:4;column-gap:12px;margin-bottom:6px}",
+      "line_sha256": "ca1a1ff9fe22cdac7cbd6767822d3f5d87bf51318ff607b3cd15d4d3c128cace",
+      "rules": [
+        [
+          "ol.toc",
+          [
+            [
+              "columns",
+              [
+                [
+                  "number",
+                  "4",
+                  ""
+                ]
+              ]
+            ],
+            [
+              "column-gap",
+              [
+                [
+                  "dimension",
+                  "12",
+                  "px"
+                ]
+              ]
+            ],
+            [
+              "margin-bottom",
+              [
+                [
+                  "dimension",
+                  "6",
+                  "px"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "fingerprint": "accec5c3b92336676c5eec3a85a455e88d5c0d71471f81f9dd2c9522dd3a0afd",
+      "reason": "Print table-of-contents column count, pixelgap and bottommargin."
+    },
+    {
+      "id": "developaid_management_report.py:d83a6c7309f42f35043e:1",
+      "line": 4861,
+      "owner": "_tiles_html",
+      "kind": "technical",
+      "text": ".tiles{gap:4px;margin-top:6px}.tile{padding:3px 5px}",
+      "line_sha256": "d83a6c7309f42f35043e54c499ce8d7413a89b0d1fac47ceafa49eee4649bf96",
+      "rules": [
+        [
+          ".tiles",
+          [
+            [
+              "gap",
+              [
+                [
+                  "dimension",
+                  "4",
+                  "px"
+                ]
+              ]
+            ],
+            [
+              "margin-top",
+              [
+                [
+                  "dimension",
+                  "6",
+                  "px"
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          ".tile",
+          [
+            [
+              "padding",
+              [
+                [
+                  "dimension",
+                  "3",
+                  "px"
+                ],
+                [
+                  "dimension",
+                  "5",
+                  "px"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "fingerprint": "118cfb9889dd0b959dbec81a44ea293ce9d84ca87362f29c21428f896c657223",
+      "reason": "Print tile gaps, margins and padding in pixels."
+    },
+    {
+      "id": "developaid_management_report.py:f04022efe3cf5528b351:1",
+      "line": 4862,
+      "owner": "_tiles_html",
+      "kind": "technical",
+      "text": ".tile .v{margin:0;line-height:1.1}.tile .n{line-height:1.2}",
+      "line_sha256": "f04022efe3cf5528b35171a7e34e3f4ddd0adada07970edd2b17d43ee6483075",
+      "rules": [
+        [
+          ".tile .v",
+          [
+            [
+              "margin",
+              [
+                [
+                  "number",
+                  "0",
+                  ""
+                ]
+              ]
+            ],
+            [
+              "line-height",
+              [
+                [
+                  "number",
+                  "1.1",
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          ".tile .n",
+          [
+            [
+              "line-height",
+              [
+                [
+                  "number",
+                  "1.2",
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "fingerprint": "8a1a654915a53fa3e7f98e8537ade7c0241783f972a5f89b388a30d187b5470a",
+      "reason": "Tile value/note margin and unitless typographic lineheights."
+    },
+    {
+      "id": "developaid_management_report.py:32e0b067e974affb3e12:1",
+      "line": 4863,
+      "owner": "_tiles_html",
+      "kind": "technical",
+      "text": ".tile .k{line-height:1.2;text-transform:none;letter-spacing:0}",
+      "line_sha256": "32e0b067e974affb3e12f788205a7b7513206bfadb6b7e30d4341151c8f8d380",
+      "rules": [
+        [
+          ".tile .k",
+          [
+            [
+              "line-height",
+              [
+                [
+                  "number",
+                  "1.2",
+                  ""
+                ]
+              ]
+            ],
+            [
+              "text-transform",
+              [
+                [
+                  "ident",
+                  "none",
+                  ""
+                ]
+              ]
+            ],
+            [
+              "letter-spacing",
+              [
+                [
+                  "number",
+                  "0",
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "fingerprint": "e7bb3070c0813a3f51645e557ebf2a9b427e2a2ea2748ccd53e5eb629e4f0537",
+      "reason": "Tile label lineheight, casing and letterspacing."
+    },
+    {
+      "id": "developaid_management_report.py:31d5381fe66b978d8988:1",
+      "line": 4868,
+      "owner": "_tiles_html",
+      "kind": "technical",
+      "text": "table.readiness-corpus-table,table.credit-due,.report-sales>table{table-layout:fixed;width:100%;max-width:100%}",
+      "line_sha256": "31d5381fe66b978d8988bf45d269db4c2c01c61c842a32fd1c302e7436904556",
+      "rules": [
+        [
+          "table.readiness-corpus-table,table.credit-due,.report-sales>table",
+          [
+            [
+              "table-layout",
+              [
+                [
+                  "ident",
+                  "fixed",
+                  ""
+                ]
+              ]
+            ],
+            [
+              "width",
+              [
+                [
+                  "percentage",
+                  "100",
+                  "%"
+                ]
+              ]
+            ],
+            [
+              "max-width",
+              [
+                [
+                  "percentage",
+                  "100",
+                  "%"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "fingerprint": "4a348d462ba6bac8c511b89719c347209033cdff4fa7c4afa018fb7357d8be73",
+      "reason": "Fixed table layout and visual100% width constraints; selectors reference table classes/childstructure only."
+    },
+    {
+      "id": "developaid_management_report.py:96ea6f2f6d3355ea5ae8:1",
+      "line": 4869,
+      "owner": "_tiles_html",
+      "kind": "technical",
+      "text": "table.readiness-corpus-table :is(th,td),table.credit-due :is(th,td),.report-sales>table :is(th,td){white-space:normal;overflow-wrap:anywhere;min-width:0}",
+      "line_sha256": "96ea6f2f6d3355ea5ae80bd0202eaa27571736a83f8a0b165f85bcab7a83d921",
+      "rules": [
+        [
+          "table.readiness-corpus-table :is(th,td),table.credit-due :is(th,td),.report-sales>table :is(th,td)",
+          [
+            [
+              "white-space",
+              [
+                [
+                  "ident",
+                  "normal",
+                  ""
+                ]
+              ]
+            ],
+            [
+              "overflow-wrap",
+              [
+                [
+                  "ident",
+                  "anywhere",
+                  ""
+                ]
+              ]
+            ],
+            [
+              "min-width",
+              [
+                [
+                  "number",
+                  "0",
+                  ""
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "fingerprint": "98c160c38d6031d22288dae54c3c795ffed164fc4be23f7831bddc5544c978b3",
+      "reason": "Cell text wrapping, white-space and min-width; :is(th,td) is structural CSS selection with no business-state predicate."
+    }
+  ],
+  "exclusions": [
+    {
+      "line": 4859,
+      "id": "developaid_management_report.py:e90d6fc01e40e02b2996:1",
+      "reason": "Python return and <style>/@media wrapper, not a pure declaration carrier."
+    },
+    {
+      "line": 4864,
+      "id": "developaid_management_report.py:59f501026f2f0fed4f8c:1",
+      "reason": "Domain-coded gpr_readiness data-group selector excluded conservatively from this minimal pure-visual scope."
+    },
+    {
+      "line": 4865,
+      "id": "developaid_management_report.py:b9d4952620f684b7ec33:1",
+      "reason": "credit_due and :not(.missing) business/availability-state selector excluded."
+    },
+    {
+      "line": 4866,
+      "id": "developaid_management_report.py:e8dd311099b16646bad7:1",
+      "reason": ":has / :not(.missing) combines credit_due/monthly_budget state; excluded."
+    },
+    {
+      "line": 4867,
+      "id": null,
+      "reason": "Line begins #; stock scanner skips it. No ID proposed and no scanner change suggested."
+    },
+    {
+      "line": 4870,
+      "id": "developaid_management_report.py:fa5e7e0c82bbedddb75b:1",
+      "reason": "Closing style/Python string delimiter, not a CSS declaration."
+    },
+    {
+      "line": 4871,
+      "id": "developaid_management_report.py:555d919da40fc0ca7405:1",
+      "reason": "Following HTML outside the actual style interval; excluded even though Python merges adjacent string literals."
+    }
+  ],
+  "counts": {
+    "carrier_IDs": 6,
+    "rules": 8,
+    "declarations": 18,
+    "numeric_tokens": 15
+  },
+  "boundary": "Only six enumerated inner CSS lines; not whole literal, function, file, report data or legal/source readiness."
+}

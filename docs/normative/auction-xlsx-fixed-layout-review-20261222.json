@@ -1,0 +1,1567 @@
+{
+ "schema": "auction-xlsx-fixed-layout-finite-v1",
+ "scope": "Exactly45 display line carriers. Financial keys/header/unit strings are context only; no financial/default/date/source/access/completeness admission.",
+ "source": {
+  "path": "auction_search/api.py",
+  "git_blob": "64c12f806d5f1f73011b8771a7c5c87fa8097b54",
+  "sha256": "5c425000a5cc57926291366ab022e91cc738eb0b20272e891e6ba9ad8060b426"
+ },
+ "counts": {
+  "proposed_line_ids": 45,
+  "width_line_ids": 38,
+  "layout_line_ids": 7,
+  "numeric_AST_occurrences": 45,
+  "digit_bearing_layout_string_occurrences_including_context": 5,
+  "selected_numeric_or_digit_bearing_literal_occurrences_on_candidate_lines": 47,
+  "noncandidate_context_literals": 3,
+  "all_AST_constant_occurrences_on_candidate_lines": 124
+ },
+ "literal_fields": [
+  "kind",
+  "value",
+  "column_utf8"
+ ],
+ "on_line_literal_policy": "Each site lists EVERY numeric/string/bool AST Constant starting on its selected source line, not merely its proposed numeric width. String keys/headers/units (including explicit financial descriptors) are CONTEXT ONLY, never an admitted business value/default/date. Numeric selected values must retain exact display-only AST/consumer roles; no line/file blanket exemption.",
+ "sites": [
+  {
+   "id": "auction_search/api.py:5402f2840be67ea39ab1:1",
+   "line": 458,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:1:name",
+   "value": 48,
+   "definition": "columns",
+   "column_1based": 1,
+   "field": "name",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "name",
+     13
+    ],
+    [
+     "str",
+     "Проект КРТ",
+     21
+    ],
+    [
+     "int",
+     48,
+     44
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "04792cfd5dce93edfbaa56cae58cd1dd516a7c5242bca8428731c2427c7eabe4",
+   "line_sha256": "5402f2840be67ea39ab15a15d7ce160171a4744b34c0f2907f415dd2735ff878"
+  },
+  {
+   "id": "auction_search/api.py:763ee21989c565a22c84:1",
+   "line": 459,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:2:okrug",
+   "value": 10,
+   "definition": "columns",
+   "column_1based": 2,
+   "field": "okrug",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "okrug",
+     13
+    ],
+    [
+     "str",
+     "Округ",
+     22
+    ],
+    [
+     "int",
+     10,
+     36
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "a5b2c9be3d31c5adda8363adcc1aefc5a5393c0d92a1b0b8b6fec16b866c48eb",
+   "line_sha256": "763ee21989c565a22c84a800648978031908a28c98c90ebdd530a035a7793746"
+  },
+  {
+   "id": "auction_search/api.py:3be592e02a2defb07212:1",
+   "line": 460,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:3:district",
+   "value": 20,
+   "definition": "columns",
+   "column_1based": 3,
+   "field": "district",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "district",
+     13
+    ],
+    [
+     "str",
+     "Район",
+     25
+    ],
+    [
+     "int",
+     20,
+     39
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "36995b31b3be32b195104735622bc22938afa3c7748c2d97f73ff0160e4b65ab",
+   "line_sha256": "3be592e02a2defb07212ae0bd4c3df83991486c27c9d4cf20c045bfc2f527139"
+  },
+  {
+   "id": "auction_search/api.py:63bb2d6137e858624b45:1",
+   "line": 461,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:4:status",
+   "value": 18,
+   "definition": "columns",
+   "column_1based": 4,
+   "field": "status",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "status",
+     13
+    ],
+    [
+     "str",
+     "Статус",
+     23
+    ],
+    [
+     "int",
+     18,
+     39
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "091c6517b0c0c696fadc273b2e822904ae9948e64afb3193cce8bb3db42e48b4",
+   "line_sha256": "63bb2d6137e858624b452f9a6523a233c33b52cf1f60789861e47ba2c4d642b5"
+  },
+  {
+   "id": "auction_search/api.py:2829fab0da8041a1d573:1",
+   "line": 462,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:5:krt_area_ha",
+   "value": 20,
+   "definition": "columns",
+   "column_1based": 5,
+   "field": "krt_area_ha",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "krt_area_ha",
+     13
+    ],
+    [
+     "str",
+     "Площадь территории, га",
+     28
+    ],
+    [
+     "int",
+     20,
+     73
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "b566b6f036f03f1dfef5346b6c28db3bd9cb319cdc62c79140808d254892644a",
+   "line_sha256": "2829fab0da8041a1d5735dbb73c5e138ec42e8702bb29c56e650551180ae912e"
+  },
+  {
+   "id": "auction_search/api.py:4e3578f718cd61ab95e1:1",
+   "line": 463,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:6:total_gfa_sqm",
+   "value": 24,
+   "definition": "columns",
+   "column_1based": 6,
+   "field": "total_gfa_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "total_gfa_sqm",
+     13
+    ],
+    [
+     "str",
+     "Общий объём строительства, м²",
+     30
+    ],
+    [
+     "int",
+     24,
+     88
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "7a06e9a5cfa6b5051297f3a65f44c1f2b38ba292323ef9580ae0a6cca693bcea",
+   "line_sha256": "4e3578f718cd61ab95e1c28599507b6fd667a39839882163977b26700644829f"
+  },
+  {
+   "id": "auction_search/api.py:2b9ab45d4ed18018202a:1",
+   "line": 464,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:7:housing_gfa_sqm",
+   "value": 18,
+   "definition": "columns",
+   "column_1based": 7,
+   "field": "housing_gfa_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "housing_gfa_sqm",
+     13
+    ],
+    [
+     "str",
+     "Жильё, м²",
+     32
+    ],
+    [
+     "int",
+     18,
+     52
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "2b340a6f21f763f505ec2018fea0e6c5caf3032e99553a375e4bb2f992461550",
+   "line_sha256": "2b9ab45d4ed18018202a381aca03e849580e6b73f007db92cec9d361f652ac22"
+  },
+  {
+   "id": "auction_search/api.py:8f3779497c7c7f6e68f0:1",
+   "line": 465,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:8:nonresidential_gfa_sqm",
+   "value": 18,
+   "definition": "columns",
+   "column_1based": 8,
+   "field": "nonresidential_gfa_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "nonresidential_gfa_sqm",
+     13
+    ],
+    [
+     "str",
+     "Нежилое, м²",
+     39
+    ],
+    [
+     "int",
+     18,
+     63
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "517c7669770b44f1256485959a45b1b2c4e577238dbb4e2fb95aeec27e836cd9",
+   "line_sha256": "8f3779497c7c7f6e68f0525b8fbfd459d96926d39126e3f9aa65338079510fd9"
+  },
+  {
+   "id": "auction_search/api.py:6fb6ab5f67cbe89186a7:1",
+   "line": 466,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:9:business_gfa_sqm",
+   "value": 22,
+   "definition": "columns",
+   "column_1based": 9,
+   "field": "business_gfa_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "business_gfa_sqm",
+     13
+    ],
+    [
+     "str",
+     "Общественно-деловое, м²",
+     33
+    ],
+    [
+     "int",
+     22,
+     80
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "c50d19d4ce1991c273a85a4447cf0bd76e09852023321f4693f6c4aac90cf90a",
+   "line_sha256": "6fb6ab5f67cbe89186a7c5bcdd67a17feca9a7f787ce8e3daebc55d622821bee"
+  },
+  {
+   "id": "auction_search/api.py:fad3204dcd23f45caf45:1",
+   "line": 467,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:10:jobs",
+   "value": 17,
+   "definition": "columns",
+   "column_1based": 10,
+   "field": "jobs",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "jobs",
+     13
+    ],
+    [
+     "str",
+     "Рабочие места",
+     21
+    ],
+    [
+     "int",
+     17,
+     50
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "7c1b7f67806320dd02334d5955c830dea934bf339644acc8bdbaa509a93dda8e",
+   "line_sha256": "fad3204dcd23f45caf454243825f7a0b70b4d785a2e8841ef9e02f910c4c5e9e"
+  },
+  {
+   "id": "auction_search/api.py:0905a043b3b94db22e12:1",
+   "line": 468,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:11:score",
+   "value": 19,
+   "definition": "columns",
+   "column_1based": 11,
+   "field": "score",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "score",
+     13
+    ],
+    [
+     "str",
+     "Балл площадки",
+     22
+    ],
+    [
+     "int",
+     19,
+     51
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "4f42e408721e1e770284f2c848abe7abdf4c5e3c92664a12014ba01587c4eaee",
+   "line_sha256": "0905a043b3b94db22e12e78c1f40bb037deea165d12806e3d0476a31cce02070"
+  },
+  {
+   "id": "auction_search/api.py:2bfc1d450c17186cd76d:1",
+   "line": 469,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:12:traffic_light",
+   "value": 25,
+   "definition": "columns",
+   "column_1based": 12,
+   "field": "traffic_light",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "traffic_light",
+     13
+    ],
+    [
+     "str",
+     "Светофор модели",
+     30
+    ],
+    [
+     "int",
+     25,
+     63
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "691cd1b0a6818efaaafa90d689b89b57a2ce2ca7fd6f4c8bdb36ed24a6435647",
+   "line_sha256": "2bfc1d450c17186cd76dc36a38d5e38341ca6020d137c3cf1a9e29f6e73a1d85"
+  },
+  {
+   "id": "auction_search/api.py:2e3e71cae63092b6d58d:1",
+   "line": 470,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:13:saleable_sqm",
+   "value": 22,
+   "definition": "columns",
+   "column_1based": 13,
+   "field": "saleable_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "saleable_sqm",
+     13
+    ],
+    [
+     "str",
+     "Продаваемая площадь, м²",
+     29
+    ],
+    [
+     "int",
+     22,
+     76
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "1c79c3f63866fa7e83847a3ad3bd5ed72f0ced25d623b2b10f1a6adf037ec1e4",
+   "line_sha256": "2e3e71cae63092b6d58d1fb2cbb268997ade104a52941b3ad3c04c945055cc1e"
+  },
+  {
+   "id": "auction_search/api.py:aed103facce07ed1ccfa:1",
+   "line": 471,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:14:entry_capacity_rub_per_sqm",
+   "value": 27,
+   "definition": "columns",
+   "column_1based": 14,
+   "field": "entry_capacity_rub_per_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "entry_capacity_rub_per_sqm",
+     13
+    ],
+    [
+     "str",
+     "Потолок цены входа, ₽/м² продаваемой",
+     43
+    ],
+    [
+     "int",
+     27,
+     114
+    ]
+   ],
+   "financial_header_descriptor": true,
+   "fingerprint": "852890d986ba791602895156170e55da26270a9dcddf2427cd34ccf0138d4d41",
+   "line_sha256": "aed103facce07ed1ccfa7e9746467bc7a3220c1b897606c36912cd9273a49372"
+  },
+  {
+   "id": "auction_search/api.py:12f687b10147ef32c3ba:1",
+   "line": 472,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:15:entry_capacity_mln",
+   "value": 25,
+   "definition": "columns",
+   "column_1based": 15,
+   "field": "entry_capacity_mln",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "entry_capacity_mln",
+     13
+    ],
+    [
+     "str",
+     "Потолок цены входа всего, млн ₽",
+     35
+    ],
+    [
+     "int",
+     25,
+     96
+    ]
+   ],
+   "financial_header_descriptor": true,
+   "fingerprint": "bf6c0d67aebfd4e9ea5a4c32d1591af56ac7ff350acfbb4768b3543eba947133",
+   "line_sha256": "12f687b10147ef32c3ba0b04b667b691951398860f7ff6fd0709f05ba266ef02"
+  },
+  {
+   "id": "auction_search/api.py:00efd2f7077db4a3ee53:1",
+   "line": 473,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:16:project_llcr_x",
+   "value": 17,
+   "definition": "columns",
+   "column_1based": 16,
+   "field": "project_llcr_x",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "project_llcr_x",
+     13
+    ],
+    [
+     "str",
+     "LLCR проекта, x",
+     31
+    ],
+    [
+     "int",
+     17,
+     57
+    ]
+   ],
+   "financial_header_descriptor": true,
+   "fingerprint": "76cca5dd563b866b7048949837f916af52f445318a031c2b83f5df27094ef70a",
+   "line_sha256": "00efd2f7077db4a3ee53d7b6d37d1affe0e233f026f2495722989aeabca48ce4"
+  },
+  {
+   "id": "auction_search/api.py:4c311556bfbbf04fd029:1",
+   "line": 474,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:17:weakest_phase_llcr_x",
+   "value": 22,
+   "definition": "columns",
+   "column_1based": 17,
+   "field": "weakest_phase_llcr_x",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "weakest_phase_llcr_x",
+     13
+    ],
+    [
+     "str",
+     "LLCR слабейшей очереди, x",
+     37
+    ],
+    [
+     "int",
+     22,
+     82
+    ]
+   ],
+   "financial_header_descriptor": true,
+   "fingerprint": "a1cf315e845aad820cad63c356b5384648791fb18a7bc9b0c088527936f33416",
+   "line_sha256": "4c311556bfbbf04fd029f445b34e6e0f5ec678adbc1e16f2132937945658c40a"
+  },
+  {
+   "id": "auction_search/api.py:c8cebdb1639eced81ef2:1",
+   "line": 475,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:18:margin_pct",
+   "value": 25,
+   "definition": "columns",
+   "column_1based": 18,
+   "field": "margin_pct",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "margin_pct",
+     13
+    ],
+    [
+     "str",
+     "Маржа до неизвестных обязательств, %",
+     27
+    ],
+    [
+     "int",
+     25,
+     97
+    ]
+   ],
+   "financial_header_descriptor": true,
+   "fingerprint": "810374f7132cc9c3f4f824abec52eea55905b9744e3e7a21996e1d1b85972d41",
+   "line_sha256": "c8cebdb1639eced81ef27b342e79b819fca8bba495ad6da8f0b1e7b57f1bff0c"
+  },
+  {
+   "id": "auction_search/api.py:a91fbbf55813098c77aa:1",
+   "line": 476,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:19:surrounding_price_rub_sqm",
+   "value": 23,
+   "definition": "columns",
+   "column_1based": 19,
+   "field": "surrounding_price_rub_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "surrounding_price_rub_sqm",
+     13
+    ],
+    [
+     "str",
+     "Цена окружения, ₽/м²",
+     42
+    ],
+    [
+     "int",
+     23,
+     83
+    ]
+   ],
+   "financial_header_descriptor": true,
+   "fingerprint": "456e8193e3d63c9cce44d3650870c14491aaad995c0b900b8eafacc84441e7fe",
+   "line_sha256": "a91fbbf55813098c77aa0cdf13d4212c8284d1bd10c2bbef1d42f0ae1aaa952b"
+  },
+  {
+   "id": "auction_search/api.py:3e68953bc2f15f3febf8:1",
+   "line": 479,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:20:surrounding_sales_units_per_month",
+   "value": 27,
+   "definition": "columns",
+   "column_1based": 20,
+   "field": "surrounding_sales_units_per_month",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "surrounding_sales_units_per_month",
+     13
+    ],
+    [
+     "str",
+     "Продажи окружения, ДДУ/мес.",
+     50
+    ],
+    [
+     "int",
+     27,
+     103
+    ]
+   ],
+   "financial_header_descriptor": true,
+   "fingerprint": "89e1c242336093e473f774e894cd4edcdd8ca5b7fb8ef7f63e0dc5e14a291e0b",
+   "line_sha256": "3e68953bc2f15f3febf82de8af7a9d8d637f7873a8af93f02894b8ce23db8a2f"
+  },
+  {
+   "id": "auction_search/api.py:82af7ffb5e35cbdf134e:1",
+   "line": 483,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:21:krt_kind",
+   "value": 26,
+   "definition": "columns",
+   "column_1based": 21,
+   "field": "krt_kind",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "krt_kind",
+     13
+    ],
+    [
+     "str",
+     "Вид КРТ",
+     25
+    ],
+    [
+     "int",
+     26,
+     42
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "a380ab0197cec34b95ae179a7c4785621e162b9d347d55bda60dd1dc11cb2491",
+   "line_sha256": "82af7ffb5e35cbdf134e436c83932539d74d417f4c2f786badb6fd5ab7f50080"
+  },
+  {
+   "id": "auction_search/api.py:1a7fa6b4e46b00c025ac:1",
+   "line": 484,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:22:krt_city_needs",
+   "value": 44,
+   "definition": "columns",
+   "column_1based": 22,
+   "field": "krt_city_needs",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "krt_city_needs",
+     13
+    ],
+    [
+     "str",
+     "Городские нужды — цитата",
+     31
+    ],
+    [
+     "int",
+     44,
+     81
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "028b4902251e709f88cfac1760abd92e70fef2ecb1a4cdbb1e34062adbf4cbb2",
+   "line_sha256": "1a7fa6b4e46b00c025ac605a1a91cd535926728eae597eeab5e35dd3061ca51d"
+  },
+  {
+   "id": "auction_search/api.py:8f2d46027e18749dfbe5:1",
+   "line": 485,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:23:krt_operator",
+   "value": 34,
+   "definition": "columns",
+   "column_1based": 23,
+   "field": "krt_operator",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "krt_operator",
+     13
+    ],
+    [
+     "str",
+     "Оператор / застройщик",
+     29
+    ],
+    [
+     "int",
+     34,
+     72
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "c9cec729a1b6a5ed76e08f19737797dc39ac79ee1ff71b67588d819579e9d3bf",
+   "line_sha256": "8f2d46027e18749dfbe5802cb1b7c7941db1499764dfcd66ec22f4d06b339e5c"
+  },
+  {
+   "id": "auction_search/api.py:1b0f58a3dc3bac67e193:1",
+   "line": 486,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:columns:24:url",
+   "value": 42,
+   "definition": "columns",
+   "column_1based": 24,
+   "field": "url",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "url",
+     13
+    ],
+    [
+     "str",
+     "Источник",
+     20
+    ],
+    [
+     "int",
+     42,
+     40
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "be9e954a4fe0256b135f29badabdeb47ded2ae336661bfe35f412fb1de6cb22e",
+   "line_sha256": "1b0f58a3dc3bac67e193d01576ff8c7924814113ef8933ecef454706f88a8f42"
+  },
+  {
+   "id": "auction_search/api.py:5402f2840be67ea39ab1:2",
+   "line": 489,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:1:name",
+   "value": 48,
+   "definition": "obligation_columns",
+   "column_1based": 1,
+   "field": "name",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "name",
+     13
+    ],
+    [
+     "str",
+     "Проект КРТ",
+     21
+    ],
+    [
+     "int",
+     48,
+     44
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "222a918f514c75ced9faee5f28d7b4103f7f5c9db2de7a9dab94dc990b1cca37",
+   "line_sha256": "5402f2840be67ea39ab15a15d7ce160171a4744b34c0f2907f415dd2735ff878"
+  },
+  {
+   "id": "auction_search/api.py:763ee21989c565a22c84:2",
+   "line": 490,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:2:okrug",
+   "value": 10,
+   "definition": "obligation_columns",
+   "column_1based": 2,
+   "field": "okrug",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "okrug",
+     13
+    ],
+    [
+     "str",
+     "Округ",
+     22
+    ],
+    [
+     "int",
+     10,
+     36
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "96046a9e5cc98aecbb734b2922c1d03186eeb2a7c493d2d34501b8f2099449e3",
+   "line_sha256": "763ee21989c565a22c84a800648978031908a28c98c90ebdd530a035a7793746"
+  },
+  {
+   "id": "auction_search/api.py:3be592e02a2defb07212:2",
+   "line": 491,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:3:district",
+   "value": 20,
+   "definition": "obligation_columns",
+   "column_1based": 3,
+   "field": "district",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "district",
+     13
+    ],
+    [
+     "str",
+     "Район",
+     25
+    ],
+    [
+     "int",
+     20,
+     39
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "db5dacac5d6cd2c097a0ab3a6d3eccbe71664142c77772d43d06f845696b4d2d",
+   "line_sha256": "3be592e02a2defb07212ae0bd4c3df83991486c27c9d4cf20c045bfc2f527139"
+  },
+  {
+   "id": "auction_search/api.py:63bb2d6137e858624b45:2",
+   "line": 492,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:4:status",
+   "value": 18,
+   "definition": "obligation_columns",
+   "column_1based": 4,
+   "field": "status",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "status",
+     13
+    ],
+    [
+     "str",
+     "Статус",
+     23
+    ],
+    [
+     "int",
+     18,
+     39
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "cdc6c284bba1f1bd01af0ad19ddf68fde4039773cf64cdcb9b22ad130554cf8f",
+   "line_sha256": "63bb2d6137e858624b452f9a6523a233c33b52cf1f60789861e47ba2c4d642b5"
+  },
+  {
+   "id": "auction_search/api.py:0f6ac39d6be5557fc731:1",
+   "line": 493,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:5:demolition_objects",
+   "value": 16,
+   "definition": "obligation_columns",
+   "column_1based": 5,
+   "field": "demolition_objects",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "demolition_objects",
+     13
+    ],
+    [
+     "str",
+     "Снос, объектов",
+     35
+    ],
+    [
+     "int",
+     16,
+     65
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "707f9092b6ac60b57abe8e58e602f135db450bfe8205d472713984d0bca9de76",
+   "line_sha256": "0f6ac39d6be5557fc73120367f1b65ed6532a995b38d82101a8051a701822a75"
+  },
+  {
+   "id": "auction_search/api.py:50d3730017f5b03e7434:1",
+   "line": 494,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:6:demolition_area_sqm",
+   "value": 23,
+   "definition": "obligation_columns",
+   "column_1based": 6,
+   "field": "demolition_area_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "demolition_area_sqm",
+     13
+    ],
+    [
+     "str",
+     "Снос, известная площадь, м²",
+     36
+    ],
+    [
+     "int",
+     23,
+     89
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "1b067038073dde0b63ed1329d4d2a0b9ed7a6af5e3427e9782e6b0d59025aed0",
+   "line_sha256": "50d3730017f5b03e7434f394d96c8c61637aa5f84ce45609340329e5069faf77"
+  },
+  {
+   "id": "auction_search/api.py:bb80ee4a1efc63a5bbff:1",
+   "line": 495,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:7:conditional_objects",
+   "value": 23,
+   "definition": "obligation_columns",
+   "column_1based": 7,
+   "field": "conditional_objects",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "conditional_objects",
+     13
+    ],
+    [
+     "str",
+     "Снос/реконструкция, объектов",
+     36
+    ],
+    [
+     "int",
+     23,
+     93
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "080dd9674dc874df541c491e6f970e1a0b766b8af90f1a48bb152efcf6619f40",
+   "line_sha256": "bb80ee4a1efc63a5bbff8e8aa9746c8e068bf51e1333926d1d1e1e35ab9ed4c1"
+  },
+  {
+   "id": "auction_search/api.py:f3bf854504c19f5b36f5:1",
+   "line": 496,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:8:conditional_area_sqm",
+   "value": 30,
+   "definition": "obligation_columns",
+   "column_1based": 8,
+   "field": "conditional_area_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "conditional_area_sqm",
+     13
+    ],
+    [
+     "str",
+     "Снос/реконструкция, известная площадь, м²",
+     37
+    ],
+    [
+     "int",
+     30,
+     117
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "b3799ca59de498f59b028dae371bb1dec43d65c1298c90dc726a15440ec974fe",
+   "line_sha256": "f3bf854504c19f5b36f518b8366ed9cddd0d3bcdc4c3e413858dafd522c315ff"
+  },
+  {
+   "id": "auction_search/api.py:2688b1587f7590c8b5a3:1",
+   "line": 497,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:9:reconstruction_objects",
+   "value": 21,
+   "definition": "obligation_columns",
+   "column_1based": 9,
+   "field": "reconstruction_objects",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "reconstruction_objects",
+     13
+    ],
+    [
+     "str",
+     "Реконструкция, объектов",
+     39
+    ],
+    [
+     "int",
+     21,
+     87
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "7d31164f99a39f99d07c4b208fa4f310200560683dfdef93c1923555c1b9c6b6",
+   "line_sha256": "2688b1587f7590c8b5a301f7a2f4f3b26342f289ebca18bb464c5671a27c9c71"
+  },
+  {
+   "id": "auction_search/api.py:1f3ad2b17d3189847799:1",
+   "line": 498,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:10:reconstruction_area_sqm",
+   "value": 28,
+   "definition": "obligation_columns",
+   "column_1based": 10,
+   "field": "reconstruction_area_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "reconstruction_area_sqm",
+     13
+    ],
+    [
+     "str",
+     "Реконструкция, известная площадь, м²",
+     40
+    ],
+    [
+     "int",
+     28,
+     111
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "74f884b9446804c1556b1a16d5a3cc58bbb1c5043900bca2bc5718b39c117eea",
+   "line_sha256": "1f3ad2b17d3189847799d5c8d480d3ca4e80148fa41f2b91d2cc3df1f4440852"
+  },
+  {
+   "id": "auction_search/api.py:a0058a7da08d13c0b464:1",
+   "line": 499,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:11:preservation_objects",
+   "value": 20,
+   "definition": "obligation_columns",
+   "column_1based": 11,
+   "field": "preservation_objects",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "preservation_objects",
+     13
+    ],
+    [
+     "str",
+     "Сохранение, объектов",
+     37
+    ],
+    [
+     "int",
+     20,
+     79
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "ba6cd729038ea86a20ea41b630c7e958f3fad7a08e2c14c2d37b8edbb654cd6d",
+   "line_sha256": "a0058a7da08d13c0b464cface9dfae2c14d6270b8dc2a68711ac447c1b317f4e"
+  },
+  {
+   "id": "auction_search/api.py:3e9ce8051d422ba8c562:1",
+   "line": 500,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:12:preservation_area_sqm",
+   "value": 27,
+   "definition": "obligation_columns",
+   "column_1based": 12,
+   "field": "preservation_area_sqm",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "preservation_area_sqm",
+     13
+    ],
+    [
+     "str",
+     "Сохранение, известная площадь, м²",
+     38
+    ],
+    [
+     "int",
+     27,
+     103
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "39163a3f5b63e3f8d882ef78bbd25b41df9fdb6487d403bc4edfa2a8c5685ec3",
+   "line_sha256": "3e9ce8051d422ba8c5622425780f09b69451914b977057d8b52d95d7d106a203"
+  },
+  {
+   "id": "auction_search/api.py:c5ab07e76b06bdece0f6:1",
+   "line": 501,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:13:resettlement_mentions",
+   "value": 25,
+   "definition": "obligation_columns",
+   "column_1based": 13,
+   "field": "resettlement_mentions",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "resettlement_mentions",
+     13
+    ],
+    [
+     "str",
+     "Расселение/изъятие, упоминаний",
+     38
+    ],
+    [
+     "int",
+     25,
+     99
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "217283230fcee94a1fc878612dfded059715a1904e84f58cac7791f1f30b4c36",
+   "line_sha256": "c5ab07e76b06bdece0f60a4e534f8b970a338a77a86b7e630729926f117c13bb"
+  },
+  {
+   "id": "auction_search/api.py:1b0f58a3dc3bac67e193:2",
+   "line": 502,
+   "owner": "_xlsx",
+   "kind": "xlsx-column-width",
+   "role": "width:obligation_columns:14:url",
+   "value": 42,
+   "definition": "obligation_columns",
+   "column_1based": 14,
+   "field": "url",
+   "consumer": "width",
+   "literals_on_line": [
+    [
+     "str",
+     "url",
+     13
+    ],
+    [
+     "str",
+     "Источник",
+     20
+    ],
+    [
+     "int",
+     42,
+     40
+    ]
+   ],
+   "financial_header_descriptor": false,
+   "fingerprint": "1ec5190381ee05e0fa9f0367677f3a8986e30d6bffa657d11c06fc08d6cf25e6",
+   "line_sha256": "1b0f58a3dc3bac67e193d01576ff8c7924814113ef8933ecef454706f88a8f42"
+  },
+  {
+   "id": "auction_search/api.py:6f6bfc4cd7d0cc6dae24:1",
+   "line": 567,
+   "owner": "_xlsx.fill_sheet",
+   "kind": "xlsx-layout",
+   "role": "layout:autofilter",
+   "value": [
+    "A1:",
+    1
+   ],
+   "consumer": "autofilter",
+   "literals_on_line": [
+    [
+     "str",
+     "A1:",
+     31
+    ],
+    [
+     "int",
+     1,
+     52
+    ]
+   ],
+   "fingerprint": "475dce335a83f75c7262b7252e13479d47be46c151085e87f07bcd4b3bcf8a9f",
+   "line_sha256": "6f6bfc4cd7d0cc6dae24bd7ecac90f7b05ffd5301cbef62154164e4f8df63614"
+  },
+  {
+   "id": "auction_search/api.py:f867eb0d0cf6a37a8d28:1",
+   "line": 569,
+   "owner": "_xlsx.fill_sheet",
+   "kind": "xlsx-layout",
+   "role": "layout:header-fill",
+   "value": [
+    "171717"
+   ],
+   "consumer": "header-fill",
+   "literals_on_line": [
+    [
+     "str",
+     "solid",
+     34
+    ],
+    [
+     "str",
+     "171717",
+     51
+    ]
+   ],
+   "fingerprint": "83c41962d119c2b25eba4acd082636caccfc19a06e99242a093ddd3b100670b1",
+   "line_sha256": "f867eb0d0cf6a37a8d28d753f9b9a7c061fc95f397bf31b2ea927d1787209598"
+  },
+  {
+   "id": "auction_search/api.py:37238b606b3a2bbc930a:1",
+   "line": 570,
+   "owner": "_xlsx.fill_sheet",
+   "kind": "xlsx-layout",
+   "role": "layout:header-row",
+   "value": [
+    1
+   ],
+   "consumer": "header-row",
+   "literals_on_line": [
+    [
+     "int",
+     1,
+     23
+    ]
+   ],
+   "fingerprint": "7696cdac5efc0a207bc0de62762452128fcd71dffbcc026918f5e53a1b3a418a",
+   "line_sha256": "37238b606b3a2bbc930a9be66a773aa7ce8a9ca9852d563cb583af4b9434a991"
+  },
+  {
+   "id": "auction_search/api.py:b576bdc8d072690aaafa:1",
+   "line": 574,
+   "owner": "_xlsx.fill_sheet",
+   "kind": "xlsx-layout",
+   "role": "layout:header-height",
+   "value": [
+    1,
+    38
+   ],
+   "consumer": "header-height",
+   "literals_on_line": [
+    [
+     "int",
+     1,
+     26
+    ],
+    [
+     "int",
+     38,
+     38
+    ]
+   ],
+   "fingerprint": "fb1bc7902420c179e7bf66b4b6d20617ac69d43de44acf1ceb3abdb1035a409c",
+   "line_sha256": "b576bdc8d072690aaafabda3c9b4c424d14ef6d331adaaba7e2396d8971b3307"
+  },
+  {
+   "id": "auction_search/api.py:c72ceda3338261e31287:1",
+   "line": 575,
+   "owner": "_xlsx.fill_sheet",
+   "kind": "xlsx-layout",
+   "role": "layout:width-loop-start",
+   "value": [
+    1
+   ],
+   "consumer": "width-loop-start",
+   "literals_on_line": [
+    [
+     "int",
+     1,
+     67
+    ]
+   ],
+   "fingerprint": "af885e5d92272e887c85dfab359148358620c9532a1630adb24681a4b53aa937",
+   "line_sha256": "c72ceda3338261e31287112dfe51cb20522d76b2acc75f7416b72769f610b208"
+  },
+  {
+   "id": "auction_search/api.py:68a6cb8da544ceda2253:1",
+   "line": 629,
+   "owner": "_xlsx.fill_sheet",
+   "kind": "xlsx-layout",
+   "role": "layout:table-present-data",
+   "value": [
+    2
+   ],
+   "consumer": "table-present-data",
+   "literals_on_line": [
+    [
+     "int",
+     2,
+     25
+    ]
+   ],
+   "fingerprint": "090b966726b8f05166c9850b70b686e164e01ff05c408105463976679c209cc2",
+   "line_sha256": "68a6cb8da544ceda225355f1a0437f8ea3df5519c39ff2bb3e94f9a2f2a404c2"
+  },
+  {
+   "id": "auction_search/api.py:51fd2f91841166875ba3:1",
+   "line": 637,
+   "owner": "_xlsx.fill_sheet",
+   "kind": "xlsx-layout",
+   "role": "layout:print-fit",
+   "value": [
+    1
+   ],
+   "consumer": "print-fit",
+   "literals_on_line": [
+    [
+     "int",
+     1,
+     35
+    ]
+   ],
+   "fingerprint": "d99dad8c3f6182ee0a8cfc299e57f13c228f072a959a609ec31359a502770ab0",
+   "line_sha256": "51fd2f91841166875ba3472d0cc12dc29ea067c81eef183a3b48ad89b5e6e63f"
+  }
+ ],
+ "noncandidate_context": [
+  {
+   "ref": "freeze-panes",
+   "owner": "_xlsx.fill_sheet",
+   "line": 565,
+   "value": "A2",
+   "literal": {
+    "kind": "str",
+    "value": "A2",
+    "line": 565,
+    "column_utf8": 26,
+    "ast_sha256": "803c41a57f8c4059479ffc3f61806330fe28cac5ac986726d5933978791be072"
+   },
+   "scanner_candidate_id": null,
+   "reason_non_candidate": "Current extractor does not match digits immediately following word characters. Context only; no invented map ID.",
+   "meaning": "A2 cell coordinate",
+   "source_line": "ws.freeze_panes = \"A2\"",
+   "fingerprint": "500acb2318853a6c5bf345c7a7ec6f274dc2f0f33d46d62a7aaa482223a34dcb"
+  },
+  {
+   "ref": "table-range",
+   "owner": "_xlsx.fill_sheet",
+   "line": 630,
+   "value": "A1:",
+   "literal": {
+    "kind": "str",
+    "value": "A1:",
+    "line": 630,
+    "column_utf8": 56,
+    "ast_sha256": "36bc6ed22912729b6d1b9a603e2ff7eb3a4129e3e32b5b0995617b1038c2f9a8"
+   },
+   "scanner_candidate_id": null,
+   "reason_non_candidate": "Current extractor does not match digits immediately following word characters. Context only; no invented map ID.",
+   "meaning": "A1 table range start",
+   "source_line": "table = Table(displayName=table_name, ref=f\"A1:{last_column}{ws.max_row}\")",
+   "fingerprint": "78861ff221ed2ba2d2c4f89f184ad18049bb690a7be2f04b2ebf07c408ebe35c"
+  },
+  {
+   "ref": "table-style",
+   "owner": "_xlsx.fill_sheet",
+   "line": 632,
+   "value": "TableStyleMedium2",
+   "literal": {
+    "kind": "str",
+    "value": "TableStyleMedium2",
+    "line": 632,
+    "column_utf8": 21,
+    "ast_sha256": "fde59e9d9006299884ecebfed67313c5d3a184f5a6e4c6788ff99793760b188e"
+   },
+   "scanner_candidate_id": null,
+   "reason_non_candidate": "Current extractor does not match digits immediately following word characters. Context only; no invented map ID.",
+   "meaning": "TableStyleMedium2 builtin style name",
+   "source_line": "name=\"TableStyleMedium2\", showFirstColumn=False, showLastColumn=False,",
+   "fingerprint": "a9ff9987c8392e073f10531ff0ade0d651311e696a39a9e429252eacd5fd319b"
+  }
+ ],
+ "semantic_consumers": {
+  "width": {
+   "owner": "_xlsx.fill_sheet",
+   "loop_lines": [
+    575,
+    576
+   ],
+   "loop_source": "for index, (_, _, width) in enumerate(sheet_columns, start=1):\n            ws.column_dimensions[get_column_letter(index)].width = width",
+   "ast_sha256": "b6b52331162237568d079c8d8c88653a53cb09c2ae623822cf162f2df1468b65",
+   "flow": "KRT tuple third field → fill_sheet sheet_columns → (_,_,width) → ColumnDimension.width; not row values",
+   "callers": [
+    {
+     "line": 640,
+     "columns_argument": "columns",
+     "ast_sha256": "b6eebec9eb72f127196018e69220959efddbc60447ad86aa392eae6f10edef28"
+    },
+    {
+     "line": 645,
+     "columns_argument": "obligation_columns",
+     "ast_sha256": "1006d52a1ea6579bd3f860e8d808b78662ab9321bd5cf27a2b3394d8d08bf4b7"
+    }
+   ]
+  },
+  "autofilter": {
+   "owner": "_xlsx.fill_sheet",
+   "lines": [
+    567,
+    567
+   ],
+   "source": "ws.auto_filter.ref = f\"A1:{last_column}{max(1, ws.max_row)}\"",
+   "ast_sha256": "22f0115878cbc4d6092b1db6d2953d7be78b3ea4927d65f6a8ec97a9f611e0e1",
+   "meaning": "AutoFilter worksheet range; A1 start and minimum header row1, not source eligibility"
+  },
+  "header-fill": {
+   "owner": "_xlsx.fill_sheet",
+   "lines": [
+    569,
+    569
+   ],
+   "source": "header_fill = PatternFill(\"solid\", fgColor=\"171717\")",
+   "ast_sha256": "68b3a65fe66f48b27d52d59ca8233931ce29ac0e574c73ed42a99c24238ced8c",
+   "meaning": "PatternFill header RGB; solid and171717 are style literals only"
+  },
+  "header-row": {
+   "owner": "_xlsx.fill_sheet",
+   "lines": [
+    570,
+    573
+   ],
+   "source": "for cell in ws[1]:\n            cell.fill = header_fill\n            cell.font = Font(color=\"FFFFFF\", bold=True)\n            cell.alignment = Alignment(vertical=\"center\", wrap_text=True)",
+   "ast_sha256": "cff7473db7456e93e2d15e624ba1387851d61b246656edeb449c7e7e3394e221",
+   "meaning": "Header row index1; body only applies fill/font/alignment"
+  },
+  "header-height": {
+   "owner": "_xlsx.fill_sheet",
+   "lines": [
+    574,
+    574
+   ],
+   "source": "ws.row_dimensions[1].height = 38",
+   "ast_sha256": "85e9ab1275de2d34a07d391ed86ed1cfe3e0b944ff4c0b5e76acfee39a155540",
+   "meaning": "Header row1 height38 points; no project quantity"
+  },
+  "width-loop-start": {
+   "owner": "_xlsx.fill_sheet",
+   "lines": [
+    575,
+    576
+   ],
+   "source": "for index, (_, _, width) in enumerate(sheet_columns, start=1):\n            ws.column_dimensions[get_column_letter(index)].width = width",
+   "ast_sha256": "b6b52331162237568d079c8d8c88653a53cb09c2ae623822cf162f2df1468b65",
+   "meaning": "1-based Excel column enumeration"
+  },
+  "table-present-data": {
+   "owner": "_xlsx.fill_sheet",
+   "lines": [
+    629,
+    635
+   ],
+   "source": "if ws.max_row >= 2:\n            table = Table(displayName=table_name, ref=f\"A1:{last_column}{ws.max_row}\")\n            table.tableStyleInfo = TableStyleInfo(\n                name=\"TableStyleMedium2\", showFirstColumn=False, showLastColumn=False,\n                showRowStripes=True, showColumnStripes=False,\n            )\n            ws.add_table(table)",
+   "ast_sha256": "89b6ce2dfc73567930ae44142f375ac067e9f6f89b0f948ef10aabb75f23d53f",
+   "meaning": "Header-plus-data test2 only gates Table decoration after values were written; not row selection/completeness"
+  },
+  "print-fit": {
+   "owner": "_xlsx.fill_sheet",
+   "lines": [
+    637,
+    637
+   ],
+   "source": "ws.page_setup.fitToWidth = 1",
+   "ast_sha256": "6b973cc6b9aa6d2e9ec58b0e978a7aefcb42f0bc20b6afca6bead579567a115a",
+   "meaning": "Print page width1; not value scaling"
+  }
+ },
+ "financial_header_ids": [
+  "auction_search/api.py:aed103facce07ed1ccfa:1",
+  "auction_search/api.py:12f687b10147ef32c3ba:1",
+  "auction_search/api.py:00efd2f7077db4a3ee53:1",
+  "auction_search/api.py:4c311556bfbbf04fd029:1",
+  "auction_search/api.py:c8cebdb1639eced81ef2:1",
+  "auction_search/api.py:a91fbbf55813098c77aa:1",
+  "auction_search/api.py:3e68953bc2f15f3febf8:1"
+ ],
+ "financial_header_context_treatment": "Seven width carriers have financial/reporting field names or header/unit strings. They are explicitly flagged, not silently called financial technical inputs. Only the numeric width and its ColumnDimension.width flow are proposed; no financial numeric/default/date literal is present on any selected line. All124 on-line literals are disclosed for independent line-level review; reviewer may narrow this proposal before binding.",
+ "excluded": [
+  "All exported financial/project/source values, dates, links, financial meaning/provenance of keys and headers; every key/header string above is context-only, not an accepted business literal. No numeric financial/default/date value occurs on any selected line.",
+  "Entire formats mapping including money/area/percent/ratio and date formats; numeric_keys, _ExportContext, _export_row, _export_number and _xlsx_date behavior.",
+  "rows[:2000] source completeness cap and source-row eligibility, date normalization, links/NSPD assembly.",
+  "All API access/auth/quota/TTL/freshness/source-completeness logic and ALL scope2 protocol/filename/cache-schema reserve: not inspected or included.",
+  "All other1891 API candidate lines, every future literal, docstring/comment, dynamic non-KRT export widths, generic tuple/index/format categories."
+ ]
+}
