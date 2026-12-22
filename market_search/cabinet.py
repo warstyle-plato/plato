@@ -2744,7 +2744,7 @@ async function loadStoredSales(project){
   finally{
     if(sequence===salesLoadSequence){
       $('#salesProject').disabled=false;
-      $('#cf').disabled=!loaded;
+      $('#cf').disabled=!loaded||!!salesData?.secondary;
     }
   }
 }
@@ -3975,6 +3975,19 @@ function renderSales(d){
     +'</div><div class="noprint" id="salespdfstate" style="display:none;font-size:12.5px;'
     +'margin:8px 0;padding:8px 10px;border-radius:8px;background:#fff4e5"></div>';
 
+  if(d.secondary){
+    const day=d.daily;
+    const field=v=>v==null?'Нет данных':num(v);
+    html+='<section id="salesDaily"><h3>Отчёт отдела продаж</h3>';
+    html+=day?'<p>За '+esc(day.last)+'</p><div class="kv">'
+      +tile('Целевые обращения',field(day.calls))+tile('Встречи',field(day.meetings))
+      +tile('Брокер-туры',field(day.broker_tours))+tile('Текущие брони',field(day.bookings))+'</div>'
+      :'<p>Отчётов за день ещё нет.</p>';
+    if(day)html+='<h4>За месяц по сообщению отдела продаж</h4><div class="kv">'
+      +tile('Целевые обращения',field(day.month.calls))+tile('Встречи',field(day.month.meetings))
+      +tile('Брокер-туры',field(day.month.broker_tours))+'</div>';
+    html+='<p>Данные по ДДУ и эскроу появятся после сверки с реестром.</p></section>';
+  }
   const have=[];
   if((d.dynamics||[]).length>1) have.push('sb-dyn');
   if((pool.bands||[]).length||(d.by_size||[]).length) have.push('sb-mix');

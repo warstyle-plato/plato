@@ -275,21 +275,53 @@ def for_view(project: str, cut: str = '', *, baseline_sha256: str = '') -> dict 
 
 def store(project: str, data: bytes, taken_at: str, parsed: dict) -> dict:
     import developaid_monitor as monitor
+    if hashlib.sha256(data).hexdigest() != parsed.get('sha256'):
+        raise ValueError('Не совпадает отпечаток загруженного исходника корпусного ГПР.')
     day = dt.date.fromisoformat(taken_at).isoformat()
     fact_days = {scope['fact_day'] for package in parsed['packages'] for scope in package['scopes']
                  if scope.get('fact_day')}
     if any(fact_day > day for fact_day in fact_days):
         raise ValueError('Дата версии раньше даты факта в шапке ГПР. Выберите дату не раньше последнего показания.')
+    snapshot_root = monitor._SNAPSHOT_DIR
+    if snapshot_root.resolve() != snapshot_root.absolute():
+        raise ValueError('Каталог снимков корпусного ГПР не должен быть ссылкой.')
     root = monitor._project_dir(project) / 'gpr_corpus'
+    if root.resolve() != root.absolute():
+        raise ValueError('Каталог корпусного ГПР не должен быть ссылкой.')
+    path = monitor._inside(root, day+'.json')
+    source = monitor._inside(root, day+'.xlsx')
+    lock_path = monitor._inside(root, '.lock')
+    for target in (path, source, lock_path):
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError('Снимок корпусного ГПР не должен быть ссылкой или каталогом.')
+    # Reject an incompatible retry before even creating a lock file. Recheck
+    # inside the lock below, since another upload may commit meanwhile.
+    if path.exists() and json.loads(path.read_text()).get('sha256') != parsed['sha256']:
+        raise FileExistsError('Корпусный ГПР на эту дату уже сохранён; выберите другую дату версии.')
+    if source.exists() and source.read_bytes() != data:
+        raise FileExistsError('Исходник корпусного ГПР на эту дату уже сохранён и отличается.')
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     result = dict(parsed, taken_at=day)
     payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
     with ledgers._lock(root):
         path = monitor._inside(root, day+'.json')
+        source = monitor._inside(root, day+'.xlsx')
+        for target in (path, source):
+            if target.is_symlink() or (target.exists() and not target.is_file()):
+                raise ValueError('Снимок корпусного ГПР не должен быть ссылкой или каталогом.')
+        previous = None
         if path.exists():
             previous = json.loads(path.read_text())
             if previous.get('sha256') != result['sha256']:
                 raise FileExistsError('Корпусный ГПР на эту дату уже сохранён; выберите другую дату версии.')
+        if source.exists():
+            if source.read_bytes() != data:
+                raise FileExistsError('Исходник корпусного ГПР на эту дату уже сохранён и отличается.')
+        else:
+            # Keep source bytes before publishing their parsed snapshot. A retry
+            # can finish JSON after its write failed, without replacing raw bytes.
+            ledgers._atomic(source, data)
+        if previous is not None:
             return previous
         ledgers._atomic(path, payload)
     return result
