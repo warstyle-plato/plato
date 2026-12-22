@@ -19,6 +19,10 @@ LEDGER = json.loads((ROOT / "docs/normative/retired-caption-bindings-20261222.js
 BINDINGS = json.loads((ROOT / "reference_data/normative_sites.json").read_text())
 RETIRED = {record["id"] for record in LEDGER["records"]}
 SOURCES = tuple(sorted(LEDGER["current_sources"]))
+DISPLAY_PROBES = (
+    ("management_shell.py", "management_shell.py:8a4c6ef9af3d28057d8d:1", "height:26px;width:auto;max-width:100%"),
+    ("engine/page_js_tep.py", "engine/page_js_tep.py:9ceccaed4203cab64914:1", "font-size:11px"),
+)
 
 
 def _stale(mapping):
@@ -140,17 +144,35 @@ def test_changed_historical_id_cannot_borrow_the_old_line():
         _check_history(record)
 
 
-@pytest.mark.parametrize("path,key,display", [
-    ("management_shell.py", "management_shell.py:8a4c6ef9af3d28057d8d:1", "height:26px;width:auto;max-width:100%"),
-    ("engine/page_js_tep.py", "engine/page_js_tep.py:9ceccaed4203cab64914:1", 'font-size:11px'),
-])
+@pytest.mark.parametrize("path,key,display", DISPLAY_PROBES)
 def test_a_future_actual_display_binding_is_allowed_without_rewriting_history(path, key, display):
     raw = (ROOT / path).read_bytes()
     line = dict(candidates(path, raw))[key]
     assert display in raw.decode().splitlines()[line - 1]
-    assert key not in BINDINGS
-    # Memory-only positive control, not a new production classification.
-    _check_active_map(dict(BINDINGS, **{key: "technical"}))
+    assert key not in RETIRED
+    assert key not in {successor["id"] for record in LEDGER["records"]
+                       for successor in record["current_replacements"]}
+    # Derive a memory-only baseline even after a later review admits this
+    # display site. Its live classification is not required to stay unknown.
+    baseline = dict(BINDINGS)
+    baseline.pop(key, None)
+    _check_active_map(baseline)
+    _check_active_map(dict(baseline, **{key: "technical"}))
+
+
+@pytest.mark.parametrize("registered", [(), (0,), (1,), (0, 1)],
+                         ids=["neither", "logo", "font", "both"])
+def test_persistent_display_probe_accepts_current_and_future_registry_states(monkeypatch, registered):
+    registry = dict(BINDINGS)
+    for _, key, _ in DISPLAY_PROBES:
+        registry.pop(key, None)
+    for index in registered:
+        registry[DISPLAY_PROBES[index][1]] = "technical"
+    monkeypatch.setitem(globals(), "BINDINGS", registry)
+    # Execute the entire persistent positive test, including its provenance
+    # assertions, rather than only exercising the active-map helper.
+    for probe in DISPLAY_PROBES:
+        test_a_future_actual_display_binding_is_allowed_without_rewriting_history(*probe)
 
 
 def test_nonchanging_line_insertions_do_not_rewrite_retirement_history(monkeypatch, tmp_path):
