@@ -849,7 +849,7 @@ function forgetTerritoryState(){
  ++glavapuScenarioRun;
  ['glavapuScenarioResult','glavapuScenarioStatus','glavapuScenarioSummary'].forEach(id=>{const box=document.getElementById(id);if(box){box.innerHTML='';box.style.display=id==='glavapuScenarioResult'?'':'none'}});
  closeGlavapuScenario();
- ['cadastralNumbers','landQuery','moQuery'].forEach(id=>{const field=document.getElementById(id);if(field)field.value=''});
+ ['cadastralNumbers','landQuery','moQuery','vriApplicationDate'].forEach(id=>{const field=document.getElementById(id);if(field)field.value=''});
  // Память о вписанном номере (`inputs._cadastral_query`) здесь НЕ трогаем:
  // обе двери этой функции пересобирают `inputs` заново — `applyProjectSnapshot`
  // следом, `resetAll` заранее из `INPUT_DEFAULT`, где ключа нет вовсе. А

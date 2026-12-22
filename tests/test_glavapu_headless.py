@@ -332,7 +332,8 @@ def test_the_status_counts_queue_timeouts():
     assert "queue_timeouts" in status and "parallel_slots" in status
 
 
-def test_the_calculation_is_forwarded_to_the_core(monkeypatch):
+@pytest.mark.parametrize("application_date", [None, "2026-10-28", "2026-10-29"])
+def test_the_calculation_is_forwarded_to_the_core(monkeypatch, application_date):
     """Браузер живёт на ядре: там свой образ, четыре гигабайта и нет
     засыпания. Render пересылает расчёт туда же, куда и анализ территории."""
     seen = {}
@@ -341,16 +342,35 @@ def test_the_calculation_is_forwarded_to_the_core(monkeypatch):
         return "https://core.example" + path if path == "/cadastral/tep-server" else ""
 
     def fake_post(url, payload, timeout):
+        from datetime import datetime, timedelta, timezone
+
         seen["url"] = url
         seen["timeout"] = timeout
-        return {"normalized": {}, "source": {"format": "ядро"}, "warnings": []}
+        assert payload.get("application_date") == application_date
+        # The current core provides date provenance; an undated legacy
+        # fixture must not be accepted as a fresh scenario.
+        day = application_date or datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+        return {
+            "normalized": {"vri_basis_date": day},
+            "source": {"format": "ядро", "application_date": application_date,
+                       "scenario": application_date is None, "as_of": day},
+            "warnings": [],
+        }
+
+    def unexpected_fallback(*args, **kwargs):
+        pytest.fail("Ядро подтвердило дату; локальный запасной путь не должен запускаться")
 
     monkeypatch.setattr(core, "_core_api_url", fake_core_url)
     monkeypatch.setattr(core, "_core_post", fake_post)
+    monkeypatch.setattr(core, "land_restrictions", unexpected_fallback)
     result = core.cadastral_tep_server(
-        core.CadastralAnalysisRequest(cadastral_numbers=", ".join(_NUMBERS)))
+        core.CadastralAnalysisRequest(cadastral_numbers=", ".join(_NUMBERS),
+                                      application_date=application_date))
     assert seen["url"].endswith("/cadastral/tep-server")
     assert result["source"]["format"] == "ядро"
+    assert result["source"]["application_date"] == application_date
+    assert result["source"]["scenario"] is (application_date is None)
+    assert result["normalized"]["vri_basis_date"] == result["source"]["as_of"]
     # Срок ожидания — общий с остальными вызовами ядра: браузер медленнее
     # формул, и короткий таймаут рвал бы честный расчёт.
     assert seen["timeout"] == core._MO_CALC_TIMEOUT_SECONDS

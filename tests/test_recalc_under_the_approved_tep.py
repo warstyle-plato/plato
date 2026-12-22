@@ -55,7 +55,7 @@ def test_the_formulas_reproduce_the_city_export():
     assert norms["parking_onsite"] == 12
 
     payment = core.vri_manual_payment(
-        [{"type": "mkd", "spp_sqm": 127163, "base_cost_rub": BASE_MKD}], RENT)
+        [{"type": "mkd", "spp_sqm": 127163, "base_cost_rub": BASE_MKD}], RENT, rates_at="2026-08-20")
     assert abs(payment["total_mln"] - 10562.660) / 10562.660 < 1e-4
 
 
@@ -191,15 +191,15 @@ def test_a_missing_upks_is_not_a_free_compensation():
 
 def test_the_manual_payment_is_charged_by_use_type(client):
     """Каждый тип использования — своя базовая стоимость, как в выгрузке."""
-    answer = client.post("/vri/manual", json={"rent_coeff": RENT, "rows": [
+    answer = client.post("/vri/manual", json={"application_date": "2026-08-20", "rent_coeff": RENT, "rows": [
         {"type": "mkd", "spp_sqm": 17220, "base_cost_rub": BASE_MKD},
         {"type": "trade", "spp_sqm": 65000, "base_cost_rub": BASE_TRADE}]})
     assert answer.status_code == 200, answer.text
     data = answer.json()
     assert [line["type"] for line in data["lines"]] == ["mkd", "trade"]
-    assert abs(data["lines"][0]["payment_mln"] - 1430.356) < 0.01
-    assert abs(data["total_mln"] - 5086.675) < 0.01
-    assert "1,8964" in data["basis"] and "0,1497" in data["basis"]
+    assert abs(data["lines"][0]["payment_mln"] - 1430.366) < 0.01
+    assert abs(data["total_mln"] - 5086.709) < 0.01
+    assert "1,9296" in data["basis"] and "0,1497" in data["basis"]
 
 
 def test_a_zero_base_is_free_and_a_missing_base_is_not():
@@ -382,7 +382,7 @@ def test_the_rate_is_cross_checked_against_the_city_formula():
     assert "ставка ВРИ против формулы города" in names
     check = next(c for c in out["self_check"]["checked"]
                  if c["name"] == "ставка ВРИ против формулы города")
-    assert check["drift_pct"] < 5.0
+    assert check["drift_pct"] < 2.0
     assert out["self_check"]["mismatch"] == []
     # Испорченная база — плата вдвое выше при тех же коэффициентах — не проходит.
     broken = core.recalculate_from_glavapu_baseline(

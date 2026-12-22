@@ -356,7 +356,7 @@ def _glavapu_base_costs(rows: list[list[Any]], column: int = 2) -> dict[str, flo
     return found
 
 
-def _xlsx_export_date(data: bytes) -> str | None:
+def _xlsx_export_date(data: bytes, *, created_only: bool = False) -> str | None:
     """Дата выгрузки из свойств книги (docProps/core.xml): создана, иначе
     изменена — пересохранение книги меняет «изменена», а выгрузка случилась в
     день создания. Нет свойств — None: дату не угадываем ни по имени файла, ни
@@ -365,7 +365,7 @@ def _xlsx_export_date(data: bytes) -> str | None:
         core = ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("docProps/core.xml"))
     except Exception:
         return None
-    for tag in ("created", "modified"):
+    for tag in (("created",) if created_only else ("created", "modified")):
         node = core.find(f"{{http://purl.org/dc/terms/}}{tag}")
         text = (node.text or "").strip() if node is not None else ""
         if re.match(r"\d{4}-\d{2}-\d{2}", text):
@@ -826,11 +826,34 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
             f"сверьте эту строку в исходной таблице ГлавАПУ."
         )
 
-    export_date = _xlsx_export_date(data)
+    fallback = _find_parameter(params_rows, "Источник расчёта ВРИ") == "DevelopAid"
+    export_date = None if fallback else _xlsx_export_date(data)
+    provenance = _glavapu_provenance(input_mapping, tep_mapping, export_date)
+    # Дата создания — только дата сверки выгрузки. Пересохранение и имя файла
+    # не определяют редакцию. Ценовой k1 не связан с транспортным К1.
+    stamp = _xlsx_export_date(data, created_only=True) if not fallback else None
+    if stamp:
+        day, month, year = stamp.split(".")
+        data_norm.update(vri_basis_date=f"{year}-{month}-{day}", vri_date_source="xlsx_created")
+    raw_price = _find_parameter(params_rows, "Ценовой коэффициент k1")
+    if raw_price is not None:
+        try:
+            price = float(str(raw_price).strip().replace(",", "."))
+        except ValueError:
+            price = None
+        data_norm["price_k1"] = price if price is not None and math.isfinite(price) else str(raw_price)
+    if fallback:
+        data_norm["vri_basis_date"] = _find_parameter(params_rows, "Дата расчёта ставок") or None
+        label = str(_find_parameter(params_rows, "Основание даты ставок") or "")
+        data_norm["vri_date_source"] = "replay" if label.startswith("Воспроизведение модели") else "developaid"
+        for field in provenance.values():
+            field.update(source="developaid", text="Резервный расчёт DevelopAid · " + field["row"])
     return {
         "source": {
             "filename": filename,
-            "format": "Калькулятор ТЭП ГлавАПУ",
+            "format": "Резервный расчёт DevelopAid" if fallback else "Калькулятор ТЭП ГлавАПУ",
+            **({"fallback": True, "as_of": _find_parameter(params_rows, "Дата расчёта ставок"),
+                "date_label": _find_parameter(params_rows, "Основание даты ставок")} if fallback else {}),
             # Дата выгрузки — из свойств книги; нет её — None, а не сегодня.
             "export_date": export_date,
             "sheets": list(tables.keys()),
@@ -843,7 +866,7 @@ def parse_glavapu_xlsx(data: bytes, filename: str = "") -> dict[str, Any]:
         "mappings": {"inputs": input_mapping, "tep": tep_mapping},
         # Происхождение подставляемых значений — страница пишет его в поле
         # (`inputs._field_origin`), и оно видно у числа.
-        "provenance": _glavapu_provenance(input_mapping, tep_mapping, export_date),
+        "provenance": provenance,
         "warnings": warnings,
         "notes": notes,
     }

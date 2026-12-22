@@ -240,6 +240,12 @@ async function applyOtherRegion(){
 // устаревшего запуска не имеет права трогать интерфейс и данные. Повторный
 // клик при живом запросе игнорируется целиком.
 let tepRunSequence=0;
+function invalidateVriDatePreview(){
+ ++tepRunSequence;
+ glavapuImport=null;
+ document.getElementById('glavapuPreview').style.display='none';
+ document.getElementById('cadastralStatus').textContent='Дата изменилась. Получите ТЭП заново.';
+}
 function tepRunLog(runId,stage,detail){
  try{
   const client=isTelegramWebApp()?'telegram':'site';
@@ -454,7 +460,8 @@ async function obtainServerTep(analysis,status,runId){
   // Территория уже собрана — отдаём её серверу, чтобы он не спрашивал ГлавАПУ
   // второй раз за один клик: этот запрос стоит секунд, а расчёт и так не быстр.
   body:JSON.stringify({cadastral_numbers:(analysis.recognized||analysis.requested||[]).join(', '),
-   request_id:'tep-'+runId,cadastral_analysis:analysis})
+   request_id:'tep-'+runId,cadastral_analysis:analysis,
+   application_date:document.getElementById('vriApplicationDate')?.value||null})
  });
  const payload=await response.json();
  if(!response.ok)throw new Error(serverDetail(payload)||'Серверный расчёт ТЭП не получился');
@@ -468,13 +475,15 @@ async function obtainServerTep(analysis,status,runId){
  // почему. Браузер живёт на ядре, и с телефона его состояние иначе не увидеть.
  const hl=((payload.source||{}).headless)||{};
  const byCalculator=/Штатный калькулятор/i.test(String((payload.source||{}).format||''));
- const why=byCalculator?'':' <span style="color:#8a4b08">Калькулятор ГлавАПУ не ответил, поэтому посчитали по его формулам у себя ('+
+ const why=payload.source?.application_date?' Резервный расчёт DevelopAid. Остальные входы проверьте отдельно.':byCalculator?'':' <span style="color:#8a4b08">Калькулятор ГлавАПУ не ответил, поэтому посчитали по его формулам у себя ('+
    escapeHtml(hl.state||'нет данных')+', '+escapeHtml(hl.where||'—')+').'+
    (hl.hint?' '+escapeHtml(hl.hint):'')+'</span>';
  status.innerHTML='<span class="import-ok">ТЭП посчитан '+(byCalculator?'калькулятором ГлавАПУ':'по формулам ГлавАПУ')+' для участка '+areaText+
   ' га.</span>'+why+' Проверьте числа ниже и нажмите «Подставить в проект».';
  glavapuStatus.innerHTML='<span class="import-ok">ТЭП посчитан '+(byCalculator?'калькулятором ГлавАПУ':'по формулам ГлавАПУ')+'.</span>'+why+' Проверьте числа, прежде чем подставлять их в проект.';
- tepRunLog(runId,'серверный расчёт: получен', areaText+' га');
+ status.append(' '+(payload.source?.date_label||''));
+ glavapuStatus.append(' '+(payload.source?.date_label||''));
+ tepRunLog(runId,'серверный расчёт: получен' , areaText+' га');
  return payload;
 }
 
@@ -524,7 +533,7 @@ async function obtainCadastralTep(preAnalysis){
 
    // Telegram WebView не тянет автоматизацию скрытого iframe: сайт собирал
    // ТЭП, мини-приложение падало по таймауту. Здесь сразу серверный расчёт.
-   if(isTelegramWebApp()){
+   if(isTelegramWebApp()||document.getElementById('vriApplicationDate')?.value){
      return await obtainServerTep(analysis,status,runId);
    }
 
@@ -580,7 +589,9 @@ async function obtainCadastralTep(preAnalysis){
    const areaText=Number((analysis.territory||{}).area_ha||0).toLocaleString('ru-RU',{minimumFractionDigits:4,maximumFractionDigits:4});
    status.innerHTML='<span class="import-ok">ТЭП посчитан калькулятором ГлавАПУ для участка '+areaText+' га.</span> Проверьте числа ниже и нажмите «Подставить в проект».';
    glavapuStatus.innerHTML='<span class="import-ok">ГлавАПУ посчитал ТЭП по кадастровым номерам.</span> Проверьте числа, прежде чем подставлять их в проект.';
-   tepRunLog(runId,'штатный калькулятор: получено', areaText+' га');
+   status.append(' '+(payload.source?.date_label||''));
+   glavapuStatus.append(' '+(payload.source?.date_label||''));
+   tepRunLog(runId,'штатный калькулятор: получено' , areaText+' га');
    return payload;
  }catch(e){
    tepRunLog(runId,'ошибка',String(e.message||e).slice(0,120));

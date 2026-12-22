@@ -169,7 +169,7 @@ def _mirror(key: str) -> dict[str, float | None]:
                          "base_cost_zh_high": a["base_cost_mkd"], "upks_zh_high": a["upks"] or 0.0},
     }
     result = core.vri_tep_quick("msk", "77:00:0000000:1", analysis=analysis,
-                                rates_at=EXPORTS[key]["date"])
+                                rates_at=EXPORTS[key]["date"], replay=True)
     import openpyxl
     book = openpyxl.load_workbook(io.BytesIO(result["file"]))
     rows: dict[str, float | None] = {}
