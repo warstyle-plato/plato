@@ -883,11 +883,6 @@ def build_dashboard_sheet(styles: Styles, drawing_rel_id: str, phased: bool,
     sh.band("DEVELOPAID · ИНВЕСТИЦИОННЫЙ ДАШБОРД", None, sh.title, 24)
     sh.band(None, data_cell("project_name"), sh.subtitle, 15)
     sh.band(None, data_cell("land_rent_status"), sh.subtitle, 18)
-    if parking_note:
-        note_style = styles.xf(0, font=2, fill=0, border=0, halign="left", wrap=True)
-        sh.band(None, data_cell("parking_basis_note"), note_style,
-                max(36, 12 * (2 + len(parking_note) // 90)))
-
     # Шесть карточек KPI — те же, что у тизера.
     cards = list(KPI_CATALOGUE[:CARD_COUNT])
     for band in range(2):
@@ -913,7 +908,15 @@ def build_dashboard_sheet(styles: Styles, drawing_rel_id: str, phased: bool,
             sh.put(cells, sh.td, height=20, styles=line_styles)
         for left, right in CARD_SLOTS:
             sh.merges.append(f"{_col(left)}{top}:{_col(right)}{top + 2}")
-        sh.blank()
+        # Последний разделитель уже занимает строку перед показателями:
+        # полное основание парковки использует её, сохраняя адреса метрик.
+        if band == 0 or not parking_note:
+            sh.blank()
+
+    if parking_note:
+        note_style = styles.xf(0, font=2, fill=0, border=0, halign="left", wrap=True)
+        sh.band(None, data_cell("parking_basis_note"), note_style,
+                max(36, 12 * (2 + len(parking_note) // 90)))
 
     # Показатели эффективности | финансирование и сроки — две колонки пар.
     sh.section_row("ПОКАЗАТЕЛИ ЭФФЕКТИВНОСТИ ПРОЕКТА", "ФИНАНСИРОВАНИЕ И СРОКИ")

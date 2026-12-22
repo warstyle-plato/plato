@@ -811,7 +811,7 @@ function renderTep(){
      // молча, читаются как одно.
      const byHand=parkingByHand(PROJECT_PARKING_KEY);
      const factPer=spaces>0?area/spaces:per;
-     label+=` <span class="tep-note">${byHand?'Решение проекта':importedParking&&importedParking.estimate===true?'По оценке':importedParking&&importedParking.estimate===false?'По нормативу':'По расчёту (метод неизвестен)'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт норматив, очистить поле — вернуться к нему сейчас':''}.`
+     label+=` <span class="tep-note">${byHand?'Решение проекта':importedParking&&importedParking.estimate===true?'По оценке':importedParking&&importedParking.estimate===false?'По нормативу':'По расчёту (метод неизвестен)'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт автоматический расчёт, очистить поле — вернуться к нему сейчас':''}.`
       +(spaces>0&&Math.abs(factPer-per)>0.05
         ? ` Норматив класса — ${num(per)} м²/место: площадь задана и его не применяет.`
         : '')

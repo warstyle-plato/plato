@@ -55,7 +55,26 @@ TYPE = """(value)=>{
   el.dispatchEvent(new Event('change'));
 }"""
 
-READ = """()=>({
+READ = """()=>{
+  openTab('inputs');
+  const reference=document.getElementById('parkNorm_'+PROJECT_PARKING_KEY);
+  const section=reference.closest('details');
+  if(!section.open)section.querySelector('summary').click();
+  reference.scrollIntoView({block:'center'});
+  const inputStyle=getComputedStyle(reference),inputRect=reference.getBoundingClientRect();
+  const inputNote=reference.innerText;
+  const inputVisible=section.open&&inputStyle.display!=='none'&&inputStyle.visibility==='visible'&&inputRect.width>0&&inputRect.height>0;
+  const provisionText=parkingProvisionText();
+  openTab('tep');
+  const owner=document.querySelector(`#tep input[onchange*="'underground_parking','units'"]`);
+  const row=owner.closest('tr');row.scrollIntoView({block:'center'});
+  const badges=[...row.querySelectorAll('.tep-note')].filter(e=>
+    ['Решение проекта:','По оценке:','По нормативу:','По расчёту (метод неизвестен):']
+      .some(prefix=>e.textContent.startsWith(prefix)));
+  const badge=badges.length===1?badges[0]:null;
+  const style=badge?getComputedStyle(badge):null,rect=badge?badge.getBoundingClientRect():null;
+  const need=parkingRequirement()||{};
+  return {
   flats: tep.apartments.saleable,
   row: tep.underground_parking.units,
   gns: Math.round(tep.underground_parking.gns),
@@ -63,9 +82,13 @@ READ = """()=>({
   norm: (parkingRequirement()||{}).spaces||0,
   byHand: parkingByHand(PROJECT_PARKING_KEY),
   byNorm: parkingByNorm(PROJECT_PARKING_KEY),
-  note: (document.getElementById('parkNorm_'+PROJECT_PARKING_KEY)||{}).textContent||'',
+  note: inputNote, inputVisible: inputVisible, provisionText: provisionText,
   field: Number((document.getElementById('f_underground_manual_spaces')||{}).value||0),
-})"""
+  ownership: badge?badge.innerText:'',
+  ownershipVisible: !!(badge&&style.display!=='none'&&style.visibility==='visible'&&rect.width>0&&rect.height>0),
+  estimate: need.estimate, permanent: need.permanent, guest: need.guest, basis: need.basis,
+  requirementCount: need.spaces,
+}}"""
 
 # Норма считает от ЧИСЛА квартир, когда оно известно (п. 2 2118-ПП), и от
 # площади — когда нет. После первого расчёта сервер возвращает штуки, и
@@ -131,6 +154,39 @@ def seen():
             browser.wait_for_result(page)
             out["frozen_before"] = frozen_before
             out["frozen_after"] = page.evaluate(READ)
+            # Каноническая известная городская пара — положительный пример
+            # estimate=False. Меняем только синтетические вводные, затем
+            # читаем настоящий getter и renderer; метод не подменяем.
+            from test_glavapu_parking_holds_until_the_flats_change import _IMPORT
+            page.evaluate(TYPE, "")
+            browser.wait_for_result(page)
+            page.route("**/calculate*", lambda route: None)
+            page.evaluate("""fixture=>{
+              inputs._glavapu_import=fixture;
+              tep.apartments.saleable=fixture.normalized.apartment_area_sqm;
+              tep.apartments.units=fixture.normalized.apartment_units;
+              markParkingByNorm(PROJECT_PARKING_KEY);
+              renderTep();fillUndergroundFromTep();renderInputs();renderTep();
+            }""", _IMPORT)
+            out["known_city"] = page.evaluate(READ)
+            # Display-consumer controls only: keep the actual getter's count
+            # and change method metadata in memory, without source admission.
+            page.evaluate("""()=>{
+              window.__testParkingRequirement=parkingRequirement;
+              parkingRequirement=()=>({...window.__testParkingRequirement(),estimate:null});
+              renderUndergroundFieldNote();renderTep();
+            }""")
+            out["unknown_auto"] = page.evaluate(READ)
+            page.evaluate(TYPE, "700")
+            page.evaluate("()=>{renderInputs();renderTep();renderUndergroundFieldNote();}")
+            out["unknown_manual"] = page.evaluate(READ)
+            for key, count in (("known_zero_hint", 0), ("missing_hint", None)):
+                page.evaluate("""count=>{
+                  parkingRequirement=()=>({spaces:count,gns:0,estimate:null});
+                  renderUndergroundFieldNote();
+                }""", count)
+                out[key] = page.evaluate(READ)
+            page.evaluate("()=>{parkingRequirement=window.__testParkingRequirement;delete window.__testParkingRequirement;}")
             ctx.close()
     return out
 
@@ -164,8 +220,7 @@ def test_a_typed_number_wins_until_the_tep_changes(seen):
         "вписанное руками не помечено — норма затрёт его на следующем пересчёте"
     assert typed["row"] == 700, f"строка ТЭП {typed['row']} — вписанное число не доехало"
     assert typed["note"].startswith("Задано руками: 700"), typed["note"]
-    assert f"Понормативунужно{typed['norm']}" in re.sub(r"\s", "", typed["note"]), (
-        "под вписанным числом нет серого ориентира с нормой: " + typed["note"])
+    _assert_input_reference(typed, manual=True)
 
 
 def test_a_tep_edit_returns_the_norm_over_the_typed_number(seen):
@@ -179,7 +234,7 @@ def test_a_tep_edit_returns_the_norm_over_the_typed_number(seen):
     assert now["byNorm"] and not now["byHand"], "замок не снят после правки ТЭП"
     # Меряется то, что видит человек: само поле и подпись под ним, а не `inputs`.
     assert now["field"] == now["norm"], f"в поле на экране {now['field']} при норме {now['norm']}"
-    assert now["note"].startswith("По нормативу нужно "), now["note"]
+    _assert_input_reference(now, manual=False)
 
 
 def test_the_number_can_be_typed_again_after_the_tep_edit(seen):
@@ -205,10 +260,91 @@ def test_without_the_pinned_norm_the_parking_freezes(seen):
         f"{was['row']} → {now['row']}")
 
 
-def test_the_row_says_whose_number_it_is():
-    """«Задано проектом» под числом нормы — утверждение о человеке, а не о норме."""
-    page = core.PAGE
-    assert "'Решение проекта':'По нормативу'" in page, \
-        "подпись строки ТЭП не различает число нормы и вписанное руками"
-    assert "Задано проектом:" not in page, \
-        "прежняя подпись осталась — она называет решением человека число нормы"
+def _assert_owned_row(record, caption, estimate, by_hand):
+    assert record["ownershipVisible"], record
+    assert record["ownership"].startswith(caption + ":"), record["ownership"]
+    assert "Задано проектом:" not in record["ownership"]
+    assert f"{record['row']}м/м" in re.sub(r"\s", "", record["ownership"])
+    assert record["estimate"] is estimate
+    assert record["byHand"] is by_hand and record["byNorm"] is (not by_hand)
+
+
+def _assert_input_reference(record, manual):
+    assert record["inputVisible"]
+    text = record["note"]
+    assert record["estimate"] is True
+    lead = f"Задано руками: {record['row']}" if manual else "Оценка потребности:"
+    assert text.startswith(lead), text
+    assert f"Оценкапотребности:{record['norm']}машино-мест" in re.sub(r"\s", "", text)
+    assert "По нормативу нужно" not in text and "Оба числа выше поставил норматив" not in text
+    assert record["provisionText"] and "Обеспеченность парковкой: " + record["provisionText"] + "." in text
+    assert "оценка, состава квартир до АГР нет" in text
+    if manual:
+        assert "меньше оценки потребности" in text and "вернётся автоматический расчёт" in text
+        assert f"на{record['norm']-record['row']}меньшеоценкипотребности" in re.sub(r"\s", "", text)
+
+
+def test_the_row_says_whose_number_it_is(seen):
+    """Видимая строка различает решение человека, оценку и известный метод."""
+    for key in ("opened", "restored"):
+        _assert_owned_row(seen[key], "По оценке", True, False)
+    for key in ("typed", "retyped"):
+        _assert_owned_row(seen[key], "Решение проекта", True, True)
+        assert seen[key]["row"] == 700
+    city = seen["known_city"]
+    _assert_owned_row(city, "По нормативу", False, False)
+    assert (city["permanent"], city["guest"], city["row"]) == (44, 5, 49)
+    assert "ГлавАПУ" in city["basis"]
+    assert city["inputVisible"] and city["note"].startswith("По нормативу нужно 49"), city["note"]
+    for key in ("opened", "restored"):
+        _assert_input_reference(seen[key], manual=False)
+    for key in ("typed", "retyped"):
+        _assert_input_reference(seen[key], manual=True)
+        assert "правка ТЭП вернёт автоматический расчёт" in seen[key]["ownership"]
+        assert "правка ТЭП вернёт норматив" not in seen[key]["ownership"]
+
+
+def test_unknown_method_stays_explicit_in_both_visible_inputs_and_manual_row(seen):
+    for key in ("unknown_auto", "unknown_manual"):
+        got = seen[key]
+        assert got["inputVisible"] and got["estimate"] is None
+        assert "Расчётный ориентир (метод неизвестен): 49 машино-мест" in got["note"]
+        assert "По нормативу нужно" not in got["note"] and "поставил норматив" not in got["note"]
+        assert got["provisionText"] and got["provisionText"] in got["note"]
+    auto, manual = seen["unknown_auto"], seen["unknown_manual"]
+    _assert_owned_row(auto, "По расчёту (метод неизвестен)", None, False)
+    _assert_owned_row(manual, "Решение проекта", None, True)
+    assert manual["row"] == 700 and manual["note"].startswith("Задано руками: 700")
+    assert "больше расчётного ориентира (метод неизвестен)" in manual["note"]
+    assert f"на{manual['row']-manual['norm']}большерасчётногоориентира" in re.sub(r"\s", "", manual["note"])
+    assert "вернётся автоматический расчёт" in manual["note"]
+    assert "правка ТЭП вернёт автоматический расчёт" in manual["ownership"]
+
+
+def test_visible_input_distinguishes_explicit_zero_from_missing_need(seen):
+    zero, missing = seen["known_zero_hint"], seen["missing_hint"]
+    assert zero["inputVisible"] and missing["inputVisible"]
+    assert zero["requirementCount"] == 0 and missing["requirementCount"] is None
+    assert "Расчётный ориентир (метод неизвестен): 0 машино-мест" in zero["note"]
+    assert "Потребность не определена" not in zero["note"]
+    assert "Потребность не определена" in missing["note"]
+    assert re.search(r"(?<!\d)0 машино-мест", missing["note"]) is None
+    assert zero["note"].startswith("Задано руками: 700") and missing["note"].startswith("Задано руками: 700")
+
+
+@pytest.mark.parametrize("key,caption,estimate,by_hand", [
+    ("opened", "По оценке", True, False),
+    ("typed", "Решение проекта", True, True),
+    ("known_city", "По нормативу", False, False),
+])
+@pytest.mark.parametrize("damage", ["lost-badge", "wrong-owner", "lost-method"])
+def test_the_ownership_check_rejects_lost_caption_or_method(seen, key, caption, estimate, by_hand, damage):
+    record = dict(seen[key])
+    if damage == "lost-badge":
+        record["ownership"], record["ownershipVisible"] = "", False
+    elif damage == "wrong-owner":
+        record["ownership"] = record["ownership"].replace(caption, "Задано проектом", 1)
+    else:
+        record["estimate"] = None
+    with pytest.raises(AssertionError):
+        _assert_owned_row(record, caption, estimate, by_hand)

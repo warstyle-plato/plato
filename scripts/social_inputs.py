@@ -18,7 +18,7 @@ REPORT = ROOT / "docs/normative/social-inputs.json"
 # Точки расчёта и передачи результата. Изменение даже без числового литерала
 # требует повторного анализа. Формулы, сгенерированные динамически, тестируем отдельно.
 BOUNDARY = {
-    "engine/mo_calc.py": "MO_NORMS_DEFAULT _mo_norms _mo_ceil mo_social_program mo_calculate MoCalculateRequest _mo_tep_and_inputs",
+    "engine/mo_calc.py": "MO_NORMS_DEFAULT MO_CLUB_COMPONENT_ID MO_PUBLIC_PREMISE_COMPONENT_IDS _mo_public_component_area _mo_norms _mo_ceil mo_social_program mo_calculate MoCalculateRequest _mo_tep_and_inputs",
     "engine/norms.py": "PARKING_2118_PARAMS SOCIAL_NORMS_PER_1000 moscow_parking_band moscow_social_population moscow_permanent_parking_by_average moscow_permanent_parking_2118 moscow_permanent_parking_by_mix underground_parking_requirement tep_derived_norms recalculate_from_glavapu_baseline parking_demand project_parking_requirement parking_provision parking_basis_readiness parking_provision_view PARKING_BASIS_LEGACY_NOTE",
     "engine/vri_tep.py": "vri_tep_quick glavapu_recommended_density _build_glavapu_xlsx_from_rows",
     "engine/glavapu.py": "vri_tep_moscow _glavapu_formula_drift",
@@ -34,10 +34,30 @@ BOUNDARY = {
 }
 UI = ["engine/" + name + ".py" for name in (
     "page_js_inputs", "page_js_tep", "page_js_mo_glavapu", "page_build")]
+# Только два явно рассмотренных текстовых потребителя нового UI-участка.
+# Остальные функции этого файла не получают классификацию или правовой допуск.
+UI_FUNCTIONS = {"engine/page_js_calc.py": (
+    "undergroundMethodQualifier", "undergroundFieldNote")}
 
 
 def digest(s):
     return hashlib.sha256(s.encode()).hexdigest()
+
+
+def ui_function_source(source, name):
+    """Явный JS-потребитель от единственного объявления до его внешней скобки.
+
+    Эти функции используют закрывающую скобку в начале строки только для
+    внешнего тела. Изменение границы/дубликат не расширяет срез молча.
+    """
+    starts = list(re.finditer(r"^function " + re.escape(name) + r"\([^\n]*\)\{", source, re.M))
+    if len(starts) != 1:
+        raise ValueError("Неоднозначный UI-потребитель " + name)
+    start = starts[0].start()
+    end = re.search(r"^\}\s*$", source[starts[0].end():], re.M)
+    if end is None:
+        raise ValueError("Не закрыт UI-потребитель " + name)
+    return source[start:starts[0].end() + end.start() + 1]
 
 
 def boundary(read):
@@ -70,6 +90,10 @@ def boundary(read):
                     technical.append([key, item.lineno, "scale-review", item.right.value])
     for file in UI:
         signatures[file] = digest(read(file))
+    for file, names in UI_FUNCTIONS.items():
+        source = read(file)
+        for name in names:
+            signatures[file + ":" + name] = digest(ui_function_source(source, name))
     return signatures, sorted(technical)
 
 

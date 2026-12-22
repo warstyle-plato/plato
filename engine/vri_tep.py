@@ -256,8 +256,15 @@ def vri_tep_quick(region: str, query: str,
         clinic_row = social.get("clinic") or {}
         parking_row = social.get("parking") or {}
         green = social.get("green") or {}
-        premises = {str(item.get("label") or ""): float(item.get("gba_sqm") or 0)
-                    for item in (social.get("public_premises") or [])}
+        # Прежняя форма компонента — явная пара (label, gba_sqm);
+        # нынешняя — словарь с теми же полями и необязательным stable ID.
+        premise_rows = [(item.get("label"), item.get("gba_sqm")) if isinstance(item, dict) else item
+                        for item in (social.get("public_premises") or [])
+                        if isinstance(item, dict) or isinstance(item, (tuple, list)) and len(item) == 2]
+        premises = {str(label or ""): float(value or 0) for label, value in premise_rows}
+        club_area = _mo_public_component_area(social, MO_CLUB_COMPONENT_ID)
+        municipal_totals = [value for label, value in premise_rows if label == "Городские службы"]
+        municipal_area = next(iter(municipal_totals), None) if len(municipal_totals) == 1 else None
         social_gba = (float(kinder.get("gba_sqm") or 0)
                       + float(school_row.get("gba_sqm") or 0)
                       + float(clinic_row.get("gba_sqm") or 0))
@@ -311,8 +318,9 @@ def vri_tep_quick(region: str, query: str,
             "37": th(premises.get("Торговые объекты", 0)),
             "38": th(premises.get("Бытовое обслуживание", 0)),
             "39": th(premises.get("Общественное питание", 0)),
-            "40": th(premises.get("Культура и досуг", 0)),
-            "41": th(premises.get("Городские службы", 0)),
+            "40": th(club_area) if club_area is not None else "—",
+            "41": (th(municipal_area) if type(municipal_area) in (int, float)
+                   and math.isfinite(municipal_area) else "—"),
             "42": fmt(permanent + temporary, 0),
             "42.1": fmt(permanent, 0),
             "42.2": fmt(temporary, 0),
@@ -321,7 +329,10 @@ def vri_tep_quick(region: str, query: str,
             "57": fmt(float(green.get("quarter_sqm") or 0) / 10000.0, 4),
             "60": fmt(float(green.get("public_ha") or 0), 4),
         }
-        rows = _glavapu_rows(values)
+        captions = {"40": "Клубные помещения — учтённая общая площадь (прочерк: нет расчёта)",
+                    "41": "Городские службы (прочерк: общий итог не рассчитан)"}
+        rows = [[code, captions.get(code, label), unit, value]
+                for code, label, unit, value in _glavapu_rows(values)]
         extra_sheets = [
             ("МПТ", [
                 ["№", "Наименования", "Единицы измерения", "Показатель"],

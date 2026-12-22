@@ -1312,27 +1312,36 @@ function renderUndergroundFieldNote(){
 }
 
 // Подпись под парой «места ↔ площадь» проекта: чьё число стоит в поле и
-// что с ним будет. Норма названа числом ВСЕГДА, в том числе под вписанным
-// руками, — это ориентир, по которому человек видит, насколько ушёл от
-// норматива (владелец, 05.10.2026: «оставив серый ориентир для
+// что с ним будет. Известная потребность названа числом, в том числе под
+// вписанным руками; метод отличает оценку от явно известного норматива
+// (владелец, 05.10.2026: «оставив серый ориентир для
 // предупреждения»). Дефицит красным, перебор — спокойно: перебор это решение.
+function undergroundMethodQualifier(requirement){
+ const method=requirement?requirement.estimate:undefined;
+ if(method===true)return {lead:'Оценка потребности:',origin:'Оба числа выше получены по оценке потребности',comparison:'оценки потребности'};
+ if(method===false)return {lead:'По нормативу нужно',origin:'Оба числа выше поставил норматив',comparison:'нормы'};
+ return {lead:'Расчётный ориентир (метод неизвестен):',origin:'Оба числа выше получены автоматическим расчётом с неизвестным методом',comparison:'расчётного ориентира (метод неизвестен)'};
+}
+
 function undergroundFieldNote(){
  if(inputs.underground_parking_disabled)
   return {text:'Подземного паркинга нет — потребность закрывает наземный.',short:false};
  if(withoutHousing())return {text:'',short:false};
  const p=parkingRequirement();
- if(!p||!(p.spaces>0))
-  return {text:'Норматив появится после расчёта ТЭП: мест считается от площади квартир и коммерции.',short:false};
+ if(!p||typeof p.spaces!=='number'||!Number.isFinite(p.spaces)||p.spaces<0)
+  return {text:(parkingByHand(PROJECT_PARKING_KEY)?`Задано руками: ${num(Number(inputs.underground_manual_spaces||0))} машино-мест. `:'')
+   +'Потребность не определена: данные расчёта отсутствуют или некорректны. Расчётный ориентир появится после расчёта ТЭП.',short:false};
+ const qualifier=undergroundMethodQualifier(p);
  const per=undergroundAreaPerSpace();
  const normSpaces=Math.round(p.spaces);
  const normArea=Math.round(p.gns||p.spaces*per);
- const norm=`По нормативу нужно ${num(normSpaces)} машино-мест на ${num(normArea)} м²`;
+ const norm=`${qualifier.lead} ${num(normSpaces)} машино-мест на ${num(normArea)} м²`;
  if(!parkingByHand(PROJECT_PARKING_KEY))
-  return {text:norm+'. Оба числа выше поставил норматив, и они меняются вместе с ТЭП. Чтобы задать своё, впишите его в поле.',short:false};
+  return {text:norm+'. '+qualifier.origin+', и они меняются вместе с ТЭП. Чтобы задать своё, впишите его в поле.',short:false};
  const spaces=Number(inputs.underground_manual_spaces||0);
  const gap=spaces-normSpaces;
- const diff=gap<0?`, это на ${num(-gap)} меньше нормы`:gap>0?`, это на ${num(gap)} больше нормы`:'';
- return {text:`Задано руками: ${num(spaces)} машино-мест${diff}. ${norm}. Если поменять ТЭП, вернётся норматив. Чтобы вернуться к нему сразу, очистите поле.`,short:gap<0};
+ const diff=gap<0?`, это на ${num(-gap)} меньше ${qualifier.comparison}`:gap>0?`, это на ${num(gap)} больше ${qualifier.comparison}`:'';
+ return {text:`Задано руками: ${num(spaces)} машино-мест${diff}. ${norm}. Если поменять ТЭП, вернётся автоматический расчёт. Чтобы вернуться к нему сразу, очистите поле.`,short:gap<0};
 }
 
 function renderObjectParkingNote(){

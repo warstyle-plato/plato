@@ -1,5 +1,6 @@
 {
-  "schema": 1,
+  "schema": 2,
+  "ast_serializer": "py-ast-functiondef-empty-type-params-v1",
   "reviewed_on": "2026-12-21",
   "base_head": "8b9b1a0343c04cf4ebe4c70851302669c6c02b07",
   "scope": "Конечные 189 ID:136 OOXML-инфраструктуры и53 фиксированного CSS; отдельная техническая классификация без изменения расчётов, прав, источников, сканера или gates.",
@@ -19,7 +20,7 @@
           13,
           18
         ],
-        "ast_sha256": "b8d641da63cfbe620009525a65c2fbb6a39f7f9a24506c51c54d4c77d84b13b4",
+        "ast_sha256": "b23af0615e16e6c2f45dc510326aa87f4cf10ef0072b161e28ae847f20215b9d",
         "docstring_lines": null,
         "reason": "Преобразование целого номера OOXML-колонки в буквенную координату; основание 26 и ASCII-коды описывают адрес ячейки.",
         "ids": [
@@ -37,7 +38,7 @@
           21,
           25
         ],
-        "ast_sha256": "af7f9e91b163d3e829ccf3691e30643cc42c10ec22025d5d6b01380641f76c40",
+        "ast_sha256": "281633bcbc5efe3d932152149dc64fe1abeefb84bd61e7132c5b71b295d608d0",
         "docstring_lines": null,
         "reason": "Преобразование буквенной координаты OOXML-колонки в номер.",
         "ids": [
@@ -54,7 +55,7 @@
           28,
           45
         ],
-        "ast_sha256": "a83ef890a445f166c71c1985e6ac88f92c85960e3a113aebff066614d84fe13c",
+        "ast_sha256": "fd53ac5a4ef728f39ff8793b741e0118c018c45b014dfa917fe460b57b5a604e",
         "docstring_lines": [
           29,
           42
@@ -74,7 +75,7 @@
           66,
           77
         ],
-        "ast_sha256": "eeffec8da31fca4b44afbd673175474f7cc920891c7e8a660bf3652f2a53926a",
+        "ast_sha256": "ea1b0b83da4be08f98860deb3f646f78f445ddc9e3c866cc9c44091fb34a0d96",
         "docstring_lines": [
           67,
           71
@@ -96,7 +97,7 @@
           80,
           84
         ],
-        "ast_sha256": "cb11f518b9d6e146366235afe6655bde286a95bf3df55286dd40df0da13f6f3d",
+        "ast_sha256": "dc5a65543a1d3536039d7c7e7315e0bfbe48e17dccdc5c59854c6d94ddedf669",
         "docstring_lines": null,
         "reason": "Преобразование буквенной координаты при сортировке XML-ячеек.",
         "ids": [
@@ -113,7 +114,7 @@
           87,
           124
         ],
-        "ast_sha256": "adc356c2f4ef3b6c5bd7d86a2d18b28b05a5b60c36b11616479bb1d4734c53af",
+        "ast_sha256": "1cce7258cb6aee54076ccc3b389e40ff58b3edc9f91898e73bec43901fa74069",
         "docstring_lines": [
           91,
           97
@@ -165,7 +166,7 @@
           130,
           148
         ],
-        "ast_sha256": "8418d60f8a83c01c5f168e03ea00d7b8a016510f8f4386a959f13c44a8bb7968",
+        "ast_sha256": "4c3ae225024bec5bd8e5efc6728dbe6a54d64601715f3e68e6cf3e871f254c88",
         "docstring_lines": [
           131,
           138
@@ -188,7 +189,7 @@
           151,
           188
         ],
-        "ast_sha256": "52b85de85b8dafaae297c1aa27abfbe1c1858c40707d3b42d70a4492eebeca80",
+        "ast_sha256": "2cdd4606c578b0bf7a276ed48f7326f567ac9e23a6428471be74b1ec132b3ec7",
         "docstring_lines": [
           153,
           160
@@ -226,7 +227,7 @@
           191,
           207
         ],
-        "ast_sha256": "629919b80758095e5e65641b7593a874eac0929d9be523c8dbac7acbf665f1df",
+        "ast_sha256": "71bd13dfb304c8a251ab251e6a67e3115381098d1806b3be94a2abaf880ef2f9",
         "docstring_lines": [
           192,
           199
@@ -250,7 +251,7 @@
           210,
           236
         ],
-        "ast_sha256": "ee89a798a9771cde763239a1629c985bc98703c6354ec050692602cb635c20ca",
+        "ast_sha256": "b0a07befe0875a649cb840e6e493cd05946636c3a6d9ef12369418ec45064a39",
         "docstring_lines": [
           211,
           216
@@ -312,7 +313,7 @@
           248,
           271
         ],
-        "ast_sha256": "d3ade212136e2264d389b67b3e710223c569017b6a7e36c4dfa102fe3646335d",
+        "ast_sha256": "fd8712305daf17095c1979bd9af347bd8915e6591a98cbfa8ed5f654e373f7bb",
         "docstring_lines": [
           249,
           256
@@ -340,7 +341,7 @@
           274,
           288
         ],
-        "ast_sha256": "454acb16af65fe0dfb57db2a727042f261a4860de86257e8a09eecb803d3d90b",
+        "ast_sha256": "d20b42b34fe01002bf217fca08a559a36d92ed0b361f41c1be6ec81c5f21bc63",
         "docstring_lines": [
           275,
           279
@@ -365,7 +366,7 @@
           291,
           297
         ],
-        "ast_sha256": "a3856569f89200bf66604e85cde10d7c810ea66888dbda01416f388283dd91f3",
+        "ast_sha256": "747ad69347bc727b7fdaba168ce67ac7a5a65603bf83eb0cadbb7657450df622",
         "docstring_lines": null,
         "reason": "OOXML-отношения worksheet и пути технических листов внутри ZIP.",
         "ids": [
@@ -383,7 +384,7 @@
           300,
           305
         ],
-        "ast_sha256": "907d24e13c30e88071f922f72df28adf1a6c90b8a212d37a68da07021ea15394",
+        "ast_sha256": "2fbe9dcebabcb830ba4f5a47c6c893bc00377d51387fba4df1c91909aa6f30b0",
         "docstring_lines": null,
         "reason": "OOXML ContentType для технических листов внутри ZIP.",
         "ids": [
@@ -401,7 +402,7 @@
           308,
           319
         ],
-        "ast_sha256": "7f54faeaff5360c86341d392a8b2b946d8a51017572c11aea61de6c1efa77fec",
+        "ast_sha256": "e1998135f998239c04f4182a1e9ddee7e4187bb90199453f9e8dad6fa7c3398e",
         "docstring_lines": null,
         "reason": "Разрешение имени листа через OOXML relationship в путь внутри ZIP.",
         "ids": [
@@ -425,7 +426,7 @@
           322,
           340
         ],
-        "ast_sha256": "21c4a3fc6d4084264aa0cba41ec95784025dd0cb2bf0311806fadd3716bd5f47",
+        "ast_sha256": "7c8522968c8ddb944f462ef314f2900226e7426b3c7c70a4877cd708a5adceaf",
         "docstring_lines": [
           323,
           328
@@ -453,7 +454,7 @@
           343,
           344
         ],
-        "ast_sha256": "04a229bd51832e445dd678ce7ca8659e91bebdca075bf001f3f47513b48903f3",
+        "ast_sha256": "0d482879ad9fc02d3e3734d027ed0ca4ba18f613b665f6d71291ba85d14e39c6",
         "docstring_lines": null,
         "reason": "Именованное обращение к листу ввода в ZIP.",
         "ids": [
@@ -518,7 +519,7 @@
           60,
           63
         ],
-        "ast_sha256": "fc89beffebf55c9d10a16abe2282690a2bb24b5fe0db4085aec49073ab9159fc",
+        "ast_sha256": "35183f7cc073f96bc0ee9ff97a9ec910a547dc9996bb58996bfba4eaa2ddc991",
         "docstring_lines": [
           61,
           61
@@ -532,7 +533,7 @@
           347,
           352
         ],
-        "ast_sha256": "ee833ad5cd70e15bce3f564435c3dd71bc029fe48ad7f395577bf0f30403c9ba",
+        "ast_sha256": "c2b877f82a3290924f32a88a64cf0edb277403e00e5fef8f3809dffc1a5f1673",
         "docstring_lines": [
           348,
           350
@@ -546,7 +547,7 @@
           355,
           362
         ],
-        "ast_sha256": "ef48b0562f2640ccf67457f2795008f7b0883a3e9646189aa3c2d713a70e64f1",
+        "ast_sha256": "0a875df2acc8ab3b7c94fa30e42d34bcb17fdc96a548a40bee3e2b1462d4c720",
         "docstring_lines": [
           356,
           358

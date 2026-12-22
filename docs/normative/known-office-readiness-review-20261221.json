@@ -388,8 +388,8 @@
       }
     },
     "engine/page_js_tep.py": {
-      "sha256": "4d7591f7b8607bcc354c47bdf072600c046636fd771a2dcacacf4fd64327dd7d",
-      "git_blob": "2a47d6a916d65254c6700e013e21e5bc3b876d53",
+      "sha256": "6c7cffd34cbcb2e686580ad528bc615300fe88d25ad2393e1938f70aa88beff2",
+      "git_blob": "ec266394b71c9b48e65e9633f5caf72b53026aae",
       "groups": {
         "parkingProvisionText": {
           "reason": "Exact typed status/count-presence/declared-owner-method or visible-caption carrier; no source/current/applicability promotion, no new numeric method/coefficient. Numeric parking formulas and70/100 remain unchanged.",
@@ -415,9 +415,9 @@
           "reason": "Exact typed status/count-presence/declared-owner-method or visible-caption carrier; no source/current/applicability promotion, no new numeric method/coefficient. Numeric parking formulas and70/100 remain unchanged.",
           "sites": [
             {
-              "id": "engine/page_js_tep.py:69c3a758cfd77d0accef:1",
+              "id": "engine/page_js_tep.py:cf3a36356d7f58ea4f05:1",
               "line": 814,
-              "text": "label+=` <span class=\"tep-note\">${byHand?'Решение проекта':importedParking&&importedParking.estimate===true?'По оценке':importedParking&&importedParking.estimate===false?'По нормативу':'По расчёту (метод неизвестен)'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт норматив, очистить поле — вернуться к нему сейчас':''}.`"
+              "text": "label+=` <span class=\"tep-note\">${byHand?'Решение проекта':importedParking&&importedParking.estimate===true?'По оценке':importedParking&&importedParking.estimate===false?'По нормативу':'По расчёту (метод неизвестен)'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт автоматический расчёт, очистить поле — вернуться к нему сейчас':''}.`"
             },
             {
               "id": "engine/page_js_tep.py:3f3d65cc24274c058840:1",
@@ -519,8 +519,8 @@
       }
     },
     "v4_dashboard.py": {
-      "sha256": "da44449b489792cae102648f319d94a2d80a4d9c35c884935aaab4f62541568a",
-      "git_blob": "802a3b4fdacfdf66fbbb8c54946a383d105ab701",
+      "sha256": "46ce2871e9a9324c6309473f288896a231a633e38f08a8f05fec38cab0502c70",
+      "git_blob": "1fbfccc41002eced9d79fcaf31d7e864f9dc95df",
       "groups": {
         "build_data_sheet": {
           "reason": "Finite empty-value guard counts two numeric operands before the existing division; None stays blank, explicit zero remains zero; no norm/financial coefficient.",

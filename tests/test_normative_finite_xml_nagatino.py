@@ -14,6 +14,7 @@ from scripts.normative_coverage import candidates
 ROOT = Path(__file__).parents[1]
 REVIEW = json.loads((ROOT / "docs/normative/finite-xml-nagatino-review-20261221.json").read_text())
 BINDINGS = json.loads((ROOT / "reference_data/normative_sites.json").read_text())
+AST_SERIALIZER = "py-ast-functiondef-empty-type-params-v1"
 
 
 def _sha(raw):
@@ -41,11 +42,27 @@ def _name(node):
     return None
 
 
+def _canonical_ast_dump(node):
+    """Version1: omit only the proven empty3.12 FunctionDef field on a copy.
+
+    Python3.11 has no FunctionDef.type_params;3.12 adds an empty list to the
+    same source. Nonempty parameters and every other field remain visible.
+    Neither the input AST nor the process-wide AST classes are modified.
+    """
+    copied = deepcopy(node)
+    for part in ast.walk(copied):
+        if (type(part) is ast.FunctionDef and "type_params" in part._fields
+                and type(getattr(part, "type_params", None)) is list
+                and part.type_params == []):
+            part._fields = tuple(name for name in part._fields if name != "type_params")
+    return ast.dump(copied, include_attributes=False)
+
+
 def _owner_metadata(node):
     result = {
         "name": _name(node), "kind": type(node).__name__,
         "lines": [node.lineno, node.end_lineno],
-        "ast_sha256": _sha(ast.dump(node, include_attributes=False).encode()),
+        "ast_sha256": _sha(_canonical_ast_dump(node).encode()),
         "docstring_lines": _docstring_lines(node),
     }
     if isinstance(node, ast.Assign):
@@ -185,6 +202,7 @@ def test_finite_technical_review_binds_exact_source_and_context(family):
 
 
 def test_scope_is_exact_136_xml_and_53_css_without_legal_admission():
+    assert REVIEW["schema"] == 2 and REVIEW["ast_serializer"] == AST_SERIALIZER
     xml_ids = {key for item in REVIEW["xml"]["owners"] for key in item["ids"]}
     css_ids = set(REVIEW["css"]["ids"])
     assert len(REVIEW["xml"]["owners"]) == 20
@@ -195,6 +213,79 @@ def test_scope_is_exact_136_xml_and_53_css_without_legal_admission():
         "_V4_CF_FIRST_COL", "_V4_CF_LAST_COL", "_V4_LAST_COLUMN", "_V4_MONTH_COLUMNS",
         "_v4_month_span", "_v4_normalized", "_v4_fold_tail",
     }
+
+
+def _with_type_params(node, value):
+    copied = deepcopy(node)
+    copied._fields = tuple(name for name in copied._fields if name != "type_params") + ("type_params",)
+    copied.type_params = value
+    return copied
+
+
+def test_ast_serializer_matches_the_native311_shape_without_mutating_the_input():
+    raw = (ROOT / REVIEW["xml"]["path"]).read_bytes()
+    node = _owner(ast.parse(raw.decode()), REVIEW["xml"]["owners"][0])
+    assert node.name == "_v4_column_letter"
+    original_dump = ast.dump(node, include_attributes=False)
+    original_fields, class_fields = node._fields, ast.FunctionDef._fields
+    shape312 = _with_type_params(node, [])
+    shape311 = deepcopy(shape312)
+    shape311._fields = tuple(name for name in shape311._fields if name != "type_params")
+    del shape311.type_params
+    native311 = "b23af0615e16e6c2f45dc510326aa87f4cf10ef0072b161e28ae847f20215b9d"
+    assert _sha(_canonical_ast_dump(node).encode()) == native311
+    assert _canonical_ast_dump(shape312) == _canonical_ast_dump(shape311)
+    assert "type_params=[]" in ast.dump(shape312, include_attributes=False)
+    assert ast.dump(node, include_attributes=False) == original_dump
+    assert node._fields == original_fields and ast.FunctionDef._fields == class_fields
+
+
+@pytest.mark.parametrize("value", [None, "not-a-list"])
+def test_ast_serializer_does_not_remove_other_type_parameter_field_states(value):
+    node = ast.parse("def literal():\n    return 26\n").body[0]
+    changed = _with_type_params(node, value)
+    assert _canonical_ast_dump(changed) != _canonical_ast_dump(_with_type_params(node, []))
+
+
+def test_ast_serializer_keeps_nonempty_type_parameters_and_unrelated_empty_fields():
+    node = ast.parse("def literal():\n    return 26\n").body[0]
+    parameter = (ast.TypeVar(name="T", bound=None) if hasattr(ast, "TypeVar")
+                 else ast.Name(id="T", ctx=ast.Load()))
+    generic = _with_type_params(node, [parameter])
+    text = _canonical_ast_dump(generic)
+    assert "type_params=[" in text and "'T'" in text
+    assert text != _canonical_ast_dump(node)
+    other = deepcopy(node)
+    other._fields = other._fields + ("unreviewed_empty_field",)
+    other.unreviewed_empty_field = []
+    assert "unreviewed_empty_field=[]" in _canonical_ast_dump(other)
+    assert _canonical_ast_dump(other) != _canonical_ast_dump(node)
+
+
+@pytest.mark.parametrize("source", [
+    "async def literal():\n    return 26\n",
+    "class Literal:\n    pass\n",
+])
+def test_ast_serializer_does_not_extend_the_functiondef_rule_to_other_kinds(source):
+    node = ast.parse(source).body[0]
+    with_empty = _with_type_params(node, [])
+    assert "type_params=[]" in _canonical_ast_dump(with_empty)
+    assert type(node) is not ast.FunctionDef
+
+
+@pytest.mark.parametrize("mutation", ["numeric", "owner", "context", "business"])
+def test_ast_serializer_keeps_semantic_changes_visible(mutation):
+    node = ast.parse("def literal(value):\n    return value + 26\n").body[0]
+    changed = deepcopy(node)
+    if mutation == "numeric":
+        next(part for part in ast.walk(changed) if isinstance(part, ast.Constant)).value = 27
+    elif mutation == "owner":
+        changed.name = "different_owner"
+    elif mutation == "context":
+        next(part for part in ast.walk(changed) if isinstance(part, ast.Name)).ctx = ast.Store()
+    else:
+        changed.body.insert(0, ast.parse("PROJECT_VAT_RATE = 0.21").body[0])
+    assert _canonical_ast_dump(changed) != _canonical_ast_dump(node)
 
 
 @pytest.mark.parametrize("name", ["_v4_column_letter", "_v4_set_cells", "_v4_workbook_with_entry"])

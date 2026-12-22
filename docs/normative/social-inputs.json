@@ -4,13 +4,16 @@
   "engine/bot_telegram.py:_telegram_send_tep_review": "111017e8d86689076b53179bb4752f6c3fd0b2a4ef7effdb12640cf7227216a3",
   "engine/glavapu.py:_glavapu_formula_drift": "1d90f2ac0dc19e53e368e8a6ace8fcec6d062654c1f8e3c0bed9e26933ebda57",
   "engine/glavapu.py:vri_tep_moscow": "f839f5f860ca67811b2049ff27dfa758b613d0ee3bc3d3963ba7c62e6e2eb6a6",
+  "engine/mo_calc.py:MO_CLUB_COMPONENT_ID": "4450ca8b9c27739a2a12fb3d07b0d1b08f668f3ab0b1f9d73f359bd0534d8dcb",
   "engine/mo_calc.py:MO_NORMS_DEFAULT": "4335500dbc9ec6d5f386bb9532598f72affe95e329bb94adb53ca994e89384ac",
+  "engine/mo_calc.py:MO_PUBLIC_PREMISE_COMPONENT_IDS": "3279870714d44bfec81740404b756334d354aba65b18f521dd2d23adebb8faf4",
   "engine/mo_calc.py:MoCalculateRequest": "c75dd5d1e4f9f83bd2ffe679482061c2fc33af3e7bfc25ddae275311963bf42b",
   "engine/mo_calc.py:_mo_ceil": "b025be1dc29fb14c68dbaf0d5b90de37dc87ea82eacc7d79139c62f1802127be",
   "engine/mo_calc.py:_mo_norms": "a6091127be36ae8fb7895ef92eb0077bd618dce43e0bc59fc63db46e872da096",
+  "engine/mo_calc.py:_mo_public_component_area": "47f4560d415d58dbd131a35a8322e0498d46c1b698513a077282420dbe45df86",
   "engine/mo_calc.py:_mo_tep_and_inputs": "09ea85d2a12aa69ead8bfbdaa8d1daf0dbbb903f590025f788b518eb741ae584",
   "engine/mo_calc.py:mo_calculate": "398b36019e9b005a15ea42219f074a60123d018e44b56ef0080a87d678e722fd",
-  "engine/mo_calc.py:mo_social_program": "bfa687df2a85b028dd4ac19c368b0d7bfb7b9e34b5264e2e3d595bed032d6bdb",
+  "engine/mo_calc.py:mo_social_program": "7f85514c4b6aed18492ced26788bf6f629597ee8b304e49d6d9af46466db03db",
   "engine/norms.py:PARKING_2118_PARAMS": "3159924f553256e08287b8023fad0c1938a8aa4d1df4e45f4f21ea2bf464dc45",
   "engine/norms.py:PARKING_BASIS_LEGACY_NOTE": "780e4516b485ab93a12b22659fa1d2fa66360d4bff8c9e0c0fe7b1d4253aa35f",
   "engine/norms.py:SOCIAL_NORMS_PER_1000": "ee1c2b05d20c46526c72c94d6059c5fa0f57f08c6bd922ea240b53f6d5dc0afc",
@@ -32,9 +35,11 @@
   "engine/nspd.py:tep_derived": "3e030c92e0c10abd3fbb1b6f0382eee2eeb2078495178682b3774f07846c94ce",
   "engine/nspd.py:tep_derived_by_site": "088ebd622d01e67baf72b1f057fa54b633adb46b7bd2f24ec099624679a464b0",
   "engine/page_build.py": "0e82a2e868f968b91c8e74bec0e8d7e0b9d961fddf7e72ebe792ef761b467f6d",
+  "engine/page_js_calc.py:undergroundFieldNote": "0a69b3e82def7ece8150728ae53827763b532ca71a42cbca61f3ce36cd54fa37",
+  "engine/page_js_calc.py:undergroundMethodQualifier": "84a7a532b8f591b4e72dea0dc1c4e9d3f3f6cf141490f09f3275f27390a113f1",
   "engine/page_js_inputs.py": "67c818f031f186079d90ba3af63de330582534104ee5c63ef3e818e8dff00c8d",
   "engine/page_js_mo_glavapu.py": "4a0c6f88903a9f5d5defe0e5a4503b7496f9b040d61d42f568df1082228527e6",
-  "engine/page_js_tep.py": "4d7591f7b8607bcc354c47bdf072600c046636fd771a2dcacacf4fd64327dd7d",
+  "engine/page_js_tep.py": "6c7cffd34cbcb2e686580ad528bc615300fe88d25ad2393e1938f70aa88beff2",
   "engine/tep_import.py:district_zone_two": "a4ca68070980df11683b39bfa0061be302326fb5e249b4e8ecedd2b190df2a9c",
   "engine/tep_import.py:moscow_social_area_per_place": "4f13060c7ac2de24b5c95d1e8ef49030dc12b3e10934e09e9d374bc22ca7c73b",
   "engine/tep_import.py:moscow_social_places": "407d12bbb747cac6d1883dd578d230212ae59d9584e0e6f8af9c987d93f357ee",
@@ -42,7 +47,7 @@
   "engine/tep_import_routes.py:analyze_cadastral_territory": "533bf2a7bae42f25f1e1fd05c66b93322d749ded28d4121451293258fe29089a",
   "engine/vri_tep.py:_build_glavapu_xlsx_from_rows": "32db6bca06d685bbdc32217c2f0072925efb02898902b9347991834afeb71e29",
   "engine/vri_tep.py:glavapu_recommended_density": "5d21c43f1a620add70fa7d894b3498ee7356e12ea8df8cf1b8e532d47bb26dab",
-  "engine/vri_tep.py:vri_tep_quick": "f619ff71fb6ca3e799495777b10b497ca3a98eb2bd11b2209f7f2e99ec15bfd0",
+  "engine/vri_tep.py:vri_tep_quick": "1e8e21f3b0019964e758ad467ad60c4bae41bf6a3bdc7f1227c0b27c5d657004",
   "engine/xlsx_book_v4_sheets.py:_v4_finance_hints": "109ddf07c01e50dd0865ca2f31b870025521b9b5db6deae81c11c9b1d8b80d5e",
   "engine/xlsx_book_v4_social.py:_v4_apply_landscaping_base": "9b510cacd98c7171ddcdf62216fae053b2af8168271c0863a515eac0b8bf5eb8",
   "engine/xlsx_book_v4_social.py:_v4_landscaping_rows_xml": "0782e7dd9442201f80d61a605900fe2ad0ee63190eb4628929e09741b3261173",
@@ -61,7 +66,7 @@
   "parking_norms.py:moscow_k2_for_district": "1d27f47e6e191bcfe8891836133d3a5000e4293b1ea523dfef6c5fb5d06e3324",
   "parking_norms.py:moscow_required": "7b46df366cb22b325e8b7e097f47067c9cc6465880a24980dd5f659f39c5fde1",
   "parking_norms.py:moscow_x2": "65fe8c4f1763afa955c058c8422c95ae0481ac6a63b1d3393c508c7cfa3e8373",
-  "v4_dashboard.py:build_dashboard_sheet": "d8d8dce89bceb60b1f7a756ec750b69cd88bfd0578cb9a872dd1764aa72837fb",
+  "v4_dashboard.py:build_dashboard_sheet": "b556eff57c65e76cb8981302a657a8562044601b97a35be5a9b8a40d8c02f0ff",
   "v4_dashboard.py:build_data_sheet": "7cc0231973ef117dce647b0883c7cec19112e2a7b34136fd3b4019a0ab7acaf0"
  },
  "columns": [
@@ -3035,126 +3040,126 @@
  },
  "override_sites": {
   "ambulance_cars_per_1000": [
-   "mo_social_program:553"
+   "mo_social_program:583"
   ],
   "catering_seats_per_1000": [
-   "mo_social_program:450"
+   "mo_social_program:476"
   ],
   "catering_sqm_per_seat": [
-   "mo_social_program:451"
+   "mo_social_program:477"
   ],
   "clinic_gba_sqm_per_visit": [
-   "_mo_tep_and_inputs:1222",
-   "mo_social_program:516"
+   "_mo_tep_and_inputs:1252",
+   "mo_social_program:542"
   ],
   "clinic_site_ha": [
-   "mo_social_program:515"
+   "mo_social_program:541"
   ],
   "clinic_visits_per_1000": [
-   "mo_social_program:437"
+   "mo_social_program:463"
   ],
   "club_sqm_per_1000": [
-   "mo_social_program:455"
+   "mo_social_program:481"
   ],
   "fire_cars_per_1000": [
-   "mo_social_program:554"
+   "mo_social_program:584"
   ],
   "gns_apartment_factor": [
-   "mo_social_program:556"
+   "mo_social_program:586"
   ],
   "gns_commercial_factor": [
-   "_mo_tep_and_inputs:1158"
+   "_mo_tep_and_inputs:1188"
   ],
   "green_public_sqm_per_person": [
-   "mo_social_program:532",
-   "mo_social_program:533"
+   "mo_social_program:558",
+   "mo_social_program:559"
   ],
   "green_quarter_sqm_per_person": [
-   "mo_social_program:531"
+   "mo_social_program:557"
   ],
   "hospital_beds_per_1000": [
-   "mo_social_program:552"
+   "mo_social_program:582"
   ],
   "jobs_share_of_population": [
-   "mo_social_program:492"
+   "mo_social_program:518"
   ],
   "kindergarten_gba_sqm_per_place": [
-   "_mo_tep_and_inputs:1220",
-   "mo_social_program:504"
+   "_mo_tep_and_inputs:1250",
+   "mo_social_program:530"
   ],
   "kindergarten_places_per_1000": [
-   "mo_social_program:432"
-  ],
-  "kindergarten_site_sqm_per_place": [
-   "mo_social_program:503"
-  ],
-  "living_space_per_person_sqm": [
-   "mo_social_program:429"
-  ],
-  "mfc_sqm_per_2000": [
-   "mo_social_program:457"
-  ],
-  "office_sqm_per_job": [
-   "mo_social_program:494",
-   "mo_social_program:548"
-  ],
-  "parking_permanent_per_1000": [
-   "mo_social_program:441"
-  ],
-  "parking_permanent_share": [
-   "mo_social_program:441"
-  ],
-  "parking_surface_sqm_per_space": [
-   "mo_social_program:528"
-  ],
-  "parking_temporary_per_1000": [
-   "mo_social_program:443"
-  ],
-  "parking_underground_sqm_per_space": [
-   "mo_social_program:444"
-  ],
-  "pharmacy_sqm": [
-   "mo_social_program:456"
-  ],
-  "police_sqm": [
    "mo_social_program:458"
   ],
+  "kindergarten_site_sqm_per_place": [
+   "mo_social_program:529"
+  ],
+  "living_space_per_person_sqm": [
+   "mo_social_program:455"
+  ],
+  "mfc_sqm_per_2000": [
+   "mo_social_program:483"
+  ],
+  "office_sqm_per_job": [
+   "mo_social_program:520",
+   "mo_social_program:578"
+  ],
+  "parking_permanent_per_1000": [
+   "mo_social_program:467"
+  ],
+  "parking_permanent_share": [
+   "mo_social_program:467"
+  ],
+  "parking_surface_sqm_per_space": [
+   "mo_social_program:554"
+  ],
+  "parking_temporary_per_1000": [
+   "mo_social_program:469"
+  ],
+  "parking_underground_sqm_per_space": [
+   "mo_social_program:470"
+  ],
+  "pharmacy_sqm": [
+   "mo_social_program:482"
+  ],
+  "police_sqm": [
+   "mo_social_program:484"
+  ],
   "pool_gba_factor": [
-   "mo_social_program:454"
+   "mo_social_program:480"
   ],
   "pool_mirror_sqm_per_1000": [
-   "mo_social_program:453"
+   "mo_social_program:479"
   ],
   "retail_gba_factor": [
-   "mo_social_program:447"
+   "mo_social_program:473"
   ],
   "retail_sqm_per_1000": [
-   "mo_social_program:446"
+   "mo_social_program:472"
   ],
   "school_gba_sqm_per_place": [
-   "_mo_tep_and_inputs:1221",
-   "mo_social_program:510"
+   "_mo_tep_and_inputs:1251",
+   "mo_social_program:536"
   ],
   "school_places_per_1000": [
-   "mo_social_program:434"
+   "mo_social_program:460"
   ],
   "school_places_step": [
-   "mo_social_program:435"
+   "mo_social_program:461"
   ],
   "school_site_sqm_per_place": [
-   "mo_social_program:509"
+   "mo_social_program:535"
   ],
   "service_jobs_per_1000": [
-   "mo_social_program:448"
+   "mo_social_program:474"
   ],
   "service_sqm_per_job": [
-   "mo_social_program:449"
+   "mo_social_program:475"
   ],
   "sport_hall_sqm_per_1000": [
-   "mo_social_program:452"
+   "mo_social_program:478"
   ],
   "total_area_apartment_factor": [
-   "mo_social_program:557"
+   "mo_social_program:587"
   ]
  },
  "paths": {
@@ -3672,73 +3677,37 @@
   ],
   [
    "engine/mo_calc.py:_mo_tep_and_inputs",
-   1171,
+   1201,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:_mo_tep_and_inputs",
-   1174,
+   1204,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:_mo_tep_and_inputs",
-   1228,
+   1258,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1745,
+   1775,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1758,
+   1788,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1840,
-   "index",
-   0
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1851,
-   "precision-review",
-   6
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1868,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1869,
-   "precision-review",
-   2
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1872,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1873,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1879,
+   1870,
    "index",
    0
   ],
@@ -3746,95 +3715,65 @@
    "engine/mo_calc.py:mo_calculate",
    1881,
    "precision-review",
+   6
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1898,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1899,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1902,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1903,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1909,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   1911,
+   "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   430,
+   456,
    "scale-review",
    1000.0
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   441,
+   467,
    "scale-review",
    1000.0
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   443,
+   469,
    "scale-review",
    1000.0
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   498,
-   "precision-review",
-   2
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   501,
-   "precision-review",
-   3
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   503,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   503,
-   "scale-review",
-   10000.0
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   504,
-   "precision-review",
-   2
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   507,
-   "precision-review",
-   3
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   509,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   509,
-   "scale-review",
-   10000.0
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   510,
-   "precision-review",
-   2
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   513,
-   "precision-review",
-   3
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   515,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   516,
+   524,
    "precision-review",
    2
   ],
@@ -3842,29 +3781,23 @@
    "engine/mo_calc.py:mo_social_program",
    527,
    "precision-review",
-   2
+   3
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   528,
+   529,
    "precision-review",
    4
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   528,
+   529,
    "scale-review",
    10000.0
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   531,
-   "precision-review",
-   2
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   532,
+   530,
    "precision-review",
    2
   ],
@@ -3872,19 +3805,19 @@
    "engine/mo_calc.py:mo_social_program",
    533,
    "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   533,
-   "scale-review",
-   10000.0
+   3
   ],
   [
    "engine/mo_calc.py:mo_social_program",
    535,
    "precision-review",
-   2
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   535,
+   "scale-review",
+   10000.0
   ],
   [
    "engine/mo_calc.py:mo_social_program",
@@ -3894,61 +3827,133 @@
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   537,
-   "precision-review",
-   2
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
    539,
    "precision-review",
-   2
+   3
   ],
   [
    "engine/mo_calc.py:mo_social_program",
    541,
    "precision-review",
-   2
+   4
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   546,
+   542,
    "precision-review",
    2
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   547,
-   "precision-review",
-   2
-  ],
-  [
-   "engine/mo_calc.py:mo_social_program",
-   552,
-   "precision-review",
-   3
   ],
   [
    "engine/mo_calc.py:mo_social_program",
    553,
    "precision-review",
-   3
+   2
   ],
   [
    "engine/mo_calc.py:mo_social_program",
    554,
    "precision-review",
-   3
+   4
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   556,
+   554,
+   "scale-review",
+   10000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   557,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_social_program",
-   557,
+   558,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   559,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   559,
+   "scale-review",
+   10000.0
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   561,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   563,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   567,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   569,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   571,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   576,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   577,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   582,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   583,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   584,
+   "precision-review",
+   3
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   586,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_social_program",
+   587,
    "precision-review",
    2
   ],
@@ -4236,25 +4241,25 @@
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   954,
+   957,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   991,
+   994,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   1128,
+   1131,
    "index",
    0
   ],
   [
    "v4_dashboard.py:build_dashboard_sheet",
-   1128,
+   1131,
    "index",
    0
   ],

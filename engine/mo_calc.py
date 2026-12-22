@@ -422,6 +422,32 @@ def _mo_ceil(value: float) -> int:
     return int(math.ceil(round(float(value), 6)))
 
 
+MO_CLUB_COMPONENT_ID = "club_premises"
+MO_PUBLIC_PREMISE_COMPONENT_IDS = {"Учреждения клубного типа": MO_CLUB_COMPONENT_ID}
+
+
+def _mo_public_component_area(social: dict[str, Any], component_id: str) -> float | None:
+    """Площадь одного явно названного компонента; неизвестное не становится нулём."""
+    values = []
+    for part in (social.get("public_premises") or []):
+        if isinstance(part, dict):
+            label = part.get("label")
+            identity = (part.get("component_id") if "component_id" in part
+                        else MO_PUBLIC_PREMISE_COMPONENT_IDS.get(label) if isinstance(label, str) else None)
+            value = part.get("gba_sqm")
+        elif isinstance(part, (tuple, list)) and len(part) == 2:
+            label, value = part
+            identity = MO_PUBLIC_PREMISE_COMPONENT_IDS.get(label) if isinstance(label, str) else None
+        else:
+            continue
+        if identity == component_id:
+            values.append(value)
+    if len(values) != 1:
+        return None
+    value, = values
+    return float(value) if type(value) in (int, float) and math.isfinite(value) else None
+
+
 def mo_social_program(apartments_sqm: float, norms: dict[str, float] | None = None) -> dict[str, Any]:
     """Потребность в социальной инфраструктуре по РНГП МО от площади квартир."""
     n = _mo_norms(norms if isinstance(norms, dict) else None)
@@ -533,7 +559,11 @@ def mo_social_program(apartments_sqm: float, norms: dict[str, float] | None = No
             "public_ha": round(population * n["green_public_sqm_per_person"] / 10000.0, 4),
         },
         "public_premises_sqm": round(public_premises_sqm, 2),
-        "public_premises": [{"label": label, "gba_sqm": round(value, 2)} for label, value in public_premises],
+        "public_premises": [
+            {"label": label, "gba_sqm": round(value, 2),
+             **({"component_id": MO_PUBLIC_PREMISE_COMPONENT_IDS[label]}
+                if label in MO_PUBLIC_PREMISE_COMPONENT_IDS else {})}
+            for label, value in public_premises],
         "office_sqm": round(office_sqm, 2),
         "jobs": {
             "required": round(jobs_required, 2),
