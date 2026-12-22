@@ -109,7 +109,7 @@ function isFieldManual(path){
 }
 function fieldOriginNote(path){
  const o=(inputs._field_origin||{})[path];
- if(!o||(o.source!=='glavapu'&&o.source!=='hotel_preset'&&o.source!=='migrated'&&o.source!=='document'&&o.source!=='picked'&&o.source!=='office_class'&&o.source!=='mo_vri_compensation'))return '';
+ if(!o||(o.source!=='glavapu'&&o.source!=='developaid'&&o.source!=='hotel_preset'&&o.source!=='migrated'&&o.source!=='document'&&o.source!=='picked'&&o.source!=='office_class'&&o.source!=='mo_vri_compensation'))return '';
  return '<div class="glavapu-origin" style="font-size:11px;color:#666;margin-top:2px">'+escapeHtml(o.text||'ГлавАПУ')+'</div>';
 }
 // Регион проекта — поле «Регион» проекта, и только оно. Ни имя файла
@@ -187,7 +187,7 @@ async function applyGlavapu(){
  // Значения прежней выгрузки того же участка, которых новая не несёт,
  // уходят вместе с ней: ручные остаются, выгруженные — нет.
  Object.keys(keptOrigins).forEach(path=>{
-  if(keptOrigins[path].source!=='glavapu'||provenance[path])return;
+  if(!['glavapu','developaid'].includes(keptOrigins[path].source)||provenance[path])return;
   const parts=path.split('.');
   if(parts[0]==='tep'&&tep[parts[1]]&&parts[2] in tep[parts[1]])tep[parts[1]][parts[2]]=0;
   if(parts[0]==='inputs'&&parts[1] in inputs)inputs[parts[1]]=SITE_ONLY_INPUTS.includes(parts[1])?'':0;
@@ -225,7 +225,7 @@ async function applyGlavapu(){
   if(glavapuArea>0&&!isFieldManual('inputs.site_area_ha')){
    inputs.site_area_ha=glavapuArea;
    const when=(glavapuImport.source||{}).export_date;
-   fieldOrigins()['inputs.site_area_ha']={source:'glavapu',
+   fieldOrigins()['inputs.site_area_ha']=(glavapuImport.source||{}).fallback ? {source:'developaid',text:'Резервный расчёт DevelopAid'} : {source:'glavapu',
     text:'ГлавАПУ, '+(when?'выгрузка от '+when:'выгрузка (дата в файле не указана)')+', лист «ТЭП», строка 1'};
   }
   // Москва: плотность от СПП приезжает тем же файлом и не должна оставаться
@@ -279,7 +279,7 @@ async function applyGlavapu(){
   ? 'Соцрежим: строительство; расчётные мощности ГлавАПУ используются при нулевых фактических объектах.'
   : 'Соцрежим: денежная компенсация.';
  const manualNote=manualKept.length?' <b>Оставлено вписанное вручную: '+escapeHtml(manualKept.join(', '))+'.</b>':'';
- const sourceNote=' Происхождение подставленных значений — у полей: «ГлавАПУ, '+
+ const sourceNote=(glavapuImport.source||{}).fallback?' Резервный расчёт DevelopAid.':' Происхождение подставленных значений — у полей: «ГлавАПУ, '+
   ((glavapuImport.source||{}).export_date?'выгрузка от '+glavapuImport.source.export_date:'выгрузка (дата в файле не указана)')+', лист, строка».';
  glavapuStatus.innerHTML='<span class="import-ok">Данные ТЭП применены. Денежные единицы приведены к млн ₽. '+socialNote+manualNote+sourceNote+' Подземный паркинг собран из жилого блока и, при наличии, отдельного блока МФК.'+(glavapuSkipped?' <b>'+escapeHtml(glavapuSkipped)+'</b>':'')+territoryClearedNote()+'</span>';
  const telegramContext=telegramResultContext();
@@ -293,7 +293,7 @@ function renderStoredGlavapu(){
  glavapuImport={source:stored.source||{},normalized:stored.normalized||{},recognized:stored.recognized||[],warnings:stored.warnings||[],
   mappings:stored.mappings||{inputs:{},tep:{}},provenance:stored.provenance||{}};
  renderGlavapuPreview(glavapuImport);
- glavapuStatus.innerHTML='<span class="import-ok">Показаны данные последнего применённого файла ГлавАПУ.</span>';
+ glavapuStatus.innerHTML=glavapuImport.source.fallback?'Резервный расчёт DevelopAid.':'<span class="import-ok">Показаны данные последнего применённого файла ГлавАПУ.</span>';
 }
 
 

@@ -72,7 +72,7 @@ def mirror() -> dict[str, float | None]:
                          "base_cost_zh_high": I["base_cost_mkd_rub"], "upks_zh_high": I["upks_rub"]},
     }
     result = core.vri_tep_quick("msk", "77:05:0004001:1", analysis=analysis,
-                                rates_at=RATES_AT)
+                                rates_at=RATES_AT, replay=True)
     import io
     import openpyxl
     sheet = openpyxl.load_workbook(io.BytesIO(result["file"]))["ТЭП"]
@@ -114,7 +114,7 @@ def test_the_mirror_jobs_follow_the_calculators_norm(mirror) -> None:
     analysis = {"territory": {"area_ha": I["site_area_ha"]},
                 "coefficients": {"rail": I["k1"], "business_outside_ttc": I["k2"]}}
     book = core.vri_tep_quick("msk", "77:05:0004001:1", analysis=analysis,
-                              rates_at=RATES_AT)["file"]
+                              rates_at=RATES_AT, replay=True)["file"]
     assert gs.mpt_by_vri(book)["total"] == 694
 
 
