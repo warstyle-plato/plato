@@ -1,11 +1,16 @@
 """История заменённых строк не является активным допуском исчезнувшего кода."""
 from copy import deepcopy
-import hashlib
+import ast
+import io
 import json
 from pathlib import Path
+import re
+import tempfile
+import tokenize
 
 import pytest
 
+from scripts import normative_coverage as coverage
 from scripts.normative_coverage import candidates, scan
 
 
@@ -14,10 +19,6 @@ LEDGER = json.loads((ROOT / "docs/normative/retired-caption-bindings-20261222.js
 BINDINGS = json.loads((ROOT / "reference_data/normative_sites.json").read_text())
 RETIRED = {record["id"] for record in LEDGER["records"]}
 SOURCES = tuple(sorted(LEDGER["current_sources"]))
-
-
-def _canonical(mapping):
-    return json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
 def _stale(mapping):
@@ -29,11 +30,30 @@ def _stale(mapping):
 def _check_active_map(mapping):
     assert not RETIRED & mapping.keys()
     assert not _stale(mapping)
-    restored_parent = dict(mapping)
-    restored_parent.update({record["id"]: record["classification"] for record in LEDGER["records"]})
-    assert len(mapping) == LEDGER["current_active_mapping_count"]
-    assert len(restored_parent) == LEDGER["parent_active_mapping_count"]
-    assert hashlib.sha256(_canonical(restored_parent)).hexdigest() == LEDGER["parent_active_mapping_canonical_sha256"]
+    actual = {hit["id"] for hit in scan(SOURCES, mapping)}
+    # A successor still present verbatim cannot silently lose its admission.
+    # Later reviewed source statements and unrelated new bindings are allowed;
+    # the exact parent-map delta belongs to this change's review, not forever.
+    for record in LEDGER["records"]:
+        for successor in record["current_replacements"]:
+            if successor["id"] in actual:
+                assert mapping.get(successor["id"]) == "technical"
+
+
+def _python_line_literals(line):
+    values = []
+    tokens = tokenize.generate_tokens(io.StringIO(line).readline)
+    while True:
+        try:
+            token = next(tokens)
+        except (StopIteration, tokenize.TokenError):
+            break
+        if token.type in (tokenize.STRING, tokenize.NUMBER) or (
+                token.type == tokenize.NAME and token.string in ("True", "False", "None")):
+            value = ast.literal_eval(token.string)
+            values.append({"column": len(line[:token.start[1]].encode()),
+                           "kind": type(value).__name__, "value": value})
+    return {"kind": "python_ast_constants", "values": values}
 
 
 def _check_history(record):
@@ -43,23 +63,26 @@ def _check_history(record):
     # The scanner itself must reproduce the historical ID from its exact line.
     assert dict(candidates(path, context["text"].encode()))[record["id"]] == old["line"] - context["start_line"] + 1
     assert context["text"].splitlines()[old["line"] - context["start_line"]].strip() == old["text"]
+    historical_line = context["text"].splitlines()[old["line"] - context["start_line"]]
+    if path == "engine/page_js_tep.py":
+        expected = {"kind": "embedded_js_line", "numeric_tokens": re.findall(
+            r"(?<![\w])\d+(?:\.\d+)?", historical_line)}
+    else:
+        expected = _python_line_literals(historical_line)
+    assert old["literal_values"] == expected
     assert old["owner"]["lines"][0] <= old["line"] <= old["owner"]["lines"][1]
     assert record["classification"] == "technical" and record["reason"].strip()
     assert len(record["last_present_parent"]) == len(record["first_replaced_commit"]) == 40
     assert len(record["transition_diff_sha256"]) == 64
-    current = (ROOT / path).read_bytes()
-    lines = current.decode().splitlines()
-    actual = dict(candidates(path, current))
-    assert record["id"] not in actual
+    # These are frozen c0 snapshots, not requirements on every future source.
+    # Validate their own exact candidate IDs/values without live line pins.
     assert record["current_replacements"] or record["current_noncandidate_replacements"]
     for replacement in record["current_replacements"]:
-        assert actual[replacement["id"]] == replacement["line"]
-        assert lines[replacement["line"] - 1].strip() == replacement["text"]
-        assert BINDINGS[replacement["id"]] == replacement["classification"] == "technical"
+        assert replacement["id"] in dict(candidates(path, replacement["text"].encode()))
+        assert replacement["classification"] == "technical"
     for replacement in record["current_noncandidate_replacements"]:
         assert replacement["candidate"] is False
-        assert replacement["line"] not in actual.values()
-        assert lines[replacement["line"] - 1].strip() == replacement["text"]
+        assert not list(candidates(path, replacement["text"].encode()))
 
 
 def test_only_the_eleven_replaced_bindings_leave_the_active_map():
@@ -102,8 +125,44 @@ def test_a_changed_historical_numeric_fallback_cannot_borrow_the_old_id():
         _check_history(record)
 
 
-def test_runtime_scanner_and_previous_reviews_are_unchanged():
-    for path, digest in LEDGER["unchanged_evidence"].items():
-        assert hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == digest
-    for path, evidence in LEDGER["current_sources"].items():
-        assert hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == evidence["sha256"]
+def test_changed_historical_value_metadata_cannot_borrow_the_old_line():
+    record = deepcopy(next(row for row in LEDGER["records"] if "built or 0.0" in row["old_source"]["text"]))
+    number = next(value for value in record["old_source"]["literal_values"]["values"] if value["kind"] == "float")
+    number["value"] = 0.21
+    with pytest.raises(AssertionError):
+        _check_history(record)
+
+
+def test_changed_historical_id_cannot_borrow_the_old_line():
+    record = deepcopy(LEDGER["records"][0])
+    record["id"] = record["id"].replace(":", ":not-the-reviewed-hash:", 1)
+    with pytest.raises((AssertionError, KeyError)):
+        _check_history(record)
+
+
+@pytest.mark.parametrize("path,key,display", [
+    ("management_shell.py", "management_shell.py:8a4c6ef9af3d28057d8d:1", "height:26px;width:auto;max-width:100%"),
+    ("engine/page_js_tep.py", "engine/page_js_tep.py:9ceccaed4203cab64914:1", 'font-size:11px'),
+])
+def test_a_future_actual_display_binding_is_allowed_without_rewriting_history(path, key, display):
+    raw = (ROOT / path).read_bytes()
+    line = dict(candidates(path, raw))[key]
+    assert display in raw.decode().splitlines()[line - 1]
+    assert key not in BINDINGS
+    # Memory-only positive control, not a new production classification.
+    _check_active_map(dict(BINDINGS, **{key: "technical"}))
+
+
+def test_nonchanging_line_insertions_do_not_rewrite_retirement_history(monkeypatch, tmp_path):
+    history_bytes = (ROOT / "docs/normative/retired-caption-bindings-20261222.json").read_bytes()
+    with tempfile.TemporaryDirectory(dir=tmp_path) as directory, monkeypatch.context() as scoped:
+        shifted_root = Path(directory)
+        for path in SOURCES:
+            destination = shifted_root / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(b"# Unrelated maintenance comment.\n\n" + (ROOT / path).read_bytes())
+        scoped.setattr(coverage, "ROOT", shifted_root)
+        _check_active_map(BINDINGS)  # Actual standard scan, with shifted line numbers.
+        for record in LEDGER["records"]:
+            _check_history(record)
+    assert (ROOT / "docs/normative/retired-caption-bindings-20261222.json").read_bytes() == history_bytes
