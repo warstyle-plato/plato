@@ -899,7 +899,7 @@ def _cumulative_money(physical: list[dict], warnings: list[str],
 
 def _qualify(snapshot: dict, cut: str) -> tuple[list[dict], list[dict], list[dict], dict]:
     """One archive's contracts and header notes, each tagged with its own archive."""
-    archive_day, identifier = snapshot.get("taken_at"), snapshot.get("snapshot_id")
+    archive_day, identifier = snapshot.get("fact_date") or snapshot.get("taken_at"), snapshot.get("snapshot_id")
     owners: dict[int, dict] = {}
     primary, unresolved = [], []
     for original in snapshot.get("ledgers") or []:
@@ -1074,7 +1074,7 @@ def _composition(project: str, cut: str, cache: dict | None = None, *, _verified
         if len(matches) == 1:
             newest_ids.update(matches)
     snapshot = archives[0] if archives else None
-    return {"snapshot": snapshot, "source_date": (snapshot or {}).get("taken_at"),
+    return {"snapshot": snapshot, "source_date": (snapshot or {}).get("fact_date") or (snapshot or {}).get("taken_at"),
             "by_snapshot": {archive.get("snapshot_id"): archive for archive in archives},
             "primary": primary, "summaries": summaries, "unresolved": unresolved,
             "carried": carried, "warnings": warnings, "reduced_sheets": {}, 'newest_ids': newest_ids}
@@ -1449,12 +1449,12 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
         if snapshot and row_snapshot.get("snapshot_id") != snapshot.get("snapshot_id"):
             # Not a source warning: the figures are complete for their own date.
             row["carried_from_archive"] = {"snapshot_id": row_snapshot.get("snapshot_id"),
-                "taken_at": row_snapshot.get("taken_at"), "newest_taken_at": archive_day,
-                "text": (f"Подробные КС на {_ru_date(row_snapshot.get('taken_at'))}. "
+                "taken_at": row_snapshot.get("fact_date") or row_snapshot.get("taken_at"), "newest_taken_at": archive_day,
+                "text": (f"Подробные КС на {_ru_date((row_snapshot.get('fact_date') or row_snapshot.get('taken_at')))}. "
                          f"Сводная обновлена на {_ru_date(row.get('summary_source_date'))}; прежние ведомости сохранены."
-                         if row.get('summary_source_date') and row['summary_source_date'] > str(row_snapshot.get('taken_at') or '')
+                         if row.get('summary_source_date') and row['summary_source_date'] > str((row_snapshot.get('fact_date') or row_snapshot.get('taken_at')) or '')
                          else ("Сводная по закрытию" if summary_only else "Накопительная КС-6а")
-                              + f" на {_ru_date(row_snapshot.get('taken_at'))}. "
+                              + f" на {_ru_date((row_snapshot.get('fact_date') or row_snapshot.get('taken_at')))}. "
                               + f"Загрузка КС от {_ru_date(archive_day)} не обновила эти данные.")}
         if deadline_documents and deadline_documents['history']:
             row['deadline_documents'] = deadline_documents

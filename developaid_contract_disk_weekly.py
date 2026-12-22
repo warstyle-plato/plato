@@ -518,13 +518,14 @@ def _merge(bundle, previous, manifest, now):
             legacy = comparable and event['kind'] in ('discovered', 'modified')
             initial = (config.get('include_existing') is True and event['kind'] == 'baseline'
                        and (comparable or previous is None))
-            if ((legacy or initial)
-                    and event['path'] not in state['intake']
-                    and event['path'].lower().endswith('.pdf')):
+            if (legacy or initial) and event['path'] not in state['intake']:
                 item = current[event['path']]
                 loc = disk.location(item.get('classification_path', event['path']))
-                if (loc and loc.get('role') == 'Юрист' and loc.get('kind') == disk.LEGAL_DOCUMENTS
-                        and event.get('classification_path') == item.get('classification_path')
+                suffix = event['path'].lower()
+                purpose = disk.location_purpose(loc or {})
+                admissible = (purpose == 'legal_pdf' and suffix.endswith('.pdf')
+                              or purpose == 'ks6_book' and suffix.endswith('.xlsx'))
+                if (admissible and event.get('classification_path') == item.get('classification_path')
                         and event.get('source') == config['source']):
                     state['intake'][event['path']] = {'sha256': item['sha256'], 'result': ''}
 

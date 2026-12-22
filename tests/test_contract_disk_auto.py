@@ -346,3 +346,54 @@ def test_weekly_dated_book_and_conflicting_revision(monkeypatch, tmp_path):
     client.files[path] = ks()
     assert 'дат' in run(7)[0]
     assert ledgers.list_snapshots(project) == [saved]
+
+
+def test_unchanged_baseline_ks6_admitted_once_on_explicit_existing_opt_in(monkeypatch, tmp_path):
+    import io
+    import openpyxl
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    from test_contract_disk_source import ks
+
+    workbook = openpyxl.load_workbook(io.BytesIO(ks()))
+    workbook.active['E2'], workbook.active['F2'] = 'Дата среза', '2026-03-15'
+    stream = io.BytesIO()
+    workbook.save(stream)
+    raw = stream.getvalue()
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    book, = ledgers.parse_archive(disk.archive_bytes([('KS.xlsx', raw)]), 'test.zip')['ledgers']
+    row = dict(ROW, **{k: book[k] for k in ('contractor', 'customer', 'contract', 'contract_date')})
+    native_build = contracts.build
+    monkeypatch.setattr(contracts, 'build', lambda *args, **kw: {'rows': [row]})
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = int(dt.datetime(2026, 3, 2, tzinfo=dt.timezone.utc).timestamp())
+    path = '/Сметчик/'+row['contractor']+'/'+row['contract']+'/КС-6а/KS.xlsx'
+    client = Client({path: raw})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(
+        main.core._monitor_contract_disk_rows, main.core._monitor_contract_disk_document_commit,
+        main.core._monitor_contract_disk_book_commit))
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start)
+    assert weekly.run_due(now=start+weekly.INTERVAL, **worker) == {'checked': 1}
+    assert not ledgers.list_snapshots(project)
+    old = weekly.view(project, epoch=epoch)
+    now = start+2*weekly.INTERVAL
+    weekly.configure(project, URL, True, old['config_revision'], epoch=epoch, now=now, include_existing=True)
+    assert weekly.run_due(now=now, **worker) == {'checked': 1}
+    saved, = ledgers.list_snapshots(project)
+    assert saved['taken_at'] == '2026-03-16'
+    assert saved['fact_date'] == '2026-03-15'
+    assert ledgers.latest_snapshot(project, '2026-03-15') is None
+    snapshot = ledgers.latest_snapshot(project, '2026-03-16')
+    assert snapshot['fact_date'] == '2026-03-15'
+    items, _, notes, _ = contracts._qualify(snapshot, '2026-03-16')
+    assert not notes and items[0]['source_date'] == '2026-03-15'
+    assert weekly.run_due(now=now+weekly.INTERVAL, **worker) == {'checked': 1}
+    assert ledgers.list_snapshots(project) == [saved]
+    assert client.downloads == [path]
+
+    before = native_build(project, '2026-03-15', include_history=False)
+    current = native_build(project, '2026-03-16', include_history=False)
+    assert not before['rows']
+    assert current['rows'][0]['source_date'] == '2026-03-15'

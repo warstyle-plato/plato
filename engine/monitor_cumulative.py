@@ -802,7 +802,7 @@ def _monitor_contract_disk_document_commit(project, cut, row, entry, raw, policy
     return value['document']
 
 
-def _monitor_contract_disk_book_commit(project, cut, books, taken_at, archive, policy):
+def _monitor_contract_disk_book_commit(project, cut, books, taken_at, archive, policy, *, fact_date=None):
     """Import into native raw execution scope, without changing a role choice.
 
     The complete union is acquired once in native global order before the
@@ -838,7 +838,7 @@ def _monitor_contract_disk_book_commit(project, cut, books, taken_at, archive, p
                         _monitor_contract_document_context(register,payload,'document-upload')
                         disk.need(disk.legal_identity(disk.native_owner(row,execution=True))==entry['identity'],
                                   'Источник выполнения относится к другой карточке. Сверьте реквизиты КС-6а.')
-                result = ledgers.store_archive(project,archive,taken_at,'Обновление с Диска.zip',source_policy=policy)
+                result = ledgers.store_archive(project,archive,taken_at,'Обновление с Диска.zip',source_policy=policy, fact_date=fact_date)
             return result
     except (journal.IdentityProblem,ownership.OwnershipProblem,contracts.ContractProblem) as exc:
         raise disk.DiskSourceProblem(str(exc)) from None

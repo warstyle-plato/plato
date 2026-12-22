@@ -184,8 +184,8 @@ def _accept_statement(project, cut, rows, commit, guard, client, view, entry):
     sheets = ledgers._read_workbook(entry['filename'], raw)
     need(len(sheets) == 1, 'Сверьте состав книги КС-6а.')
     _, cells = sheets[0]
-    # The snapshot is visible from its own day. Never backdate a new archive
-    # or use a file timestamp, filename or contract date as evidence.
+    # The archive is visible from its admission day; the document explicitly
+    # establishes a separate factual cutoff. Never backdate archive visibility.
     dates = []
     for line in cells:
         need(not any(re.search(r'(?i)\b(?:черновик|аннулирован\w*|отозван\w*|не подписан\w*|не утвержд\w*)\b',
@@ -200,12 +200,14 @@ def _accept_statement(project, cut, rows, commit, guard, client, view, entry):
                          r'(?:20\d\d-\d\d-\d\d|\d\d[.]\d\d[.]20\d\d)', str(day))),
                      'Сверьте дату среза КС-6а в шапке.')
                 dates.append(ledgers._day(day))
-    need(dates == [cut], 'Нужна одна явная дата среза КС-6а за сегодня. Прошлые срезы автоматически не меняются.')
+    need(len(dates) == 1 and dates[0] and dates[0] <= cut,
+         'Нужна одна явная дата среза КС-6а, не позже дня загрузки.')
+    fact_date = dates[0]
     need(book.get('document_form') == 'cumulative' and book.get('source_complete') is True
          and not book.get('identity_warnings') and not book.get('unread_rows_count')
          and not book.get('duplicate_rows_count') and book.get('period_dates_known') is True,
          'Нужна сверка состава, реквизитов или дат периодов КС-6а.')
-    need(book['contract_date'] <= cut and book.get('period_year') == int(cut[:4]),
+    need(book['contract_date'] <= fact_date and book.get('period_year') == int(fact_date[:4]),
          'Сверьте год ведомости и дату договора.')
     observed = False
     for item in book['items']:
@@ -216,7 +218,7 @@ def _accept_statement(project, cut, rows, commit, guard, client, view, entry):
         for period in periods:
             need(period.get('date_start') and period.get('date_end')
                  and (not previous_end or previous_end < period['date_start'])
-                 and period['date_start'] <= period['date_end'] <= cut,
+                 and period['date_start'] <= period['date_end'] <= fact_date,
                  'Период КС-6а не закрыт на дату среза.')
             previous_end = period['date_end']
         for field, column in (('completed_quantity', 'quantity'), ('completed_amount', 'amount'),
@@ -233,7 +235,7 @@ def _accept_statement(project, cut, rows, commit, guard, client, view, entry):
     inventory = ledgers.snapshot_inventory(project)
     need(checked['source_policy'] == {'archive_revision': inventory['revision']},
          'Изменился состав накопительных. Повторите проверку.')
-    book.update(archive_snapshot_id=cut+'-pending', source_date=cut)
+    book.update(archive_snapshot_id=cut+'-pending', source_date=fact_date)
     def family(ledger):
         ref, = _family_references([(ledger, [])])
         return _family(ref, ledger)
@@ -248,13 +250,16 @@ def _accept_statement(project, cut, rows, commit, guard, client, view, entry):
         for old in saved['ledgers']:
             if contracts._identity(old) != contracts._identity(book):
                 continue
-            old = dict(old, archive_snapshot_id=snap['snapshot_id'], source_date=snap['taken_at'])
-            need(snap['taken_at'] < cut and old.get('file_sha256') != entry['sha256']
+            old_fact = saved.get('fact_date') or snap['taken_at']
+            old = dict(old, archive_snapshot_id=snap['snapshot_id'], source_date=old_fact)
+            need(snap['taken_at'] < cut and old_fact < fact_date and old.get('file_sha256') != entry['sha256']
                  and family(old) == key and _covers(book, old),
                  'Редакция КС-6а расходится с сохранённой ведомостью. Сверьте периоды и объёмы.')
+    def dated_commit(*args):
+        return commit(*args, fact_date=fact_date)
     with guard():
         result = disk.apply_checked(project, staged['stage_token'], taken_at=cut,
-                                    row_provider=rows, book_commit=commit)
+                                    row_provider=rows, book_commit=dated_commit)
     outcome, = result['entries']
     return {'imported': 'Загружен', 'already': 'Уже в карточке'}.get(
         outcome['status'], outcome.get('reason') or 'Сверьте КС-6а.')
