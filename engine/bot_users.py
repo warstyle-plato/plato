@@ -1000,6 +1000,7 @@ def _site_chat_project(chat_id: int) -> str:
 
 
 class SiteChatAccessRequest(BaseModel):
+    secondary_sales: str = ""
     chat_id: int
     project: str
     title: str = ""
@@ -1026,8 +1027,19 @@ def monitor_site_chat_authorize(req: SiteChatAccessRequest) -> dict[str, Any]:
         raise HTTPException(400, "Укажите проект и отрицательный Telegram ID группы.")
     import site_chat_access
 
+    options = {}
+    if req.secondary_sales:
+        from market_search import secondary_sales
+        import developaid_management_report as management
+        pair = secondary_sales.config()
+        if (not secondary_sales.available(pair) or pair["chat_id"] != req.chat_id
+                or pair["primary"] != name or pair["secondary"] != req.secondary_sales
+                or (management.sales_link(name) or {}).get("sales_project") != name
+                or _site_chat_project(req.chat_id) != name):
+            raise HTTPException(403, "Пара проектов для этой группы не подтверждена.")
+        options["sales_pair"] = pair
     site_chat_access.authorize(_site_chat_grants_path(),
-                              _env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.chat_id, name)
+                              _env_str("DEVELOPAID_ADMIN_KEY", "").strip(), req.chat_id, name, **options)
     _site_chat_bind(req.chat_id, name, req.title)
     return {"chat_id": req.chat_id, "project": name, "authorized": True}
 
@@ -1557,6 +1569,34 @@ def _apply_sales_chat(req: SalesChatRequest, project: str) -> dict[str, Any]:
         return {"bound": project, "sales_project": ""}
     where = sales_store.default_dir()
     from market_search import sales_dialogue, sales_questions
+
+    if req.action == "report":
+        import site_chat_access
+        from market_search import secondary_sales
+        # The signed grant was verified under the still-held access lock.
+        entry = site_chat_access.load(_site_chat_grants_path()).get(str(req.chat_id)) or {}
+        pair = (entry.get("grant") or {}).get("sales_pair")
+        if pair:
+            if (pair != secondary_sales.config() or pair["chat_id"] != req.chat_id
+                    or project != pair["primary"] or sales_project != project
+                    or not secondary_sales.available(pair)):
+                return {"bound": project, "sales_project": sales_project, "report_scope_mismatch": True}
+            target = secondary_sales.destination(pair, req.text)
+            if not target:
+                return {"bound": project, "sales_project": sales_project, "report_scope_mismatch": True}
+            if target == pair["secondary"]:
+                # Inbound only. No access to the second project's dialogue or outgoing queue.
+                where = secondary_sales.directory()
+                with sales_questions.lock(where, target):
+                    kept = sales_store.load(where, target)
+                    if not secondary_sales.valid_snapshot(kept, target):
+                        raise HTTPException(409, "Проверьте источник отчёта.")
+                    current = ((kept.get("sources") or {}).get("salesroom") or {}).get("data")
+                    updated = salesroom.append_message(current, str(req.taken_at or "")[:10],
+                                                       str(req.author or ""), req.text)
+                    if updated != current:
+                        sales_store.save(where, target, {"salesroom": updated}, "Telegram")
+                    return {"bound": project, "sales_project": target, "ask": "", "ask_id": ""}
 
     # Под одной блокировкой: дописать отчёт, собрать вопросы, записать
     # заданные. Два воркера с двумя отчётами разом не зададут вопрос дважды и
