@@ -206,6 +206,7 @@ def test_full_moscow_estimate_reaches_real_report_and_teaser(full_moscow_project
     result = bundle["consolidated"]
     expected = " ".join(result["parking"]["provision"]["label"].split())
     assert "по норме" not in expected
+    assert "приобъектные места нежилья не учтены" not in expected
     assert core._result_snapshot(result)["parking_provision"] == result["parking"]["provision"]["label"]
     for payload in (core._build_developaid_pdf({"result":result,"inputs":inputs,"tep":tep}),
                     core.build_teaser_pdf(bundle, inputs, tep, None)):
@@ -219,6 +220,7 @@ def test_full_moscow_estimate_reaches_standalone_visible_workbook(full_moscow_pr
     from xlsx_eval import Evaluator
     inputs, tep, bundle = full_moscow_project
     expected = bundle["consolidated"]["parking"]["provision"]["basis_note"]
+    assert "приобъектные места нежилья не учтены" not in expected
     payload, _, _ = core.build_project_workbook(inputs, tep, [], None)
     book = openpyxl.load_workbook(io.BytesIO(payload), data_only=False)
     try:

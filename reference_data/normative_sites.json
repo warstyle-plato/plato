@@ -2511,5 +2511,12 @@
   "engine/page_js_tep.py:d2b80833f205c4314010:1": "technical",
   "engine/page_js_tep.py:c60f1268e0ce572e0808:1": "technical",
   "engine/page_js_tep.py:69c3a758cfd77d0accef:1": "technical",
-  "engine/page_js_tep.py:3f3d65cc24274c058840:1": "technical"
+  "engine/page_js_tep.py:3f3d65cc24274c058840:1": "technical",
+  "engine/norms.py:f05add3e024b91502f25:1": "technical",
+  "engine/norms.py:1432fb17c97e7b534199:1": "technical",
+  "engine/norms.py:6589ce752dc6c91011d7:1": "technical",
+  "engine/norms.py:daaecf324bb9cd471c56:1": "technical",
+  "engine/norms.py:efaa4a4d12c7e6e7db83:1": "technical",
+  "engine/xlsx_book_v4_sheets.py:ab99cd17c164682e8083:1": "technical",
+  "engine/xlsx_book_v4_sheets.py:434026e521e2d2220cbb:1": "technical"
 }

@@ -489,7 +489,7 @@ function projectParking(){
 function parkingProvisionText(){
  const parking=projectParking(),provision=parking.provision||{},label=String(provision.label||'');
  const requirement=parking.project_required||{};
- const unknownMethod=Number(requirement.residents_permanent||0)>0&&typeof requirement.estimate!=='boolean';
+ const unknownMethod=Boolean(requirement.residents_permanent||requirement.residents_guest)&&typeof requirement.estimate!=='boolean';
  if(!label&&!Object.keys(provision).length)return '';
  if(provision.basis_readiness&&provision.basis_readiness.status&&!unknownMethod)return label;
  // Старый ответ не доказывает основание пустым missing. Числа не пересчитываем.

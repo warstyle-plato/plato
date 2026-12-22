@@ -1957,14 +1957,14 @@ def project_parking_requirement(inputs: dict[str, Any], tep: dict[str, Any],
     guest = int(residents.get("guest") or 0)
     attached = int(demand.get("required_total") or 0)
     social = int(demand.get("social_required_total") or 0)
+    # Исключение из нормы жителей не относится к итогу: приобъектные места
+    # уже учтены соседней частью. Все подписи итога читают одно основание.
+    residents_basis = str(residents.get("basis") or "").replace(
+        "; приобъектные места нежилья не учтены", "")
     parts = [
         {"key": "residents", "label": "жители (постоянные и гостевые)",
-         # Оговорка «приобъектные не учтены» верна для самой нормы жителей,
-         # но здесь они учтены соседней частью — оставить её значило бы
-         # опровергнуть итог в его же расшифровке.
          "spaces": permanent + guest,
-         "basis": str(residents.get("basis") or "").replace(
-             "; приобъектные места нежилья не учтены", "")},
+         "basis": residents_basis},
         {"key": "attached", "label": "приобъектные коммерции и объектов",
          "spaces": attached, "basis": f"по нормативу {demand.get('norm_of') or ''}".strip()},
         {"key": "social", "label": "соцобъекты", "spaces": social,
@@ -1978,7 +1978,7 @@ def project_parking_requirement(inputs: dict[str, Any], tep: dict[str, Any],
         "social": social,
         "parts": parts,
         "estimate": (residents.get("estimate") if residents else False),
-        "estimate_note": str(residents.get("basis") or "") if residents.get("estimate") is True else "",
+        "estimate_note": residents_basis if residents.get("estimate") is True else "",
         "missing": list(demand.get("missing") or []) + list(demand.get("social_missing") or []),
         "basis_readiness": parking_basis_readiness(demand),
     }
@@ -2002,7 +2002,9 @@ def parking_provision(built: float | None, requirement: dict[str, Any] | None) -
     method = (requirement or {}).get("estimate")
     estimate_note = (str((requirement or {}).get("estimate_note") or
                          "Оценка по средней квартире; состав квартир не задан") if method is True else "")
-    if method is not True and method is not False and (requirement or {}).get("residents_permanent"):
+    if method is not True and method is not False and (
+            (requirement or {}).get("residents_permanent")
+            or (requirement or {}).get("residents_guest")):
         estimate_note = "Метод расчёта потребности жителей неизвестен; нужен пересчёт"
     basis_note = "Требует проверки: " + "; ".join(reasons) if reasons else ""
     if estimate_note:
