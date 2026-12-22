@@ -1830,7 +1830,7 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     vri["market_price_period"] = market_price_period
     vri["market_price_document"] = market_price_document
     _mo_protect_payment(vri, review)
-    warnings[:0] = vri.get("warnings") or []
+    warnings.extend(vri.get("warnings") or [])
 
     # Ноль в запросе — «не задано», и тогда делитель берётся у РНГП области,
     # а не у числа без источника: 58,75 стояло здесь копией неизвестно чего.
