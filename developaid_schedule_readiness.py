@@ -378,7 +378,10 @@ def model(work_fact, *, cut, baseline_scope, source_sha256, profile=None, full_r
             group['partial'] = True
             group['reason'] = ' '.join(filter(None, (CURRENT_ESTIMATE_NOTE, group['reason'])))
         result['reason'] = result['project']['reason']
+    if active and element_config is None:
+        result['weighted_calendar_weights'] = weight_map
     if not active:
+        result['weighted_calendar_weights'] = {}
         result['forecast_scope'] = {}  # An old profile cannot scope current rows.
     # Projection groups use full-source IDs for an active profile. Display
     # rows retain current-source IDs, even when the same strings mean other

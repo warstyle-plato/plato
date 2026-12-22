@@ -274,6 +274,14 @@ def _apply_gpr(project: str, view: dict[str, Any], cut: datetime.date) -> dict[s
     schedule['display_groups'] = group_metadata(display_rows)
     decorate_readiness(schedule['readiness'], display_rows, qualified)
     schedule.setdefault('cut', view.get('cut'))
+    from developaid_schedule_weighted_forecast import from_readiness
+    # Separate scope-qualified scenario. The existing per-work risk dates and
+    # approved schedule stay intact, including old historical cuts.
+    if schedule['readiness'].get('weighted_calendar_weights') and schedule['readiness'].get('profile_state') == 'active':
+        weighted = from_readiness(schedule['readiness'], display_rows,
+                                  gpr_forecast.history(project, cut), qualified.get('plan_date'))
+        if weighted:
+            schedule['readiness']['weighted_construction_forecast'] = weighted
     from developaid_gpr_work_forecast import applies_to, build as work_forecast, legacy_model
     canonical = applies_to(schedule)
     schedule['work_forecast_applicable'] = canonical
