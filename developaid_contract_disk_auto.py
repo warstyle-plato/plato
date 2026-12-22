@@ -1,4 +1,5 @@
 """Admission of changes in a comparable, published weekly manifest."""
+import math
 import re
 from contextvars import ContextVar
 
@@ -43,7 +44,8 @@ def approved(raw, cut):
 
 
 def process(project, manifest, pending, client, intake, cut, guard):
-    rows, commit = intake
+    rows, commit = intake[:2]
+    book_commit = intake[2] if len(intake) == 3 else None
     candidates = rows(project, cut)
     bindings = {}
     for row in candidates:
@@ -61,6 +63,7 @@ def process(project, manifest, pending, client, intake, cut, guard):
     for item in view['issues']:
         if item['path'] in pending:
             outcomes[item['path']] = item['reason']
+    books = []
     for entry in view['entries']:
         paths = {loc['path'] for loc in entry['locations']} & pending.keys()
         if not paths:
@@ -74,7 +77,11 @@ def process(project, manifest, pending, client, intake, cut, guard):
         elif entry['status'] not in ('new', 'changed'):
             reason = entry.get('reason') or 'Уже в карточке'
         elif entry['family'] == 'ks6':
-            reason = 'Укажите дату снимка при ручной проверке ведомости.'
+            if not book_commit or not entry.get('contract_id') or disk.COMMON in entry['kinds']:
+                reason = 'Укажите дату снимка при ручной проверке ведомости.'
+            else:
+                books.append((entry, paths))
+                continue
         elif entry['family'] != 'pdf':
             reason = 'Нужна сверка подписи и редакции книги.'
         else:
@@ -145,4 +152,109 @@ def process(project, manifest, pending, client, intake, cut, guard):
                 reason = {'imported': 'Загружен', 'already': 'Уже в карточке'}.get(
                     item['status'], item.get('reason') or 'Требуется сверка документа.')
                 outcomes.update(dict.fromkeys(batch[item['id']], reason))
+    for entry, paths in books:
+        try:
+            reason = _accept_statement(project, cut, rows, book_commit, guard, client, view, entry)
+        except disk.DiskSourceProblem as exc:
+            reason = str(exc)
+        except (OSError, ValueError):
+            continue
+        outcomes.update(dict.fromkeys(paths, reason))
     return outcomes, retry
+
+
+def _accept_statement(project, cut, rows, commit, guard, client, view, entry):
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    from developaid_monitor_statement_sources import _covers, _family, _family_references
+    need = disk.need
+    need(entry['filename'].lower().endswith('.xlsx'), 'Для автоприёма нужна книга XLSX.')
+    peers = [e for e in view['entries'] if e['family'] == 'ks6'
+             and e.get('contract_id') == entry['contract_id'] and e['status'] != 'already']
+    need(len(peers) == 1, 'Найдено несколько редакций КС-6а. Сверьте книги.')
+    with guard():
+        pass
+    staged = disk.stage(project, view['revision'], [entry['id']], client=client, row_provider=rows)
+    checked, = staged['entries']
+    need(checked['status'] == 'ready', checked.get('reason') or 'Сверьте реквизиты КС-6а.')
+    raw = disk.ns.read_bytes(disk.folder(project)/'bytes'/(entry['sha256']+'.bin'), disk.MAX_FILE)
+    parsed = ledgers.parse_archive(disk.archive_bytes([(entry['filename'], raw)]), 'Проверка.zip')
+    need(len(parsed['ledgers']) == 1 and not parsed.get('unread_files'), 'Сверьте состав листов КС-6а.')
+    book, = parsed['ledgers']
+    sheets = ledgers._read_workbook(entry['filename'], raw)
+    need(len(sheets) == 1, 'Сверьте состав книги КС-6а.')
+    _, cells = sheets[0]
+    # The snapshot is visible from its own day. Never backdate a new archive
+    # or use a file timestamp, filename or contract date as evidence.
+    dates = []
+    for line in cells:
+        need(not any(re.search(r'(?i)\b(?:черновик|аннулирован\w*|отозван\w*|не подписан\w*|не утвержд\w*)\b',
+                               str(v)) for v in line if isinstance(v, str)),
+             'Есть отметка о неподтверждённой редакции КС-6а.')
+    for i, line in enumerate(cells[:book['source']['row']-1], 1):
+        for j, value in enumerate(line):
+            if ledgers._norm(value) in ('дата среза', 'дата снимка', 'дата среза кс-6а'):
+                day = line[j+1] if j+1 < len(line) else None
+                need((i, j) not in cells.formulas and (i, j+1) not in cells.formulas
+                     and (isinstance(day, disk.dt.date) or re.fullmatch(
+                         r'(?:20\d\d-\d\d-\d\d|\d\d[.]\d\d[.]20\d\d)', str(day))),
+                     'Сверьте дату среза КС-6а в шапке.')
+                dates.append(ledgers._day(day))
+    need(dates == [cut], 'Нужна одна явная дата среза КС-6а за сегодня. Прошлые срезы автоматически не меняются.')
+    need(book.get('document_form') == 'cumulative' and book.get('source_complete') is True
+         and not book.get('identity_warnings') and not book.get('unread_rows_count')
+         and not book.get('duplicate_rows_count') and book.get('period_dates_known') is True,
+         'Нужна сверка состава, реквизитов или дат периодов КС-6а.')
+    need(book['contract_date'] <= cut and book.get('period_year') == int(cut[:4]),
+         'Сверьте год ведомости и дату договора.')
+    observed = False
+    for item in book['items']:
+        if item.get('is_group'):
+            continue
+        periods = item.get('periods') or []
+        previous_end = None
+        for period in periods:
+            need(period.get('date_start') and period.get('date_end')
+                 and (not previous_end or previous_end < period['date_start'])
+                 and period['date_start'] <= period['date_end'] <= cut,
+                 'Период КС-6а не закрыт на дату среза.')
+            previous_end = period['date_end']
+        for field, column in (('completed_quantity', 'quantity'), ('completed_amount', 'amount'),
+                              ('material_quantity', 'material_quantity')):
+            total = item.get(field)
+            values = [p.get(column) for p in periods]
+            if column == 'material_quantity' and total is None and all(v is None for v in values):
+                continue
+            need(total is not None and values and all(v is not None and v >= 0 for v in values)
+                 and math.isclose(math.fsum(values), total, rel_tol=1e-12, abs_tol=1e-7),
+                 'Итог КС-6а не подтверждён полностью заполненными периодами.')
+            observed |= total > 0
+    need(observed, 'Сверьте ведомость без положительных объёмов и сумм.')
+    inventory = ledgers.snapshot_inventory(project)
+    need(checked['source_policy'] == {'archive_revision': inventory['revision']},
+         'Изменился состав накопительных. Повторите проверку.')
+    book.update(archive_snapshot_id=cut+'-pending', source_date=cut)
+    def family(ledger):
+        ref, = _family_references([(ledger, [])])
+        return _family(ref, ledger)
+    key = family(book)
+    need(key and contracts._identity(book), 'Не подтверждены реквизиты КС-6а.')
+    for snap in inventory['snapshots']:
+        if snap['removed']:
+            continue
+        saved = ledgers.read_snapshot(project, snap['snapshot_id'])
+        need(saved.get('source_parse_state') != 'original_unavailable',
+             'Исходник предыдущей ведомости недоступен. Сверьте редакцию.')
+        for old in saved['ledgers']:
+            if contracts._identity(old) != contracts._identity(book):
+                continue
+            old = dict(old, archive_snapshot_id=snap['snapshot_id'], source_date=snap['taken_at'])
+            need(snap['taken_at'] < cut and old.get('file_sha256') != entry['sha256']
+                 and family(old) == key and _covers(book, old),
+                 'Редакция КС-6а расходится с сохранённой ведомостью. Сверьте периоды и объёмы.')
+    with guard():
+        result = disk.apply_checked(project, staged['stage_token'], taken_at=cut,
+                                    row_provider=rows, book_commit=commit)
+    outcome, = result['entries']
+    return {'imported': 'Загружен', 'already': 'Уже в карточке'}.get(
+        outcome['status'], outcome.get('reason') or 'Сверьте КС-6а.')

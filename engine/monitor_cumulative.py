@@ -1846,7 +1846,8 @@ def _start_monitor_disk_weekly():
         return
     import developaid_contract_disk_weekly as weekly
     weekly.start_worker(epoch=_monitor_disk_weekly_epoch, ready=_monitor_disk_weekly_ready,
-                        intake=(_monitor_contract_disk_rows, _monitor_contract_disk_document_commit))
+                        intake=(_monitor_contract_disk_rows, _monitor_contract_disk_document_commit,
+                                _monitor_contract_disk_book_commit))
 
 
 @app.on_event('shutdown')

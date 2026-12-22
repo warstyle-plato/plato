@@ -267,3 +267,82 @@ def test_existing_signed_legal_pdf_opt_in_rechecks_legacy_delta_once(monkeypatch
     assert client.downloads == [second, first]
     assert weekly.run_due(now=now+weekly.INTERVAL, **worker) == {'checked': 1}
     assert len(client.downloads) == 2 and len(files._all_records(files._folders(project, row['id']))) == 2
+
+
+def test_baseline_pdf_enters_reopened_card_once(monkeypatch, tmp_path):
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    row = dict(ROW, contract='88-ТСТ', contract_date='2026-02-01', customer=CUSTOMER, contractor=CONTRACTOR)
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = 1800000000
+    path = '/Юрист/Подрядчик Учебный/88-ТСТ/ДС.pdf'
+    client = Client({path: stamped(native_legal_pdf('agreement'))})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(lambda *args: [row], None))
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start)
+    assert weekly.run_due(now=start+weekly.INTERVAL, **worker) == {'checked': 1}
+    assert not files._all_records(files._folders(project, row['id']))
+    cfg = weekly.view(project, epoch=epoch)
+    now = start+2*weekly.INTERVAL
+    weekly.configure(project, URL, True, cfg['config_revision'], epoch=epoch, now=now, include_existing=True)
+    for when in (now, now+weekly.INTERVAL):
+        assert weekly.run_due(now=when, **worker) == {'checked': 1}
+        cut = dt.datetime.fromtimestamp(when, dt.timezone.utc).date().isoformat()
+        doc, = files.listing(project, row['id'], cut)['documents']
+        assert doc['sha256'] == disk.hashlib.sha256(client.files[path]).hexdigest()
+    assert client.downloads == [path]
+
+
+def test_weekly_dated_book_and_conflicting_revision(monkeypatch, tmp_path):
+    import io
+    import openpyxl
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    from test_contract_disk_source import ks
+
+    def edition(day, amount):
+        workbook = openpyxl.load_workbook(io.BytesIO(ks()))
+        sheet = workbook.active
+        sheet['E2'], sheet['F2'] = 'Дата среза', day
+        sheet['I9'], sheet['O9'] = amount, amount+200
+        stream = io.BytesIO()
+        workbook.save(stream)
+        return stream.getvalue()
+
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    raw = edition('2026-03-16', 200)
+    book, = ledgers.parse_archive(disk.archive_bytes([('KS.xlsx', raw)]), 'test.zip')['ledgers']
+    row = dict(ROW, **{k: book[k] for k in ('contractor', 'customer', 'contract', 'contract_date')})
+    monkeypatch.setattr(contracts, 'build', lambda *args, **kw: {'rows': [row]})
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = int(dt.datetime(2026, 3, 2, tzinfo=dt.timezone.utc).timestamp())
+    path = '/Сметчик/'+row['contractor']+'/'+row['contract']+'/КС-6а/KS.xlsx'
+    client = Client({path: ks()})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(
+        main.core._monitor_contract_disk_rows, main.core._monitor_contract_disk_document_commit,
+        main.core._monitor_contract_disk_book_commit))
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start)
+
+    def run(n):
+        assert weekly.run_due(now=start+n*weekly.INTERVAL, **worker) == {'checked': 1}
+        return [v.get('intake') for v in weekly.view(project, epoch=epoch)['pending'] if v['current']]
+
+    run(1)
+    client.files[path] = raw
+    assert run(2) == ['Загружен']
+    saved, = ledgers.list_snapshots(project)
+    assert saved['taken_at'] == '2026-03-16'
+    assert ledgers.read_snapshot(project, saved['snapshot_id'])['ledgers'][0]['file_sha256'] == book['file_sha256']
+    run(3)
+    client.files[path] = edition('2026-03-30', 190)
+    assert 'расходится' in run(4)[0]
+    assert ledgers.list_snapshots(project) == [saved]
+    client.files[path] = edition('2026-03-16', 200)
+    run(5)
+    client.files[path] = edition('2026-05-01', 210)
+    assert 'дат' in run(6)[0]
+    client.files[path] = ks()
+    assert 'дат' in run(7)[0]
+    assert ledgers.list_snapshots(project) == [saved]
