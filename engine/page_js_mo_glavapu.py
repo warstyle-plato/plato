@@ -1182,7 +1182,7 @@ const TERRITORY_INPUT_KEYS=[
  'purchase_price_mln',
  'site_area_ha','site_density_sqm_per_ha','land_rights_cost_mln','social_compensation_mln',
  // Соглашение о Ксу* заключают на конкретный участок.
- 'mo_vri_compensation_mln','_mo_vri_event',
+ 'mo_vri_compensation_mln',
  'kindergarten_places','school_places','clinic_capacity',
  'social_dou_gba_sqm','social_school_gba_sqm','social_clinic_gba_sqm',
  // Метры и места отдельно стоящих объектов — из реестра движка

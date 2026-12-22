@@ -18,3 +18,7 @@ def test_replacing_the_project_does_not_apply_a_hypothetical_fee(served, monkeyp
             assert state["event"] == result["vri"]["event"]["status"]
             assert "не установлена" in state["note"]
             assert "стоимость смены ВРИ применены" not in state["status"]
+        assert page.evaluate("""()=>{
+          resetTerritoryData();
+          return !('_mo_vri_event' in inputs)&&!territoryCleared.includes('_mo_vri_event');
+        }""")
