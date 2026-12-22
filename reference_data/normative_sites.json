@@ -2558,5 +2558,16 @@
   "developaid_management_report.py:f04022efe3cf5528b351:1": "technical",
   "developaid_management_report.py:32e0b067e974affb3e12:1": "technical",
   "developaid_management_report.py:31d5381fe66b978d8988:1": "technical",
-  "developaid_management_report.py:96ea6f2f6d3355ea5ae8:1": "technical"
+  "developaid_management_report.py:96ea6f2f6d3355ea5ae8:1": "technical",
+  "engine/report_pdf.py:1aaa562c46feb4d15b5e:1": "technical",
+  "engine/report_pdf.py:31e968dd551f40f89c5d:1": "technical",
+  "engine/report_pdf.py:6814af26cbf5bd2c3988:1": "technical",
+  "engine/report_pdf.py:9dbc7b8fcbf5e5307c90:1": "technical",
+  "engine/report_pdf.py:53b1ab7a9a94ca2a4124:1": "technical",
+  "engine/report_pdf.py:9f29cea4bee9d1752a23:1": "technical",
+  "engine/report_pdf.py:0843e277ec815c25a45a:1": "technical",
+  "engine/report_pdf.py:1bdf62aad9e7293478d7:1": "technical",
+  "engine/report_pdf.py:471f384cfe80257ed3f3:1": "technical",
+  "engine/report_pdf.py:8dcb8aa12b1e1cd369a9:1": "technical",
+  "engine/report_pdf.py:c91cc4159c00ce56b925:1": "technical"
 }

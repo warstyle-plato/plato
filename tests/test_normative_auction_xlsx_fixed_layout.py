@@ -50,10 +50,14 @@ def _nodes(raw):
     assert len(owners) == 1
     owner = owners[0]
     branch = next(n for n in owner.body if isinstance(n, ast.If) and ast.unparse(n.test) == "kind == 'krt'")
-    fill = next(n for n in owner.body if isinstance(n, ast.FunctionDef) and n.name == "fill_sheet")
+    fills = [n for n in owner.body if isinstance(n, ast.FunctionDef) and n.name == "fill_sheet"]
+    assert len(fills) == 1
+    fill = fills[0]
     def assign(target):
-        return next(n for n in fill.body if isinstance(n, ast.Assign)
-                    and any(ast.unparse(t) == target for t in n.targets))
+        found = [n for n in fill.body if isinstance(n, ast.Assign)
+                 and any(ast.unparse(t) == target for t in n.targets)]
+        assert len(found) == 1
+        return found[0]
     width = next(n for n in fill.body if isinstance(n, ast.For) and isinstance(n.iter, ast.Call)
                  and isinstance(n.iter.func, ast.Name) and n.iter.func.id == "enumerate"
                  and n.iter.args and ast.unparse(n.iter.args[0]) == "sheet_columns")
@@ -112,9 +116,65 @@ def _semantic_checks(owner, fill, consumers):
     assert ast.unparse(add.value) == "ws.add_table(table)"
 
 
+def _joined_layout_refs(consumers, contexts):
+    auto=consumers["autofilter"].value
+    make=contexts["table-range"].value
+    refs=[k.value for k in make.keywords if k.arg=="ref"]
+    assert len(refs)==1
+    return (("autofilter",auto),("table-range",refs[0]))
+
+
+def _lexical_columns(raw, consumers, contexts):
+    """Two exact layout fragments: source UTF8 columns, not parser guesses.
+
+    Python3.11 gives a Constant its whole JoinedStr span. Python3.12 gives
+    this first literal fragment its own span. Require either coherent schema;
+    preserve every non-fragment column and all actual AST values/types.
+    """
+    lines=raw.splitlines()
+    columns={}
+    for role,joined in _joined_layout_refs(consumers,contexts):
+        assert type(joined) is ast.JoinedStr and len(joined.values)==3
+        literal=joined.values[0]
+        assert type(literal) is ast.Constant and type(literal.value) is str and literal.value=="A1:"
+        assert all(type(n) is ast.FormattedValue for n in joined.values[1:])
+        assert joined.lineno==joined.end_lineno
+        source=lines[joined.lineno-1][joined.col_offset:joined.end_col_offset]
+        assert source.startswith(b'f"A1:{') and source.endswith(b'"')
+        start=joined.col_offset+len(b'f"')
+        end=start+len(literal.value.encode("utf-8"))
+        assert lines[joined.lineno-1][start:end]==literal.value.encode("utf-8")
+        fragment=(joined.lineno,start,joined.lineno,end)
+        whole=(joined.lineno,joined.col_offset,joined.end_lineno,joined.end_col_offset)
+        actual=(literal.lineno,literal.col_offset,literal.end_lineno,literal.end_col_offset)
+        assert actual in (fragment,whole),(role,actual,fragment,whole)
+        assert len(source)==joined.end_col_offset-joined.col_offset
+        cursor=end
+        for wrapper in joined.values[1:]:
+            value=wrapper.value
+            assert wrapper.conversion==-1 and wrapper.format_spec is None
+            assert value.lineno==value.end_lineno==joined.lineno
+            left,right=value.col_offset-1,value.end_col_offset+1
+            assert left==cursor and lines[joined.lineno-1][left:left+1]==b"{"
+            assert lines[joined.lineno-1][right-1:right]==b"}"
+            expected=whole if actual==whole else (joined.lineno,left,joined.lineno,right)
+            observed=(wrapper.lineno,wrapper.col_offset,wrapper.end_lineno,wrapper.end_col_offset)
+            assert observed==expected,(role,observed,expected)
+            cursor=right
+        assert cursor==joined.end_col_offset-1
+        columns[id(literal)]=start
+    assert len(columns)==2
+    return columns
+
+
+def _literal_column(node, lexical):
+    return lexical.get(id(node),node.col_offset)
+
+
 def _facts(raw):
     owner, branch, fill, consumers, contexts = _nodes(raw)
     _semantic_checks(owner, fill, consumers)
+    lexical = _lexical_columns(raw, consumers, contexts)
     byline = {line: key for key, line in candidates(PATH, raw)}
     rows = []
     for name, count in (("columns", 24), ("obligation_columns", 14)):
@@ -128,7 +188,7 @@ def _facts(raw):
             assert type(key) is str and type(label) is str and type(value) in (int, float)
             role = "width:" + name + ":" + str(index) + ":" + key
             rows.append(dict(id=byline[item.lineno], owner="_xlsx", kind="xlsx-column-width", role=role,
-                             value=value, literals_on_line=[[type(n.value).__name__, n.value, n.col_offset]
+                             value=value, literals_on_line=[[type(n.value).__name__, n.value, _literal_column(n, lexical)]
                                                           for n in _constants(item)],
                              fingerprint=_sha(json.dumps({"owner": "_xlsx", "role": role, "tuple": _dump(item),
                                                           "consumer": _fp(consumers["width"])},
@@ -141,7 +201,7 @@ def _facts(raw):
         role = "layout:" + name
         rows.append(dict(id=byline[node.lineno], owner="_xlsx.fill_sheet", kind="xlsx-layout", role=role,
                          value=[n.value for n in selected],
-                         literals_on_line=[[type(n.value).__name__, n.value, n.col_offset]
+                         literals_on_line=[[type(n.value).__name__, n.value, _literal_column(n, lexical)]
                                            for n in _constants(node, node.lineno)],
                          fingerprint=_sha(json.dumps({"role": role, "ast": _dump(node),
                                                       "literals": [(type(n.value).__name__, n.value) for n in selected]},
@@ -178,11 +238,16 @@ def _validate(raw, review, bindings):
     assert [_fp(n) for n in calls] == [n["ast_sha256"] for n in review["semantic_consumers"]["width"]["callers"]]
     assert len(review["noncandidate_context"]) == 3
     byline = {line: key for key, line in candidates(PATH, raw)}
+    lexical = _lexical_columns(raw, consumers, contexts)
+    lines = raw.decode().splitlines()
     for context in review["noncandidate_context"]:
         node = contexts[context["ref"]]
         assert _fp(node) == context["fingerprint"] and context["scanner_candidate_id"] is None
         digit = [n for n in _constants(node) if isinstance(n.value, str) and re.search(r"\d", n.value)]
         assert len(digit) == 1 and digit[0].value == context["value"]
+        assert type(digit[0].value).__name__ == context["literal"]["kind"]
+        assert _literal_column(digit[0], lexical) == context["literal"]["column_utf8"]
+        assert lines[digit[0].lineno-1].strip() == context["source_line"]
         assert digit[0].lineno not in byline
     seen = {key for key, _ in candidates(PATH, raw)}
     assert all(key in seen for key in bindings if key.startswith(PATH + ":"))
@@ -433,3 +498,77 @@ def test_all_38_business_positions_are_preserved_for_two_synthetic_rows(scenario
         assert rows == before
     finally:
         book.close()
+
+
+def _set_layout_schema_for_test(joined, schema):
+    whole=(joined.lineno,joined.col_offset,joined.end_lineno,joined.end_col_offset)
+    start=joined.col_offset+len(b'f"')
+    spans=[(joined.lineno,start,joined.lineno,start+len(joined.values[0].value.encode()))]
+    spans += [(joined.lineno,n.value.col_offset-1,joined.lineno,n.value.end_col_offset+1) for n in joined.values[1:]]
+    for value,fragment in zip(joined.values,spans):
+        value.lineno,value.col_offset,value.end_lineno,value.end_col_offset=whole if schema=="whole-token" else fragment
+
+
+@pytest.mark.parametrize("schema",["fragment","whole-token"])
+def test_source_lexical_anchors_accept_exact_local312_and_observed311_locations(schema, monkeypatch):
+    original=_nodes
+    def parse(raw):
+        result=original(raw)
+        for role,joined in _joined_layout_refs(result[3],result[4]):
+            _set_layout_schema_for_test(joined,schema)
+        return result
+    monkeypatch.setitem(globals(),"_nodes",parse)
+    _validate((ROOT/PATH).read_bytes(),REVIEW,BINDINGS)
+
+
+@pytest.mark.parametrize("mutation",["value","type","fragment-shape","offset","hybrid","line","wrapper-offset","wrapper-hybrid","expression-offset"])
+def test_fragment_anchor_rejects_wrong_value_type_fragment_and_arbitrary_positions(mutation):
+    raw=(ROOT/PATH).read_bytes();result=_nodes(raw)
+    joined=result[3]["autofilter"].value
+    _set_layout_schema_for_test(joined,"fragment")
+    literal=joined.values[0]
+    if mutation=="value": literal.value="B1:"
+    elif mutation=="type": literal.value=1
+    elif mutation=="fragment-shape": joined.values.append(ast.Constant(value=""))
+    elif mutation=="offset": literal.col_offset+=1
+    elif mutation=="hybrid": literal.col_offset=joined.col_offset
+    elif mutation=="wrapper-offset": joined.values[1].col_offset+=1
+    elif mutation=="wrapper-hybrid":
+        joined.values[1].lineno,joined.values[1].col_offset=joined.lineno,joined.col_offset
+        joined.values[1].end_lineno,joined.values[1].end_col_offset=joined.end_lineno,joined.end_col_offset
+    elif mutation=="expression-offset": joined.values[1].value.col_offset+=1
+    else: literal.end_lineno+=1
+    with pytest.raises(AssertionError): _lexical_columns(raw,result[3],result[4])
+
+
+def test_plain_literal_columns_are_still_exact_and_not_fstring_normalized(monkeypatch):
+    original=_nodes
+    def parse(raw):
+        result=original(raw)
+        columns=next(n for n in result[1].body if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id=="columns")
+        columns.value.elts[0].elts[2].col_offset+=1
+        return result
+    monkeypatch.setitem(globals(),"_nodes",parse)
+    with pytest.raises(AssertionError): _validate((ROOT/PATH).read_bytes(),REVIEW,BINDINGS)
+
+
+@pytest.mark.parametrize("mutation",["duplicate","move-before-writes","wrong-owner"])
+def test_actual_fstring_carrier_must_stay_unique_and_in_its_real_consumer(mutation):
+    raw=(ROOT/PATH).read_bytes()
+    line=b'        ws.auto_filter.ref = f"A1:{last_column}{max(1, ws.max_row)}"\n'
+    assert raw.count(line)==1
+    if mutation=="duplicate": changed=raw.replace(line,line+line,1)
+    elif mutation=="move-before-writes":
+        changed=raw.replace(line,b"",1).replace(b'        for source_row in rows[:2000]:',line+b'        for source_row in rows[:2000]:',1)
+    else:
+        changed=raw.replace(b'def _xlsx(',b'def _unreviewed_owner():\n'+line+b'\n\ndef _xlsx(',1)
+    assert changed!=raw
+    with pytest.raises((AssertionError,KeyError,StopIteration,IndexError)):
+        _validate(changed,_bookkeeping(changed,REVIEW),BINDINGS)
+
+
+def test_lexical_coordinate_check_never_mutates_the_parser_ast():
+    raw=(ROOT/PATH).read_bytes();result=_nodes(raw)
+    before=[ast.dump(n,include_attributes=True) for role,n in _joined_layout_refs(result[3],result[4])]
+    _lexical_columns(raw,result[3],result[4])
+    assert before==[ast.dump(n,include_attributes=True) for role,n in _joined_layout_refs(result[3],result[4])]
