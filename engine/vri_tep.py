@@ -280,6 +280,9 @@ def vri_tep_quick(region: str, query: str,
         permanent = float(parking_row.get("permanent_spaces") or 0)
         temporary = float(parking_row.get("temporary_spaces") or 0)
         th = lambda v, d=3: fmt(v / 1000.0, d)
+        # Preserve the three-decimal calculator format for ordinary fees;
+        # use six where a compensated scenario has real additional precision.
+        vri_decimals = 6 if vri_mln is not None and round(vri_mln, 6) != round(vri_mln, 3) else 3
         values = {
             "1": fmt(area, 4),
             "2": fmt(density / 1000.0, 2),
@@ -325,8 +328,8 @@ def vri_tep_quick(region: str, query: str,
             "42": fmt(permanent + temporary, 0),
             "42.1": fmt(permanent, 0),
             "42.2": fmt(temporary, 0),
-            "#Расчёт стоимости смены ВРИ:": fmt(vri_mln, 6),
-            "44": fmt(vri_mln, 6),
+            "#Расчёт стоимости смены ВРИ:": fmt(vri_mln, vri_decimals),
+            "44": fmt(vri_mln, vri_decimals),
             "57": fmt(float(green.get("quarter_sqm") or 0) / 10000.0, 4),
             "60": fmt(float(green.get("public_ha") or 0), 4),
         }

@@ -169,3 +169,13 @@ def test_switch_region_clears_conditional_fee_after_reduction_and_keeps_manual()
             "normalizeMoVriRegion(); console.log(JSON.stringify({fee:inputs.land_rights_cost_mln,hasComp:'mo_vri_compensation_mln' in inputs,hasEvent:'_mo_vri_event' in inputs}));")
         state = json.loads(shown)
         assert state == {"fee": 123 if manual else None, "hasComp": False, "hasEvent": False}
+
+
+def test_quick_xlsx_keeps_real_six_decimal_precision_for_compensation(monkeypatch):
+    answer = site(monkeypatch, MYT, compensation=100000000)
+    fee = answer["inputs"]["land_rights_cost_mln"]
+    assert round(fee, 3) != round(fee, 6)
+    monkeypatch.setattr(core, "mo_calculate", lambda request: answer)
+    quick = core.vri_tep_quick("mo", MYT)
+    parsed = core.parse_glavapu_xlsx(quick["file"], quick["filename"])
+    assert parsed["mappings"]["inputs"]["land_rights_cost_mln"] == pytest.approx(fee, abs=1e-8, rel=0)
