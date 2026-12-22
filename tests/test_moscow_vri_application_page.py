@@ -26,3 +26,13 @@ def test_physical_page(served,monkeypatch):
               return [note,inputs.land_rights_cost_mln,projectRegion().region,inputs._field_origin?.['inputs.land_rights_cost_mln']?.source, inputs._glavapu_import?.source?.application_date];
             }""", [dict(ANALYSIS,recognized=[CAD]),day])
             assert day in status[0] and status[1:]==[fee,'msk','developaid',day]
+
+        rejected = p.evaluate("""async ()=>{
+            const base=inputs._glavapu_import.normalized;
+            base.price_k1=1.8964;
+            base.change_vri_mln*=1.8964/1.9775;
+            await recalcFromTep();
+            return [document.getElementById('tepDerivedNote').textContent,inputs.land_rights_cost_mln];
+        }""")
+        assert "k1 в базе" in rejected[0] and "ГлавАПУ" not in rejected[0]
+        assert rejected[1] == 872.448

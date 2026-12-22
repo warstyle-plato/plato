@@ -382,7 +382,7 @@ def test_the_rate_is_cross_checked_against_the_city_formula():
     assert "ставка ВРИ против формулы города" in names
     check = next(c for c in out["self_check"]["checked"]
                  if c["name"] == "ставка ВРИ против формулы города")
-    assert check["drift_pct"] < 5.0
+    assert check["drift_pct"] < 2.0
     assert out["self_check"]["mismatch"] == []
     # Испорченная база — плата вдвое выше при тех же коэффициентах — не проходит.
     broken = core.recalculate_from_glavapu_baseline(

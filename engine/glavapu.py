@@ -2305,6 +2305,7 @@ def import_cadastral_tep(req: CadastralTepRequest) -> dict[str, Any]:
         ["Административный округ", territory.get("administrative_district") or ""],
         ["Кадастровый квартал", territory.get("cadastral_quarter") or ""],
         ["Коэффициент аренды", coefficients.get("rent")],
+        ["Базовая стоимость МКД", coefficients.get("base_cost_zh_high")],
         ["Коэффициент МПТ", coefficients.get("mpt_location")],
         # К1 и К2 приобъектной парковки приходят тем же ответом, что аренда и
         # УПКС, — и до полей не доезжали: расчёт нежилой парковки отказывался
@@ -2326,10 +2327,12 @@ def import_cadastral_tep(req: CadastralTepRequest) -> dict[str, Any]:
         result = parse_glavapu_xlsx(workbook, filename)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Не удалось перенести ТЭП из калькулятора: {exc}") from exc
+    scenario_day = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+    result["normalized"].update(vri_basis_date=scenario_day, vri_date_source="calculator_scenario")
     result["source"].update({
         "format": "Калькулятор ТЭП ГлавАПУ — автоматическое получение",
         "scenario": True,
-        "date_label": "Сценарий без даты обращения · " + datetime.now(timezone(timedelta(hours=3))).date().isoformat(),
+        "date_label": "Сценарий без даты обращения · " + scenario_day,
         "cadastral_numbers": numbers,
         "calculated_at": date.today().isoformat(),
         "calculator_url": analysis.get("calculator_url") or "https://genplan.tech/calc/",

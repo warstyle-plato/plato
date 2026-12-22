@@ -1222,25 +1222,51 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
         self_check["mismatch"].append(line)
         self_check["mismatch_by_scope"][scope].append(line)
 
-    # Ставка, снятая с базы, обязана сходиться с формулой города: та же плата
-    # считается как k1 × СПП × коэффициент аренды × базовая /
-    # делитель. Есть коэффициент и базовая — считаем и сверяем; расходится
-    # больше чем на 5% (индексация квартала) — это не ставка, а ошибка чтения
-    # выгрузки, и пропорция на ней даст уверенно неверные деньги.
+    # Ставка из суммы не служит эталоном самой себе. Ценовой индекс берём
+    # из редакции на дату базы, а указанный в книге проверяем отдельно.
+    stamp = baseline.get("application_date") or baseline.get("vri_basis_date")
+    source = baseline.get("vri_date_source")
+    expected = _VRI_LEGACY_BASE
+    edition = None
+    problems = []
+    if stamp:
+        try:
+            edition = moscow_price_index(str(stamp))
+        except (HTTPException, ValueError):
+            problems.append(f"нет подтверждённой редакции k1 на {stamp}")
+        else:
+            expected = edition["value"]
+            if source == "replay" and "legacy_index" in edition:
+                expected = round(edition["legacy_base"] * edition["legacy_index"], 12)
+    elif source in ("developaid", "replay", "calculator_scenario", "xlsx_created"):
+        problems.append("нет даты для проверки k1")
+    if not stamp and vri_rate > 0:
+        warnings.append("Дата базы неизвестна. Сверка со старой моделью не подтверждает редакцию k1.")
+    raw = baseline.get("price_k1")
+    if raw is not None:
+        try:
+            stated = float(str(raw).strip().replace(",", "."))
+        except ValueError:
+            stated = None
+        if stated != expected:
+            problems.append(f"k1 в базе {raw}, ожидается {expected}")
     base_rent = num(baseline, "rent_coefficient")
-    if vri_rate > 0 and base_rent > 0 and base_mkd > 0:
-        formula_rate = (num(baseline, "price_k1") or _VRI_LEGACY_BASE) * base_rent * base_mkd / _VRI_RIGHT_DIVISOR["ownership"] / 1e6
+    check_cost = base_mkd or num(baseline, "vri_base_cost_rub")
+    checked_rate = vri_rate > 0 and base_rent > 0 and check_cost > 0
+    if checked_rate:
+        formula_rate = expected * base_rent * check_cost / _VRI_RIGHT_DIVISOR["ownership"] / 1e6
         drift = abs(vri_rate - formula_rate) / formula_rate
         self_check["checked"].append({
-            "name": "ставка ВРИ против формулы города",
+            "name": "ставка ВРИ против формулы города", "scope": "vri",
             "baseline": round(vri_rate, 6), "recalculated": round(formula_rate, 6),
-            "drift_pct": round(drift * 100, 2)})
-        if drift > 0.05:
-            line = (f"ставка ВРИ {vri_rate:.6f} млн/м² расходится с формулой города "
-                    f"{formula_rate:.6f} на {drift*100:.1f}% — так индексация не дрейфует, "
-                    f"похоже на ошибку чтения выгрузки")
-            self_check["mismatch"].append(line)
-            self_check["mismatch_by_scope"]["vri"].append(line)
+            "expected_k1": expected, "basis_date": stamp, "drift_pct": round(drift * 100, 2)})
+        if drift > 0.02:
+            problems.append(f"ставка ВРИ {vri_rate:.6f} млн/м² расходится с формулой города "
+                            f"{formula_rate:.6f} на {drift*100:.1f}%")
+    self_check["vri_status"] = ("mismatch" if problems else "matched" if checked_rate and edition
+                                and source != "replay" else "unverified")
+    self_check["mismatch"].extend(problems)
+    self_check["mismatch_by_scope"]["vri"].extend(problems)
 
     # Соцполовина сверяется с допуском округления норматива: площадь квартир
     # выгрузка печатает целыми метрами (±0,5 м²), а места — ⌈норма × жители /
