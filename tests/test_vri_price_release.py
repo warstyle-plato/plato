@@ -107,3 +107,44 @@ def test_mishina_full_precision_from_live_analysis():
     result = core.parse_glavapu_xlsx(book["file"], book["filename"])
     assert result["normalized"]["change_vri_mln"] == 1321.746
     assert result["mappings"]["inputs"]["land_rights_cost_mln"] == 1321.746
+
+
+def test_old_core_cannot_restore_the_old_factor(monkeypatch):
+    monkeypatch.setattr(core, "_core_api_url", lambda *a: "https://test.invalid")
+    monkeypatch.setattr(core, "_core_post", lambda *a: {
+        "source": {"fallback": True}, "normalized": {"change_vri_mln": 851.309}})
+    monkeypatch.setattr(core, "_GLAVAPU_TEP_CACHE", {})
+    monkeypatch.setattr(core, "_glavapu_headless_available", lambda: False)
+    monkeypatch.setattr(core, "land_restrictions", lambda *a: {"area_ha": .5808, "restrict_ha": 0})
+    monkeypatch.setattr(core, "_cadastral_analysis_for", lambda *a: ANALYSIS)
+    answer = core.cadastral_tep_server(core.CadastralAnalysisRequest(cadastral_numbers=CAD))
+    assert answer["source"]["scenario"]
+    assert answer["normalized"]["change_vri_mln"] == 872.448
+
+
+@pytest.mark.parametrize("day,amount,net", [
+    ("2026-10-28", 851.315, 821315000), ("2026-10-29", 872.448, 842448000)])
+def test_project_and_phases_deduct_the_same_offset_once(day, amount, net):
+    import io
+    from openpyxl import load_workbook
+    from xlsx_eval import Evaluator
+    from tests.test_vri_phase_offset_once import project, phasing
+
+    b = core.vri_tep_quick("msk", CAD, analysis=ANALYSIS, application_date=day)
+    mapping = core.parse_glavapu_xlsx(b["file"], b["filename"])["mappings"]
+    inputs, tep = project(vri_region="msk", mo_vri_compensation_mln=0, vri_relief_mode="none",
+                          vri_obligation_date=day)
+    inputs.update(mapping["inputs"])
+    tep.update(mapping["tep"])
+    inputs["vri_transfer_offset_mln"] = 30
+    master = core.calculate(core.CalcRequest(inputs=inputs, tep=tep, rates=[]))
+    phases = core.calculate_phased(core.PhasedCalcRequest(
+        inputs=inputs, tep=tep, rates=[], phasing=phasing([40, 60])))
+    assert master["capex"]["land_rights"] == pytest.approx(net, abs=.01)
+    assert phases["consolidated"]["vri"]["totals"]["principal"] == pytest.approx(net, abs=.02)
+    file, _, _ = core.build_project_workbook(inputs, tep, [], None, project_name="Гродненская")
+    book = load_workbook(io.BytesIO(file))
+    try:
+        assert float(Evaluator(book).cell("Параметры модели", "B16")) == pytest.approx(amount, abs=1e-7)
+    finally:
+        book.close()

@@ -240,6 +240,12 @@ async function applyOtherRegion(){
 // устаревшего запуска не имеет права трогать интерфейс и данные. Повторный
 // клик при живом запросе игнорируется целиком.
 let tepRunSequence=0;
+function invalidateVriDatePreview(){
+ ++tepRunSequence;
+ glavapuImport=null;
+ document.getElementById('glavapuPreview').style.display='none';
+ document.getElementById('cadastralStatus').textContent='Дата изменилась. Получите ТЭП заново.';
+}
 function tepRunLog(runId,stage,detail){
  try{
   const client=isTelegramWebApp()?'telegram':'site';

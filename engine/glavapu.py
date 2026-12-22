@@ -1999,8 +1999,13 @@ def cadastral_tep_server(req: CadastralAnalysisRequest) -> dict[str, Any]:
             )
             logging.info("tep-server rid=%s ядро ответило за %.1f с",
                          req.request_id or "-", time.monotonic() - request_started)
-            if application_date and (forwarded.get("source") or {}).get("application_date") != application_date:
+            proof = forwarded.get("source") or {}
+            if application_date and proof.get("application_date") != application_date:
                 raise ValueError("Ядро не подтвердило дату обращения")
+            if proof.get("fallback"):
+                edition = moscow_price_index(application_date)
+                if (forwarded.get("normalized") or {}).get("price_k1") != edition["value"]:
+                    raise ValueError("Ядро не подтвердило действующий k1")
             return forwarded
         except Exception as exc:
             # Ядро не ответило — считаем здесь формулами, как раньше.
