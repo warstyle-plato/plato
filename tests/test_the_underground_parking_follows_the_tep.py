@@ -63,6 +63,10 @@ READ = """()=>{
   reference.scrollIntoView({block:'center'});
   const inputStyle=getComputedStyle(reference),inputRect=reference.getBoundingClientRect();
   const inputNote=reference.innerText;
+  const fieldHint=document.getElementById('f_underground_manual_spaces').closest('.field').querySelector('.unit');
+  const hintStyle=getComputedStyle(fieldHint),hintRect=fieldHint.getBoundingClientRect();
+  const hintText=fieldHint.innerText;
+  const hintVisible=hintStyle.display!=='none'&&hintStyle.visibility==='visible'&&hintRect.width>0&&hintRect.height>0;
   const inputVisible=section.open&&inputStyle.display!=='none'&&inputStyle.visibility==='visible'&&inputRect.width>0&&inputRect.height>0;
   const provisionText=parkingProvisionText();
   openTab('tep');
@@ -83,6 +87,7 @@ READ = """()=>{
   byHand: parkingByHand(PROJECT_PARKING_KEY),
   byNorm: parkingByNorm(PROJECT_PARKING_KEY),
   note: inputNote, inputVisible: inputVisible, provisionText: provisionText,
+  fieldHint: hintText, fieldHintVisible: hintVisible,
   field: Number((document.getElementById('f_underground_manual_spaces')||{}).value||0),
   ownership: badge?badge.innerText:'',
   ownershipVisible: !!(badge&&style.display!=='none'&&style.visibility==='visible'&&rect.width>0&&rect.height>0),
@@ -302,6 +307,11 @@ def test_the_row_says_whose_number_it_is(seen):
         _assert_input_reference(seen[key], manual=True)
         assert "правка ТЭП вернёт автоматический расчёт" in seen[key]["ownership"]
         assert "правка ТЭП вернёт норматив" not in seen[key]["ownership"]
+    full_hint = ('шт. Число берётся из расчёта ТЭП. Его можно поменять, и площадь пересчитается сама. '
+                 'Если потом поменять ТЭП, вернётся расчётное число.')
+    for key in ("opened", "typed", "restored", "known_city", "unknown_auto", "unknown_manual"):
+        assert seen[key]["fieldHintVisible"]
+        assert seen[key]["fieldHint"] == full_hint
 
 
 def test_unknown_method_stays_explicit_in_both_visible_inputs_and_manual_row(seen):

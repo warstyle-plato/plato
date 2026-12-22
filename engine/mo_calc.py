@@ -445,7 +445,7 @@ def _mo_public_component_area(social: dict[str, Any], component_id: str) -> floa
     if len(values) != 1:
         return None
     value, = values
-    return float(value) if type(value) in (int, float) and math.isfinite(value) else None
+    return float(value) if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
 
 
 def mo_social_program(apartments_sqm: float, norms: dict[str, float] | None = None) -> dict[str, Any]:

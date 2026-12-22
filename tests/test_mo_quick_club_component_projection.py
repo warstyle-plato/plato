@@ -142,6 +142,56 @@ def test_only_one_explicit_city_services_total_can_replace_the_missing_marker(ac
     assert row[3] == expected
 
 
+def _consumer_rows(payload, monkeypatch):
+    monkeypatch.setattr(core, "mo_calculate", lambda request: payload)
+    quick = core.vri_tep_quick("mo", "", site_area_ha=1, density_sqm_per_ha=28000)
+    book = openpyxl.load_workbook(io.BytesIO(quick["file"]), read_only=True, data_only=False)
+    rows = {str(row[0]): row for row in book["ТЭП"].iter_rows(values_only=True) if row and row[0] is not None}
+    book.close()
+    return rows
+
+
+@pytest.mark.parametrize("kind", ["club", "municipal"])
+@pytest.mark.parametrize("value,expected", [
+    (0, "0,000"), (None, "—"), (False, "—"), (True, "—"),
+    (float("nan"), "—"), (float("inf"), "—"), ("not-an-area", "—"), (-1.0, "—"),
+])
+def test_invalid_component_reaches_the_actual_workbook_marker(actual_cases, monkeypatch, kind, value, expected):
+    payload = copy.deepcopy(actual_cases[0][0])
+    parts = payload["social"]["public_premises"]
+    if kind == "club":
+        next(part for part in parts if part.get("component_id") == core.MO_CLUB_COMPONENT_ID)["gba_sqm"] = value
+        code = "40"
+    else:
+        payload["social"]["public_premises"] = [part for part in parts if part["label"] != "Городские службы"] + [
+            {"label": "Городские службы", "gba_sqm": value}]
+        code = "41"
+    assert _consumer_rows(payload, monkeypatch)[code][3] == expected
+
+
+@pytest.mark.parametrize("kind", ["club", "municipal"])
+@pytest.mark.parametrize("value", ["not-an-area", -1.0])
+def test_legacy_tuple_invalid_components_use_the_same_marker(actual_cases, monkeypatch, kind, value):
+    payload = copy.deepcopy(actual_cases[0][0])
+    parts = [(part["label"], part["gba_sqm"]) for part in payload["social"]["public_premises"]]
+    label = "Учреждения клубного типа" if kind == "club" else "Городские службы"
+    payload["social"]["public_premises"] = [(name, area) for name, area in parts if name != label] + [(label, value)]
+    assert _consumer_rows(payload, monkeypatch)["40" if kind == "club" else "41"][3] == "—"
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_unchanged_rows_37_to_39_keep_previous_coercion_and_last_value_order(actual_cases, monkeypatch, duplicate):
+    payload = copy.deepcopy(actual_cases[0][0])
+    parts = [part for part in payload["social"]["public_premises"] if part["label"] not in (
+        "Торговые объекты", "Бытовое обслуживание", "Общественное питание")]
+    parts += [("Торговые объекты", "123.45"), ("Бытовое обслуживание", None), ("Общественное питание", False)]
+    if duplicate:
+        parts.append(("Бытовое обслуживание", 20))
+    payload["social"]["public_premises"] = parts
+    rows = _consumer_rows(payload, monkeypatch)
+    assert [rows[str(code)][3] for code in (37, 38, 39)] == ["0,123", "0,020" if duplicate else "0,000", "0,000"]
+
+
 @pytest.mark.parametrize("name", ["MO_CLUB_COMPONENT_ID", "MO_PUBLIC_PREMISE_COMPONENT_IDS",
                                   "_mo_public_component_area"])
 def test_every_new_transport_owner_is_explicitly_in_the_critical_boundary(name):

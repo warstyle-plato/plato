@@ -1,4 +1,6 @@
 """Текст потребности не превращает оценку, unknown или missing в норматив/ноль."""
+import ast
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -187,3 +189,41 @@ def test_bounded_ui_selector_cannot_pick_another_function(damage):
     changed = source.replace(block, "", 1) if damage == "missing" else source + "\n" + block
     with pytest.raises(ValueError):
         social_inputs.ui_function_source(changed, "undergroundFieldNote")
+
+
+def test_static_field_hint_has_a_bounded_seal_without_evaluating_dynamic_siblings():
+    path = "engine/inputs.py"
+    spec = ("_FIELD_GROUPS_LITERAL", "Подземный паркинг", 1, "underground_manual_spaces")
+    assert social_inputs.UI_FIELD_HINTS == {path: spec}
+    read = lambda name: (ROOT / name).read_text()
+    code, _ = social_inputs.boundary(read)
+    key = path + ":_FIELD_GROUPS_LITERAL.underground_manual_spaces.hint"
+    assert code[key] == hashlib.sha256(social_inputs.ui_field_hint_ast(read(path), *spec).encode()).hexdigest()
+    def changed(name):
+        text = read(name)
+        return text.replace("вернётся расчётное число", "вернётся число по нормативу", 1) if name == path else text
+    mutated, _ = social_inputs.boundary(changed)
+    assert mutated[key] != code[key]
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "moved-group", "moved-position"])
+def test_static_field_hint_selector_rejects_duplicate_or_moved_field(damage):
+    path = "engine/inputs.py"
+    spec = social_inputs.UI_FIELD_HINTS[path]
+    tree = ast.parse((ROOT / path).read_text())
+    owner = next(node for node in tree.body if isinstance(node, ast.Assign)
+                 and any(isinstance(target, ast.Name) and target.id == spec[0] for target in node.targets))
+    group = next(node for node in owner.value.elts if isinstance(node, ast.List)
+                 and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == spec[1])
+    fields = group.elts[1].elts
+    if damage == "duplicate":
+        fields.append(deepcopy(fields[spec[2]]))
+    elif damage == "moved-position":
+        fields[spec[2]], fields[spec[2]+1] = fields[spec[2]+1], fields[spec[2]]
+    else:
+        field = fields.pop(spec[2])
+        target = next(node for node in owner.value.elts if node is not group and isinstance(node, ast.List)
+                      and len(node.elts) == 2 and isinstance(node.elts[1], ast.List))
+        target.elts[1].elts.append(field)
+    with pytest.raises(ValueError):
+        social_inputs.ui_field_hint_ast(ast.unparse(tree), *spec)

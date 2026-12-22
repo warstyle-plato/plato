@@ -261,7 +261,8 @@ def vri_tep_quick(region: str, query: str,
         premise_rows = [(item.get("label"), item.get("gba_sqm")) if isinstance(item, dict) else item
                         for item in (social.get("public_premises") or [])
                         if isinstance(item, dict) or isinstance(item, (tuple, list)) and len(item) == 2]
-        premises = {str(label or ""): float(value or 0) for label, value in premise_rows}
+        premises = {str(label or ""): float(value or 0) for label, value in premise_rows
+                    if label in ("Торговые объекты", "Бытовое обслуживание", "Общественное питание")}
         club_area = _mo_public_component_area(social, MO_CLUB_COMPONENT_ID)
         municipal_totals = [value for label, value in premise_rows if label == "Городские службы"]
         municipal_area = next(iter(municipal_totals), None) if len(municipal_totals) == 1 else None
@@ -320,7 +321,7 @@ def vri_tep_quick(region: str, query: str,
             "39": th(premises.get("Общественное питание", 0)),
             "40": th(club_area) if club_area is not None else "—",
             "41": (th(municipal_area) if type(municipal_area) in (int, float)
-                   and math.isfinite(municipal_area) else "—"),
+                   and math.isfinite(municipal_area) and municipal_area >= 0 else "—"),
             "42": fmt(permanent + temporary, 0),
             "42.1": fmt(permanent, 0),
             "42.2": fmt(temporary, 0),

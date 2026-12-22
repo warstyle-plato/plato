@@ -38,6 +38,8 @@ UI = ["engine/" + name + ".py" for name in (
 # Остальные функции этого файла не получают классификацию или правовой допуск.
 UI_FUNCTIONS = {"engine/page_js_calc.py": (
     "undergroundMethodQualifier", "undergroundFieldNote")}
+UI_FIELD_HINTS = {"engine/inputs.py": (
+    "_FIELD_GROUPS_LITERAL", "Подземный паркинг", 1, "underground_manual_spaces")}
 
 
 def digest(s):
@@ -58,6 +60,26 @@ def ui_function_source(source, name):
     if end is None:
         raise ValueError("Не закрыт UI-потребитель " + name)
     return source[start:starts[0].end() + end.start() + 1]
+
+
+def ui_field_hint_ast(source, owner, group, position, key):
+    """Только конкретное поле; остальные динамические элементы не вычисляются."""
+    owners = [node for node in ast.parse(source).body if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == owner for target in node.targets)]
+    if len(owners) != 1 or not isinstance(owners[0].value, ast.List):
+        raise ValueError("Неоднозначный владелец UI-поля " + key)
+    value = owners[0].value
+    fields = [node for node in ast.walk(value) if isinstance(node, ast.List) and node.elts
+              and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == key]
+    groups = [node for node in value.elts if isinstance(node, ast.List) and len(node.elts) == 2
+              and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == group
+              and isinstance(node.elts[1], ast.List)]
+    if (len(fields) != 1 or len(groups) != 1 or len(groups[0].elts[1].elts) <= position
+            or groups[0].elts[1].elts[position] is not fields[0]
+            or len(fields[0].elts) != 4
+            or not all(isinstance(item, ast.Constant) and type(item.value) is str for item in fields[0].elts)):
+        raise ValueError("Изменился контекст UI-поля " + key)
+    return ast.dump(fields[0], include_attributes=False)
 
 
 def boundary(read):
@@ -94,6 +116,9 @@ def boundary(read):
         source = read(file)
         for name in names:
             signatures[file + ":" + name] = digest(ui_function_source(source, name))
+    for file, (owner, group, position, key) in UI_FIELD_HINTS.items():
+        signatures[file + ":" + owner + "." + key + ".hint"] = digest(
+            ui_field_hint_ast(read(file), owner, group, position, key))
     return signatures, sorted(technical)
 
 
