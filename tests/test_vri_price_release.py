@@ -81,6 +81,37 @@ def test_cache_separates_application_days_and_current_scenario(monkeypatch):
     assert len(core._GLAVAPU_TEP_CACHE) == 3
 
 
+
+@pytest.mark.parametrize("day,expected", [
+    ("2026-10-28", 851.315), ("2026-10-29", 872.448), (None, 872.448),
+])
+def test_forwarded_core_roundtrip_keeps_date_and_money(monkeypatch, day, expected):
+    # Simulate the Render-to-core boundary with the real handler on both sides.
+    # Only the cadastral/territory input is substituted by the known fixture.
+    monkeypatch.setattr(core, "_GLAVAPU_TEP_CACHE", {})
+    monkeypatch.setattr(core, "_glavapu_headless_available", lambda: False)
+    monkeypatch.setattr(core, "land_restrictions", lambda *a: {"area_ha": .5808, "restrict_ha": 0})
+    monkeypatch.setattr(core, "_cadastral_analysis_for", lambda *a: ANALYSIS)
+    monkeypatch.setattr(core, "_core_api_url", lambda *a: "https://test.invalid")
+    calls = []
+
+    def core_post(url, payload, timeout):
+        assert payload.get("application_date") == day
+        with monkeypatch.context() as remote:
+            remote.setattr(core, "_core_api_url", lambda *a: "")
+            answer = core.cadastral_tep_server(core.CadastralAnalysisRequest(**payload))
+        calls.append(answer)
+        return answer
+
+    monkeypatch.setattr(core, "_core_post", core_post)
+    result = core.cadastral_tep_server(core.CadastralAnalysisRequest(
+        cadastral_numbers=CAD, application_date=day))
+    assert len(calls) == 1 and result is calls[0], "Подтверждённый ответ ядра должен вернуться без подмены"
+    assert result["source"]["scenario"] is (day is None)
+    assert result["source"]["application_date"] == day
+    assert result["normalized"]["change_vri_mln"] == expected
+    assert result["mappings"]["inputs"]["land_rights_cost_mln"] == expected
+
 def test_unverified_or_missing_replacement_is_not_used(monkeypatch):
     old, new = sorted(core.MOSCOW_VRI_PRICE_INDEX, key=lambda row: row["effective_from"])
     for versions in ([old], [old, dict(new, reviewed=False)]):
@@ -113,6 +144,7 @@ def test_mishina_full_precision_from_live_analysis():
     {"fallback": True},
     {"format": "Формулы калькулятора ГлавАПУ — серверный расчёт DevelopAid"},
     {"format": "Штатный калькулятор ГлавАПУ"},
+    {"format": "Штатный калькулятор ГлавАПУ", "scenario": True, "as_of": "2026-10-28"},
 ])
 def test_old_core_cannot_restore_the_old_factor(monkeypatch, source):
     monkeypatch.setattr(core, "_core_api_url", lambda *a: "https://test.invalid")
