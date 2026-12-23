@@ -188,6 +188,17 @@ def from_readiness(state, rows, history, target=None):
     for ref, weight in weights.items():
         rid = mapping.get(ref)
         r = current.get(rid, {})
+        # Full-source completion is admissible only when its explicit scope,
+        # classification and dated fact survive readiness's own checks.
+        if (state.get('forecast_scope') or {}).get(str(ref), {}).get('status') == 'excluded':
+            continue
+        if rid is None and state.get('full_scope_confirmed'):
+            outside = (state.get('weighted_calendar_outside') or {}).get(ref, {})
+            if outside.get('construction_work') is False:
+                continue
+            if outside.get('construction_work') is True:
+                rid = 'confirmed-outside:'+str(ref)
+                r = outside
         if r and r.get('construction_work') is not True:
             continue
         if not r:
@@ -208,8 +219,11 @@ def from_readiness(state, rows, history, target=None):
     result.update(source_sha256=state['source_sha256'], profile_revision=state.get('profile_revision'),
                   readiness_weight_coverage=(state.get('project') or {}).get('coverage'))
     if result.get('note'):
+        if result.get('weight_coverage') is not None:
+            result['note'] += (' Покрытие календарного сценария: '+f"{result['weight_coverage']*100:.1f}%".replace('.', ',')+
+                               ' заданного веса учитываемого состава (без незаданных весов). Проценты сценария рассчитаны от известного веса.')
         if result['readiness_weight_coverage'] is not None:
-            result['note'] += (' Покрытие исходной оценки: '+f"{result['readiness_weight_coverage']:.1f}%".replace('.', ',')+'.')
+            result['note'] += (' Покрытие исходной оценки готовности: '+f"{result['readiness_weight_coverage']:.1f}%".replace('.', ',')+'.')
         if result.get('gaps'):
             result['note'] += f" Не учтены в календарном сценарии {len(result['gaps'])} работ без веса, корректных дат или показания."
         result['note'] += ' Для РНВ нужен отдельно подтверждённый состав работ до ввода; работы после ввода автоматически не исключаются.'
