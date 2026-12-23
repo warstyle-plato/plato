@@ -2828,6 +2828,9 @@ def _telegram_mo_vri_fee(vri: dict[str, Any]) -> str:
     его месте читался бы как ответ источника. Причину называет `payment_basis`
     рядом — второй копии текста здесь нет.
     """
+    scenario = vri.get("scenario") or {}
+    if scenario.get("included_in_model") and scenario.get("payment_used_rub") is not None:
+        return "условный сценарий в модели, не начисление: " + _telegram_money_mln(float(scenario["payment_used_rub"]) / 1e6)
     amount = vri.get("payment_used_rub")
     if amount is None:
         return "не рассчитана"

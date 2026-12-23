@@ -2294,6 +2294,7 @@ async function applyNormativeTep(densityOverride,keepRows){
   const projectNumbers=(analysis.recognized||analysis.requested||[]).filter(Boolean).join(', ');
   const body={
    query:stored.query||projectNumbers||'',
+   scenario_contract:2,
    limit:30,
    site_area_ha:area,
    density_sqm_per_ha:density,
@@ -2308,6 +2309,7 @@ async function applyNormativeTep(densityOverride,keepRows){
   data=await response.json();
   if(moOwner!==inputs||moEpoch!==moTerritoryEpoch||moRun!==moCalculateRun||classRegion()!=='mo')return null;
   if(!response.ok)throw new Error(serverDetail(data)||'Не удалось рассчитать нормативный ТЭП');
+  if(body.query&&data.scenario_contract!==2)throw new Error('Обновите страницу: ядро вернуло старый формат сценария ВРИ.');
   Object.entries(data.tep||{}).forEach(([key,values])=>{if(tep[key])Object.assign(tep[key],values)});
   // Обратный счёт от вписанных метров: строка, которую человек вписал, остаётся
   // его. Сервер выводит ГНС и общую из продаваемой своими долями, и ответ молча
@@ -2316,7 +2318,7 @@ async function applyNormativeTep(densityOverride,keepRows){
   // число квартир, население, социалка, паркинг, плата за ВРИ.
   Object.entries(keepRows||{}).forEach(([key,values])=>{if(tep[key])Object.assign(tep[key],values)});
   if(keepRows&&keepRows.apartments)rescaleBuiltInCommercial();
-  const keepLand=Number(inputs.land_rights_cost_mln||0);
+  const keepLand=inputs.land_rights_cost_mln,keepManualLand=isFieldManual('inputs.land_rights_cost_mln');
   const keepRegion=inputs.vri_region;
   Object.assign(inputs,data.inputs||{});
   delete inputs._mo_vri_relief;
@@ -2327,7 +2329,7 @@ async function applyNormativeTep(densityOverride,keepRows){
   // Плата за ВРИ считается от УПКС конкретных участков; без кадастра расчёта
   // нет, и введённая руками сумма не затирается нулём. Регион ВРИ без
   // кадастра МО тоже остаётся прежним.
-  if(!(Number((data.inputs||{}).land_rights_cost_mln||0)>0)&&keepLand>0)inputs.land_rights_cost_mln=keepLand;
+  if(keepManualLand||(Number(keepLand)>0&&!(Number((data.inputs||{}).land_rights_cost_mln||0)>0)&&!data.vri?.scenario))inputs.land_rights_cost_mln=keepLand;
   if(!parcels&&keepRegion)inputs.vri_region=keepRegion;
   inputs._mo_calc={query:body.query,territory:data.territory||{},
    density_sqm_per_ha:data.density_sqm_per_ha,vri:data.vri||{},social:data.social||{},
@@ -3145,6 +3147,11 @@ function vriFeeWhereFrom(){
  return 'Впишите сумму платы в поле ниже.';
 }
 function vriRequiredNote(){
+ if(inputs._mo_vri_event&&classRegion()==='mo'){
+  const event=inputs._mo_vri_event,amount=Number(inputs.land_rights_cost_mln||0);
+  if(amount>0)return 'Условная сумма ВРИ в финансовой модели: '+num(amount)+' млн ₽. Обязательство не установлено. '+(event.reason||'')+' Срок и стоимость снятия ограничений неизвестны.';
+  return 'Плата за смену ВРИ не установлена. Сумма в финансовый расчёт не включена. При необходимости введите резерв вручную. '+(event.reason||'');
+ }
  const fee=Number(inputs.land_rights_cost_mln||0);
  const o=(inputs._field_origin||{})['inputs.land_rights_cost_mln'];
  const from=o&&o.source==='glavapu'?' (из ГлавАПУ)':o&&o.source==='manual'?' (вписана вручную)':'';

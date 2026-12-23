@@ -358,8 +358,11 @@ def test_endpoints_forward_when_the_core_is_configured(monkeypatch):
     """Браузер зовёт эти методы относительной ссылкой — они и должны пересылать."""
     calls = []
     monkeypatch.setattr(main, "_MO_CALC_API_URL", "https://developaid.ru/mo/calculate")
+    event = {"payable_rub": None, "model_amount_mln": None}
     monkeypatch.setattr(main, "_core_post",
-                        lambda url, payload, timeout: calls.append((url, payload)) or {"ok": True})
+                        lambda url, payload, timeout: calls.append((url, payload)) or {
+                            "scenario_contract": 2, "vri": {"event": event, "payment_used_mln": None},
+                            "inputs": {"land_rights_cost_mln": None, "_mo_vri_event": event}})
 
     main.mo_calculate(main.MoCalculateRequest(query=ONE_NUMBER, site_area_ha=2.4, district="Мытищи"))
     main.land_lookup(main.LandLookupRequest(query=ADDRESS))
