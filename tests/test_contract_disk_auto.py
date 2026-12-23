@@ -330,7 +330,11 @@ def test_weekly_dated_book_and_conflicting_revision(monkeypatch, tmp_path):
         return [v.get('intake') for v in weekly.view(project, epoch=epoch)['pending'] if v['current']]
 
     run(1)
+    assert weekly.view(project, epoch=epoch)['include_existing'] is False
+    assert client.downloads == []
     client.files[path] = raw
+    # A previously configured folder still auto-processes later changes
+    # without granting permission to import its initial inventory.
     assert run(2) == ['Загружен']
     saved, = ledgers.list_snapshots(project)
     assert saved['taken_at'] == '2026-03-16'
@@ -377,9 +381,15 @@ def test_unchanged_baseline_ks6_admitted_once_on_explicit_existing_opt_in(monkey
     weekly.configure(project, URL, True, '', epoch=epoch, now=start)
     assert weekly.run_due(now=start+weekly.INTERVAL, **worker) == {'checked': 1}
     assert not ledgers.list_snapshots(project)
+    # No download or intake at baseline, even before the later explicit opt-in.
+    assert client.downloads == []
     old = weekly.view(project, epoch=epoch)
+    assert old['include_existing'] is False
+    baseline, = old['pending']
+    assert baseline['kind'] == 'baseline' and not baseline.get('intake')
     now = start+2*weekly.INTERVAL
-    weekly.configure(project, URL, True, old['config_revision'], epoch=epoch, now=now, include_existing=True)
+    enabled = weekly.configure(project, URL, True, old['config_revision'], epoch=epoch, now=now, include_existing=True)
+    assert enabled['include_existing'] is True
     assert weekly.run_due(now=now, **worker) == {'checked': 1}
     saved, = ledgers.list_snapshots(project)
     assert saved['taken_at'] == '2026-03-16'
@@ -397,3 +407,104 @@ def test_unchanged_baseline_ks6_admitted_once_on_explicit_existing_opt_in(monkey
     current = native_build(project, '2026-03-16', include_history=False)
     assert not before['rows']
     assert current['rows'][0]['source_date'] == '2026-03-15'
+
+
+def test_dated_native_archive_admission_guards_and_source_events(monkeypatch, tmp_path):
+    """Use the native archive writer, existing namespace, real ZIP/XLSX and journal."""
+    import fcntl
+    import io
+    import openpyxl
+    import pytest
+    import developaid_monitor_ledgers as ledgers
+    import developaid_reports_cache_events as events
+    from test_contract_disk_source import ks
+
+    project = 'Dated fixture'
+    other = 'Other dated fixture'
+    admission, fact = '2026-03-16', '2026-03-15'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    native = monitor._project_dir(project)
+    monitor._project_dir(other)
+    root = native/'cumulative'
+    workbook = openpyxl.load_workbook(io.BytesIO(ks()))
+    workbook.active['E2'], workbook.active['F2'] = 'Дата среза', fact
+    stream = io.BytesIO()
+    workbook.save(stream)
+    workbook.close()
+    raw = stream.getvalue()
+    archive = disk.archive_bytes([('KS.xlsx', raw)])
+    multiple = disk.archive_bytes([('KS.xlsx', raw), ('KS2.xlsx', raw)])
+    def policy(name=project):
+        return {'archive_revision': ledgers.snapshot_inventory(name)['revision']}
+
+    # The production disk intake wraps the native commit in an event scope;
+    # imitate that scope and preserve the outer identity/namespace lock.
+    @events.after_source_write(project_position=0, project_keyword='project', success=lambda _: False)
+    def admit(project, value, day, proof, *, fact_date=fact):
+        with journal.locked(project):
+            return ledgers.store_archive(project, value, day, 'dated.zip',
+                                         source_policy=proof, fact_date=fact_date)
+
+    seen = []
+    def on_commit(name):
+        for lock in (root/'.lock', native/'.contract_identity.lock'):
+            with lock.open('a+b') as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(handle, fcntl.LOCK_UN)
+        seen.append(name)
+
+    events.install(on_commit)
+    try:
+        # Fact dating is not an alternate manual upload route, a malformed
+        # date, a future fact, a multi-book batch or a foreign/stale CAS.
+        original = policy()
+        with pytest.raises(ledgers.LedgerConflict, match='Дата факта'):
+            ledgers.store_archive(project, archive, admission, fact_date=fact)
+        with pytest.raises(ledgers.LedgerConflict, match='Дата факта'):
+            admit(project, archive, admission, original, fact_date='2026-03-17')
+        with pytest.raises(ledgers.LedgerProblem):
+            admit(project, archive, admission, original, fact_date='2026-02-31')
+        # The parser may reject identical physical books before date checks;
+        # either way there must be no archive and no event.
+        with pytest.raises(ledgers.LedgerProblem):
+            admit(project, multiple, admission, original)
+        with pytest.raises(ledgers.LedgerConflict, match='Состав снимков изменился'):
+            admit(project, archive, admission, policy(other))
+        assert not ledgers.list_snapshots(project)
+        assert not list(root.glob('*.json')) and not list(root.glob('*.zip')) and seen == []
+
+        accepted = admit(project, archive, admission, original)
+        assert accepted['duplicate'] is False
+        assert accepted['taken_at'] == admission and accepted['fact_date'] == fact
+        assert seen == [project]
+        snapshot, = ledgers.list_snapshots(project)
+        assert snapshot['taken_at'] == admission and snapshot['fact_date'] == fact
+        assert ledgers.latest_snapshot(project, fact) is None
+        stored = ledgers.latest_snapshot(project, admission)
+        assert stored['fact_date'] == fact
+        assert stored['snapshot_id'] == snapshot['snapshot_id']
+        assert stored['ledgers'][0]['file_sha256'] == disk.hashlib.sha256(raw).hexdigest()
+        manifest = root/(stored['snapshot_id']+'.json')
+        source = root/(stored['snapshot_id']+'.zip')
+        saved = (manifest.read_bytes(), source.read_bytes())
+
+        seen.clear()
+        duplicate = ledgers.store_archive(project, archive, admission, 'renamed.zip')
+        assert duplicate['duplicate'] and duplicate['fact_date'] == fact
+        assert seen == []
+        with pytest.raises(ledgers.LedgerConflict, match='Состав снимков изменился'):
+            admit(project, archive, '2026-03-17', original)
+        with pytest.raises(ledgers.LedgerConflict, match='уже сохранена'):
+            admit(project, archive, '2026-03-17', policy())
+        assert seen == [] and (manifest.read_bytes(), source.read_bytes()) == saved
+
+        ledgers.change_snapshot_activity(project, stored['snapshot_id'], policy()['archive_revision'])
+        assert ledgers.list_snapshots(project) == []
+        assert ledgers.snapshot_inventory(project)['snapshots'][0]['removed'] is True
+        seen.clear()
+        with pytest.raises(ledgers.LedgerConflict, match='уже сохранена'):
+            admit(project, archive, '2026-03-18', policy())
+        assert not ledgers.list_snapshots(project)
+        assert seen == [] and (manifest.read_bytes(), source.read_bytes()) == saved
+    finally:
+        events.install(None)

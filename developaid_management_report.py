@@ -4458,6 +4458,14 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
         for role, tile in zip(('readiness', 'forecast'), out[-2:]):
             tile['group'] = 'gpr_readiness'
             tile['gpr_role'] = role
+        weighted = readiness.get('weighted_construction_forecast') or {}
+        if weighted.get('finish'):
+            add('Взвешенный прогноз СМР (условный)', _day(weighted['finish']),
+                weighted['note'] + (' Оценка учтённого веса на '+str(weighted['target'])+': '
+                +f"{weighted['at_target']*100:.1f}%".replace('.', ',')+'.'
+                if weighted.get('target') and weighted.get('at_target') is not None else ''))
+            out[-1]['group'] = 'gpr_readiness'
+            out[-1]['gpr_role'] = 'weighted_forecast'
     elif _report_uses_owner(report):
         add('Готовность по ГПР', None, _GPR_UNCONFIRMED)
         add('Оценка окончания учтённых работ', None, _GPR_UNCONFIRMED)

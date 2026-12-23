@@ -248,6 +248,42 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post('/reports/api/market/result', json={'ticket': value['ticket'], 'core_ticket': other_core['ticket']}).status_code, 409)
         other.close()
 
+    def test_market_uses_latest_server_publication_on_refresh_and_rejects_old_job(self):
+        base = self.app.state.market_discovery_service
+        month = ['2026-10']
+        calls = []
+        def active():
+            pinned = month[0]
+            def provider(project, **kwargs):
+                calls.append(pinned)
+                return {'subject': {'project_id': 1, 'project_name': project}, 'city': {'observed_at': pinned}}
+            return types.SimpleNamespace(build_report=provider, dynamics=types.SimpleNamespace(last_month=pinned))
+        self.app.state.market_snapshot_reader = types.SimpleNamespace(
+            base=base, imports=types.SimpleNamespace(current_month=lambda: month[0]), get=active)
+        core = self.ready()
+        def load():
+            response = self.client.post('/reports/api/market', json={'core_ticket': core['ticket']})
+            self.assertIn(response.status_code, (200, 202), response.text)
+            value = response.json()
+            deadline = time.monotonic() + 5
+            while value['pending'] and time.monotonic() < deadline:
+                threading.Event().wait(.01)
+                response = self.client.post('/reports/api/market/result', json={'ticket': value['ticket'], 'core_ticket': core['ticket']})
+                self.assertIn(response.status_code, (200, 202), response.text)
+                value = response.json()
+            self.assertFalse(value['pending'])
+            return value
+        october = load()
+        self.assertEqual(october['market']['source_as_of']['pulse_month'], '2026-10')
+        month[0] = '2026-11'
+        stale = self.client.post('/reports/api/market/result', json={'ticket': october['ticket'], 'core_ticket': core['ticket']})
+        self.assertEqual(stale.status_code, 409)
+        november = load()
+        self.assertEqual(november['market']['source_as_of']['pulse_month'], '2026-11')
+        self.assertEqual(calls, ['2026-10', '2026-11'])
+        self.assertEqual(self.provider_calls, 0)  # bundled base never used
+        self.assertEqual(self.calls, 1)  # refresh market, not whole finance/GPR
+
     def test_private_api_rejects_origin_and_client_paths(self):
         self.assertEqual(self.client.post('/reports/api/snapshot', json={'project': 'Generated', 'date': '2026-12-15',
             'period': 'week', 'artifact': '/private/path'}).status_code, 422)

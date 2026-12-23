@@ -95,13 +95,14 @@ def test_valid_upload_publishes_all_readers_without_restart(tmp_path, monkeypatc
     serving = pulse_upload.SnapshotReader(service, imports)
     other_process = pulse_upload.SnapshotReader(service, imports)
     assert serving.get() is service and other_process.get() is service
+    assert client.app.state.market_snapshot_reader.get() is service
     result = upload(client, headers, workbook(), verify_partial=True)
     assert result["status"] == "ready", result
     response = client.post("/market/report", json={"query": "Тестовый ЖК 901"}, headers=headers)
     assert response.status_code == 200 and response.json() == {
         "pulse_month": "2026-11", "city_month": "2026-11",
     }
-    for snapshot in (serving.get(), other_process.get()):
+    for snapshot in (serving.get(), other_process.get(), client.app.state.market_snapshot_reader.get()):
         assert snapshot.dynamics.last_month == "2026-11"
         assert snapshot.cards.last_month == "2026-11"
         assert snapshot.deals.months[-1] == "2026-11"
