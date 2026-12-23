@@ -415,7 +415,7 @@ function apartmentUnitsNote(){
  // `syncTep` при загрузке. Спрашиваем через `typeof`: функция, читающая то,
  // чего может ещё не быть, обязана это проверять.
  const handover=(typeof _manual_tep_import!=='undefined')?_manual_tep_import:null;
- const source=inputs._glavapu_import?'из выгрузки ГлавАПУ'
+ const source=inputs._glavapu_import?.source?.fallback?'из резервного расчёта DevelopAid':inputs._glavapu_import?'из выгрузки ГлавАПУ'
    :((handover&&handover.source&&handover.source.kind==='krt')
      ?'из передачи площадки КРТ':'наше');
  // С чем сверять — решает источник, а не привычка. Выгрузку ГлавАПУ сверять не
@@ -2177,6 +2177,7 @@ function siteAreaSourceLabel(){
   // площадь «из площадки КРТ» не происходит.
   if(krt.kind==='krt'&&siteAreaIsImported())return 'из площадки КРТ ('+String(krt.origin||'карточка krt.mos.ru')+')';
  }
+ if(inputs._glavapu_import?.source?.fallback)return ['из резервного расчёта DevelopAid',inputs._glavapu_import.source.date_label].filter(Boolean).join(' · ');
  if(inputs._glavapu_import)return 'из калькулятора ГлавАПУ';
  if(inputs._mo_calc)return 'из калькулятора Подмосковья';
  if(inputs._cadastral_analysis||cadastralAnalysis)return 'из кадастра (ЕГРН)';
@@ -3672,7 +3673,7 @@ async function socialPopulationSwitched(methodBefore){
  const compensationWas=Number(inputs.social_compensation_mln||0);
  if(viaBaseline){
   if(d.compensation_mln>0){offer.social_compensation_mln=d.compensation_mln;
-   compensationBasis='компенсация — по ставкам за место из выгрузки ГлавАПУ'}
+   compensationBasis=inputs._glavapu_import?.source?.fallback?'компенсация — по резервному расчёту DevelopAid':'компенсация — по ставкам за место из выгрузки ГлавАПУ'}
  }else if(compensationWas>0){
   // Ставки за место у нормативного пути нет: компенсация вписана экспертно или
   // пришла с выгрузкой. Места линейны по числу жителей — компенсация идёт за
@@ -3702,7 +3703,7 @@ async function socialPopulationSwitched(methodBefore){
  if(compensationWas>0&&!('social_compensation_mln' in offer))
   parts.push('Компенсация не пересчитана: '+(viaBaseline?'выгрузка ГлавАПУ не дала ставок за место.':'число жителей при этом способе то же.'));
  if(compensationBasis)parts.push('Чем посчитано: '+compensationBasis+'.');
- stampSocialBasis(viaBaseline?'выгрузка ГлавАПУ':'нормативы Москвы');
+ stampSocialBasis(viaBaseline?(inputs._glavapu_import?.source?.fallback?'резервный расчёт DevelopAid':'выгрузка ГлавАПУ'):'нормативы Москвы');
  socialPopulationNoteText=parts.join(' ');
  syncTep(false);renderInputs();renderTep();
  calculate();
@@ -3758,7 +3759,7 @@ async function recalcFromTep(options){
  // Метод обязан воспроизводить исходный расчёт на исходных метрах. Не
  // воспроизводит — это расхождение с базой, а не результат.
  if(d.self_check&&d.self_check.matches_baseline===false){
-  say('Пересчёт не сходится с исходным расчётом ГлавАПУ: '
+  say('Пересчёт не сходится с исходным расчётом: '
      +escapeHtml((d.self_check.mismatch||[]).join('; '))
      +'. Показывать такое как расчёт нельзя — нужна свежая выгрузка.',false);
   return;
@@ -3771,9 +3772,10 @@ async function recalcFromTep(options){
  // доля офисов население не двигает вовсе, оно считается от площади квартир.
  // Не изменившееся не печатается стрелкой: строка со стрелкой читается как
  // следствие правки, даже когда числа по обе стороны одинаковы.
+ const originLabel=inputs._glavapu_import?.source?.fallback?'резервном расчёте DevelopAid':'выгрузке ГлавАПУ';
  const cmp=(name,was,now)=>Math.abs(Number(was||0)-Number(now||0))<0.5
-  ? name+': '+num(now)+' — как в выгрузке ГлавАПУ'
-  : name+': в выгрузке ГлавАПУ '+num(was)+' → на нынешнем ТЭП '+num(now);
+  ? name+': '+num(now)+' — как в '+originLabel
+  : name+': в '+originLabel+' '+num(was)+' → на нынешнем ТЭП '+num(now);
  // Половины разные, и смешивать их нельзя. Машино-места и население — это
  // КОНТЕКСТ: полями они не становятся, и сравнивать их можно только с
  // выгрузкой. Плата за ВРИ, соцкомпенсация и места соцобъектов — ПОДСТАНОВКА,
@@ -3828,7 +3830,7 @@ async function recalcFromTep(options){
  // для посетителей встроенной коммерции, под землю их не кладут: с ними гараж
  // выходил больше нормы, и лишние места ехали в себестоимость.
  setUndergroundFromMethod(d.parking.permanent,d.parking.guest);
- stampSocialBasis('выгрузка ГлавАПУ');
+ stampSocialBasis(inputs._glavapu_import?.source?.fallback?'резервный расчёт DevelopAid':'выгрузка ГлавАПУ');
  syncTep(false);renderInputs();renderTep();
  const parkingNow=Number((tep.underground_parking&&tep.underground_parking.units)||0);
  lines.push(parkingNow===parkingWas

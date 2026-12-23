@@ -214,7 +214,7 @@ def vri_tep_quick(region: str, query: str,
                  district: str | None = None,
                  density_sqm_per_ha: float | None = None,
                  analysis: dict[str, Any] | None = None,
-                 rates_at: str = "",
+                 rates_at: str = "", replay: bool = False, application_date: str = "",
                  restrict_ha: float = 0.0) -> dict[str, Any]:
     """Кнопка бота «Посчитать ВРИ и ТЭП»: карточка + файл формата ГлавАПУ.
 
@@ -225,7 +225,7 @@ def vri_tep_quick(region: str, query: str,
     смену ВРИ бот не реверсирует (их формулы живут в браузерном калькуляторе)
     — они нули, а карточка отсылает в мини-приложение.
 
-    `rates_at` — дата ставок компенсации за соцобъекты
+    `rates_at` — дата k1 и ставок компенсации за соцобъекты
     (`GLAVAPU_SOCIAL_COMPENSATION_RATES`): сверка со старой выгрузкой берёт
     ставки её дня, расчёт без даты — последние.
     """
@@ -529,20 +529,11 @@ def vri_tep_quick(region: str, query: str,
             k2 = _land_float(coeff.get("business_outside_ttc")) or 0.0
             k2_key = "business_outside_ttc"
         commerce_np = commerce_gns * 0.9
-        # Плата за смену ВРИ МКД — формула калькулятора (класс Df, calcOwn):
-        # 1,8964 × СПП жилых зданий × коэффициент аренды квартала × базовая
-        # стоимость МКД / 1,00001. Обе контрольные выгрузки сходятся:
-        # 1 267,5 и 2 917,9 млн ₽. Считается для права собственности — у
-        # аренды жилья делитель 1,001, разница 0,1%; льготы за МПТ и передачу
-        # жилья городу требуют условий соглашения и остаются мини-приложению.
         rent_coeff = _land_float(coeff.get("rent")) or 0.0
         base_cost = _land_float(coeff.get("base_cost_zh_high")) or 0.0
-        vri_msk = 0.0
-        if rent_coeff > 0 and base_cost > 0 and spp > 0:
-            # Базовая стоимость из анализа индексируется городом поквартально —
-            # множитель у константы _GLAVAPU_VRI_BASE_INDEXATION вместе с датой.
-            vri_msk = round(1.8964 * spp * rent_coeff * base_cost
-                            * _GLAVAPU_VRI_BASE_INDEXATION / 1.00001 / 1e6, 3)
+        fee = vri_manual_payment([{"type": "mkd", "spp_sqm": spp,
+                                   "base_cost_rub": base_cost}], rent_coeff, rates_at=application_date or rates_at, replay=replay)
+        vri_msk = fee["total_mln"]
         mm = None
         if k1 > 0 and k2 > 0 and apartments > 0:
             # Это ЗЕРКАЛО калькулятора, а не наш нормативный расчёт: строка
@@ -673,6 +664,10 @@ def vri_tep_quick(region: str, query: str,
             ["Кадастровый квартал", str(territory.get("cadastral_quarter") or ""), "—"],
             ["Коэффициент аренды", coeff.get("rent") or "", "—"],
             ["Базовая стоимость МКД", coeff.get("base_cost_zh_high") or "", "руб/м²"],
+            ["Источник расчёта ВРИ", "DevelopAid", "резерв"],
+            ["Ценовой коэффициент k1", str(fee["price_k1"]), "коэфф."],
+            ["Дата расчёта ставок", fee["as_of"], ""],
+            ["Основание даты ставок", fee["date_label"], ""],
             ["Методика", "Формулы калькулятора ГлавАПУ"
                          + ("" if vri_msk else "; плата за смену ВРИ — расчёт "
                                                "в мини-приложении")
@@ -697,7 +692,7 @@ def vri_tep_quick(region: str, query: str,
                f"{fmt(mm['guest'], 0)}) · приобъектные {fmt(mm['onsite'], 0)}\n"
                if mm else "")
             # Бот не знает права на участок: сумма — для собственности, а
-            # отличие аренды называется словами (делитель _VRI_RIGHT_DIVISOR).
+            # отличие аренды называется словами (делитель из реестра).
             + (f"• <b>плата за смену ВРИ — {fmt(vri_msk, 1)} млн ₽</b> "
                "(для участка в собственности, без льгот и без МАИП; если "
                "участок в аренде, плата меньше примерно на 0,1%)\n"
@@ -708,7 +703,7 @@ def vri_tep_quick(region: str, query: str,
                f"{coeff.get('rent') or '—'} (городской коэффициент для платы за "
                f"землю) × базовая стоимость "
                f"{fmt(_land_float(coeff.get('base_cost_zh_high')) or 0, 0)} ₽/м²"
-               f" × 1,8964</i>\n" if vri_msk else "")
+               f" × {fmt(fee['price_k1'], 6)} / {fee['land_right_divisor']}</i>\n" if vri_msk else "")
             + f"• коэффициенты квартала: близость метро и железной дороги (К1) — "
               f"{coeff.get('rail') or '—'}, коэффициент аренды для платы за "
               f"землю — {coeff.get('rent') or '—'}\n"
@@ -746,6 +741,10 @@ def vri_tep_quick(region: str, query: str,
     today = date.today().isoformat()
     filename = f"ВРИ_ТЭП_{safe}_{today}.xlsx"
     result_payload = {"card": card, "file": workbook, "filename": filename}
+    if region != "mo":
+        result_payload.update(price_k1=fee["price_k1"], date_label=fee["date_label"],
+                              scenario=fee["scenario"], as_of=fee["as_of"])
+        result_payload["card"] += "\n" + fee["date_label"]
     # Второй файл — заполненный шаблон DevelopAid: формат, который бот сам
     # предлагает заполнить и загрузить, — его правят и возвращают в расчёт.
     try:
@@ -791,6 +790,14 @@ def _proxy_genplan(asset_path: str, request: Request) -> Response:
             local_path = _GENPLAN_ASSET_DIR / filename
             if local_path.is_file():
                 media_type = "text/css" if filename.endswith(".css") else "application/javascript"
+                # Архивная сборка остаётся неизменной для исторических сверок.
+                if filename == "index-B0jIwkVO.js":
+                    script = local_path.read_text(encoding="utf-8")
+                    script, count = re.subn(r"constant_price_change:[0-9.]+",
+                                             "constant_price_change:" + str(moscow_price_index()["value"]), script)
+                    if count != 1:
+                        raise HTTPException(status_code=502, detail="Проверьте версию формулы ВРИ")
+                    return Response(script, media_type=media_type, headers={"Cache-Control": "no-store"})
                 return FileResponse(local_path, media_type=media_type, headers={"Cache-Control": "public, max-age=604800"})
     target = _GENPLAN_BASE_URL + urllib.parse.quote(clean_path, safe="/@._-")
     if request.url.query:
@@ -813,6 +820,10 @@ def _proxy_genplan(asset_path: str, request: Request) -> Response:
     if len(body) > 20 * 1024 * 1024:
         raise HTTPException(status_code=502, detail="Ресурс калькулятора ГлавАПУ слишком большой")
     local_assets_ready = all((_GENPLAN_ASSET_DIR / name).is_file() for name in _GENPLAN_REQUIRED_ASSETS)
+    if not clean_path and "text/html" in content_type.lower() and local_assets_ready:
+        # Не оставлять у клиента старый недельный кэш пакета с прежним k1.
+        body = body.replace(b"index-B0jIwkVO.js\"", b"index-B0jIwkVO.js?k1=" +
+                            moscow_price_index()["effective_from"].encode("ascii") + b'\"')
     if not clean_path and "text/html" in content_type.lower() and not local_assets_ready:
         html = body.decode("utf-8", errors="replace")
         # The calculator document stays on DevelopAid's origin, while its public static

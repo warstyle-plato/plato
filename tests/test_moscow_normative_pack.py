@@ -37,8 +37,8 @@ def test_the_price_index_is_a_series_not_a_constant():
     rows = core.MOSCOW_VRI_PRICE_INDEX
     assert rows and all({"effective_from", "value", "document"} <= set(row) for row in rows)
     current = core.moscow_price_index()
-    assert current["value"] == 1.9296
-    assert "№ 303" in current["document"]
+    assert current["value"] == 1.9775
+    assert "№ 441" in current["document"]
     # На дату до приказа берётся то, что действовало тогда, а не последнее.
     assert core.moscow_price_index("2026-08-20")["value"] == 1.9296
 

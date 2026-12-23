@@ -2181,7 +2181,7 @@
     "adopted_at": "2026-07-30",
     "effective_from": "2026-07-30",
     "current_as_of": "2026-09-06",
-    "latest_amendment": "k1 = 1,9296 с 30.07.2026.",
+    "latest_amendment": "С 29.10.2026 применяется приказ ДГИ № 441.",
     "status": "current",
     "source_url": "https://www.mos.ru/dgi/documents/normativnye-dokumenty/view/346331220/",
     "source_label": "mos.ru, ДГИ — нормативные документы",
@@ -2200,13 +2200,61 @@
         "usage": "MOSCOW_VRI_PRICE_INDEX — k1 = 1,9296 с 30.07.2026"
       }
     ],
-    "notes": "Скан приказа прочитан распознаванием (docs/normative/moscow_vri_index_dgi303_20260730.pdf и .ocr.txt): «Утвердить с 30 июля 2026 г. коэффициент изменения цен, равный 1,9296» — то самое число, что стоит в движке. Приказ издан в целях 273-ПП и 593-ПП, и обе эти позиции реестра стоят рядом.",
+    "notes": "Историческая редакция. Воспроизведение прежних расчётов с неокруглённым множителем.",
     "cited_as": [
       "№ 303",
       "приказ ДГИ"
     ],
     "level": "moscow",
-    "impact": "money"
+    "impact": "money",
+    "price_k1": 1.9296,
+    "legacy_index": 1.0175,
+    "legacy_base": 1.8964,
+    "superseded_from": "2026-10-29",
+    "issuer": "ДГИ Москвы",
+    "legal_date": "application_date",
+    "published_at": null,
+    "clause": "п. 1",
+    "unit": "коэффициент"
+  },
+  {
+    "id": "moscow-dgi-441-vri-index",
+    "scope": "Москва",
+    "title": "Приказ Департамента городского имущества города Москвы от 29.10.2026 № 441 — коэффициент изменения цен k1",
+    "short_name": "Приказ ДГИ № 441 — k1 платы за ВРИ",
+    "adopted_at": "2026-10-29",
+    "effective_from": "2026-10-29",
+    "current_as_of": "2026-12-20",
+    "latest_amendment": "Пункт 1, с 29 октября 2026 года",
+    "status": "verified",
+    "source_url": "https://base.garant.ru/415216693/",
+    "source_label": "Текст приказа ДГИ в ГАРАНТ",
+    "watch_terms": [
+      "441",
+      "коэффициент изменения цен",
+      "1,9775"
+    ],
+    "affects": [
+      "индексацию базовых стоимостей в расчёте платы за смену ВРИ"
+    ],
+    "engine_usage": [
+      {
+        "module": "engine/norms.py",
+        "usage": "vri_manual_payment, включая аренду и резервный ТЭП"
+      }
+    ],
+    "notes": "Сверено 20.12.2026 по тексту приказа в ГАРАНТ и данным genplan.mos.ru/calc/api/npa/snapshot. Публикация на портале Москвы 02.11.2026. Применяется с 29.10.2026.",
+    "cited_as": [
+      "№ 441"
+    ],
+    "level": "moscow",
+    "impact": "money",
+    "price_k1": 1.9775,
+    "issuer": "ДГИ Москвы",
+    "legal_date": "application_date",
+    "published_at": "2026-11-02",
+    "clause": "п. 1",
+    "unit": "коэффициент"
   },
   {
     "id": "mo-1745-vri-kd",
