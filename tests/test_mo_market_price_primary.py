@@ -38,9 +38,11 @@ def test_114r_original_table_and_runtime_lookup():
         assert "28.04.2026 № 114-Р" in document
         assert basis == "округ"
     for unknown in ("", "Неизвестный округ", rows[0]["municipality"]):
-        with pytest.raises(HTTPException):
+        with pytest.raises(HTTPException) as exc:
             core._mo_market_price_for(unknown, legal=True)
-        assert core._mo_market_price_for(unknown)[0] == 198907
+        assert exc.value.status_code == 422
+        value, _, _, basis = core._mo_market_price_for(unknown)
+        assert (value, basis) == (198907, "среднее по области")
 
 
 def test_114r_period_requires_the_registered_table():
@@ -50,3 +52,85 @@ def test_114r_period_requires_the_registered_table():
     for on in ("2026-06-30", "2027-01-01"):
         assert district_edition("mo.ksr", date.fromisoformat(on), digest) is None
     assert district_edition("mo.ksr", date(2026, 12, 21), "changed-table") is None
+
+
+def test_114r_acceptance_is_scoped():
+    import json
+    from normative_parameters import inventory
+    from scripts.moscow_money_gate import mo_acceptance, MO_SCOPE
+
+    acts = {r["id"]: r for r in json.loads((ROOT / "data/normatives/registry.json").read_text())}
+    rows = inventory()
+    row = next(r for r in rows if r["id"] == "mo.ksr")
+    assert row["since"] == "2026-07-01"
+    assert row["checked"] == "2026-12-23"
+    doc = acts["mo-114r-market-price"]
+    evidence = doc["verification"]["municipal_price_review"]
+    assert doc["status"] == "verified"
+    assert doc["district_table"]["through"] == "2026-12-31"
+    assert evidence["primary_alternative"] == "https://mosreg.ru/download/document/1358189"
+    assert evidence["rows_verified"] == 56
+    assert evidence["runtime_rows_verified_including_region"] == 57
+    assert set(x.split(" — ")[0] for x in mo_acceptance(acts, rows, date(2026, 12, 23))) == MO_SCOPE - {"mo.ksr", "mo.kd"}
+
+@pytest.mark.parametrize("on,accepted", [
+    ("2026-06-30", False), ("2026-07-01", True),
+    ("2026-12-23", True), ("2026-12-31", True), ("2027-01-01", False),
+])
+def test_114r_gate_checks_the_period(on, accepted):
+    import json
+    from normative_parameters import inventory
+    from scripts.moscow_money_gate import mo_acceptance, ksr_scope_review
+
+    acts = {r["id"]: r for r in json.loads((ROOT / "data/normatives/registry.json").read_text())}
+    rows = inventory()
+    rule = next(r for r in rows if r["id"] == "mo.ksr")
+    day = date.fromisoformat(on)
+    assert ksr_scope_review(acts[rule["act"]], rule, day) is accepted
+    assert (not any(x.startswith("mo.ksr — ") for x in mo_acceptance(acts, rows, day))) is accepted
+
+
+@pytest.mark.parametrize("section,key,bad", [
+    ("district_table", "sha256", "incorrect"),
+    ("district_table", "through", "2027-12-31"),
+    ("district_table", "id", "mo.kd"),
+    ("review", "table_sha256", "incorrect"),
+    ("review", "archive_sha256", "incorrect"),
+    ("review", "through", "2027-12-31"),
+    ("review", "since", "2026-06-30"),
+    ("review", "primary_alternative", "https://example.com"),
+    ("review", "rows_verified", 55),
+])
+def test_114r_gate_rejects_bad_metadata(section, key, bad):
+    import json
+    from normative_parameters import inventory
+    from scripts.moscow_money_gate import mo_acceptance
+
+    acts = {r["id"]: r for r in json.loads((ROOT / "data/normatives/registry.json").read_text())}
+    rows = inventory()
+    doc = acts["mo-114r-market-price"]
+    target = doc["district_table"] if section == "district_table" else doc["verification"]["municipal_price_review"]
+    target[key] = bad
+    blockers = list(mo_acceptance(acts, rows, date(2026, 12, 23)))
+    assert any(x.startswith("mo.ksr — ") for x in blockers)
+
+
+def test_114r_gate_rejects_changed_actual_bytes_and_runtime(monkeypatch):
+    import json
+    from normative_parameters import inventory
+    from scripts import moscow_money_gate as gate
+
+    acts = {r["id"]: r for r in json.loads((ROOT / "data/normatives/registry.json").read_text())}
+    rows = inventory()
+    read_bytes = Path.read_bytes
+    day = date(2026, 12, 23)
+    def blockers():
+        return {x.split(" — ")[0] for x in gate.mo_acceptance(acts, rows, day)}
+    assert "mo.ksr" not in blockers()
+    for path in ("mo_market_price.csv", "mo_market_price_ktc_q3q4_2026.pdf"):
+        with monkeypatch.context() as m:
+            m.setattr(Path, "read_bytes", lambda self: read_bytes(self) + b"x" if self.name == path else read_bytes(self))
+            assert "mo.ksr" in blockers()
+    with monkeypatch.context() as m:
+        m.setattr(gate, "district_edition", lambda *_args: None)
+        assert "mo.ksr" in blockers()

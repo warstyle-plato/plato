@@ -1,5 +1,6 @@
 """Самостоятельный контроль приёмки московских ВРИ и аренды."""
 from datetime import date
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -9,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from normative_parameters import inventory
+from normative_sources import district_edition
 from scripts.normative_coverage import errors
 
 CONTRACTS = {
@@ -93,12 +95,97 @@ def acceptance(acts, rows):
 MO_SCOPE = {"mo.kd", "mo.ksr", "mo.upks", "mo.ksu", "mo.ksu.conditions", "mo.48", "mo.same"}
 
 
-def mo_acceptance(acts, rows):
+def kd_scope_review(doc, rule, as_of):
+    """Только датированная таблица 3; общий статус 1190/57 и право не меняются."""
+    if (rule.get("id"), rule.get("act"), rule.get("kind"), rule.get("unit"),
+            rule.get("clause")) != ("mo.kd", "mo-1745-vri-kd", "норма", "доля", "табл. 3"):
+        return False
+    proof = doc.get("verification", {}).get("kd_table_review", {})
+    table = doc.get("district_table", {})
+    amendments = [
+        {"act": "294-ПП", "primary": "https://mosreg.ru/download/document/1352146",
+         "publication": "2026-03-26", "effective": "2026-03-27", "table_3_unchanged": True},
+        {"act": "1310-ПП", "primary": "https://mosreg.ru/download/document/1373919",
+         "publication": "2026-10-15", "effective": "2026-10-16", "table_3_unchanged": True},
+    ]
+    try:
+        table_digest = hashlib.sha256((ROOT / "data/mo_vri_kd.csv").read_bytes()).hexdigest()
+        archive_digest = hashlib.sha256((ROOT / "docs/normative/mo_vri_1745pp_20251219.pdf").read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return (
+        doc.get("id") == rule["act"]
+        and doc.get("scope") == "Московская область"
+        and doc.get("effective_from") == rule["since"] == proof.get("since") == "2025-12-19"
+        and proof.get("publication") == "2025-12-19"
+        and rule["checked"] == proof.get("checked") == proof.get("through") == "2026-12-23"
+        and date.fromisoformat(rule["since"]) <= as_of <= date.fromisoformat(rule["checked"])
+        and proof.get("id") == table.get("id") == rule["id"]
+        and proof.get("status") == "verified"
+        and proof.get("unit") == rule["unit"]
+        and proof.get("clause") == rule["clause"]
+        and proof.get("primary") == "https://mosreg.ru/download/document/1343571"
+        and proof.get("page") == "17 PDF (печатная 15)"
+        and proof.get("rows_verified") == proof.get("official_aliases_verified") == 56
+        and proof.get("rates") == [0.01, 0.05, 0.1]
+        and proof.get("amendments") == amendments
+        and table_digest == table.get("sha256") == proof.get("table_sha256")
+        == "d9c10614c6b8c3cfdd5e8fc953ad6a059d90fa622ba6c9ba95dadd5bc0b908a5"
+        and archive_digest == proof.get("archive_sha256")
+        == "a69e0ef84e31b94f5e2e420e6ec62bc1f02d5b34e92ee2429d21281a0cd86689"
+        and "test_kd_scoped_proof_and_aliases" in rule["checks"].split()
+        and "test_kd_scoped_acceptance_rejects_bad_evidence" in rule["checks"].split()
+    )
+
+
+def ksr_scope_review(doc, rule, as_of):
+    """Только Кср 114-Р и точная таблица; совпадение с runtime по дате и SHA."""
+    if (rule.get("id"), rule.get("act"), rule.get("kind"), rule.get("unit"),
+            rule.get("clause")) != ("mo.ksr", "mo-114r-market-price", "норма", "₽/м²", "приложение по округу"):
+        return False
+    proof = doc.get("verification", {}).get("municipal_price_review", {})
+    table = doc.get("district_table", {})
+    try:
+        table_digest = hashlib.sha256((ROOT / "data/mo_market_price.csv").read_bytes()).hexdigest()
+        archive_digest = hashlib.sha256((ROOT / "docs/normative/mo_market_price_ktc_q3q4_2026.pdf").read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return (
+        doc.get("id") == rule["act"]
+        and doc.get("status") == "verified"
+        and doc.get("scope") == "Московская область"
+        and doc.get("effective_from") == rule["since"] == proof.get("since") == "2026-07-01"
+        and proof.get("published") == "2026-04-30"
+        and rule["checked"] == proof.get("checked") == "2026-12-23"
+        and table.get("through") == proof.get("through") == "2026-12-31"
+        and date.fromisoformat(rule["since"]) <= as_of <= date.fromisoformat(table["through"])
+        and proof.get("id") == table.get("id") == rule["id"]
+        and proof.get("primary_alternative") == "https://mosreg.ru/download/document/1358189"
+        and proof.get("rows_verified") == 56
+        and proof.get("runtime_rows_verified_including_region") == 57
+        and table_digest == table.get("sha256") == proof.get("table_sha256")
+        == "49dcd09f29d167b6e6e0f1f6510bab40ee5520801c425038d5540b9d02c2e6cd"
+        and archive_digest == proof.get("archive_sha256")
+        == "212255545343b0129b4902461bd9082870961210d925662f32fba4289af34f90"
+        and "test_114r_original_table_and_runtime_lookup" in rule["checks"].split()
+        and "test_114r_period_requires_the_registered_table" in rule["checks"].split()
+        and district_edition("mo.ksr", as_of, table_digest) == rule["act"]
+    )
+
+
+def mo_acceptance(acts, rows, as_of=None):
+    as_of = as_of or date.today()
     by_id = {r["id"]:r for r in rows}
     for key in sorted(MO_SCOPE):
         rule = by_id.get(key)
         if not rule or any(rule[k] == "-" for k in ("checks", "since", "checked")):
             yield key + " — нет полной датированной проверки"
+        elif key == "mo.kd":
+            if not kd_scope_review(acts.get(rule["act"], {}), rule, as_of):
+                yield key + " — не подтверждена датированная таблица 3"
+        elif key == "mo.ksr":
+            if not ksr_scope_review(acts.get(rule["act"], {}), rule, as_of):
+                yield key + " — не подтверждена датированная таблица 114-Р"
         elif acts.get(rule["act"], {}).get("status") != "verified":
             yield key + " — не подтверждена редакция"
         elif rule["kind"] in {"ввод", "решение владельца"}:

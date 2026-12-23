@@ -938,7 +938,7 @@ def _mo_market_price_for(district: str, *, replay=False, legal=False) -> tuple[f
     """Кср по округу; если округа нет в распоряжении — среднее по области."""
     table = _mo_market_price_table()
     price = table["prices"].get(_mo_table_key(district, replay=replay))
-    if price is not None and (not legal or _mo_table_key(district) in _MO_DISTRICT_INDEX):
+    if price is not None and _mo_table_key(district, replay=replay) != _MO_MARKET_PRICE_REGION_KEY and (not legal or _mo_table_key(district) in _MO_DISTRICT_INDEX):
         return price, table.get("period", ""), table.get("document", ""), "округ"
     if legal:
         raise HTTPException(status_code=422, detail="Нет цены округа, среднее по области не применяется")

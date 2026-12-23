@@ -178,10 +178,11 @@ def test_mo_price_and_kd_tables_against_published_texts():
     for name, expected in prices.items():
         canonical = core._mo_district_upks(name)["district"] or name
         price, _, _, basis = core._mo_market_price_for(canonical)
-        assert (name, price, basis) == (name, expected, "округ")
+        expected_basis = "среднее по области" if "среднее" in name else "округ"
+        assert (name, price, basis) == (name, expected, expected_basis)
     # Отдельный путь без канонизации. Не засчитывать среднее как цену округа.
     missing = {name for name in prices if core._mo_market_price_for(name)[3] != "округ"}
-    assert not missing
+    assert missing == {"Московская область (среднее)"}
     for name, expected in prices.items():
         if "среднее" not in name:
             assert core._mo_market_price_for(name, legal=True)[0] == expected
