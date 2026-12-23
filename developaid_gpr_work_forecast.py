@@ -443,6 +443,55 @@ def describe(value, cut):
     return result
 
 
+def executive_summary(summary):
+    """Presentation only: calendar scenario is primary, individual dates stay risks.
+
+    Do not substitute this view for the canonical project assessment used in
+    the explanation, Gantt, source checks or RNV qualification.
+    """
+    out = dict(summary or {})
+    w = out.get('weighted_construction_forecast') or {}
+    if (w.get('cut') != out.get('cut') or w.get('source_sha256') != out.get('source_sha256')
+            or w.get('profile_revision') != out.get('profile_revision') or not _day(w.get('finish'))):
+        return out
+    from developaid_schedule_visual import date_text
+    def pct(number):
+        return f'{number*100:.1f}%'.replace('.', ',')
+    label = 'Взвешенный прогноз СМР (условный)'
+    text = label+': '+date_text(w['finish'])+'. '+str(w.get('note') or '')
+    target, share = w.get('target'), w.get('at_target')
+    if _day(target) and type(share) in (float,int) and math.isfinite(share) and 0 <= share <= 1:
+        text += (' На '+date_text(target)+': '+pct(share)+' известного веса; остаётся '+pct(1-share)+'.')
+    groups = [g for g in w.get('groups') or [] if isinstance(g,dict)]
+    drivers = [g for g in groups if g.get('finish') == w['finish']]
+    if drivers:
+        names = '; '.join(str(g.get('object') or '')+' / '+str(g.get('group') or '') for g in drivers[:3])
+        text += ' Последняя группа сценария: '+names+'.'
+        driver = drivers[0]
+        if _day(driver.get('earned_date')) and _day(driver.get('plan_finish')):
+            text += (' Эквивалент факта на плановой кривой: '+date_text(driver['earned_date'])+
+                     '; исходное окончание группы: '+date_text(driver['plan_finish'])+
+                     '. Остаток календаря при плановом темпе перенесён от среза.')
+    unfinished = [g for g in groups if type(g.get('at_target')) in (int,float)
+                  and type(g.get('weight')) in (int,float) and 0 <= g['at_target'] < 1 and g['weight'] > 0]
+    known = w.get('known_weight')
+    if _day(target) and unfinished and type(known) in (int,float) and known > 0:
+        unfinished.sort(key=lambda g:g['weight']*(1-g['at_target']),reverse=True)
+        contributions = '; '.join(str(g.get('object') or '')+' / '+str(g.get('group') or '')+
+                        ' '+pct(g['weight']*(1-g['at_target'])/known) for g in unfinished[:3])
+        text += ' Вклад групп в остаток на эту дату: '+contributions+'.'
+    tail = out.get('finish')
+    text += (' Отдельный риск: самая поздняя оценка отдельной учтённой работы '+date_text(tail)+'.'
+             if _day(tail) else ' Для индивидуального хвоста подтверждённая дата не определена.')
+    text += ' Это не прогноз РНВ.'
+    out.update(finish=w['finish'], forecast_label=label, forecast_text=text,
+               tail_finish=tail, tail_forecast_label='Поздний риск отдельных работ',
+               tail_forecast_text=summary.get('forecast_text') or '',
+               method='conditional', method_label='При плановом темпе групп',
+               plan_finish=None, delta_days=None, plan_text='', delta_text='', executive_weighted=True)
+    return out
+
+
 def report_model(block, cut):
     """Adapt the validated DTO to the existing compact report renderer."""
     projection = block.get('calendar') or {}

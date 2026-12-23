@@ -138,11 +138,11 @@ const assert=require('node:assert/strict'),cut='2026-12-17',sha='a'.repeat(64);
 const $=()=>({value:cut}),gprWhyEvidence=()=>true,gprCalendarProjection=v=>v.calendar;
 const toDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
 const dt=x=>x,pct=x=>String(x*100)+'%',esc=x=>String(x||'');
-const kpi=(title,value)=>'<div class="kpi">'+title+' '+value+'</div>';
+const kpi=(title,value,note)=>'<div class="kpi">'+title+' '+value+' '+note+'</div>';
 function fixture(finish=null){
  const project={work_ids:[],progress:.4,coverage:100,forecast:{finish,comparison_plan_finish:null,delta_days:null}};
  const summary={progress:.4,coverage:100,plan_finish:null,finish,delta_days:null,cut,source_sha256:sha,
-   weighted_construction_forecast:{cut,source_sha256:sha,profile_revision:3,finish:'2027-10-25',note:'условно'}};
+   weighted_construction_forecast:{cut,source_sha256:sha,profile_revision:3,finish:'2027-10-25',note:'условно',target:'2027-09-30',at_target:.979,known_weight:100,groups:[{object:'Корпус 3',group:'ВИС',weight:10,at_target:.79,finish:'2027-10-25',earned_date:'2026-10-01',plan_finish:'2027-08-01'}]}};
  const forecast={schema:1,basis:'gpr_work_forecast',cut,source_sha256:sha,state:'partial',
    profile_state:'active',profile_revision:3,profile_sha256:'p',profile_effective_from:cut,
    project,summary,source_order:[],ordered_members:[]};
@@ -155,6 +155,9 @@ let v=fixture();
 assert.ok(canonicalWorkKpis(v).includes(tile) && canonicalWorkKpis(v).includes('2027-10-25'));
 assert.ok(canonicalWorkKpis(v).includes('Не определена'));
 v=fixture('2029-05-17'); assert.ok(canonicalWorkKpis(v).includes(tile)&&canonicalWorkKpis(v).includes('2029-05-17'));
+assert.ok(canonicalWorkKpis(v).includes('id="gprProjectAssessment">'+tile));
+assert.ok(canonicalWorkKpis(v).includes('Поздний риск отдельных работ'));
+assert.ok(canonicalWorkKpis(v).includes('Последняя группа сценария: Корпус 3 / ВИС'));
 for(const [field,value] of [['cut','2026-11-19'],['source_sha256','b'.repeat(64)],['profile_revision',2]]) {
  v=fixture();v.schedule.work_forecast.summary.weighted_construction_forecast[field]=value;
  assert.ok(!canonicalWorkKpis(v).includes(tile));

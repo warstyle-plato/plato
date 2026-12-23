@@ -171,7 +171,7 @@ def project_assessment(schedule, cut):
     """Read the one canonical work-date DTO; never derive a second scope/date."""
     if not isinstance(schedule, dict):
         return None
-    from developaid_gpr_work_forecast import for_schedule, describe, owns_response
+    from developaid_gpr_work_forecast import for_schedule, describe, owns_response, executive_summary
     if not owns_response(schedule):
         return None
     try:
@@ -181,6 +181,7 @@ def project_assessment(schedule, cut):
         summary = value.get('summary') or describe(value, cut)
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+    summary = executive_summary(summary)
     return dict(summary, basis='gpr_work_forecast',
                 finish_label=summary.get('forecast_label') or 'Оценка окончания учтённых работ',
                 work_ids=list((value.get('project') or {}).get('work_ids') or []))

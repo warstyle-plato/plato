@@ -104,7 +104,7 @@ def _cell_works(cell: dict, identity: dict, rows: dict[str, list[dict]], obj: st
 
 def _expected(view: dict) -> tuple[dict[str, Any], dict[str, str]]:
     """The Monitor's single work-date assessment and its corpus dates, read as is."""
-    from developaid_gpr_work_forecast import current
+    from developaid_gpr_work_forecast import current, executive_summary
     schedule = view.get("schedule") or {}
     summary, value = current(schedule, view.get("cut") or schedule.get("cut"))
     if not summary:
@@ -114,6 +114,7 @@ def _expected(view: dict) -> tuple[dict[str, Any], dict[str, str]]:
     forecast = ((value or {}).get("project") or {}).get("forecast") or {}
     corpora = {} if (value or {}).get("state") == "unavailable" else {
         c.get("name"): (c.get("forecast") or {}).get("finish") for c in (value or {}).get("corpora") or []}
+    summary = executive_summary(summary)
     finish, label = summary.get("finish"), summary.get("forecast_label") or "Ожидаемое окончание"
     text = summary.get("forecast_text") or EXPECTED_UNKNOWN
     if finish and isinstance(finish, str) and len(finish) == 10:
@@ -121,7 +122,7 @@ def _expected(view: dict) -> tuple[dict[str, Any], dict[str, str]]:
         lead = f"{label}: {finish[8:10]}.{finish[5:7]}.{finish[:4]}."
         text = text[len(lead):].strip() if text.startswith(lead) else text
     return {"state": "known" if finish else "unknown", "date": finish, "label": label, "text": text,
-            "conditional": bool(forecast.get("conditional")),
+            "conditional": bool(summary.get("executive_weighted") or forecast.get("conditional")),
             "plan_text": summary.get("plan_text") or "",
             "delta_text": summary.get("delta_text") if summary.get("delta_days") is not None else "",
             "scope_text": summary.get("scope_text") or "",

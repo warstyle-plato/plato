@@ -846,20 +846,33 @@ function canonicalWorkState(v){
  return d;
 }
 
+function weightedExecutive(v,d,calendar){
+ const s=d?.summary,w=s?.weighted_construction_forecast;
+ if(!calendar||!w||w.cut!==v.cut||w.source_sha256!==s.source_sha256||w.profile_revision!==d.profile_revision||!toDate(w.finish))return null;
+ let note=w.note||'';
+ if(w.target&&Number.isFinite(w.at_target)&&w.at_target>=0&&w.at_target<=1)note+=' На '+dt(w.target)+': '+pct(w.at_target)+' известного веса; остаётся '+pct(1-w.at_target)+'.';
+ const groups=Array.isArray(w.groups)?w.groups:[],drivers=groups.filter(g=>g.finish===w.finish);
+ if(drivers.length){note+=' Последняя группа сценария: '+drivers.slice(0,3).map(g=>(g.object||'')+' / '+(g.group||'')).join('; ')+'.';const g=drivers[0];if(toDate(g.earned_date)&&toDate(g.plan_finish))note+=' Эквивалент факта на плановой кривой: '+dt(g.earned_date)+'; исходное окончание группы: '+dt(g.plan_finish)+'. Остаток календаря при плановом темпе перенесён от среза.';}
+ const unfinished=groups.filter(g=>Number.isFinite(g.at_target)&&g.at_target>=0&&g.at_target<1&&Number.isFinite(g.weight)&&g.weight>0)
+  .sort((a,b)=>b.weight*(1-b.at_target)-a.weight*(1-a.at_target));
+ if(w.target&&unfinished.length&&Number.isFinite(w.known_weight)&&w.known_weight>0)note+=' Вклад групп в остаток на эту дату: '+unfinished.slice(0,3).map(g=>(g.object||'')+' / '+(g.group||'')+' '+pct(g.weight*(1-g.at_target)/w.known_weight)).join('; ')+'.';
+ return {label:'Взвешенный прогноз СМР (условный)',finish:w.finish,note};
+}
 function canonicalWorkKpis(v){
  const d=canonicalWorkState(v),calendar=d?.state!=='unavailable'?gprCalendarProjection(v):null,s=d?.summary,tile=(...args)=>kpi(...args).replace('<div class="kpi">','<div class="kpi" data-work-forecast-kpi>');
  const primary=(...args)=>tile(...args).replace(' data-work-forecast-kpi>',' data-work-forecast-kpi id="gprProjectAssessment">');
  if(calendar&&d?.project?.forecast?.complete)return primary('Учтённые работы','Отмечены выполненными',esc(s.forecast_text+' '+s.scope_text+' '+s.as_of_text),'','Показание100% само по себе не задаёт дату фактического окончания.');
- const w=s?.weighted_construction_forecast,weighted=calendar&&w&&w.cut===v.cut&&w.source_sha256===s.source_sha256&&w.profile_revision===d.profile_revision&&toDate(w.finish)?tile('Взвешенный прогноз СМР (условный)',dt(w.finish),esc(w.note+(w.target&&Number.isFinite(w.at_target)?' На '+dt(w.target)+': '+pct(w.at_target)+' учтённого веса.':'')),'','Сценарий планового темпа групп, учитывающий параллельность. Не прогноз РНВ.') : '';
- if(!calendar||!s?.finish)return weighted+primary('Оценка окончания работ','Не определена',esc(d?.reason||'Источник, срез или состав оценки требуют обновления.'),'','План и показания работ сохранены; другая дата или состав не подставляются.');
- return weighted+primary(esc(s.forecast_label),dt(s.finish),esc(s.scope_text+' '+s.as_of_text),'',esc(s.forecast_text))+(s.delta_days==null?'':tile('Отклонение от плана того же состава',`${s.delta_days>0?'+':''}${s.delta_days} дн.`,esc(s.plan_text+' '+s.as_of_text),s.delta_days>0?'bad':'','Сравниваются только те же работы с датой или подтверждённым завершением. Это не перенос РНВ.'));
+ const w=weightedExecutive(v,d,calendar),weighted=w?primary(w.label,dt(w.finish),esc(w.note),'','Сценарий планового темпа групп, учитывающий параллельность. Не прогноз РНВ.'):'',tail=w?tile:primary;
+ if(!calendar||!s?.finish)return weighted+tail(w?'Поздний риск отдельных работ':'Оценка окончания работ','Не определена',esc(d?.reason||'Источник, срез или состав оценки требуют обновления.'),'','План и показания работ сохранены; другая дата или состав не подставляются.');
+ return weighted+tail(w?'Поздний риск отдельных работ':esc(s.forecast_label),dt(s.finish),esc(s.scope_text+' '+s.as_of_text),'',esc(s.forecast_text))+(s.delta_days==null?'':tile('Отклонение от плана того же состава',`${s.delta_days>0?'+':''}${s.delta_days} дн.`,esc(s.plan_text+' '+s.as_of_text),s.delta_days>0?'bad':'','Сравниваются только те же работы с датой или подтверждённым завершением. Это не перенос РНВ.'));
 }
 function canonicalWorkHeadline(v){
  if(legacyWorkResponse(v)){const d=v.schedule.legacy_work_forecast;return '<section class="notice legacy-work-forecast"><h3>Оценка окончания работ по источнику</h3><strong>'+esc(d?.finish?dt(d.finish):'Дата не определена')+'</strong><p>'+esc(d?.forecast_text||'Для текущего источника нет подтверждённой оценки окончания.')+'</p></section>';}
  if(!Object.hasOwn(v.schedule||{},'work_forecast'))return '<section class="notice canonical-work-forecast"><h3>Оценка окончания работ</h3><p>Обновите срез, чтобы получить оценку по текущему источнику и составу.</p></section>';
  const d=canonicalWorkState(v),calendar=d?.state!=='unavailable'?gprCalendarProjection(v):null,s=d?.summary;
  if(!calendar||!s)return '<section class="notice canonical-work-forecast"><h3>Оценка окончания работ</h3><p>'+esc(d?.reason||'Оценка не совпала с источником, срезом или составом. Обновите срез.')+'</p></section>';
- return '<section class="notice canonical-work-forecast" data-work-forecast="'+esc(s.finish||'')+'"><h3>'+esc(s.forecast_label)+'</h3><strong>'+esc(s.finish?dt(s.finish):'Дата не определена')+'</strong><p>'+esc(s.forecast_text)+'</p><p>'+esc(s.scope_text+' '+s.as_of_text)+'</p><p>'+esc(s.plan_text+(s.delta_days==null?'':' '+s.delta_text))+'</p></section>';
+ const w=weightedExecutive(v,d,calendar);
+ return '<section class="notice canonical-work-forecast" data-work-forecast="'+esc(s.finish||'')+'"><h3>'+esc(w?w.label:s.forecast_label)+'</h3><strong>'+esc(w?dt(w.finish):s.finish?dt(s.finish):'Дата не определена')+'</strong>'+(w?'<p>'+esc(w.note)+'</p><p>Поздний риск отдельных работ: '+esc(s.finish?dt(s.finish):'дата не определена')+'. Не РНВ.</p>':'<p>'+esc(s.forecast_text)+'</p>')+'<p>'+esc(s.scope_text+' '+s.as_of_text)+'</p><p>'+esc(s.plan_text+(s.delta_days==null?'':' '+s.delta_text))+'</p></section>';
 }
 function gprWhyEvidence(v,inputState=null){
  const s=v.schedule||{},state=inputState||canonicalWorkState(v),f=state?.project?.forecast,e=f?.explanation,integer=n=>typeof n==='number'&&Number.isInteger(n)&&n>=0;

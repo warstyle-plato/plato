@@ -2812,12 +2812,13 @@ def _schedule_summary(schedule: dict[str, Any], assessment=None, *, readiness_pr
 def _work_schedule_summary(view: dict[str, Any]) -> str | None:
     """Read the same source-bound work date as the Monitor and report cards."""
     schedule = view.get('schedule') or {}
-    from developaid_gpr_work_forecast import current
+    from developaid_gpr_work_forecast import current, executive_summary
     summary, value = current(schedule, view.get('cut'))
     if value is None:
         if schedule.get('work_forecast_applicable') is False:
             return 'Срок. '+summary['forecast_text'] if summary else 'Срок. Оценка окончания работ не определена.'
         return None
+    summary = executive_summary(summary)
     return 'Срок. ' + ' '.join(filter(None, [summary['forecast_text'], summary['scope_text'],
         summary['as_of_text'], summary['plan_text'],
         summary['delta_text'] if summary.get('delta_days') is not None else '']))
