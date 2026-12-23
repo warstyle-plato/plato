@@ -422,6 +422,16 @@ def describe(value, cut):
     text = label+': '+date_text(finish)+'.' if finish else ('Работы отмечены выполненными; дата их окончания не подтверждена.' if f.get('complete') else 'Расчётная дата окончания работ не определена.')
     if f.get('conditional'):
         text += ' Условный сценарий при плановом темпе, а не измеренная скорость.'
+    weighted = value.get('weighted_construction_forecast') or {}
+    if (weighted.get('cut') == str(cut) and weighted.get('source_sha256') == value.get('source_sha256')
+            and weighted.get('profile_revision') == value.get('profile_revision')
+            and weighted.get('finish')):
+        text += (' Взвешенный сценарий СМР при плановом темпе групп: '+date_text(weighted['finish'])
+                 +'. Это условная дата завершения учтённого веса, не РНВ; индивидуальные сроки сохраняются как риски.')
+        if weighted.get('target') and weighted.get('at_target') is not None:
+            text += (' На '+date_text(weighted['target'])+' оценка '+
+                     f"{weighted['at_target']*100:.1f}%".replace('.', ',')+' учтённого веса.')
+        result['weighted_construction_forecast'] = weighted
     if value.get('state') == 'unavailable' or value.get('reason_code') == 'no_usable_work_dates':
         text += ' '+str(value.get('reason') or '')
     result.update(finish=finish, plan_finish=plan, delta_days=delta,
