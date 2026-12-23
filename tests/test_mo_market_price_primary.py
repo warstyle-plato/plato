@@ -134,3 +134,17 @@ def test_114r_gate_rejects_changed_actual_bytes_and_runtime(monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(gate, "district_edition", lambda *_args: None)
         assert "mo.ksr" in blockers()
+
+
+def test_scoped_price_guard_uses_current_exact_inventory_carrier():
+    import json
+    from scripts.normative_coverage import candidates
+
+    path = "engine/mo_calc.py"
+    actual = dict(candidates(path, (ROOT / path).read_bytes()))
+    bindings = json.loads((ROOT / "reference_data/normative_sites.json").read_text())
+    old = "engine/mo_calc.py:8d115d85ae1bd0526743:1"
+    new = "engine/mo_calc.py:9722bbd5aaf2479edc7c:1"
+    assert old not in actual and old not in bindings
+    assert "_MO_MARKET_PRICE_REGION_KEY" in (ROOT / path).read_text().splitlines()[actual[new]-1]
+    assert bindings[new] == "mo.ksr"

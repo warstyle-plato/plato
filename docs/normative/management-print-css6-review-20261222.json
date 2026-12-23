@@ -3,23 +3,23 @@
   "scope": "Six static print declaration carriers only; no business/conditional/HTML exemption",
   "source": {
     "path": "developaid_management_report.py",
-    "sha256": "068edf5ce602bdae59682c3e118345b6e727fd108e150f6850aff1860cea814a",
-    "git_blob": "a006a6d0a60ac832509d5c12d4895eb59aabab3e"
+    "sha256": "123b482c8cee25b4044c00d4810db17754f95eddcbdd6918a95af5e1a76c658e",
+    "git_blob": "910c280be5d4747092412936953deb8478aad343"
   },
   "context": {
     "owner": "_tiles_html",
     "owner_kind": "FunctionDef",
     "owner_lines": [
-      4855,
-      4880
+      4863,
+      4888
     ],
     "literal_lines": [
-      4859,
-      4871
+      4867,
+      4879
     ],
     "style_marker_lines": [
-      4859,
-      4870
+      4867,
+      4878
     ],
     "literal_sha256": "b9ee4c271ba834e74ac7495b743e39b2fe27fb49d8c1d7df0e8a84e4bfdba3b7",
     "style_sha256": "7c1d781f27b691201238762f3cae02c5f1232ef1b2904909ca6bb336c2a1c540",
@@ -27,14 +27,14 @@
   },
   "consumer": {
     "owner": "render_html",
-    "line": 5312,
+    "line": 5320,
     "call": "_tiles_html(cover, tiles_footnote(report))",
     "ast_sha256": "f99522fbddcba7e008411dd9f1d16ee21b12b4a6e18cc680abbbf57b99fc6818"
   },
   "sites": [
     {
       "id": "developaid_management_report.py:ca1a1ff9fe22cdac7cbd:1",
-      "line": 4860,
+      "line": 4868,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": "ol.toc{columns:4;column-gap:12px;margin-bottom:6px}",
@@ -81,7 +81,7 @@
     },
     {
       "id": "developaid_management_report.py:d83a6c7309f42f35043e:1",
-      "line": 4861,
+      "line": 4869,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": ".tiles{gap:4px;margin-top:6px}.tile{padding:3px 5px}",
@@ -138,7 +138,7 @@
     },
     {
       "id": "developaid_management_report.py:f04022efe3cf5528b351:1",
-      "line": 4862,
+      "line": 4870,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": ".tile .v{margin:0;line-height:1.1}.tile .n{line-height:1.2}",
@@ -190,7 +190,7 @@
     },
     {
       "id": "developaid_management_report.py:32e0b067e974affb3e12:1",
-      "line": 4863,
+      "line": 4871,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": ".tile .k{line-height:1.2;text-transform:none;letter-spacing:0}",
@@ -237,7 +237,7 @@
     },
     {
       "id": "developaid_management_report.py:31d5381fe66b978d8988:1",
-      "line": 4868,
+      "line": 4876,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": "table.readiness-corpus-table,table.credit-due,.report-sales>table{table-layout:fixed;width:100%;max-width:100%}",
@@ -284,7 +284,7 @@
     },
     {
       "id": "developaid_management_report.py:96ea6f2f6d3355ea5ae8:1",
-      "line": 4869,
+      "line": 4877,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": "table.readiness-corpus-table :is(th,td),table.credit-due :is(th,td),.report-sales>table :is(th,td){white-space:normal;overflow-wrap:anywhere;min-width:0}",

@@ -5,20 +5,20 @@
   "scope": "Finite typed-readiness/count-presence/owner-estimate display carriers; d902 followup preserves known operands without a note, removes a resident-only exclusion from the total, and retains unknown guest-only method. No source/current/applicability or numeric-law admission.",
   "modules": {
     "engine/norms.py": {
-      "sha256": "05eb6fc1300b051ddaa7b220ff62fa5548003be8d4d5f2cfc609aae851af89d8",
-      "git_blob": "886c7b7aecd81591bcd6dcd345fe737731ae5891",
+      "sha256": "db9ac7204ec65cac9fe95f991b5a68b2213dfeb82238d6e26b7552bc26547f31",
+      "git_blob": "4509c6900271cec0eb5f0c6b1f0a1a80340ff308",
       "groups": {
         "underground_parking_requirement": {
           "reason": "Exact typed status/count-presence/declared-owner-method or visible-caption carrier; no source/current/applicability promotion, no new numeric method/coefficient. Numeric parking formulas and70/100 remain unchanged.",
           "sites": [
             {
               "id": "engine/norms.py:a88358c15d5f5d239691:1",
-              "line": 687,
+              "line": 693,
               "text": "estimate = _underground_number(apartment_row, \"units\") > 0"
             },
             {
               "id": "engine/norms.py:4705076537497c497a83:1",
-              "line": 719,
+              "line": 725,
               "text": "\"estimate\": _underground_number(apartment_row, \"units\") > 0}"
             }
           ]
@@ -28,18 +28,18 @@
           "sites": [
             {
               "id": "engine/norms.py:f05add3e024b91502f25:1",
-              "line": 1962,
+              "line": 1996,
               "text": "residents_basis = str(residents.get(\"basis\") or \"\").replace(",
               "reason": "One display basis removes the resident-only exclusion already removed from the total parts; no quantity or legal parameter changes."
             },
             {
               "id": "engine/norms.py:52304abd3c50ed1c4faf:1",
-              "line": 1980,
+              "line": 2014,
               "text": "\"estimate\": (residents.get(\"estimate\") if residents else False),"
             },
             {
               "id": "engine/norms.py:1432fb17c97e7b534199:1",
-              "line": 1981,
+              "line": 2015,
               "text": "\"estimate_note\": residents_basis if residents.get(\"estimate\") is True else \"\",",
               "reason": "The total estimate note uses that same cleaned display basis, not a second raw resident-only description."
             }
@@ -50,130 +50,130 @@
           "sites": [
             {
               "id": "engine/norms.py:9f4cbab668f73706edd1:1",
-              "line": 1987,
+              "line": 2021,
               "text": "def parking_provision(built: float | None, requirement: dict[str, Any] | None) -> dict[str, Any]:"
             },
             {
               "id": "engine/norms.py:86f1336540acaf7372d3:1",
-              "line": 1994,
+              "line": 2028,
               "text": "required_value = (requirement or {}).get(\"total\")"
             },
             {
               "id": "engine/norms.py:fba33617e22ddaaf9f16:1",
-              "line": 1995,
+              "line": 2029,
               "text": "required = None if required_value is None else float(required_value)"
             },
             {
               "id": "engine/norms.py:20685f236226e8f8a36f:1",
-              "line": 1998,
+              "line": 2032,
               "text": "readiness = (requirement or {}).get(\"basis_readiness\") or {}"
             },
             {
               "id": "engine/norms.py:46f509ede4fd7afa3e28:1",
-              "line": 1999,
+              "line": 2033,
               "text": "basis_gaps = list(readiness.get(\"gaps\") or [])"
             },
             {
               "id": "engine/norms.py:1b14e1d1f9a89d4ba428:1",
-              "line": 2001,
+              "line": 2035,
               "text": "if gap.get(\"message\")]))"
             },
             {
               "id": "engine/norms.py:fd96966f007bb8a0fbb0:1",
-              "line": 2002,
+              "line": 2036,
               "text": "method = (requirement or {}).get(\"estimate\")"
             },
             {
               "id": "engine/norms.py:980882beaae587fd84eb:1",
-              "line": 2003,
+              "line": 2037,
               "text": "estimate_note = (str((requirement or {}).get(\"estimate_note\") or"
             },
             {
               "id": "engine/norms.py:2e789d8adce52d79543d:1",
-              "line": 2004,
+              "line": 2038,
               "text": "\"Оценка по средней квартире; состав квартир не задан\") if method is True else \"\")"
             },
             {
               "id": "engine/norms.py:daaecf324bb9cd471c56:1",
-              "line": 2005,
+              "line": 2039,
               "text": "if method is not True and method is not False and (",
               "reason": "Strict owner-method state is not promoted by absent/nonboolean metadata."
             },
             {
               "id": "engine/norms.py:efaa4a4d12c7e6e7db83:1",
-              "line": 2006,
+              "line": 2040,
               "text": "(requirement or {}).get(\"residents_permanent\")",
               "reason": "Read saved permanent resident demand only to decide whether unknown owner-method disclosure is needed; no count is recalculated."
             },
             {
               "id": "engine/norms.py:6589ce752dc6c91011d7:1",
-              "line": 2007,
+              "line": 2041,
               "text": "or (requirement or {}).get(\"residents_guest\")):",
               "reason": "Known guest-only resident demand needs the same unknown-method disclosure; does not calculate guest demand or its rate."
             },
             {
               "id": "engine/norms.py:795edff3ae19984392f0:1",
-              "line": 2009,
+              "line": 2043,
               "text": "basis_note = \"Требует проверки: \" + \"; \".join(reasons) if reasons else \"\""
             },
             {
               "id": "engine/norms.py:e67323c5373ab57b06ae:1",
-              "line": 2010,
+              "line": 2044,
               "text": "if estimate_note:"
             },
             {
               "id": "engine/norms.py:f106711a8fda88dd3479:1",
-              "line": 2011,
+              "line": 2045,
               "text": "basis_note = (basis_note + \". \" if basis_note else \"\") + \"Основание метода: \" + estimate_note"
             },
             {
               "id": "engine/norms.py:44ea9378e0781775a55d:1",
-              "line": 2012,
+              "line": 2046,
               "text": "built = None if built is None else float(built)"
             },
             {
               "id": "engine/norms.py:162f88639daa531e459e:1",
-              "line": 2013,
+              "line": 2047,
               "text": "ratio = built / required if built is not None and required is not None and required > 0 else None"
             },
             {
               "id": "engine/norms.py:140fa60f3b04a881b133:1",
-              "line": 2015,
+              "line": 2049,
               "text": "if required is None:"
             },
             {
               "id": "engine/norms.py:98634b86f6a73f751b6c:1",
-              "line": 2016,
+              "line": 2050,
               "text": "label = (f\"{_parking_count_text(built)} мест / расчётная потребность неизвестна\""
             },
             {
               "id": "engine/norms.py:45d34778b683cb60fd88:1",
-              "line": 2017,
+              "line": 2051,
               "text": "if built is not None else \"Число построенных мест и расчётная потребность неизвестны\""
             },
             {
               "id": "engine/norms.py:d978bbba252abdd11df8:1",
-              "line": 2018,
+              "line": 2052,
               "text": "if basis_note else \"\")"
             },
             {
               "id": "engine/norms.py:5e56d1ef84b4d894552d:1",
-              "line": 2020,
+              "line": 2054,
               "text": "numerator = f\"{_parking_count_text(built)} мест\" if built is not None else \"Число построенных мест неизвестно\""
             },
             {
               "id": "engine/norms.py:0f07e7f58b690bbc36e2:1",
-              "line": 2021,
+              "line": 2055,
               "text": "label = f\"{numerator} / расчётная потребность {_parking_count_text(required)} мест\""
             },
             {
               "id": "engine/norms.py:48d06a9a3f779054b6ab:1",
-              "line": 2022,
+              "line": 2056,
               "text": "if required == 0:"
             },
             {
               "id": "engine/norms.py:ae2e8f38645da4db7bfe:1",
-              "line": 2025,
+              "line": 2059,
               "text": "basis = \"в расчётном сценарии\" if reasons or estimate_note else \"по норме\""
             }
           ]
@@ -182,8 +182,8 @@
           "reason": "Exact typed status/count-presence/declared-owner-method or visible-caption carrier; no source/current/applicability promotion, no new numeric method/coefficient. Numeric parking formulas and70/100 remain unchanged.",
           "sites": [
             {
-              "id": "engine/norms.py:675c27cf4847cf5fe49a:11",
-              "line": 2245,
+              "id": "engine/norms.py:675c27cf4847cf5fe49a:12",
+              "line": 2279,
               "text": "else:"
             }
           ]
@@ -193,112 +193,112 @@
           "sites": [
             {
               "id": "engine/norms.py:49c31aa6559bc43731e2:1",
-              "line": 2302,
+              "line": 2336,
               "text": "def parking_basis_readiness(demand: dict[str, Any]) -> dict[str, Any]:"
             },
             {
               "id": "engine/norms.py:a833a93c720444f19901:1",
-              "line": 2310,
+              "line": 2344,
               "text": "rows = list(demand.get(\"rows\") or []) + list(demand.get(\"social_rows\") or [])"
             },
             {
               "id": "engine/norms.py:b5cf4d6a1d255a01b028:1",
-              "line": 2312,
+              "line": 2346,
               "text": "if row.get(\"required_spaces\") is None:"
             },
             {
               "id": "engine/norms.py:db5e3268572fab098837:1",
-              "line": 2314,
+              "line": 2348,
               "text": "label = str(row.get(\"label\") or row.get(\"function_label\") or row.get(\"function\") or \"Объект\")"
             },
             {
               "id": "engine/norms.py:7f79d39cc92b10a3cddb:1",
-              "line": 2315,
+              "line": 2349,
               "text": "jurisdiction = row.get(\"jurisdiction\") or demand.get(\"jurisdiction\")"
             },
             {
               "id": "engine/norms.py:75efe0901f5d8678521e:1",
-              "line": 2317,
+              "line": 2351,
               "text": "if jurisdiction == parking_norms.MOSCOW_OBLAST:"
             },
             {
               "id": "engine/norms.py:6369ff9c7cde6791370a:1",
-              "line": 2323,
+              "line": 2357,
               "text": "value = row.get(field)"
             },
             {
               "id": "engine/norms.py:67ad1df02da361821bfe:1",
-              "line": 2324,
+              "line": 2358,
               "text": "if value is True:"
             },
             {
               "id": "engine/norms.py:dc7d32720439e184d70f:1",
-              "line": 2326,
+              "line": 2360,
               "text": "state = \"unconfirmed\" if value is False else \"unknown\""
             },
             {
               "id": "engine/norms.py:d9a4333159bfe125749b:1",
-              "line": 2327,
+              "line": 2361,
               "text": "message = f\"{label}: {title} — \" + (\"не подтверждено\" if value is False else \"состояние неизвестно\")"
             },
             {
               "id": "engine/norms.py:286738e78f0c8cb1b811:1",
-              "line": 2328,
+              "line": 2362,
               "text": "gaps.append({\"kind\": kind, \"state\": state, \"tep_key\": str(row.get(\"tep_key\") or \"\"),"
             },
             {
               "id": "engine/norms.py:b3b7e5182a4911350d91:1",
-              "line": 2333,
+              "line": 2367,
               "text": "project_required = demand.get(\"project_required\") or {}"
             },
             {
               "id": "engine/norms.py:32853003318a4b3e9ac7:1",
-              "line": 2334,
+              "line": 2368,
               "text": "known_empty = (isinstance(demand.get(\"rows\"), list)"
             },
             {
               "id": "engine/norms.py:1388cd7042ba83abddd0:1",
-              "line": 2335,
+              "line": 2369,
               "text": "and isinstance(demand.get(\"social_rows\"), list) and not rows"
             },
             {
               "id": "engine/norms.py:d10d3e08b57be34d3c66:1",
-              "line": 2336,
+              "line": 2370,
               "text": "and all(type(value) in (int, float) and value == 0 for value in ("
             },
             {
               "id": "engine/norms.py:c28bf7d645c325ed9ab5:1",
-              "line": 2337,
+              "line": 2371,
               "text": "demand.get(\"required_total\"), demand.get(\"social_required_total\")))"
             },
             {
               "id": "engine/norms.py:b709dc335d2e0e4b5031:1",
-              "line": 2339,
+              "line": 2373,
               "text": "or all(type(value) in (int, float) and value == 0 for value in ("
             },
             {
               "id": "engine/norms.py:4d71d806abb2dd7d1501:1",
-              "line": 2340,
+              "line": 2374,
               "text": "project_required.get(\"attached\"), project_required.get(\"social\")))))"
             },
             {
               "id": "engine/norms.py:ee8b0f97995c1810feb5:1",
-              "line": 2342,
+              "line": 2376,
               "text": "row.get(\"required_spaces\") is None for row in rows)"
             },
             {
               "id": "engine/norms.py:ced604012e20346089d0:1",
-              "line": 2343,
+              "line": 2377,
               "text": "if detail_missing:"
             },
             {
               "id": "engine/norms.py:7a720c0ed2a9c8e024a9:1",
-              "line": 2351,
+              "line": 2385,
               "text": "return {\"status\": (\"unconfirmed\" if any(g[\"state\"] == \"unconfirmed\" for g in gaps)"
             },
             {
               "id": "engine/norms.py:b2b159fcede764ac4e71:1",
-              "line": 2352,
+              "line": 2386,
               "text": "else \"unknown\" if gaps else \"confirmed\"), \"gaps\": gaps}"
             }
           ]
@@ -308,32 +308,32 @@
           "sites": [
             {
               "id": "engine/norms.py:bace45bf6fda0b90ff08:1",
-              "line": 2355,
+              "line": 2389,
               "text": "def parking_provision_view(parking: dict[str, Any], built: float | None = None) -> dict[str, Any]:"
             },
             {
               "id": "engine/norms.py:50b1284ce6ff8b4bbaf1:1",
-              "line": 2361,
+              "line": 2395,
               "text": "if not parking:"
             },
             {
               "id": "engine/norms.py:49d9956053d55111d6a2:1",
-              "line": 2363,
+              "line": 2397,
               "text": "previous = parking.get(\"provision\") or {}"
             },
             {
               "id": "engine/norms.py:3465b717cecaf24ca685:1",
-              "line": 2364,
+              "line": 2398,
               "text": "requirement = dict(parking.get(\"project_required\") or {})"
             },
             {
               "id": "engine/norms.py:3301e900f3a004f58c9b:1",
-              "line": 2365,
+              "line": 2399,
               "text": "requirement.setdefault(\"total\", previous.get(\"required\"))"
             },
             {
               "id": "engine/norms.py:c4a3a02e66475ee0fd51:1",
-              "line": 2367,
+              "line": 2401,
               "text": "return parking_provision(previous.get(\"built\") if built is None else built, requirement)"
             }
           ]
@@ -388,8 +388,8 @@
       }
     },
     "engine/page_js_tep.py": {
-      "sha256": "6c7cffd34cbcb2e686580ad528bc615300fe88d25ad2393e1938f70aa88beff2",
-      "git_blob": "ec266394b71c9b48e65e9633f5caf72b53026aae",
+      "sha256": "fa545b6e8701d4b773a2bef165611e91e61a23a32856df04a2437b7fd68bb349",
+      "git_blob": "0aa20f9d9a4d166a0e4389c1f826d697f9467772",
       "groups": {
         "parkingProvisionText": {
           "reason": "Exact typed status/count-presence/declared-owner-method or visible-caption carrier; no source/current/applicability promotion, no new numeric method/coefficient. Numeric parking formulas and70/100 remain unchanged.",
@@ -547,13 +547,13 @@
   "unclassified_numeric_carriers": [
     {
       "id": "engine/norms.py:293efed7ff5d92a4dd42:1",
-      "line": 705,
+      "line": 711,
       "text": "\"basis\": basis, \"gns\": (permanent + guest) * per + mfc_area,",
       "reason": "Existing numeric area/count calculation gained only method metadata/punctuation. Numeric arithmetic is unchanged but this line is not admitted as technical by a caption review."
     },
     {
       "id": "engine/norms.py:dff6cc82bb556ff76097:1",
-      "line": 718,
+      "line": 724,
       "text": "\"gns\": spaces * per,",
       "reason": "Existing numeric area/count calculation gained only method metadata/punctuation. Numeric arithmetic is unchanged but this line is not admitted as technical by a caption review."
     },

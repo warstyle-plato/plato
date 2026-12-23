@@ -97,3 +97,14 @@ def test_numeric_area_carriers_are_not_admitted_as_caption_technical():
         actual = dict(candidates(path, (ROOT / path).read_bytes()))
         assert actual[site["id"]] == site["line"]
         assert site["id"] not in BINDINGS and site["reason"].strip()
+
+
+def test_repeated_else_carrier_is_not_inherited_by_an_unrelated_owner():
+    path = "engine/norms.py"
+    actual = dict(candidates(path, (ROOT / path).read_bytes()))
+    retired = "engine/norms.py:675c27cf4847cf5fe49a:11"
+    reviewed = "engine/norms.py:675c27cf4847cf5fe49a:12"
+    sites = REVIEW["modules"][path]["groups"]["parking_demand"]["sites"]
+    assert retired in actual and retired not in BINDINGS
+    assert reviewed == sites[0]["id"] and actual[reviewed] == sites[0]["line"]
+    assert BINDINGS[reviewed] == "technical"
