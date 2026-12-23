@@ -244,6 +244,9 @@ def install(app: FastAPI) -> MarketDiscoveryService:
     private_pulse = APIRouter(route_class=_PrivatePulseRoute)
     pulse_imports = pulse_upload.Imports(data_dir, service.dynamics.last_month)
     market_snapshot = pulse_upload.SnapshotReader(service, pulse_imports)
+    # Executive PWA and Cabinet must read the same server-published Pulse
+    # archive. The base discovery service remains available for other routes.
+    app.state.market_snapshot_reader = market_snapshot
 
     def require_pulse_import(request: Request) -> None:
         cabinet_module.require_cabinet(request)
