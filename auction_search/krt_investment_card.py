@@ -152,6 +152,35 @@ async function get(url){let sess='';try{sess=localStorage.getItem('developaid_we
 function findProject(cat){return (cat.projects||[]).find(x=>String(x.slug||'')===SLUG)||null}
 /*__DEVELOPAID_LIVE_LOT__*/
 function activeTender(row){return liveTenderLot(row.tender_lots)}
+let TENDER_VIEW=null,TENDER_REFRESH=null,TENDER_AGAIN=false;
+function applyCardTenderSnapshot(lots,confirmed){
+ if(!TENDER_VIEW)return;
+ const {project,rank,requirements}=TENDER_VIEW;
+ project.tender_lots=confirmed?lots:(project.tender_lots||[]).map(lot=>({...lot,verification_state:lot.last_verified_at?'stale':'unverified'}));
+ project.tender_refresh_failed=!confirmed;
+ renderHero(project,rank,requirements);
+ renderEntry(project,rank);
+}
+async function refreshCardTenders(){
+ if(!TENDER_VIEW){TENDER_AGAIN=true;return;}
+ if(TENDER_REFRESH){TENDER_AGAIN=true;return TENDER_REFRESH;}
+ TENDER_AGAIN=false;
+ TENDER_REFRESH=(async()=>{
+  try{
+   const d=await get('/auctions/krt/'+encodeURIComponent(SLUG)+'/tender-lots');
+   if(d.links_authoritative!==true||d.slug!==SLUG||!Array.isArray(d.lots))throw new Error('Связка не подтверждена');
+   applyCardTenderSnapshot(d.lots,true);
+  }catch(e){applyCardTenderSnapshot([],false);}
+ })();
+ try{await TENDER_REFRESH}finally{TENDER_REFRESH=null;if(TENDER_AGAIN)refreshCardTenders();}
+}
+function handleCardTenderMessage(e){
+ if(e.origin!==location.origin||e.source!==window.parent||window.parent===window)return;
+ const d=e.data||{};
+ if(d.type==='developaid-krt-tenders-changed'&&d.slug===SLUG)refreshCardTenders();
+}
+window.addEventListener('message',handleCardTenderMessage);
+window.addEventListener('focus',()=>refreshCardTenders());
 function operatorInfo(row){
  const p=row.press_facts||{},c=row.card_facts||{},developers=(c.developers||[]).filter(Boolean);
  const operator=p.operator_name||(((p.operator_named||[])[0]||{}).name)||'';
@@ -170,7 +199,7 @@ function renderHero(p,rank,req){
  $('subtitle').textContent=[p.okrug,p.district,p.status,p.area_ha?fmt(p.area_ha,2)+' га':''].filter(Boolean).join(' · ');
  $('totalGfa').textContent=fmt(p.total_gfa_sqm);
  $('housingGfa').textContent=fmt(p.housing_gfa_sqm);
- const ren=renovationInfo(p,rank,req),live=activeTender({...p,...rank}),op=operatorInfo({...p,...rank});
+ const ren=renovationInfo(p,rank,req),live=activeTender({...p,...rank,tender_lots:p.tender_lots||[]}),op=operatorInfo({...p,...rank});
  $('commercialHousing').textContent=ren.area!==null&&ren.housing!==null?fmt(Math.max(0,ren.housing-ren.area)):fmt(p.housing_gfa_sqm);
  const bits=['<span class="flag">'+esc(p.status||'КРТ')+'</span>'];
  if(p.early_unpublished)bits.push('<span class="flag info">Ранний сигнал'+(p.signal_date?' · '+esc(p.signal_date):'')+'</span>');
@@ -178,6 +207,7 @@ function renderHero(p,rank,req){
   bits.push('<span class="flag critical">'+(ren.share>=.99?'100% РЕНОВАЦИЯ':'Реновация '+fmt(ren.share*100,0)+'% жилья')+'</span>');
  }else if(ren.mentioned)bits.push('<span class="flag critical">Реновация · объём не определён</span>');
  if(live)bits.push('<span class="flag info">Идут торги</span>');
+ if(p.tender_refresh_failed||(p.tender_lots||[]).some(v=>v.verification_state!=='verified'||!v.last_verified_at))bits.push('<span class="flag critical">Часть связок не подтверждена</span>');
  if(op.taken)bits.push('<span class="flag bad">Площадка занята</span>');
  else if(!live)bits.push('<span class="flag">Оператор не подтверждён</span>');
  if(op.selling.length)bits.push('<span class="flag critical">Связь с действующим проектом · проверить</span>');
@@ -185,12 +215,12 @@ function renderHero(p,rank,req){
  $('flags').innerHTML=bits.join('');
 }
 function renderEntry(p,rank){
- const row={...p,...rank},live=activeTender(row),op=operatorInfo(row),facts=[];
+ const row={...p,...rank,tender_lots:p.tender_lots||[]},live=activeTender(row),op=operatorInfo(row),facts=[];
  let title='Вход не подтверждён';
  // «Закончился» — только у лота, чей срок разобран и уже прошёл: лот, который
  // activeTender отбросил по другой причине, про приём заявок ничего не говорит.
  const past=live?null:(row.tender_lots||[]).find(v=>{
-  if(!v||!v.deadline)return false;
+  if(!v||!v.deadline||v.verification_state!=='verified'||!v.last_verified_at)return false;
   const at=Date.parse(v.deadline_iso||'');
   return Number.isFinite(at)&&at<Date.now();
  });
@@ -198,14 +228,21 @@ function renderEntry(p,rank){
  else if(op.taken){title='Вход закрыт / площадка занята';if(op.operator)facts.push('Оператор: '+op.operator);if(op.agreement)facts.push('Есть упоминание заключённого договора КРТ');if(op.selling.length)facts.push('Есть текущие продажи на связанной площадке');}
  // Лот есть, а срок подачи прошёл: «торги были», не «идут» и не «лота нет».
  else if(past){title='Приём заявок закончился';facts.push('Лот на торгах опубликован, приём заявок закончился '+past.deadline);}
+ else if((row.tender_lots||[]).length){facts.push('Есть ранее найденные лоты; актуальность не подтверждена.');}
  else if(p.early_unpublished){
   title='Ранний сигнал — официальный вход ещё не опубликован';
   facts.push(p.source_label||'Предварительный источник');
   if(num(p.start_price_mln)!==null)facts.push('Предварительный ориентир входа '+fmt(p.start_price_mln,1)+' млн ₽');
  }else facts.push('Живой лот и подтверждённый оператор не найдены в сохранённых данных.');
+ if(p.tender_refresh_failed)facts.push('Не удалось перечитать сохранённые связи; актуальность не подтверждена.');
+ const links=(row.tender_lots||[]).map(v=>{
+  const active=!!activeTender({tender_lots:[v]});
+  const status=active?'Заявки открыты':v.verification_state==='stale'?'Ранее подтверждён, сейчас не проверен':'Актуальность не подтверждена';
+  return '<div class="metric"><span>'+esc(status)+' · '+esc(v.title||v.address||'лот')+'</span><b>'+(active&&v.price_rub?esc(fmt(v.price_rub/1e6,1)+' млн ₽'):'')+'</b>'+(v.url?'<a target="_blank" rel="noopener" href="'+esc(safeUrl(v.url))+'">Карточка ЭТП</a>':'')+'</div>';
+ }).join('');
  $('entry').innerHTML='<div class="statusline">'+esc(title)+'</div><div class="notice '+(op.taken?'bad':live?'':'warn')+'">'+esc(facts.join(' · '))+'</div>'
   +(live&&live.url?'<div class="actionbar"><a class="primary" target="_blank" rel="noopener" href="'+esc(safeUrl(live.url))+'">Открыть лот торгов</a></div>':'')
-  +(op.developers.length?'<div class="metric"><span>Названный застройщик</span><b>'+esc(op.developers.join(', '))+'</b></div>':'');
+  +(op.developers.length?'<div class="metric"><span>Названный застройщик</span><b>'+esc(op.developers.join(', '))+'</b></div>':'')+links;
 }
 /*__DEVELOPAID_KRT_TERM__*/
 function deadlineText(req){return krtTermText(req)}
@@ -471,13 +508,16 @@ async function boot(){
  const scorePayload=scoreR.status==='fulfilled'?scoreR.value:null;
  if(scorePayload)syncCanonicalTarget(scorePayload);
  const initialRating=scorePayload?(scorePayload.rating||scorePayload):null;
+ TENDER_VIEW={project:p,rank,requirements:req};
  renderHero(p,rank,req);renderEntry(p,rank);renderProgramme(p,req);renderOfficialSources(p,req);renderTerritory(req,parcels);loadContour(30);renderEconomics(rank,report,initialRating);renderPublic(rank);renderScore(initialRating,!!(scorePayload&&scorePayload.canonical));drawMap();
  $('recalcRating').onclick=()=>recalcRating(rank,report);
  $('priceTarget').onkeydown=e=>{if(e.key==='Enter')recalcRating(rank,report)};
- $('refreshMarket').onclick=async()=>{const b=$('refreshMarket');b.disabled=true;b.innerHTML='<span class="spinner"></span>Считаю';try{const d=await get('/auctions/krt/'+encodeURIComponent(SLUG)+'/market');const r2=await get('/auctions/krt/ranking');const rr=(r2.rows||[]).find(x=>String(x.slug||'')===SLUG)||rank;MAP.peers=marketPeers(d);renderHero(p,rr,req);drawMap();try{const s=await get(ratingUrl());const rating=s.rating||s;renderScore(rating,s.canonical);renderEconomics(rr,d,rating)}catch(_){renderEconomics(rr,d,null)}}catch(e){$('economics').insertAdjacentHTML('afterbegin','<div class="notice bad">'+esc(e.message||e)+'</div>')}finally{b.disabled=false;b.textContent='Обновить рынок и модель'}};
+ $('refreshMarket').onclick=async()=>{const b=$('refreshMarket');b.disabled=true;b.innerHTML='<span class="spinner"></span>Считаю';try{const d=await get('/auctions/krt/'+encodeURIComponent(SLUG)+'/market');const r2=await get('/auctions/krt/ranking');const rr=(r2.rows||[]).find(x=>String(x.slug||'')===SLUG)||rank;MAP.peers=marketPeers(d);TENDER_VIEW.rank=rr;await refreshCardTenders();renderHero(p,rr,req);drawMap();try{const s=await get(ratingUrl());const rating=s.rating||s;renderScore(rating,s.canonical);renderEconomics(rr,d,rating)}catch(_){renderEconomics(rr,d,null)}}catch(e){$('economics').insertAdjacentHTML('afterbegin','<div class="notice bad">'+esc(e.message||e)+'</div>')}finally{b.disabled=false;b.textContent='Обновить рынок и модель'}};
  $('refreshPublic').onclick=async()=>{const b=$('refreshPublic');b.disabled=true;b.innerHTML='<span class="spinner"></span>Ищу';try{const d=await get('/auctions/krt/'+encodeURIComponent(SLUG)+'/open-sources');renderPublic(rank,d)}catch(e){$('publicContext').innerHTML='<div class="notice bad">'+esc(e.message||e)+'</div>'}finally{b.disabled=false;b.textContent='Обновить публичный поиск'}};
  $('handoffDevelopAid').onclick=()=>{const s=$('actionStatus');if(parentAction('handoff',p))s.textContent='Передаю в DevelopAid…';else location.href='/auctions#krt='+encodeURIComponent(SLUG)};
  $('askPlato').onclick=()=>{const s=$('actionStatus');if(parentAction('plato',p))s.textContent='Передаю контекст Платону…';else s.textContent='Платон открывается из каталога КРТ.'};
+ refreshCardTenders();
+ setInterval(()=>{if(!document.hidden)refreshCardTenders()},60000);
  $('shareCard').onclick=async()=>{const url=location.origin+'/auctions/krt-card/'+encodeURIComponent(SLUG);try{if(navigator.share)await navigator.share({title:'КРТ · '+(p.name||''),url});else await navigator.clipboard.writeText(url);$('actionStatus').textContent='Ссылка скопирована'}catch(e){if(e&&e.name!=='AbortError')$('actionStatus').textContent=String(e.message||e)}};
 }
 boot().catch(e=>{document.querySelector('.shell').insertAdjacentHTML('afterbegin','<div class="notice bad"><b>Карточка не собрана:</b> '+esc(e.message||e)+'</div>')});

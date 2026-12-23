@@ -116,7 +116,7 @@ _READ_ONLY_GET = tuple(re.compile(pattern) for pattern in (
     r"/auctions/krt/watch",
     r"/auctions/krt-card/[^/]+",
     r"/auctions/krt-prototype/nagatino",
-    r"/auctions/krt/[^/]+/(?:investment-score|requirements|point|card-facts)",
+    r"/auctions/krt/[^/]+/(?:investment-score|requirements|point|card-facts|tender-lots)",
 ))
 
 # POST, которые ничего не пишут: собрать xlsx из строк на экране и найти точку

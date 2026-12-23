@@ -132,8 +132,10 @@ def test_the_cheapest_named_price_is_the_one_asked() -> None:
     from auction_search.krt_tenders import asking_price_mln
 
     # Числа со снимка прода 05.09.2026 — Варшавское ш., вл. 37 и Шипиловский.
-    assert asking_price_mln([{"price_rub": 2_403_657_113.51},
-                             {"price_rub": 4_113_340.42}]) == 4.11334042
+    proof = {"verification_state": "verified", "last_verified_at": 1, "deadline": "2099-01-01"}
+    assert asking_price_mln([{"price_rub": 2_403_657_113.51, **proof},
+                             {"price_rub": 4_113_340.42, **proof}]) == 4.11334042
+    assert asking_price_mln([{"price_rub": 1}]) is None
     assert asking_price_mln([{"price_rub": None}, {"price_rub": 0}]) is None
     assert asking_price_mln([]) is None
     assert asking_price_mln([{"price_rub": "не число"}]) is None
@@ -182,7 +184,7 @@ def test_the_run_puts_the_announced_price_into_the_row(monkeypatch) -> None:
             card_facts=lambda slug, **_: {"available": False},
             # Связка «площадка ↔ лот» в том виде, в каком её помнит сервер.
             tender_lots_known=lambda: {
-                "varshavskoe": {"lots": [{"price_rub": 2_403_657_113.51}], "seen_at": 1},
+                "varshavskoe": {"lots": [{"price_rub": 2_403_657_113.51, "verification_state": "verified", "last_verified_at": 1, "deadline": "2099-01-01"}], "seen_at": 1},
             },
         ),
     )

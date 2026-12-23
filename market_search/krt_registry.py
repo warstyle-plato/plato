@@ -1899,49 +1899,113 @@ class KrtRegistry:
         save_json(self.tender_links_path, marks)
         return entry
 
-    def remember_tender_lots(self, by_site: dict[str, Any] | None) -> int:
-        """Запомнить, какие лоты привязались к площадкам.
+    def remember_tender_lots(self, by_site: dict[str, Any] | None, scan: dict[str, Any] | None = None) -> int:
+        """Merge confirmed links, never mistake an incomplete scan for deletion.
 
-        Соответствие считает сервер по лотам, собранным вкладкой «Торги», а
-        жило оно ТОЛЬКО в памяти браузера: открыл каталог без соседней вкладки
-        — плашки «торги» нет, и правило «живой лот сильнее публикации» не
-        срабатывает вовсе. Находка публикации при этом лежит на диске и
-        переживает всё: на Варшавском ш., вл. 37 при идущем аукционе оставался
-        застройщик из объявления о продаже соседнего дома (владелец,
-        04.09.2026). Асимметрия хранения и есть ошибка.
-
-        Площадка, которой в этом заходе не нашлось, СВОЁ не теряет: обход
-        каталога ограничен сроком и бывает неполным, а «не собрали» — не
-        «лота нет». Устаревание решает срок подачи заявок, он лежит в самой
-        записи.
+        Only server collectors supply scan evidence. Older browser/legacy
+        callers can add links but cannot refresh an existing verification or
+        remove a confirmed negative. Keep per-link timestamps, not one date
+        for all links found on a site.
         """
+        from auction_search.krt_reconciliation import lot_url_key
+        from auction_search.parsing import deadline_moment
+        import fcntl
+
         rows = by_site if isinstance(by_site, dict) else {}
-        stored = load_json(self.tender_lots_path)
-        stored = stored if isinstance(stored, dict) else {}
-        sites = stored.get("sites") if isinstance(stored.get("sites"), dict) else {}
         now = int(time.time())
-        for slug, lots in rows.items():
-            clean = str(slug or "").strip()
-            # Слаг здесь — КЛЮЧ в одном файле, а не имя файла: у площадки без
-            # карточки он вида `decision:<номер документа>`, и строгий набор
-            # без двоеточия отбрасывал такую связку молча. Остальные проверки
-            # слага в этом модуле стерегут ПУТЬ и остаются строгими.
-            if not re.fullmatch(r"[a-zA-Z0-9_:-]{2,180}", clean) or not lots:
-                continue
-            sites[clean] = {"lots": list(lots)[:20], "seen_at": now}
-        payload = {"schema_version": TENDER_LOTS_SCHEMA_VERSION,
-                   "updated_at": now, "sites": sites}
-        save_json(self.tender_lots_path, payload)
+        trusted = isinstance(scan, dict) and isinstance(scan.get("at"), (float, int))
+        at = float(scan["at"]) if trusted else None
+        checks = {lot_url_key(str(url)): value for url, value in (scan.get("checks") or {}).items()
+                  if isinstance(value, dict)} if trusted else {}
+        all_sources = bool(trusted and scan.get("all_sources") is True)
+        self.tender_lots_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.tender_lots_path.with_suffix(".lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            stored = load_json(self.tender_lots_path)
+            if self.tender_lots_path.exists() and not (isinstance(stored, dict) and isinstance(stored.get("sites"), dict)):
+                raise ValueError("Сохранённые связи лотов повреждены; перезапись запрещена")
+            stored = stored if isinstance(stored, dict) else {}
+            sites = stored.get("sites") if isinstance(stored.get("sites"), dict) else {}
+            slugs = set(sites) | set(rows)
+            for slug in slugs:
+                clean = str(slug or "").strip()
+                if not re.fullmatch(r"[a-zA-Z0-9_:-]{2,180}", clean):
+                    continue
+                prior = sites.get(clean) or {}
+                old_lots = {lot_url_key(str(lot.get("url") or "")): dict(lot)
+                            for lot in prior.get("lots") or [] if isinstance(lot, dict) and lot.get("url")}
+                incoming = {lot_url_key(str(lot.get("url") or (lot.get("source") or {}).get("lot_url"))):
+                            {**lot, "url": lot.get("url") or (lot.get("source") or {}).get("lot_url")}
+                            for lot in rows.get(slug) or [] if isinstance(lot, dict) and
+                            (lot.get("url") or (isinstance(lot.get("source"), dict) and lot["source"].get("lot_url")))}
+                negatives = dict(prior.get("confirmed_exclusions") or {})
+                if trusted:
+                    for key, old in list(old_lots.items()):
+                        checked = old.get("last_checked_at") or 0
+                        if key in incoming or at < checked:
+                            continue
+                        due = deadline_moment(old.get("deadline"))
+                        negative = checks.get(key) or {}
+                        if ((due is not None and due.timestamp() < now)
+                                or negative.get("confirmed_exclusion") is True):
+                            negatives[key] = max(float(negatives.get(key) or 0), at)
+                            del old_lots[key]
+                        elif all_sources or key in checks or incoming:
+                            old.update(verification_state="stale" if old.get("last_verified_at") else "unverified",
+                                       last_verified_at=old.get("last_verified_at"),
+                                       last_checked_at=at)
+                for key, lot in incoming.items():
+                    old = old_lots.get(key)
+                    if key in negatives and (not trusted or at <= negatives[key]):
+                        continue
+                    checked = (old or {}).get("last_checked_at") or 0
+                    if old is not None and (not trusted or at < checked):
+                        continue
+                    if trusted:
+                        # An earlier scan completing after a newer scan is
+                        # useful evidence, not a new verification time.
+                        newer_scan = at < float(stored.get("last_scan_at") or 0)
+                        lot.update(verification_state="stale" if newer_scan else "verified",
+                                   last_verified_at=lot.get("last_verified_at") or at, last_checked_at=at)
+                    else:
+                        # Browser supplied links are not source verification.
+                        lot.update(verification_state="unverified", last_verified_at=None,
+                                   last_checked_at=None)
+                    old_lots[key] = lot
+                    negatives.pop(key, None)
+                if old_lots or negatives or prior:
+                    seen = max(float(prior.get("seen_at") or 0),
+                               (at if trusted else now) if incoming else 0)
+                    # Preserve older still-relevant links without counting them
+                    # as fresh. Keep tombstones against delayed stale scans.
+                    sites[clean] = {"lots": list(old_lots.values())[:100], "seen_at": seen}
+                    if negatives:
+                        sites[clean]["confirmed_exclusions"] = negatives
+            payload = {"schema_version": TENDER_LOTS_SCHEMA_VERSION,
+                       "updated_at": now, "sites": sites}
+            if trusted or stored.get("last_scan_at"):
+                payload["last_scan_at"] = max(float(stored.get("last_scan_at") or 0), at or 0)
+            save_json(self.tender_lots_path, payload)
         return len(rows)
 
     def tender_lots_known(self) -> dict[str, Any]:
         """Что о лотах уже известно — с диска, без единого запроса."""
         stored = load_json(self.tender_lots_path)
+        if not self.tender_lots_path.exists():
+            return {}
         if not (isinstance(stored, dict)
                 and stored.get("schema_version") == TENDER_LOTS_SCHEMA_VERSION):
-            return {}
+            raise ValueError("Сохранённые связи лотов недоступны")
         sites = stored.get("sites")
-        return sites if isinstance(sites, dict) else {}
+        if not isinstance(sites, dict):
+            raise ValueError("Сохранённые связи лотов повреждены")
+        # Old schema rows may carry seen_at for the whole site; never infer
+        # per-lot official verification from it.
+        for entry in sites.values():
+            for lot in entry.get("lots") or []:
+                if not lot.get("last_verified_at"):
+                    lot.update(verification_state="unverified", last_verified_at=None)
+        return sites
 
     def tender_orders(self, *, refresh: bool = False, max_pages: int = 12) -> dict[str, Any]:
         """Распоряжения ДГП о проведении торгов по КРТ.

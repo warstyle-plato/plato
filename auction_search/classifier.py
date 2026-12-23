@@ -61,6 +61,10 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").lower()).strip()
 
 
+def maip_right(title: str) -> bool:
+    return bool(_MAIP_RE.search(_norm(title)))
+
+
 def names_lease(title: str, *context: str) -> bool:
     """Лот продаёт право аренды (или МаИП), а не саму вещь.
 

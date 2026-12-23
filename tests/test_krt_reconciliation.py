@@ -55,7 +55,7 @@ def test_known_cards_are_read_before_catalogue_and_failures_are_named(monkeypatc
     assert {lot.source.lot_url for lot in lots} == {urls[0], urls[3]}
     checks = adapter.last_report['lot_checks']
     assert checks[urls[0]]['state'] == 'collected'
-    assert checks[urls[1]] == {'state': 'excluded', 'reason': 'статус «Отменен»'}
+    assert checks[urls[1]] == {'state': 'excluded', 'reason': 'статус «Отменен»', 'confirmed_exclusion': True}
     assert checks[urls[2]] == {'state': 'unread', 'reason': 'HTTP 429'}
     assert len(events) == 4
 

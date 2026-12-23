@@ -139,6 +139,7 @@ def match(lots: Iterable[dict[str, Any]], sites: Iterable[dict[str, Any]]) -> di
             "url": str((lot.get("source") or {}).get("lot_url") or lot.get("url") or ""),
             "address": str(lot.get("address") or ""),
             "price_rub": lot.get("current_price_rub") or lot.get("start_price_rub"),
+            "last_verified_at": lot.get("last_verified_at"),
             "deadline": lot.get("application_deadline"),
             # Момент считает сервер: строку площадки браузер разбирает
             # американским порядком дня и месяца (см. `deadline_moment`),
@@ -217,6 +218,11 @@ def asking_price_mln(lots: Iterable[dict[str, Any]]) -> float | None:
     """
     prices: list[float] = []
     for lot in lots or []:
+        if lot.get("verification_state") != "verified" or not lot.get("last_verified_at"):
+            continue  # remembered/legacy price is not confirmed now
+        from auction_search.parsing import deadline_is_current
+        if not deadline_is_current(lot.get("deadline")):
+            continue
         try:
             value = float(lot.get("price_rub"))
         except (TypeError, ValueError):
@@ -236,8 +242,8 @@ LIVE_LOT_PLACEHOLDER = "/*__DEVELOPAID_LIVE_LOT__*/"
 LIVE_LOT_SCRIPT = """function liveTenderLot(lots,now){
  const at0=Number.isFinite(now)?now:Date.now();
  return (lots||[]).find(v=>{
-  if(!v||!v.deadline)return false;
+  if(!v||!v.deadline||v.verification_state!=='verified'||!v.last_verified_at)return false;
   const at=Date.parse(v.deadline_iso||'');
-  return !Number.isFinite(at)||at>=at0;
+  return Number.isFinite(at)&&at>=at0;
  })||null;
 }"""

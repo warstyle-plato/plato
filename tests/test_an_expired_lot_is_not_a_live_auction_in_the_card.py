@@ -58,11 +58,11 @@ def test_the_card_and_the_catalogue_answer_the_same():
         realNow
         + _function(card, "liveTenderLot")
         + _function(card, "activeTender")
-        + f"const lots={json.dumps(LOTS)};const out={{}};"
+        + f"const lots={json.dumps(LOTS)};const out={{}};for(const rows of Object.values(lots))for(const r of rows)Object.assign(r,{{verification_state:'verified',last_verified_at:1}});"
         + "for(const k in lots)out[k]=!!activeTender({tender_lots:lots[k]});"
         + "console.log(JSON.stringify(out));"
     )
-    assert answers == {"expired": False, "live": True, "unparsed": True,
+    assert answers == {"expired": False, "live": True, "unparsed": False,
                        "no_deadline": False}
 
 

@@ -141,14 +141,14 @@ def test_a_live_krt_lot_stays_live() -> None:
     ahead = (datetime.now().astimezone() + timedelta(days=24)).isoformat()
     answer = _run(
         "console.log(JSON.stringify({"
-        f"live:!!krtLiveLot({{tender_lots:[{{deadline:'02.10.26 15:00',deadline_iso:'{ahead}'}}]}}),"
+        f"live:!!krtLiveLot({{tender_lots:[{{deadline:'02.10.26 15:00',deadline_iso:'{ahead}',verification_state:'verified',last_verified_at:1}}]}}),"
         "unreadable:!!krtLiveLot({tender_lots:[{deadline:'02.10.26 15:00'}]}),"
         "stale:!!krtLiveLot({tender_lots:[{deadline:'02.10.25 15:00',"
         "deadline_iso:'2025-10-02T15:00:00+03:00'}]})}))"
     )
     assert answer["live"] is True
     # Момента нет — лот считается живым: «срока не поняли» это не «срок прошёл».
-    assert answer["unreadable"] is True
+    assert answer["unreadable"] is False
     assert answer["stale"] is False
 
 

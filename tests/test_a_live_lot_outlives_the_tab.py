@@ -60,7 +60,8 @@ def test_the_server_remembers_which_lot_belongs_to_the_site(tmp_path):
     assert registry.tender_lots_known() == {}
     registry.remember_tender_lots({"varshavskoe-37": [LOT]})
     known = registry.tender_lots_known()
-    assert known["varshavskoe-37"]["lots"] == [LOT]
+    assert {k: known["varshavskoe-37"]["lots"][0][k] for k in LOT} == LOT
+    assert known["varshavskoe-37"]["lots"][0]["verification_state"] == "unverified"
     assert known["varshavskoe-37"]["seen_at"] > 0
 
     # Площадка, которой в этом заходе не нашлось, своё НЕ теряет: обход
@@ -69,7 +70,7 @@ def test_the_server_remembers_which_lot_belongs_to_the_site(tmp_path):
     assert "varshavskoe-37" in registry.tender_lots_known()
     # Пустой ответ по площадке тоже ничего не стирает по той же причине.
     registry.remember_tender_lots({"varshavskoe-37": []})
-    assert registry.tender_lots_known()["varshavskoe-37"]["lots"] == [LOT]
+    assert registry.tender_lots_known()["varshavskoe-37"]["lots"][0]["url"] == LOT["url"]
 
 
 def _app(tmp_path):
@@ -79,7 +80,7 @@ def _app(tmp_path):
     from market_search.krt_registry import KrtRegistry
 
     registry = KrtRegistry(tmp_path)
-    registry.remember_tender_lots({"varshavskoe-37": [LOT]})
+    registry.remember_tender_lots({"varshavskoe-37": [LOT]}, {"at": time.time(), "all_sources": True})
     app = FastAPI()
     app.state.market_discovery_service = SimpleNamespace(
         krt=SimpleNamespace(

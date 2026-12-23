@@ -507,6 +507,9 @@ def to_lots(entry: dict[str, Any], fetched_at: str, *, finished: bool = False,
             skipped["not_development"] += 1
             continue
         lot_status = raw_lot.get("status") or {}
+        if not finished and str(lot_status.get("code") or "") in FINISHED_STATUSES:
+            skipped["not_live"] += 1
+            continue
         land, building, objects = _areas(text)
         price = raw_lot.get("startPrice")
         price = float(price) if isinstance(price, (int, float)) and price > 0 else None
@@ -659,7 +662,35 @@ class EfrsbAdapter(AuctionPlatformAdapter):
         seen = set(run.get("seen") or [])
         entries = [store["biddings"][g] for g in seen if g in store["biddings"]] if seen else []
         lots, totals = self._collect(entries, finished=False)
+        # HTTP request only reads the harvest file. Do not confuse its read
+        # time with the last completed official observation.
+        observed = run.get("finished_at")
+        completed = bool(run.get("complete")) and isinstance(observed, (int, float)) and observed > 0
+        confirmed = completed and state == "fresh" and not run.get("running")
+        for lot in lots:
+            lot.raw["discovery_observation"] = {
+                "verification_state": "verified" if confirmed else "stale",
+                "last_verified_at": observed if completed else None,
+                "last_observed_at": observed,
+            }
         self._report(run, state, lots, totals)
+        # Terminal proof is per lot number, not shared message URL. Only a
+        # completed current snapshot may produce authoritative negatives.
+        terminal = {}
+        if confirmed:
+            from auction_search.catalogue_memory import identity
+            for entry in entries:
+                row, card = entry.get("row") or {}, entry.get("card") or {}
+                whole = str((row.get("status") or {}).get("code") or "") in FINISHED_STATUSES
+                for item in entry.get("lots") or []:
+                    if not whole and str((item.get("status") or {}).get("code") or "") not in FINISHED_STATUSES:
+                        continue
+                    title = _plain(item.get("tradeObject"))
+                    external = f"{row.get('number') or row.get('guid')}#{item.get('number') or '1'}"
+                    terminal[identity({"source": {"platform": "efrsb", "external_lot_id": external},
+                                       "title": title, "lot_kind": classify_lot(title, "банкротство").value})] = {
+                        "confirmed_exclusion": True, "last_observed_at": observed}
+        self.last_report["lot_identity_checks"] = terminal
         return lots
 
     def discover_moscow_finished(self, since: date, until: date, *,
@@ -681,38 +712,79 @@ class EfrsbAdapter(AuctionPlatformAdapter):
                                       "date_field": "dateStart — дата начала торгов"}
         return lots
 
-    def fetch_lot(self, lot_url: str) -> AuctionLot:
+    def fetch_lot(self, lot_url: str, *, external_lot_id: str | None = None) -> AuctionLot:
         host = (urllib.parse.urlparse(lot_url).hostname or "").lower()
         if not (host == HOST or host.endswith("." + HOST)):
             raise ValueError("Читатель ЕФРСБ принимает только адреса fedresurs.ru")
         guid = _guid_from(lot_url)
         if not guid:
             raise ValueError("В адресе нет номера сообщения ЕФРСБ")
-        lots = lots_from_message(Client(gap_seconds=0).get(f"bankruptcy-messages/{guid}"),
-                                 guid, utc_now_iso())
+        from dataclasses import replace
+        # Message URL is not the lot identity. Accept an exact message ID or
+        # a catalogue trade ID only with a unique, stored official URL+lot
+        # binding; never infer equivalence from the # suffix alone.
+        message = Client(gap_seconds=0).get(f"bankruptcy-messages/{guid}")
+        if _guid_from(str(message.get("guid") or "")) != guid:
+            raise ValueError("ЕФРСБ вернул другое сообщение")
+        lots = lots_from_message(message, guid, utc_now_iso())
         if not lots:
             raise ValueError("В сообщении ЕФРСБ нет московского лота с недвижимостью или землёй")
-        return lots[0]
+        requested = str(external_lot_id or "").strip()
+        raw_rows = ((message.get("content") or {}).get("messageInfo") or {}).get("messageContent", {}).get("lotTable") or []
+        if not requested:
+            if len(raw_rows) != 1 or len(lots) != 1:
+                raise ValueError("Сообщение ЕФРСБ содержит несколько лотов; укажите точный номер лота")
+            return lots[0]
+        exact = [lot for lot in lots if lot.source.external_lot_id == requested]
+        exact_number = requested.rpartition("#")[2]
+        if len(exact) == 1 and sum(str(item.get("order") or "1") == exact_number for item in raw_rows) == 1:
+            return exact[0]
+        if exact:
+            raise ValueError("Номер лота в сообщении неоднозначен")
+        prefix, sep, number = requested.rpartition("#")
+        if not prefix or not sep or not number:
+            raise ValueError("Номер лота ЕФРСБ не подтверждён")
+        bindings = []
+        for entry in load_store(self.store_path)["biddings"].values():
+            row, card = entry.get("row") or {}, entry.get("card") or {}
+            if str(row.get("number") or row.get("guid") or "") != prefix:
+                continue
+            if _guid_from(str((card.get("message") or {}).get("guid") or "")) != guid:
+                continue
+            for raw in entry.get("lots") or []:
+                if str(raw.get("number") or "1") == number:
+                    bindings.append(raw)
+        candidates = [lot for lot in lots if lot.source.external_lot_id == f"{message.get('number')}#{number}"]
+        if (len(bindings) != 1 or len(candidates) != 1
+                or sum(str(item.get("order") or "1") == number for item in raw_rows) != 1):
+            raise ValueError("Номер лота не связан однозначно с этим сообщением ЕФРСБ")
+        lot = candidates[0]
+        if classify_lot(_plain(bindings[0].get("tradeObject")), "банкротство") != lot.lot_kind:
+            raise ValueError("В сообщении изменилась юридическая конструкция лота; обновите каталог")
+        lot.source = replace(lot.source, external_lot_id=requested)
+        return lot
 
 
 def same_trade(efrsb_lot: AuctionLot, other: AuctionLot) -> bool:
     """Лот ЕФРСБ — это тот же лот, что у нашего читателя площадки?
 
-    Площадка — по адресу её сайта из карточки торгов, явной картой. Сам лот — по
-    общему кадастровому номеру, а без номеров — по номеру торгов площадки,
-    который ЕФРСБ печатает в карточке («37014-ОТПП» у НИС).
+    Площадка и номер процедуры с номером лота должны совпасть. Кадастр,
+    общий префикс или цифры в произвольной ссылке не доказывают дубль.
+    Для НИС известен формат «37014-ОТПП» в ЕФРСБ и «37014-1» на ЭТП.
     """
     platform = PLATFORM_BY_HOST.get(str(efrsb_lot.raw.get("efrsb_trade_place_host") or ""))
-    if platform is None or other.source.platform is not platform:
+    if platform is None or other.source.platform is not platform or efrsb_lot.lot_kind != other.lot_kind:
         return False
-    if set(efrsb_lot.cadastral_numbers) & set(other.cadastral_numbers):
-        return True
-    number = str(efrsb_lot.raw.get("efrsb_trade_number") or "")
-    digits = re.match(r"\d{3,}", number)
-    if not digits:
+    number = str(efrsb_lot.raw.get("efrsb_trade_number") or "").strip()
+    lot_number = str(efrsb_lot.raw.get("efrsb_lot_number") or efrsb_lot.source.external_lot_id.rpartition("#")[2])
+    external = str(other.source.external_lot_id or "").strip()
+    if not number or not lot_number:
         return False
-    haystack = f"{other.source.external_lot_id} {other.source.lot_url}"
-    return bool(re.search(rf"(?<!\d){digits.group(0)}(?!\d)", haystack))
+    if platform is SourceKind.NISTP:
+        match = re.fullmatch(r"(\d+)-(?:ОТПП|ОАОФ|ОАЗФ)", number, re.IGNORECASE)
+        if match and external == f"{match[1]}-{lot_number}":
+            return True
+    return external in {f"{number}#{lot_number}", f"{number}/{lot_number}"}
 
 
 __all__ = ["EfrsbAdapter", "harvest", "ensure_fresh", "to_lots", "lots_from_message",

@@ -80,8 +80,8 @@ def test_a_stored_link_gets_the_note_on_read() -> None:
 # добирает сам (`page_blocks.run`).
 _DOM = ("Date.now=()=>1790000000000;let html='';"
         "const document={getElementById:()=>({set innerHTML(v){html=v}})};")
-_EXPIRED = "{deadline:'01.09.2026',deadline_iso:'2026-09-01T18:00:00+03:00'}"
-_FUTURE = "{deadline:'01.10.2026',deadline_iso:'2026-10-01T18:00:00+03:00'"
+_EXPIRED = "{verification_state:'verified',last_verified_at:1,deadline:'01.09.2026',deadline_iso:'2026-09-01T18:00:00+03:00'}"
+_FUTURE = "{verification_state:'verified',last_verified_at:1,deadline:'01.10.2026',deadline_iso:'2026-10-01T18:00:00+03:00'"
 
 
 def _entries(prelude: str, *rows: str) -> list[str]:
