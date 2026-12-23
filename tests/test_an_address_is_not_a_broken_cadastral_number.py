@@ -56,6 +56,7 @@ def run(field_value: str, *, reason: str = "", found: list | None = None) -> str
     соседние сценарии.
     """
     prelude = """
+const inputs = {vri_region: "msk"};
 const box = {value: %(value)s};
 // Сказанное человеку копится целиком: строка состояния переписывается по ходу,
 // и последнее значение прячет то, что стояло до него.

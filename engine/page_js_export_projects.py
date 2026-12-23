@@ -844,6 +844,8 @@ function forgetTerritoryState(){
  // Опрос НСПД по прошлому участку может ещё идти: номер прогона отсекает его
  // ответ, иначе он дорисует чужие зоны поверх нового проекта.
  ++landScreeningRun;
+ // A response for the previous project must not restore its application date.
+ invalidateMoscowTepPreview();
  // Сверка сценария с ГлавАПУ — про прошлый проект: номер запуска отсекает
  // опоздавший ответ, а таблица и статус снимаются вместе с остальным.
  ++glavapuScenarioRun;
