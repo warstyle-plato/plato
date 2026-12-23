@@ -426,7 +426,7 @@ def describe(value, cut):
     if (weighted.get('cut') == str(cut) and weighted.get('source_sha256') == value.get('source_sha256')
             and weighted.get('profile_revision') == value.get('profile_revision')
             and weighted.get('finish')):
-        text += (' Взвешенный сценарий СМР при плановом темпе групп: '+date_text(weighted['finish'])
+        text += (' Взвешенный сценарий СМР при плановом темпе отдельных работ: '+date_text(weighted['finish'])
                  +'. Это условная дата завершения учтённого веса, не РНВ; индивидуальные сроки сохраняются как риски.')
         if weighted.get('target') and weighted.get('at_target') is not None:
             text += (' На '+date_text(weighted['target'])+' оценка '+
@@ -469,9 +469,9 @@ def executive_summary(summary):
         text += ' Последняя группа сценария: '+names+'.'
         driver = drivers[0]
         if _day(driver.get('earned_date')) and _day(driver.get('plan_finish')):
-            text += (' Эквивалент факта на плановой кривой: '+date_text(driver['earned_date'])+
+            text += (' Диагностика — эквивалент факта на исходной кривой: '+date_text(driver['earned_date'])+
                      '; исходное окончание группы: '+date_text(driver['plan_finish'])+
-                     '. Остаток календаря при плановом темпе перенесён от среза.')
+                     '. Остаток каждой работы считается от её собственного факта и не ранее планового начала; параллельность сохранена.')
     unfinished = [g for g in groups if type(g.get('at_target')) in (int,float)
                   and type(g.get('weight')) in (int,float) and 0 <= g['at_target'] < 1 and g['weight'] > 0]
     known = w.get('known_weight')
@@ -487,7 +487,7 @@ def executive_summary(summary):
     out.update(finish=w['finish'], forecast_label=label, forecast_text=text,
                tail_finish=tail, tail_forecast_label='Поздний риск отдельных работ',
                tail_forecast_text=summary.get('forecast_text') or '',
-               method='conditional', method_label='При плановом темпе групп',
+               method='conditional', method_label='При плановом темпе отдельных работ',
                plan_finish=None, delta_days=None, plan_text='', delta_text='', executive_weighted=True)
     return out
 

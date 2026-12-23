@@ -852,7 +852,7 @@ function weightedExecutive(v,d,calendar){
  let note=w.note||'';
  if(w.target&&Number.isFinite(w.at_target)&&w.at_target>=0&&w.at_target<=1)note+=' На '+dt(w.target)+': '+pct(w.at_target)+' известного веса; остаётся '+pct(1-w.at_target)+'.';
  const groups=Array.isArray(w.groups)?w.groups:[],drivers=groups.filter(g=>g.finish===w.finish);
- if(drivers.length){note+=' Последняя группа сценария: '+drivers.slice(0,3).map(g=>(g.object||'')+' / '+(g.group||'')).join('; ')+'.';const g=drivers[0];if(toDate(g.earned_date)&&toDate(g.plan_finish))note+=' Эквивалент факта на плановой кривой: '+dt(g.earned_date)+'; исходное окончание группы: '+dt(g.plan_finish)+'. Остаток календаря при плановом темпе перенесён от среза.';}
+ if(drivers.length){note+=' Последняя группа сценария: '+drivers.slice(0,3).map(g=>(g.object||'')+' / '+(g.group||'')).join('; ')+'.';const g=drivers[0];if(toDate(g.earned_date)&&toDate(g.plan_finish))note+=' Диагностика — эквивалент факта на исходной кривой: '+dt(g.earned_date)+'; исходное окончание группы: '+dt(g.plan_finish)+'. Остаток каждой работы считается от её собственного факта и не ранее планового начала; параллельность сохранена.';}
  const unfinished=groups.filter(g=>Number.isFinite(g.at_target)&&g.at_target>=0&&g.at_target<1&&Number.isFinite(g.weight)&&g.weight>0)
   .sort((a,b)=>b.weight*(1-b.at_target)-a.weight*(1-a.at_target));
  if(w.target&&unfinished.length&&Number.isFinite(w.known_weight)&&w.known_weight>0)note+=' Вклад групп в остаток на эту дату: '+unfinished.slice(0,3).map(g=>(g.object||'')+' / '+(g.group||'')+' '+pct(g.weight*(1-g.at_target)/w.known_weight)).join('; ')+'.';
@@ -862,7 +862,7 @@ function canonicalWorkKpis(v){
  const d=canonicalWorkState(v),calendar=d?.state!=='unavailable'?gprCalendarProjection(v):null,s=d?.summary,tile=(...args)=>kpi(...args).replace('<div class="kpi">','<div class="kpi" data-work-forecast-kpi>');
  const primary=(...args)=>tile(...args).replace(' data-work-forecast-kpi>',' data-work-forecast-kpi id="gprProjectAssessment">');
  if(calendar&&d?.project?.forecast?.complete)return primary('Учтённые работы','Отмечены выполненными',esc(s.forecast_text+' '+s.scope_text+' '+s.as_of_text),'','Показание100% само по себе не задаёт дату фактического окончания.');
- const w=weightedExecutive(v,d,calendar),weighted=w?primary(w.label,dt(w.finish),esc(w.note),'','Сценарий планового темпа групп, учитывающий параллельность. Не прогноз РНВ.'):'',tail=w?tile:primary;
+ const w=weightedExecutive(v,d,calendar),weighted=w?primary(w.label,dt(w.finish),esc(w.note),'','Сценарий планового темпа отдельных работ с учётом параллельности. Не прогноз РНВ.'):'',tail=w?tile:primary;
  if(!calendar||!s?.finish)return weighted+tail(w?'Поздний риск отдельных работ':'Оценка окончания работ','Не определена',esc(d?.reason||'Источник, срез или состав оценки требуют обновления.'),'','План и показания работ сохранены; другая дата или состав не подставляются.');
  return weighted+tail(w?'Поздний риск отдельных работ':esc(s.forecast_label),dt(s.finish),esc(s.scope_text+' '+s.as_of_text),'',esc(s.forecast_text))+(s.delta_days==null?'':tile('Отклонение от плана того же состава',`${s.delta_days>0?'+':''}${s.delta_days} дн.`,esc(s.plan_text+' '+s.as_of_text),s.delta_days>0?'bad':'','Сравниваются только те же работы с датой или подтверждённым завершением. Это не перенос РНВ.'));
 }

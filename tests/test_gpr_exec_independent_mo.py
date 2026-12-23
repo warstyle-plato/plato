@@ -43,6 +43,9 @@ def check_text(s):
     assert 'Не учтены в календарном сценарии 1 работ' in s
     assert 'К3 / ВИС' in s and '21.04.2028' in s
     assert '17.05.2029' in s
+    assert 'Остаток каждой работы считается от её собственного факта' in s
+    assert 'Диагностика — эквивалент факта на исходной кривой' in s
+    assert 'Остаток календаря при плановом темпе перенесён от среза' not in s
     assert 'не прогноз РНВ' in s.lower() or 'не рнв' in s.lower()
 
 def test_shared_weighted_scenario_report_html_money_and_canonical_tail():
@@ -85,7 +88,7 @@ const v={cut,calendar:{},schedule:{cut,approved_plan:{source_sha256:sha},rows:[]
 let k=canonicalWorkKpis(v),h=canonicalWorkHeadline(v);
 assert.ok(k.includes('id="gprProjectAssessment">Взвешенный прогноз СМР (условный) 21.04.2028'));
 assert.ok(h.includes('<h3>Взвешенный прогноз СМР (условный)</h3><strong>21.04.2028</strong>'));
-for(let s of [k,h])for(let x of ['97,9%','2,1%','60,0% заданного веса','88,0%','К3 / ВИС','17.05.2029','Не учтены в календарном сценарии 1 работ'])assert.ok(s.includes(x),x+' missing from '+s);
+for(let s of [k,h])for(let x of ['97,9%','2,1%','60,0% заданного веса','88,0%','К3 / ВИС','17.05.2029','Не учтены в календарном сценарии 1 работ','Остаток каждой работы считается от её собственного факта','Диагностика — эквивалент факта на исходной кривой'])assert.ok(s.includes(x),x+' missing from '+s);
 for(let f of ['cut','source_sha256','profile_revision']){
  let stale=JSON.parse(JSON.stringify(v));stale.schedule.work_forecast.summary.weighted_construction_forecast[f]='bad';
  for(let s of [canonicalWorkKpis(stale),canonicalWorkHeadline(stale)])assert.ok(!s.includes('Взвешенный прогноз СМР (условный)'));
