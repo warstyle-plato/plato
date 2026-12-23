@@ -115,7 +115,9 @@
     node.dataset.state = item?.state || 'missing';
     const note = document.createElement('p');
     note.className = 'missing';
-    note.textContent = 'Даты рыночных источников указаны в отчёте. Если дата источника отсутствует, его актуальность не подтверждена.';
+    const month = item?.source_as_of?.pulse_month;
+    note.textContent = (typeof month === 'string' && /^20\d\d-(0[1-9]|1[0-2])$/.test(month) ? `Выгрузка «Пульса»: ${month.slice(5)}.${month.slice(0, 4)}. ` : '')
+      + 'Даты рыночных источников указаны в отчёте. Если дата источника отсутствует, его актуальность не подтверждена.';
     const refresh = document.createElement('button');
     refresh.type = 'button';
     refresh.dataset.executiveMarketRefresh = '';
