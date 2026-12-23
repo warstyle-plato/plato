@@ -97,6 +97,12 @@ def test_confirmed_corpus_readings_reach_both_surfaces_without_rebasing(api, sit
     built = report.build(PROJECT, 'week', DEC)
     assert built['gantt']['readiness'] == current['readiness']
     assert report.tiles(built)[0]['value'] == summary['value']
+    weighted = current['readiness']['weighted_construction_forecast']
+    assert weighted['source_sha256'] == current['approved_plan']['source_sha256']
+    assert weighted['fact'] == pytest.approx(.575)
+    assert weighted['state'] == 'partial'
+    assert current['work_forecast']['summary']['weighted_construction_forecast'] == weighted
+    assert any(tile.get('gpr_role') == 'weighted_forecast' for tile in report.tiles(built))
 
 
 def test_ambiguous_names_and_newer_manual_fact(api, site):

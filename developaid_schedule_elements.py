@@ -236,7 +236,13 @@ def projection(entries, config, *, cut, confirmed):
             forecast_scope[str(row['id'])] = dict(status='excluded', reason='nonconstruction_scope')
         elif declared_scope and not assigned and row.get('construction_work') is not True:
             forecast_scope[str(row['id'])] = dict(status='gap', reason='unclassified_scope')
+    # Same per-work project weights as the readiness numerator. Never use task counts.
+    project_calendar_weights = ({key: value * corpus_shares[rows[key].get('object') or 'Общие работы']
+                                 for key, value in weight_map.items()}
+                                if confirmed and len(included_objects) > 1 and not corpus_reason
+                                else weight_map if confirmed and len(included_objects) == 1 else {})
     return dict(project=group('Проект', entries, True, project=True), corpora=[group(obj, by_object[obj], True) for obj in objects],
+                weighted_calendar_weights=project_calendar_weights,
                 matrix=matrix, matrix_objects=shown_objects, matrix_truncated=len(objects)>32 or len(stages)>100,
                 forecast_scope=forecast_scope,
                 share_total=nominal, manual=bool(config['overrides']),

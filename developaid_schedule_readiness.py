@@ -378,7 +378,29 @@ def model(work_fact, *, cut, baseline_scope, source_sha256, profile=None, full_r
             group['partial'] = True
             group['reason'] = ' '.join(filter(None, (CURRENT_ESTIMATE_NOTE, group['reason'])))
         result['reason'] = result['project']['reason']
+    if active and element_config is None:
+        result['weighted_calendar_weights'] = weight_map
+    # Only the owner's explicitly confirmed full-source completions can
+    # bridge a missing current row. Do not infer completion or construction
+    # classification from the residual list; preserve reconciliation flags.
+    if active and not current_estimate:
+        result['weighted_calendar_outside'] = {}
+        for row in entries:
+            if reverse.get(row['id']) is not None:
+                continue
+            fact = row.get('primary') or {}
+            if fact.get('basis') != 'owner_outside_remaining':
+                continue
+            start, end = monitor._day(row.get('start')), monitor._day(row.get('finish'))
+            result['weighted_calendar_outside'][row['id']] = dict(
+                construction_work=row.get('construction_work'),
+                object=row.get('object'), section=row.get('section'), name=row.get('name'),
+                plan_start=start.isoformat() if start else None,
+                plan_finish=end.isoformat() if end else None,
+                display_progress=dict(value=fact.get('value'), date=fact.get('date'),
+                                      requires_reconciliation=fact.get('requires_reconciliation')))
     if not active:
+        result['weighted_calendar_weights'] = {}
         result['forecast_scope'] = {}  # An old profile cannot scope current rows.
     # Projection groups use full-source IDs for an active profile. Display
     # rows retain current-source IDs, even when the same strings mean other
