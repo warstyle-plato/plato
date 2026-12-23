@@ -75,7 +75,8 @@ def test_real_sites_separate_scenario_from_certification():
 
 
 @pytest.mark.parametrize("changes", [
-    {"at":"invalid"}, {"months_extra":float("nan")}, {"at":"2026-10-15"}, {"months_extra":11}, {"guaranteed":98.99}, {"approved_cost":98.99},
+    {"at":"invalid"}, {"months_extra":float("nan")}, {"at":"2026-03-26"},
+    {"at":"2026-03-27"}, {"at":"2026-10-15"}, {"months_extra":11}, {"guaranteed":98.99}, {"approved_cost":98.99},
     {"agreement":False}, {"eligible":None}, {"guarantee_valid":False}, {"area_basis":"density"},
     {"evidence":{}}, {"evidence":{"result":"ok"}},
     {"evidence":{"result":"unreachable","verified_text":True}}, {"gross":0}, {"gross":-10}])
@@ -188,3 +189,16 @@ def test_mo_price_and_kd_tables_against_published_texts():
             assert canonical and core._mo_vri_kd_for(name)[0] == core._mo_vri_kd_for(canonical)[0] is not None
     for name, expected in kd.items():
         assert core._mo_vri_kd_for(name)[0] == expected
+
+
+def test_verified_amendment_sources_do_not_certify_full_mo_rule():
+    acts = {r["id"]: r for r in json.loads((ROOT / "data/normatives/registry.json").read_text())}
+    entry = acts["mo-1745-vri-kd"]
+    urls = {r["url"] for r in entry["verification"]["sources"]}
+    assert "https://mosreg.ru/download/document/1352146" in urls
+    assert "https://mosreg.ru/download/document/1373919" in urls
+    assert entry["status"] == "not_confirmed"
+    from scripts.moscow_money_gate import mo_acceptance
+    blockers = list(mo_acceptance(acts, audit.inventory()))
+    assert any("mo.48" in x for x in blockers)
+    assert any("mo.ksu" in x for x in blockers)

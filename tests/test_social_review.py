@@ -205,3 +205,11 @@ def test_medical_622_conditional_values():
                           ("pharmacy_sqm",source["pharmacy_range"][0])]:
         assert records["mo."+key]["level"] == "primary"
         assert core.MO_NORMS_DEFAULT[key] == expected
+
+
+def test_club_and_jobs_primary_scans_preserve_conflict_status():
+    assert review["evidence"]["60-ПП"]["mosreg_visual_review"]["url"] == "https://mosreg.ru/download/document/1315958"
+    assert review["evidence"]["369-ПП"]["mosreg_visual_review"]["url"] == "https://mosreg.ru/download/document/1353921"
+    assert records["mo.club_sqm_per_1000"]["level"] == "conflict"
+    assert records["mo.club_sqm_per_1000"]["expected"] == 15
+    assert core.MO_NORMS_DEFAULT["club_sqm_per_1000"] == 150

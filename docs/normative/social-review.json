@@ -104,6 +104,15 @@
     },
     "369-ПП": {
       "file": "docs/normative/mo_rngp_chain/2026-04-09_369-ПП.ocr.txt",
+      "mosreg_visual_review": {
+        "checked_at": "2026-12-23",
+        "pdf_pages": [
+          2,
+          5,
+          7
+        ],
+        "url": "https://mosreg.ru/download/document/1353921"
+      },
       "pdf_sha256": "73405de31a485c3cf86b30eeafb59476e2380ca728d5731325298c7fd0c3f773",
       "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202604090003",
       "sha256": "eb5b5f6f2b930ec2e22ab159a40a048234155b979471f330ad458c581235486b",
@@ -111,6 +120,13 @@
     },
     "60-ПП": {
       "file": "docs/normative/mo_rngp_chain/2025-01-28_60-ПП.ocr.txt",
+      "mosreg_visual_review": {
+        "checked_at": "2026-12-23",
+        "pdf_pages": [
+          3
+        ],
+        "url": "https://mosreg.ru/download/document/1315958"
+      },
       "pdf_sha256": "5228f71f0eb70eab67fd916cf8a55da8268b668da6aadc669c206dcb98e14581",
       "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202501280006",
       "sha256": "c360099cef98e6b6443d29ca5fb7c351c78682122f5614b8db0fefedc63d7b65",

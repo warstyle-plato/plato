@@ -13,7 +13,7 @@
   "engine/mo_calc.py:_mo_norms": "a6091127be36ae8fb7895ef92eb0077bd618dce43e0bc59fc63db46e872da096",
   "engine/mo_calc.py:_mo_public_component_area": "03ef1beb3f910061bff3a1021013eddab7a588b109b9572a28d710a9f0aa2349",
   "engine/mo_calc.py:_mo_tep_and_inputs": "09ea85d2a12aa69ead8bfbdaa8d1daf0dbbb903f590025f788b518eb741ae584",
-  "engine/mo_calc.py:mo_calculate": "398b36019e9b005a15ea42219f074a60123d018e44b56ef0080a87d678e722fd",
+  "engine/mo_calc.py:mo_calculate": "846bc1e747e1f25af6cd7cd0d1a80eac0241d4f690a190572a29768610152ef2",
   "engine/mo_calc.py:mo_social_program": "7f85514c4b6aed18492ced26788bf6f629597ee8b304e49d6d9af46466db03db",
   "engine/norms.py:PARKING_2118_PARAMS": "3159924f553256e08287b8023fad0c1938a8aa4d1df4e45f4f21ea2bf464dc45",
   "engine/norms.py:PARKING_BASIS_LEGACY_NOTE": "780e4516b485ab93a12b22659fa1d2fa66360d4bff8c9e0c0fe7b1d4253aa35f",
@@ -28,7 +28,7 @@
   "engine/norms.py:parking_provision": "c4295bd609fe92fd45774d630c11bf2f22a27dec829d185c673f43ab0bdd3ee9",
   "engine/norms.py:parking_provision_view": "09724d0d450d5ff70f02ce0b493a2bff80d239672b553e74d2180bcb9a84d6b4",
   "engine/norms.py:project_parking_requirement": "4ae9367e7607cf5ebd06a0b45bc91136a42653a2032cbe4aab61a2c7454c2966",
-  "engine/norms.py:recalculate_from_glavapu_baseline": "8431215f3899b9ef2bd0edb1e55ac1e7308eecf08f8c25aa1e09e4851caabc19",
+  "engine/norms.py:recalculate_from_glavapu_baseline": "6d3f9035b789af179d1c2098f1504918cead6d163d16bea134659f1ddd79e9df",
   "engine/norms.py:tep_derived_norms": "5aab68df24605a6f06bbb24f7a84bfaad888f784a8d34780d74578bcb3027c77",
   "engine/norms.py:underground_parking_requirement": "1dfc657503a503489d8452c4f279a59680964385967745f97d52f0c78511277a",
   "engine/nspd.py:TepBySiteRequest": "82a4f6838656b3332801d11c283974507f6bc9af00f9aed67986d50427f9e19b",
@@ -40,15 +40,15 @@
   "engine/page_js_calc.py:undergroundMethodQualifier": "84a7a532b8f591b4e72dea0dc1c4e9d3f3f6cf141490f09f3275f27390a113f1",
   "engine/page_js_inputs.py": "67c818f031f186079d90ba3af63de330582534104ee5c63ef3e818e8dff00c8d",
   "engine/page_js_mo_glavapu.py": "4a0c6f88903a9f5d5defe0e5a4503b7496f9b040d61d42f568df1082228527e6",
-  "engine/page_js_tep.py": "6c7cffd34cbcb2e686580ad528bc615300fe88d25ad2393e1938f70aa88beff2",
+  "engine/page_js_tep.py": "fa545b6e8701d4b773a2bef165611e91e61a23a32856df04a2437b7fd68bb349",
   "engine/tep_import.py:district_zone_two": "a4ca68070980df11683b39bfa0061be302326fb5e249b4e8ecedd2b190df2a9c",
   "engine/tep_import.py:moscow_social_area_per_place": "4f13060c7ac2de24b5c95d1e8ef49030dc12b3e10934e09e9d374bc22ca7c73b",
   "engine/tep_import.py:moscow_social_places": "407d12bbb747cac6d1883dd578d230212ae59d9584e0e6f8af9c987d93f357ee",
-  "engine/tep_import.py:parse_glavapu_xlsx": "8ef70db67187f803b0bd87d452bf029da82e4f261ac544d535d8cffcbbbfdd3d",
+  "engine/tep_import.py:parse_glavapu_xlsx": "b635ecf7c3e3b0d7549d33a94179b9850b66c124bf53968a35d2f0f49c6e2059",
   "engine/tep_import_routes.py:analyze_cadastral_territory": "533bf2a7bae42f25f1e1fd05c66b93322d749ded28d4121451293258fe29089a",
   "engine/vri_tep.py:_build_glavapu_xlsx_from_rows": "32db6bca06d685bbdc32217c2f0072925efb02898902b9347991834afeb71e29",
   "engine/vri_tep.py:glavapu_recommended_density": "5d21c43f1a620add70fa7d894b3498ee7356e12ea8df8cf1b8e532d47bb26dab",
-  "engine/vri_tep.py:vri_tep_quick": "5e22212c86aa43e6ab17c56e38ca67c13eb5eb50fa57d1980a0418359cda2f2c",
+  "engine/vri_tep.py:vri_tep_quick": "044f0b3a229edd80162a6ea2f3456b68bf46926872614d1dc212f0359eff2b2e",
   "engine/xlsx_book_v4_sheets.py:_v4_finance_hints": "109ddf07c01e50dd0865ca2f31b870025521b9b5db6deae81c11c9b1d8b80d5e",
   "engine/xlsx_book_v4_social.py:_v4_apply_landscaping_base": "9b510cacd98c7171ddcdf62216fae053b2af8168271c0863a515eac0b8bf5eb8",
   "engine/xlsx_book_v4_social.py:_v4_landscaping_rows_xml": "0782e7dd9442201f80d61a605900fe2ad0ee63190eb4628929e09741b3261173",
@@ -3060,6 +3060,7 @@
    "mo_social_program:463"
   ],
   "club_sqm_per_1000": [
+   "mo_calculate:1742",
    "mo_social_program:481"
   ],
   "fire_cars_per_1000": [
@@ -3470,7 +3471,7 @@
    "model"
   ]
  },
- "review_sha256": "af85c3f6b8037ef99a07b7a396d9c634eec7ea7a7faf0cde9ad3a67099486094",
+ "review_sha256": "9aedb41b35401927fbfcaf09cfb57f3c05e04b860f7180e6db7a06ef9ffea693",
  "source_columns": [
   "act",
   "registry_url",
@@ -3654,19 +3655,19 @@
   ],
   [
    "engine/glavapu.py:vri_tep_moscow",
-   2176,
-   "index",
-   0
-  ],
-  [
-   "engine/glavapu.py:vri_tep_moscow",
    2199,
    "index",
    0
   ],
   [
    "engine/glavapu.py:vri_tep_moscow",
-   2199,
+   2222,
+   "index",
+   0
+  ],
+  [
+   "engine/glavapu.py:vri_tep_moscow",
+   2222,
    "index",
    1
   ],
@@ -3696,61 +3697,61 @@
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1775,
+   1784,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1788,
+   1797,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1870,
+   1879,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1881,
+   1890,
    "precision-review",
    6
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1898,
+   1907,
    "precision-review",
    4
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1899,
+   1908,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1902,
+   1911,
    "precision-review",
    4
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1903,
+   1912,
    "precision-review",
    4
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1909,
+   1918,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1911,
+   1920,
    "precision-review",
    2
   ],
@@ -3960,169 +3961,175 @@
   ],
   [
    "engine/norms.py:moscow_permanent_parking_by_mix",
-   574,
+   580,
    "index",
    0
   ],
   [
    "engine/norms.py:moscow_permanent_parking_by_mix",
-   575,
+   581,
    "index",
    1
   ],
   [
    "engine/norms.py:moscow_permanent_parking_by_mix",
-   576,
+   582,
    "index",
    2
   ],
   [
    "engine/norms.py:moscow_social_population",
-   501,
+   507,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1074,
+   1080,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1156,
+   1164,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1157,
+   1165,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1187,
+   1195,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1188,
+   1196,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1239,
+   1251,
+   "precision-review",
+   12
+  ],
+  [
+   "engine/norms.py:recalculate_from_glavapu_baseline",
+   1272,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1239,
+   1272,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1240,
+   1273,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1307,
+   1341,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1313,
+   1347,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1314,
+   1348,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1321,
+   1355,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1322,
+   1356,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1394,
+   1428,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1396,
+   1430,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1398,
+   1432,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1426,
+   1460,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1427,
+   1461,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1441,
+   1475,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1443,
+   1477,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1444,
+   1478,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1445,
+   1479,
    "precision-review",
    3
   ],
   [
    "engine/nspd.py:tep_derived_by_site",
-   3435,
+   3438,
    "index",
    0
   ],
   [
    "engine/tep_import.py:moscow_social_area_per_place",
-   1368,
+   1382,
    "index",
    1
   ],

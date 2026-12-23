@@ -209,7 +209,7 @@ def vri_tep_quick(region: str, query: str,
                  district: str | None = None,
                  density_sqm_per_ha: float | None = None,
                  analysis: dict[str, Any] | None = None,
-                 rates_at: str = "", replay: bool = False,
+                 rates_at: str = "", replay: bool = False, application_date: str = "",
                  restrict_ha: float = 0.0) -> dict[str, Any]:
     """Кнопка бота «Посчитать ВРИ и ТЭП»: карточка + файл формата ГлавАПУ.
 
@@ -330,7 +330,7 @@ def vri_tep_quick(region: str, query: str,
             "57": fmt(float(green.get("quarter_sqm") or 0) / 10000.0, 4),
             "60": fmt(float(green.get("public_ha") or 0), 4),
         }
-        captions = {"40": "Клубные помещения — учтённая общая площадь (прочерк: нет расчёта)",
+        captions = {"40": "Клубные помещения — учтённая общая площадь, проектный сценарий; применимость нормы не подтверждена (прочерк: нет расчёта)",
                     "41": "Городские службы (прочерк: общий итог не рассчитан)"}
         rows = [[code, captions.get(code, label), unit, value]
                 for code, label, unit, value in _glavapu_rows(values)]
@@ -531,7 +531,7 @@ def vri_tep_quick(region: str, query: str,
         rent_coeff = _land_float(coeff.get("rent")) or 0.0
         base_cost = _land_float(coeff.get("base_cost_zh_high")) or 0.0
         fee = vri_manual_payment([{"type": "mkd", "spp_sqm": spp,
-                                   "base_cost_rub": base_cost}], rent_coeff, rates_at=rates_at, replay=replay)
+                                   "base_cost_rub": base_cost}], rent_coeff, rates_at=application_date or rates_at, replay=replay)
         vri_msk = fee["total_mln"]
         mm = None
         if k1 > 0 and k2 > 0 and apartments > 0:
@@ -819,6 +819,10 @@ def _proxy_genplan(asset_path: str, request: Request) -> Response:
     if len(body) > 20 * 1024 * 1024:
         raise HTTPException(status_code=502, detail="Ресурс калькулятора ГлавАПУ слишком большой")
     local_assets_ready = all((_GENPLAN_ASSET_DIR / name).is_file() for name in _GENPLAN_REQUIRED_ASSETS)
+    if not clean_path and "text/html" in content_type.lower() and local_assets_ready:
+        # Не оставлять у клиента старый недельный кэш пакета с прежним k1.
+        body = body.replace(b"index-B0jIwkVO.js\"", b"index-B0jIwkVO.js?k1=" +
+                            moscow_price_index()["effective_from"].encode("ascii") + b'\"')
     if not clean_path and "text/html" in content_type.lower() and not local_assets_ready:
         html = body.decode("utf-8", errors="replace")
         # The calculator document stays on DevelopAid's origin, while its public static

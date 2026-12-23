@@ -2992,6 +2992,7 @@ class AgentChatRequest(BaseModel):
 
 
 class CadastralAnalysisRequest(BaseModel):
+    application_date: date | None = None
     cadastral_numbers: str | list[str]
     # Идентификатор запуска со страницы: по нему в журнале сшиваются старт,
     # ответ и применение одного клика «Получить ТЭП».

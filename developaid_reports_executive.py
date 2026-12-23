@@ -281,12 +281,24 @@ def install(app, core) -> None:
         response.delete_cookie(access.CHALLENGE_COOKIE, path='/reports', secure=True, httponly=True, samesite='strict')
         return response
 
+    def market_reader():
+        service = getattr(app.state, 'market_discovery_service', None)
+        reader = getattr(app.state, 'market_snapshot_reader', None)
+        return reader if reader is not None and reader.base is service else None
+
+    def market_revision():
+        reader = market_reader()
+        return reader.imports.current_month() if reader is not None else None
+
     def market_result(project):
+        reader = market_reader()
         service = getattr(app.state, 'market_discovery_service', None)
         if service is None:
             return {'state': 'missing', 'html': '<p class="missing">Источник рыночных данных сейчас недоступен.</p>'}
         try:
             from market_search.cabinet import SECTIONS
+            if reader is not None:
+                service = reader.get()  # pin one coherent latest monthly publication per build
             data = service.build_report(project, match_nearby_project=False,
                                         include_timing=True, peers_limit=20,
                                         codes=[code for code, _, _ in SECTIONS])
@@ -300,7 +312,8 @@ def install(app, core) -> None:
             # dated disclosures; an absent Source revision stays explicitly
             # unknown. No ready-market cross-request cache is enabled yet.
             return {'state': 'ok', 'html': presentation.market(data),
-                    'source_as_of': {'city': (data.get('city') or {}).get('observed_at')},
+                    'source_as_of': {'city': (data.get('city') or {}).get('observed_at'),
+                                     'pulse_month': service.dynamics.last_month if reader is not None else None},
                     'freshness': 'provider_dates_or_unknown'}
         except Exception:
             # Provider failures can carry credentials or response payloads.
@@ -355,12 +368,14 @@ def install(app, core) -> None:
     def market_core(ticket, owner):
         return store().reference(ticket, owner, PROFILE)
 
-    def market_envelope(value, core_ticket, binding):
+    def market_envelope(value, core_ticket, binding, revision):
         if value.get('pending'):
             return {**value, 'core_ticket': core_ticket}
         if value.get('_core_binding') != binding or value.get('core_ticket') != core_ticket:
             raise jobs.JobProblem(409, 'Сводка проекта изменилась. Откройте рынок заново.', code='source_changed')
-        return {key: item for key, item in value.items() if key != '_core_binding'}
+        if value.get('_market_revision') != revision:
+            raise jobs.JobProblem(409, 'Опубликован другой месяц «Пульса». Обновите рыночные данные.', code='source_changed')
+        return {key: item for key, item in value.items() if key not in {'_core_binding', '_market_revision'}}
 
     @router.post('/api/market', include_in_schema=False)
     async def market_start(request: Request):
@@ -372,22 +387,25 @@ def install(app, core) -> None:
             raise HTTPException(422, 'Выберите готовую сводку проекта.')
         binding = await run_in_threadpool(market_core, ticket, identity['owner'])
         project = binding['params']['project']
+        revision = await run_in_threadpool(market_revision)
         def build_market():
-            if market_core(ticket, identity['owner']) != binding:
+            if market_core(ticket, identity['owner']) != binding or market_revision() != revision:
                 raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
             started = time.monotonic()
             future = _start_market(market_result, project, lease_root=access.directory() / 'market-slots')
             section = _market_section(future, started + MARKET_WAIT_SECONDS)
-            if market_core(ticket, identity['owner']) != binding:
+            if market_core(ticket, identity['owner']) != binding or market_revision() != revision:
                 raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
-            return jsonable_encoder({'core_ticket': ticket, '_core_binding': binding, 'market': section})
+            if revision is not None and section.get('state') == 'ok' and (section.get('source_as_of') or {}).get('pulse_month') != revision:
+                raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
+            return jsonable_encoder({'core_ticket': ticket, '_core_binding': binding, '_market_revision': revision, 'market': section})
         result = await run_in_threadpool(lambda: market_store().start(
-            identity['owner'], market_profile, {'core_ticket': ticket, 'binding': binding},
+            identity['owner'], market_profile, {'core_ticket': ticket, 'binding': binding, 'pulse_month': revision},
             build_market, result_limit_bytes=market_jobs.MAX_RESULT_BYTES))
         if await run_in_threadpool(market_core, ticket, identity['owner']) != binding:
             raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
         actor(request)
-        return JSONResponse(market_envelope(result, ticket, binding), status_code=202 if result['pending'] else 200)
+        return JSONResponse(market_envelope(result, ticket, binding, await run_in_threadpool(market_revision)), status_code=202 if result['pending'] else 200)
 
     @router.post('/api/market/result', include_in_schema=False)
     async def market_poll(request: Request):
@@ -401,7 +419,7 @@ def install(app, core) -> None:
         if await run_in_threadpool(market_core, value['core_ticket'], identity['owner']) != binding:
             raise jobs.JobProblem(409, jobs.SOURCE_CHANGED_DETAIL, code='source_changed')
         actor(request)
-        return JSONResponse(market_envelope(result, value['core_ticket'], binding),
+        return JSONResponse(market_envelope(result, value['core_ticket'], binding, await run_in_threadpool(market_revision)),
                             status_code=202 if result['pending'] else 200)
 
     def selected_project(project):

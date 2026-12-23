@@ -109,7 +109,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
     from datetime import datetime, timedelta, timezone
     as_of = rates_at or datetime.now(timezone(timedelta(hours=3))).date().isoformat()
     edition = moscow_price_index(as_of)
-    mode = ("Воспроизведение модели" if replay else "Дата обращения" if rates_at
+    mode = ("Ручной индекс" if index is not None else "Воспроизведение модели" if replay else "Дата обращения" if rates_at
             else "Сценарий без даты обращения")
     # Старые расчёты и явный ручной индекс воспроизводим без округления
     # до опубликованного 1,9296. Новый k1 уже включает изменение цен.
@@ -171,7 +171,8 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
         "application_date": rates_at or None,
         "as_of": as_of, "scenario": not rates_at, "replay": replay,
         "date_label": f"{mode} · {as_of}",
-        "price_basis": edition["document"] if index is None else "ручная индексация",
+        "price_basis": (mode if replay or index is not None else edition["document"]),
+        "published_at": edition["published_at"] if index is None and not replay else None,
         "land_right": "lease" if leased else "ownership",
         "land_right_divisor": divisor, "division_rule": division,
         "notes": notes,
@@ -194,8 +195,10 @@ from normative_sources import registry_path as _norm_registry_path, moscow_rule
 
 MOSCOW_VRI_PRICE_INDEX = [
     {"effective_from": row["effective_from"], "value": row["price_k1"],
-     "document": row["short_name"], "act": row["cited_as"][0],
-     "url": row["source_url"], "clause": row["clause"], "reviewed": row["status"] == "verified",
+     "published_at": row["published_at"], "document": row["short_name"], "act": row["cited_as"][0],
+     "url": row["source_url"], "clause": row["clause"], "reviewed": (row["status"] in ("verified", "current")
+                   and row.get("legal_date") == "application_date" and bool(row.get("source_url"))),
+     "until": row.get("superseded_from"),
      **({"legacy_index": row["legacy_index"], "legacy_base": row["legacy_base"]} if "legacy_index" in row else {})}
     for row in json.loads(_norm_registry_path(Path(__file__).resolve().parent).read_text(encoding="utf-8"))
     if "price_k1" in row
@@ -379,9 +382,12 @@ MOSCOW_ATTACHED_PARKING_X2: dict[str, float] = {
 def moscow_price_index(at: str = "") -> dict[str, Any]:
     """Коэффициент на дату обращения. Без даты — на сегодня."""
     rows = sorted(MOSCOW_VRI_PRICE_INDEX, key=lambda row: str(row["effective_from"]))
-    moment = date.fromisoformat(str(at or date.today())).isoformat()
+    from datetime import timezone, timedelta
+    moment = date.fromisoformat(str(at or datetime.now(timezone(timedelta(hours=3))).date())).isoformat()
     for row in reversed(rows):
         if row["effective_from"] <= moment:
+            if not row["reviewed"] or (row["until"] and moment >= row["until"]):
+                break
             return dict(row)
     raise HTTPException(status_code=422, detail="Для этой даты нет подтверждённой редакции k1")
 
@@ -1133,12 +1139,14 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
     leased = land_right in ("lease", "аренда", "rent")
     # Ставка снята с расчёта калькулятора, а он считает для собственности.
     # Импорт сохраняет контекст исходного расчёта. Без даты применяется прежняя модель.
-    basis_date = baseline.get("vri_basis_date")
+    basis_date = baseline.get("application_date") or baseline.get("vri_basis_date")
     if basis_date:
         try:
             basis_date = date.fromisoformat(str(basis_date)).isoformat()
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="Некорректная дата исходного ВРИ") from exc
+        except ValueError:
+            # Не подтверждаем редакцию делителя по повреждённой дате.
+            # Сам исходный штамп ниже остаётся в проверке ВРИ и даёт mismatch.
+            basis_date = None
     own_rule = moscow_rule("msk.own", "application_date", basis_date)
     lease_rule = moscow_rule("msk.lease", "application_date", basis_date)
     right_factor = (own_rule["value"] / lease_rule["value"]
@@ -1225,25 +1233,51 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
         self_check["mismatch"].append(line)
         self_check["mismatch_by_scope"][scope].append(line)
 
-    # Ставка, снятая с базы, обязана сходиться с формулой города: та же плата
-    # считается как k1 × СПП × коэффициент аренды × базовая /
-    # делитель. Есть коэффициент и базовая — считаем и сверяем; расходится
-    # больше чем на 5% (индексация квартала) — это не ставка, а ошибка чтения
-    # выгрузки, и пропорция на ней даст уверенно неверные деньги.
+    # Ставка из суммы не служит эталоном самой себе. Ценовой индекс берём
+    # из редакции на дату базы, а указанный в книге проверяем отдельно.
+    stamp = baseline.get("application_date") or baseline.get("vri_basis_date")
+    source = baseline.get("vri_date_source")
+    expected = _VRI_LEGACY_BASE
+    edition = None
+    problems = []
+    if stamp:
+        try:
+            edition = moscow_price_index(str(stamp))
+        except (HTTPException, ValueError):
+            problems.append(f"нет подтверждённой редакции k1 на {stamp}")
+        else:
+            expected = edition["value"]
+            if source == "replay" and "legacy_index" in edition:
+                expected = round(edition["legacy_base"] * edition["legacy_index"], 12)
+    elif source in ("developaid", "replay", "calculator_scenario", "xlsx_created"):
+        problems.append("нет даты для проверки k1")
+    if not stamp and vri_rate > 0:
+        warnings.append("Дата базы неизвестна. Сверка со старой моделью не подтверждает редакцию k1.")
+    raw = baseline.get("price_k1")
+    if raw is not None:
+        try:
+            stated = float(str(raw).strip().replace(",", "."))
+        except ValueError:
+            stated = None
+        if stated != expected:
+            problems.append(f"k1 в базе {raw}, ожидается {expected}")
     base_rent = num(baseline, "rent_coefficient")
-    if vri_rate > 0 and base_rent > 0 and base_mkd > 0:
-        formula_rate = (num(baseline, "price_k1") or moscow_price_index(basis_date or "")["value"]) * base_rent * base_mkd / own_rule["value"] / 1e6
+    check_cost = base_mkd or num(baseline, "vri_base_cost_rub")
+    checked_rate = vri_rate > 0 and base_rent > 0 and check_cost > 0
+    if checked_rate:
+        formula_rate = expected * base_rent * check_cost / own_rule["value"] / 1e6
         drift = abs(vri_rate - formula_rate) / formula_rate
         self_check["checked"].append({
-            "name": "ставка ВРИ против формулы города",
+            "name": "ставка ВРИ против формулы города", "scope": "vri",
             "baseline": round(vri_rate, 6), "recalculated": round(formula_rate, 6),
-            "drift_pct": round(drift * 100, 2)})
-        if drift > 0.05:
-            line = (f"ставка ВРИ {vri_rate:.6f} млн/м² расходится с формулой города "
-                    f"{formula_rate:.6f} на {drift*100:.1f}% — так индексация не дрейфует, "
-                    f"похоже на ошибку чтения выгрузки")
-            self_check["mismatch"].append(line)
-            self_check["mismatch_by_scope"]["vri"].append(line)
+            "expected_k1": expected, "basis_date": stamp, "drift_pct": round(drift * 100, 2)})
+        if drift > 0.02:
+            problems.append(f"ставка ВРИ {vri_rate:.6f} млн/м² расходится с формулой города "
+                            f"{formula_rate:.6f} на {drift*100:.1f}%")
+    self_check["vri_status"] = ("mismatch" if problems else "matched" if checked_rate and edition
+                                and source != "replay" else "unverified")
+    self_check["mismatch"].extend(problems)
+    self_check["mismatch_by_scope"]["vri"].extend(problems)
 
     # Соцполовина сверяется с допуском округления норматива: площадь квартир
     # выгрузка печатает целыми метрами (±0,5 м²), а места — ⌈норма × жители /

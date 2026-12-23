@@ -45,6 +45,11 @@ def test_actual_main_core_component_reaches_real_returned_xlsx(actual_cases, ind
     assert club["gba_sqm"] > 0 and "тыс.кв.м." == rows["40"][2]
     assert "Клубные помещения" in rows["40"][1] and "учтённая общая площадь" in rows["40"][1]
     assert "прочерк: нет расчёта" in rows["40"][1]
+    assert "проектный сценарий" in rows["40"][1]
+    assert "применимость нормы не подтверждена" in rows["40"][1]
+    assert any("Клубные помещения" in warning and "проектный сценарий" in warning
+               and "не подтверждает нормативное обязательство" in warning
+               for warning in result["warnings"])
     municipal = [part["gba_sqm"] for part in social["public_premises"]
                  if part["label"] == "Городские службы"]
     if not municipal:
