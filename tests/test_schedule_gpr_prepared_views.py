@@ -184,6 +184,7 @@ def test_build_prepares_fresh_views_once_and_preserves_cut_and_snapshot_boundari
     source, config = inputs()
     snap = snapshot()
     state = {'configuration': config, 'automatic_mapping': None, 'binding_scope_revoked': [],
+             'binding_projection_issues': [], 'binding_prior_only_evidence': [],
              **{key: None for key in ('source_sha256', 'snapshot_id', 'recorded_at', 'source_changed',
                 'binding_projected', 'binding_source_snapshot_id', 'binding_carried_from_source_sha256',
                 'binding_not_carried', 'binding_projection_unresolved_tasks', 'binding_automatic')}}

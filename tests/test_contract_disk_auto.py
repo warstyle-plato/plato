@@ -347,7 +347,11 @@ def test_weekly_dated_book_and_conflicting_revision(monkeypatch, tmp_path):
     client.files[path] = edition('2026-03-16', 200)
     run(5)
     client.files[path] = edition('2026-05-01', 210)
-    assert 'дат' in run(6)[0]
+    # A future date does not postpone an otherwise conflicting revision.
+    # Validate its history before choosing the date-only retry.
+    reason, = run(6)
+    assert 'расходится' in reason and 'Отложено' not in reason
+    assert ledgers.list_snapshots(project) == [saved]
     client.files[path] = ks()
     assert 'дат' in run(7)[0]
     assert ledgers.list_snapshots(project) == [saved]
@@ -756,3 +760,70 @@ def test_deferred_book_binding_keeps_owner_roles_and_excludes_renewed_price_guar
     renewed=copy.deepcopy(entry)
     renewed['source_family'].append('c')
     assert binding(entry)!=binding(renewed)
+
+
+@pytest.mark.parametrize(('fact_day','change_family'), [('2026-12-24',False), ('2026-12-24',True), ('2026-12-26',False), ('2026-12-24','draft')])
+def test_otherwise_clean_future_local_day_retries_on_utc_boundary(monkeypatch,tmp_path,fact_day,change_family):
+    import io
+    import openpyxl
+    from test_contract_disk_source import ks
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    project='UTC boundary fixture'
+    monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
+    monitor._project_dir(project)
+    ledgers.store_archive(project,disk.archive_bytes([('old.xlsx',ks(number='OLD-1'))]),'2026-03-10')
+    old=ledgers.latest_snapshot(project,'2026-12-23')
+    manifest=ledgers._root(project)/(old['snapshot_id']+'.json'); original=manifest.read_bytes()
+    workbook=openpyxl.load_workbook(io.BytesIO(ks()))
+    workbook.active['E2'],workbook.active['F2']='Дата среза',fact_day
+    if change_family=='draft':
+        workbook.active['G2']='Черновик'
+    stream=io.BytesIO(); workbook.save(stream);workbook.close()
+    raw=stream.getvalue(); book,=ledgers.parse_archive(disk.archive_bytes([('KS.xlsx',raw)]),'test.zip')['ledgers']
+    row=dict(ROW,**{k:book[k] for k in ('contractor','customer','contract','contract_date')})
+    monkeypatch.setattr(contracts,'build',lambda *args,**kw:{'rows':[row]})
+    epoch=lambda binding:weekly.authorization_epoch('fixture',binding)
+    initial=int(dt.datetime(2026,12,23,22,30,tzinfo=dt.timezone.utc).timestamp())
+    threshold=int(dt.datetime.fromisoformat(fact_day).replace(tzinfo=dt.timezone.utc).timestamp())
+    path='/Сметчик/'+row['contractor']+'/'+row['contract']+'/КС-6а/KS.xlsx'
+    client=Client({path:raw})
+    worker=dict(epoch=epoch,client_factory=lambda:client,intake=(main.core._monitor_contract_disk_rows,main.core._monitor_contract_disk_document_commit,main.core._monitor_contract_disk_book_commit))
+    weekly.configure(project,URL,True,'',epoch=epoch,now=initial,include_existing=True)
+    assert weekly.run_due(now=initial,**worker)=={'checked':1}
+    assert len(ledgers.list_snapshots(project))==1
+    view=weekly.view(project,epoch=epoch)
+    if change_family=='draft':
+        assert 'неподтверждённой редакции' in view['pending'][0]['intake']
+        assert weekly.run_due(now=threshold,**worker)=={'checked':0}
+        assert len(ledgers.list_snapshots(project))==1 and manifest.read_bytes()==original
+        return
+    assert 'Отложено' in view['pending'][0]['intake']
+    assert view['next_check_at']==fact_day+'T00:00:00+00:00'
+    assert weekly.run_due(now=threshold-1,**worker)=={'checked':0}
+    # A user-requested rescan must not bypass the same date gate.
+    monkeypatch.setattr(weekly.time,'time',lambda:threshold-1)
+    weekly.request_check(project,URL)
+    assert weekly.run_due(now=threshold-1,**worker)=={'checked':1}
+    assert len(ledgers.list_snapshots(project))==1
+    assert weekly.view(project,epoch=epoch)['next_check_at']==fact_day+'T00:00:00+00:00'
+    # Changed source family must fail closed even after the date becomes eligible.
+    if change_family:
+        row['document_source_ids']=['b'*64]
+    assert weekly.run_due(now=threshold,**worker)=={'checked':1}
+    saved=ledgers.list_snapshots(project)
+    if change_family:
+        assert len(saved)==1 and 'Изменился договор' in weekly.view(project,epoch=epoch)['pending'][0]['intake']
+        assert manifest.read_bytes()==original and client.downloads==[path]
+        assert weekly.run_due(now=threshold+weekly.INTERVAL,**worker)=={'checked':1}
+        assert ledgers.list_snapshots(project)==saved
+        return
+    assert len(saved)==2
+    assert saved[0]['taken_at']==fact_day
+    snapshot=ledgers.read_snapshot(project,saved[0]['snapshot_id'])
+    statement,=snapshot['ledgers']
+    assert ledgers.statement_fact_date(snapshot,statement)==fact_day
+    assert statement['file_sha256']==disk.hashlib.sha256(raw).hexdigest()
+    assert manifest.read_bytes()==original and ledgers.latest_snapshot(project,'2026-12-23')['snapshot_id']==old['snapshot_id']
+    assert weekly.run_due(now=threshold+weekly.INTERVAL,**worker)=={'checked':1}
+    assert ledgers.list_snapshots(project)==saved and client.downloads==[path]

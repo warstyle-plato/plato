@@ -679,7 +679,11 @@ def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, cl
             else:
                 item.pop('waiting_for_source', None)
             if path in deferred:
-                item['waiting_for_admission'] = {'not_before': int(tomorrow.timestamp()), 'binding': deferred[path]}
+                wait = deferred[path]
+                # Date-only eligibility is evaluated in UTC, just like cut.
+                # Capacity deferrals are tomorrow; a future fact may be later.
+                item['waiting_for_admission'] = {'not_before': max(int(tomorrow.timestamp()), wait['not_before']),
+                                                 'binding': wait['binding']}
             else:
                 item.pop('waiting_for_admission', None)
         for path in pending.keys() - results.keys():

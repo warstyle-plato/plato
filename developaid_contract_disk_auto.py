@@ -1,4 +1,5 @@
 """Admission of changes in a comparable, published weekly manifest."""
+import datetime as dt
 import math
 import re
 from contextvars import ContextVar
@@ -239,8 +240,11 @@ def _prepare_statement(project, cut, rows, guard, client, view, entry):
                          r'(?:20\d\d-\d\d-\d\d|\d\d[.]\d\d[.]20\d\d)', str(day))),
                      'Сверьте дату среза КС-6а в шапке.')
                 dates.append(ledgers._day(day))
-    need(len(dates) == 1 and dates[0] and dates[0] <= cut,
-         'Нужна одна явная дата среза КС-6а, не позже дня загрузки.')
+    # A valid future fact is not a malformed header. Continue all the
+    # ordinary source/ownership/history validation, then defer it without
+    # admitting it before its explicit UTC day.
+    need(len(dates) == 1 and dates[0],
+         'Нужна одна явная дата среза КС-6а.')
     fact_date = dates[0]
     need(book.get('document_form') == 'cumulative' and book.get('source_complete') is True
          and not book.get('identity_warnings') and not book.get('unread_rows_count')
@@ -328,12 +332,18 @@ def _receive_statements(project, cut, rows, commit, guard, client, view, books):
                 conflicts.update((a['id'], b['id']))
     def delay(item):
         paths = item['paths']
+        day = max(dt.date.fromisoformat(cut)+dt.timedelta(days=1),
+                  dt.date.fromisoformat(item['fact_date']))
+        not_before = int(dt.datetime.combine(day, dt.time(), tzinfo=dt.timezone.utc).timestamp())
         outcomes.update(dict.fromkeys(paths, 'Отложено до следующей допустимой даты загрузки КС-6а.'))
-        deferred.update(dict.fromkeys(paths, _deferred_book_binding(item['entry'])))
+        deferred.update(dict.fromkeys(paths, {'binding': _deferred_book_binding(item['entry']),
+                                              'not_before': not_before}))
     eligible = []
     for item in prepared:
         if item['entry']['id'] in conflicts:
             outcomes.update(dict.fromkeys(item['paths'], 'Несколько редакций КС-6а. Сверьте книги.'))
+        elif item['fact_date'] > cut:
+            delay(item)
         else:
             eligible.append(item)
     if not eligible:
