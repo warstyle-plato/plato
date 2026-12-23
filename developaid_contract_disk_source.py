@@ -307,7 +307,7 @@ def party_folder(value):
     forms = {short for _, short in contracts._LEGAL_FORMS}
     return ' '.join(words[1:] if words and words[0] in forms else words)
 
-def match_rows(loc, candidates, *, spreadsheet_hint=False):
+def match_rows(loc, candidates, *, spreadsheet_hint=False, legal_pdf_hint=False):
     import developaid_monitor_contracts as contracts
     # Folder aliases are hints only. Multiple legal identities remain ambiguous;
     # preflight later checks the exact legal form and requisites inside the file.
@@ -315,6 +315,13 @@ def match_rows(loc, candidates, *, spreadsheet_hint=False):
              if party_folder(row.get('contractor')) == party_folder(loc['party'])]
     exact = [row for row in party if
              contract_folder(contracts._contract_number(row.get('contract'))).upper() == label(loc['contract']).upper()]
+    if (legal_pdf_hint and loc.get('role') == 'Юрист' and loc.get('kind') == LEGAL_DOCUMENTS
+            and loc.get('layout') == 'current'):
+        # A slash cannot occur inside a folder name. Require identical remaining
+        # punctuation and reject collisions, including an exact hyphenated ID.
+        return [row for row in party if row in exact or
+                label(contracts._contract_number(row.get('contract'))).replace('/', '-').upper()
+                == label(loc['contract']).upper()]
     if exact or not spreadsheet_hint or loc['role'] not in ACT_ROLES:
         return exact
     # A folder is only a way to find candidates for native content checks.
@@ -557,7 +564,7 @@ def classify(project, source, cut, candidates, files, coverage, *, manual=False)
                       'ks2' if purpose == 'ks2_pdf' and suffix in {'.xls','.xlsx'} else
                       'pdf' if purpose in {'legal_pdf','ks2_pdf'} and suffix == '.pdf' else '')
             matches = [] if common else match_rows(loc, candidates,
-                spreadsheet_hint=family in {'ks2', 'act_book', 'ks6'})
+                spreadsheet_hint=family in {'ks2', 'act_book', 'ks6'}, legal_pdf_hint=family == 'pdf')
             row = matches[0] if len(matches) == 1 else None
             scope = 'project' if common else row['id'] if row else ns.digest(dict(party=loc['party'], contract=loc['contract']))
             identifier = ns.digest(dict(scope=scope, sha256=item['sha256']))
@@ -816,11 +823,8 @@ def _act_party_cells(document, row):
     return proofs
 
 
-def _annex_signature_cells(document, row):
-    """Two aligned signature columns, corroborated by the EDI text on both sheets."""
+def _signature_rows(document, row):
     from developaid_monitor_contracts import _party_norm
-    if len(document) != 2 or any(p.rotation or p.rect.width <= p.rect.height for p in document):
-        return None
     page = document[-1]
     expected = [_party_norm(row.get(role)) for role in ('customer', 'contractor')]
     if not all(expected) or expected[0] == expected[1]:
@@ -836,6 +840,60 @@ def _annex_signature_cells(document, row):
     lines = [(b, ' '.join(word for word in text.split()))
              for block in page.get_text('dict', flags=0)['blocks'] for line in block.get('lines', [])
              for b, text in [(line['bbox'], ''.join(span['text'] for span in line['spans']))] if text.strip()]
+    return expected, company, lines
+
+
+def _compact_signature_cells(document, row, annex):
+    """Two role labels immediately over aligned legal names, with EDI on every page."""
+    from developaid_monitor_contracts import _party_norm
+    if len(document) != (3 if annex else 2) or any(
+            page.rotation or (page.rect.width > page.rect.height) != annex for page in document):
+        return None
+    checked = _signature_rows(document, row)
+    if not checked:
+        return None
+    expected, _, lines = checked
+    heads = sorted((b, text) for b, text in lines
+                   if text.upper().rstrip(':') in ('ГЕНПОДРЯДЧИК', 'ПОДРЯДЧИК'))
+    labels = ('ГЕНПОДРЯДЧИК', 'ПОДРЯДЧИК') if annex else ('Генподрядчик:', 'Подрядчик:')
+    if tuple(text for b, text in heads) != labels:
+        return None
+    left, right = (b for b, _ in heads)
+    page = document[-1]
+    if (left[1] < page.rect.height * (0.5 if annex else 0.3)
+            or not left[2] < page.rect.width * 0.4 < right[0] or abs(left[1]-right[1]) > 1):
+        return None
+    band = [(b, text) for b, text in lines if b[3] > left[1] and b[1] < left[1]+24]
+    if len(band) != 4:
+        return None
+    proofs = {}
+    for i, role in enumerate(('customer', 'contractor')):
+        head, label = heads[i]
+        below = [(b, text) for b, text in band if abs(b[0]-head[0]) < 1 and head[3] <= b[1]]
+        if len(below) != 1:
+            return None
+        box, quote = below[0]
+        prefix = ('Директор ', 'Генеральный директор ')[i] if annex else ''
+        company = quote.removeprefix(prefix)
+        if (not quote.startswith(prefix) or box[2] > (page.rect.width if i else right[0])
+                or not re.fullmatch(r'ООО (?:"[^"«»]{1,120}"|«[^"«»]{1,120}»)', company)
+                or _party_norm(company) != expected[i]):
+            return None
+        proofs[role] = dict(name=row[role], designation=label.rstrip(':').lower(), page=len(document),
+                            quote=quote, role_cell=label, basis='compact_signature_cells')
+    return proofs
+
+
+def _annex_signature_cells(document, row):
+    """Two aligned signature columns, corroborated by the EDI text on both sheets."""
+    from developaid_monitor_contracts import _party_norm
+    if len(document) != 2 or any(p.rotation or p.rect.width <= p.rect.height for p in document):
+        return None
+    page = document[-1]
+    checked = _signature_rows(document, row)
+    if not checked:
+        return None
+    expected, company, lines = checked
     labels = ('ГЕНПОДРЯДЧИК:', 'ПОДРЯДЧИК:')
     heads = sorted((b, text) for b, text in lines if text in labels)
     if len(heads) != 2 or tuple(text for b, text in heads) != labels:
@@ -863,7 +921,46 @@ def _annex_signature_cells(document, row):
     return proofs
 
 
-def pdf_party_proofs(raw, row, *, act=False, annex=False):
+def _multi_page_columns(document, row):
+    """Corroborate aligned legal names with both EDI roles on every sheet."""
+    from developaid_monitor_contracts import _party_norm
+    if len(document) < 4 or any(p.rotation for p in document):
+        return None
+    checked = _signature_rows(document, row)
+    if not checked:
+        return None
+    expected, _, lines = checked
+    labels = ['Генподрядчик:', 'Подрядчик:']
+    heads = sorted((b, t) for b, t in lines if t.casefold().rstrip(':') in ('генподрядчик', 'подрядчик'))
+    if [t for b, t in heads] != labels:
+        return None
+    left, right = (b for b, t in heads)
+    page = document[-1]
+    if (left[1] < page.rect.height * .35 or abs(left[1]-right[1]) > 2
+            or not left[2] < page.rect.width * .4 < right[0]):
+        return None
+    proofs = {}
+    offsets = []
+    for i, role in enumerate(('customer', 'contractor')):
+        head, label = heads[i]
+        column = sorted(((b, t) for b, t in lines if abs(b[0]-head[0]) < 1
+                         and head[1]+2 < b[1] < head[1]+30), key=lambda x: x[0][1])
+        names = [(b, t) for b, t in column if t.startswith('ООО ')]
+        if len(names) != 1:
+            return None
+        box, quote = names[0]
+        if (not re.fullmatch(r'ООО (?:"[^"«»]{1,120}"|«[^"«»]{1,120}»)', quote)
+                or _party_norm(quote) != expected[i] or box[2] > (page.rect.width if i else right[0])
+                or any(t != 'Директор' for b, t in column if b[1] < box[1])
+                or not head[3]-1 <= box[1] <= head[1]+21):
+            return None
+        offsets.append(box[1])
+        proofs[role] = dict(name=row[role], designation=label[:-1].lower(), page=len(document),
+                            quote=quote, role_cell=label, basis='annex_signature_cells')
+    return proofs if abs(offsets[0]-offsets[1]) <= 2 else None
+
+
+def pdf_party_proofs(raw, row, *, act=False, annex=False, amendment=False):
     """Reuse native explicit party/role clauses; folder hints are not evidence."""
     import pymupdf
     import developaid_contract_pdf_intake as intake
@@ -878,6 +975,10 @@ def pdf_party_proofs(raw, row, *, act=False, annex=False):
                 return cells
         if annex:
             cells = _annex_signature_cells(document, row)
+            if cells:
+                return cells
+        if not act and (annex or amendment):
+            cells = _compact_signature_cells(document, row, annex) or _multi_page_columns(document, row)
             if cells:
                 return cells
         texts = [page.get_text() for page in document]
@@ -995,6 +1096,8 @@ def check_pdf(entry, raw, row, project=None):
     parties = (pdf_party_proofs(raw, row, act=True) if record.get('act')
                else pdf_party_proofs(raw, row, annex=True) if record.get('agreement') and any(
                    e.get('annex') and e.get('positions') for e in record.get('estimates') or [])
+               else pdf_party_proofs(raw, row, amendment=True) if not record.get('estimates') and
+                   (record.get('agreement') or {}).get('number') and ns.day(record['agreement'].get('date'))
                else pdf_party_proofs(raw, row))
 
     return dict(kind='pdf', **({'number':record['act']['number']} if record.get('act') else {}), document_types=pdf_document_types(record), semantic_basis='native_pdf_content',

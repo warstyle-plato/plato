@@ -109,3 +109,16 @@ def test_unique_hint_reaches_ready_only_after_exact_body_identity_check(setup, m
     staged = disk.stage('Fixture', view['revision'], [view['entries'][0]['id']], client=client)
     assert staged['entries'][0]['status'] == 'ready'
     assert not list(setup[1].rglob('contract_documents/**/*.xlsx'))
+
+
+def test_current_legal_folder_hyphen_only_suggests_one_slash_number(setup, monkeypatch):
+    row = owner(setup, monkeypatch)
+    filename = f'/Юрист/Учебный подрядчик/{HINT}/ДС.pdf'
+    client = Client({filename: b'unread'})
+    entry, = disk.scan('Fixture', URL, '2026-02-02', client=client)['entries']
+    assert entry['contract_id'] == row['id'] and not client.downloads
+    loc = disk.location(filename)
+    other = {**row, 'id': 'e'*64, 'contract': HINT}
+    assert len(disk.match_rows(loc, [row, other], legal_pdf_hint=True)) == 2
+    assert not disk.match_rows(loc, [dict(row, contract='A/02/30-ТСТ')], legal_pdf_hint=True)
+    assert not disk.match_rows(loc, [dict(row, contractor='Другой')], legal_pdf_hint=True)

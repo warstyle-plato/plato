@@ -1786,8 +1786,27 @@ def _snapshot_path(root: Path, stem: str) -> Path:
 
 
 def _brief(snapshot: dict) -> dict:
-    return {key: snapshot.get(key) for key in ('snapshot_id', 'taken_at', 'loaded_at', 'filename',
+    result = {key: snapshot.get(key) for key in ('snapshot_id', 'taken_at', 'loaded_at', 'filename',
                                               'files_count', 'ledgers_count', 'quantity_rows_count', 'warnings_count')}
+    if snapshot.get('fact_date'):
+        result['fact_date'] = snapshot['fact_date']
+    if snapshot.get('fact_dates'):
+        result['fact_dates'] = snapshot['fact_dates']
+    return result
+
+
+def statement_fact_date(snapshot, statement):
+    """Fact date for one verified original; never substitute admission for a mixed batch."""
+    if 'fact_dates' in snapshot:
+        dates = snapshot['fact_dates']
+        sha = statement.get('file_sha256')
+        if not isinstance(dates, dict) or sha not in dates:
+            raise LedgerProblem('Не подтверждена дата факта ведомости в сохранённом архиве.')
+        value = dates[sha]
+        if _iso(value) != value or value > snapshot.get('taken_at', ''):
+            raise LedgerProblem('Не подтверждена дата факта ведомости в сохранённом архиве.')
+        return value
+    return snapshot.get('fact_date') or snapshot.get('taken_at')
 
 
 def _import_result(snapshot: dict, *, duplicate: bool) -> dict:
@@ -2188,12 +2207,30 @@ def _history_file_hashes(project: str, root: Path, incoming: bytes) -> set[str]:
 
 
 @after_source_write(project_position=0, project_keyword='project', success=lambda result: not result.get('duplicate', False))
-def store_archive(project: str, data: bytes, taken_at: Any, filename: str = '', *, source_policy: dict | None = None) -> dict:
+def store_archive(project: str, data: bytes, taken_at: Any, filename: str = '', *, source_policy: dict | None = None, fact_date: str | None = None, fact_dates: dict | None = None) -> dict:
     day = _iso(taken_at)
     digest = hashlib.sha256(data).hexdigest()
     stem = f'{day}-{digest}'
     # Validate every input before creating a project or persisting any bytes.
     parsed = parse_archive(data, filename)
+    if fact_date is not None:
+        if (source_policy is None or _iso(fact_date) != fact_date or fact_date > day
+                or len(parsed.get('ledgers') or []) != 1 or parsed.get('summary_contracts')):
+            raise LedgerConflict('Дата факта автоматического накопительного не подтверждена.')
+    if fact_dates is not None:
+        # Internal native batch only: every admitted original has exactly one
+        # cumulative ledger and one separately evidenced date. No summary,
+        # missing/unexpected hash or duplicate worksheet acquires a fact date.
+        books = [row.get('file_sha256') for row in parsed.get('ledgers') or []]
+        files = [row.get('sha256') for row in parsed.get('files') or [] if row.get('status') == 'parsed']
+        if (fact_date is not None or source_policy is None or not isinstance(fact_dates, dict)
+                or not 1 <= len(books) <= 20 or len(books) != len(set(books))
+                or len(files) != len(set(files)) or set(books) != set(files)
+                or set(fact_dates) != set(books) or parsed.get('summary_contracts')
+                or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha)
+                       or not isinstance(value, str) or _iso(value) != value or value > day
+                       for sha, value in fact_dates.items())):
+            raise LedgerConflict('Даты факта автоматического накопительного архива не подтверждены.')
     root = _root(project, create=True)
     with _lock(root):
         if source_policy is not None:
@@ -2224,6 +2261,10 @@ def store_archive(project: str, data: bytes, taken_at: Any, filename: str = '', 
                   'loaded_at': dt.datetime.now(dt.timezone.utc).isoformat(),
                   'filename': PurePosixPath(filename).name[:240] if filename else 'Накопительные.zip',
                   'sha256': digest}
+        if fact_date is not None and fact_date != day:
+            stored['fact_date'] = fact_date
+        if fact_dates is not None:
+            stored['fact_dates'] = dict(sorted(fact_dates.items()))
         raw_path = root / f'{stem}.zip'
         try:
             _atomic(raw_path, data)
