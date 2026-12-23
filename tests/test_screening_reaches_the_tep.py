@@ -326,14 +326,14 @@ def test_the_oblast_says_the_ban(monkeypatch):
     assert result["site_restrictions"]["ban_whole"] is True
 
 
-def test_the_oblast_counts_flats_on_what_is_left(monkeypatch):
+def test_the_oblast_counts_conditional_flats_on_full_scenario_area(monkeypatch):
     clean = _mo(monkeypatch, _screening("50:12:0100131:497", 7.3156, [], zone=True))
     cut = _mo(monkeypatch, _screening("50:12:0100131:497", 7.3156, [
         {"flag_class": "economic", "effect": "area", "name": "Охранная зона газопровода",
          "coverage_pct": 25.0, "cut_pct": 25.0}], zone=True))
     assert cut["territory"]["restrict_ha"] == pytest.approx(7.3156 * 0.25, abs=0.001)
     assert cut["social"]["apartments_sqm"] == pytest.approx(
-        clean["social"]["apartments_sqm"] * 0.75, rel=0.001)
+        clean["social"]["apartments_sqm"], rel=0.001)
 
 
 # --- схема посадки ---------------------------------------------------------------

@@ -4458,14 +4458,12 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
         for role, tile in zip(('readiness', 'forecast'), out[-2:]):
             tile['group'] = 'gpr_readiness'
             tile['gpr_role'] = role
-        weighted = readiness.get('weighted_construction_forecast') or {}
-        if weighted.get('finish'):
-            add('Взвешенный прогноз СМР (условный)', _day(weighted['finish']),
-                weighted['note'] + (' Оценка учтённого веса на '+str(weighted['target'])+': '
-                +f"{weighted['at_target']*100:.1f}%".replace('.', ',')+'.'
-                if weighted.get('target') and weighted.get('at_target') is not None else ''))
+        if readiness.get('executive_weighted'):
+            tail = readiness.get('tail_finish')
+            add(readiness['tail_forecast_label'], _day(tail) if tail else None,
+                readiness.get('tail_forecast_text') or 'Оценка отдельных работ отсутствует.')
             out[-1]['group'] = 'gpr_readiness'
-            out[-1]['gpr_role'] = 'weighted_forecast'
+            out[-1]['gpr_role'] = 'tail_risk'
     elif _report_uses_owner(report):
         add('Готовность по ГПР', None, _GPR_UNCONFIRMED)
         add('Оценка окончания учтённых работ', None, _GPR_UNCONFIRMED)
@@ -4816,7 +4814,8 @@ def _report_gpr_summary(report: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if not model.get('assessment_qualified'):
         return None
-    return dict(model['summary'])
+    from developaid_gpr_work_forecast import executive_summary
+    return executive_summary(model['summary'])
 
 
 

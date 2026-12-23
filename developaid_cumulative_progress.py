@@ -1,6 +1,7 @@
 """Source-qualified quantity observations across immutable KS snapshots.
 
-An observation date is the snapshot date, never an invented KS execution date.
+Archive admission controls visibility. A separately verified statement fact date
+measures the observation; neither date invents KS execution or act dates.
 Only an exact, unique contract/work/scope/unit/plan identity crosses snapshots.
 """
 from __future__ import annotations
@@ -31,6 +32,23 @@ def snapshot_date(snapshot):
         if day != sid[:10] or (snapshot or {}).get('sha256', sid[11:]) != sid[11:]:
             return None
     return day
+
+
+def ledger_fact_date(snapshot, ledger):
+    # Use explicit immutable factual dating only after admission is verified.
+    admission = snapshot_date(snapshot)
+    explicit = 'fact_date' in (snapshot or {}) or 'fact_dates' in (snapshot or {})
+    if not explicit:
+        return admission
+    value = ledgers.statement_fact_date(snapshot, ledger)
+    if not admission or _day(value) != value or not value or value > admission:
+        raise ledgers.LedgerProblem('Не подтверждены дата факта и дата допуска ведомости.')
+    return value
+
+
+def common_fact_date(views):
+    days = [view.get('observation_date') for view in views if view is not None]
+    return days[0] if days and len(days) == len(views) and days[0] and len(set(days)) == 1 else None
 
 
 def contract_identity(ledger):
@@ -100,10 +118,12 @@ def position_identity(ledger, item):
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
-def position_view(ledger, item, cut, observation_date, *, _duplicates=None):
+def position_view(ledger, item, cut, observation_date, *, admission_date=None, snapshot_id=None, _duplicates=None):
     """Canonical quantity plus explicit source metadata, with no new formula."""
-    view = contracts._physical(item, dict(ledger, source_date=observation_date), cut, _duplicates=_duplicates)
-    result = dict(view, contract=ledger.get('contract') or '',
+    view = contracts._physical(item, dict(ledger, source_date=observation_date,
+        archive_snapshot_id=snapshot_id or ledger.get('archive_snapshot_id')), cut, _duplicates=_duplicates)
+    result = dict(view, observation_date=observation_date, source_admission_date=admission_date,
+                contract=ledger.get('contract') or '',
                 contract_date=ledger.get('contract_date') or '', contractor=ledger.get('contractor') or '',
                 customer=ledger.get('customer') or '', position_key=None if view.get('is_duplicate') else position_identity(ledger, item),
                 annual_work_key=annual_work_identity(ledger, item),
@@ -129,12 +149,20 @@ def position_view(ledger, item, cut, observation_date, *, _duplicates=None):
 
 def quantity_views(snapshot, cut):
     """Use the same position calculation as the contract table."""
-    day = snapshot_date(snapshot)
+    admission = snapshot_date(snapshot)
     out = {}
+    explicit = 'fact_date' in (snapshot or {}) or 'fact_dates' in (snapshot or {})
+    if explicit and admission and admission > cut:
+        return out
     for li, ledger in enumerate((snapshot or {}).get('ledgers') or []):
+        day = ledger_fact_date(snapshot, ledger)
+        # Explicit source dating is evidence up to the fact date, not the
+        # later admission date or an arbitrary later report cut.
+        quantity_cut = min(cut, day) if explicit and day else cut
         duplicates = ledgers.verified_duplicate_sources(ledger.get('items') or [])
         for ii, item in enumerate(ledger.get('items') or []):
-            out[f'{li}:{ii}'] = position_view(ledger, item, cut, day, _duplicates=duplicates)
+            out[f'{li}:{ii}'] = position_view(ledger, item, quantity_cut, day,
+                admission_date=admission, snapshot_id=(snapshot or {}).get('snapshot_id'), _duplicates=duplicates)
     return out
 
 
@@ -255,13 +283,15 @@ def aggregate_bound_quantities(members):
     return result
 
 
-def project_configuration(previous, current, configuration):
+def project_configuration(previous, current, configuration, *, diagnostics=None):
     """Carry an explicit mapping only through unique exact source positions.
 
     This is an in-memory projection. It neither creates an assignment by name
     nor records a new manual confirmation on behalf of the operator.
     """
     old, old_seen, old_duplicates = {}, set(), set()
+    old_owner = {}
+    current_owners = {contracts._reference_key(ledger) for ledger in (current or {}).get("ledgers") or []}
     for li, ledger in enumerate((previous or {}).get('ledgers') or []):
         retained = {id(item) for item in ledgers.aggregation_members(ledger.get('items') or [], include_groups=True)}
         for ii, item in enumerate(ledger.get('items') or []):
@@ -269,6 +299,7 @@ def project_configuration(previous, current, configuration):
                 old[f'{li}:{ii}'] = None
                 continue
             key = position_identity(ledger, item)
+            old_owner[f'{li}:{ii}'] = contracts._identity(ledger)
             if item.get('is_duplicate') is True:
                 old[f'{li}:{ii}'] = None
                 old_duplicates.add(key)
@@ -296,9 +327,24 @@ def project_configuration(previous, current, configuration):
         if (any(key is None or key in duplicates or key in old_duplicates or key not in new for key in keys)
                 or len(set(keys)) != len(keys)):
             unresolved.add(component['task_id'])
+            if diagnostics is not None:
+                # Record old positions only under their original archive. Never
+                # interpret a positional index against the newest archive.
+                origins = [{"snapshot_id": (previous or {}).get("snapshot_id"),
+                            "item_id": item_id, "position_key": key}
+                           for item_id, key in zip(component['item_ids'], keys)
+                           if key and key not in old_duplicates]
+                absent = bool(keys and all(all(owner) for owner in current_owners) and all(key and key not in old_duplicates and key not in new and
+                    key not in duplicates and old_owner.get(item_id) and
+                    old_owner[item_id][:3] not in current_owners
+                    for item_id, key in zip(component['item_ids'], keys)))
+                diagnostics.append({"task_id": component['task_id'], "component_id": component['component_id'],
+                                    "reason": "prior_contract_missing" if absent else "position_changed_or_ambiguous",
+                                    "origins": origins})
             continue
         components.append(dict(component, item_ids=[new[key] for key in keys]))
-    components = [component for component in components if component['task_id'] not in unresolved]
+    # Preserve exact components even if another component of the same task
+    # cannot be projected; the full task remains explicitly unconfirmed.
     if unresolved and not components and all(task['mode'] == 'quantities' for task in configuration.get('tasks') or []):
         return None
     return dict(configuration, tasks=[dict(task, scope_confirmed=False) if task['task_id'] in unresolved else dict(task)
@@ -329,6 +375,23 @@ def observation_index(project, cut, snapshot, keys):
     keys = {key for key in keys if key}
     if not keys:
         return []
+    # An unrelated incremental archive supplies no observation of this
+    # contract. A new archive of the SAME contract with changed/missing
+    # work identity is still an explicit comparison gap.
+    scopes = {}
+    for ledger in (snapshot or {}).get('ledgers') or []:
+        identity = contract_identity(ledger)
+        for item in ledger.get('items') or []:
+            key = position_identity(ledger, item)
+            if key in keys:
+                scopes[key] = identity
+    def relevant(identity):
+        def unknown_date(value):
+            return not value or str(value).startswith(('raw-date:', 'unverified-source:'))
+        return {key for key in keys if key not in scopes or not all(identity[:3])
+                or identity == scopes[key]
+                or (identity[:3] == scopes[key][:3]
+                    and (unknown_date(identity[-1]) or unknown_date(scopes[key][-1])))}
     history_unavailable = False
     try:
         manifests = [m for m in ledgers.list_snapshots(project)
@@ -361,13 +424,26 @@ def observation_index(project, cut, snapshot, keys):
         sources.append(snapshot)
     out = []
     for source in sources:
-        day = snapshot_date(source)
-        if not day or day > current_day:
+        admission = snapshot_date(source)
+        if not admission or admission > current_day:
             continue
-        positions, duplicates = {}, set()
-        for li, ledger in enumerate(source.get('ledgers') or []):
-            if type(ledger.get('period_year')) is not int or ledger['period_year'] > int(day[:4]):
+        groups = {}
+        # Split mixed batches by actual fact date. Different contract facts
+        # admitted together are not a common dated observation.
+        for ledger in source.get('ledgers') or []:
+            try:
+                day = ledger_fact_date(source, ledger)
+            except (OSError, ValueError, TypeError, KeyError):
+                out.append({'date': admission, 'admission_date': admission,
+                    'snapshot_id': source.get('snapshot_id'), 'positions': {},
+                    'relevant_keys': sorted(relevant(contract_identity(ledger))),
+                    'source_unavailable': True})
                 continue
+            group = groups.setdefault(day, {'positions': {}, 'duplicates': set(), 'relevant_keys': set()})
+            group['relevant_keys'].update(relevant(contract_identity(ledger)))
+            if not day or type(ledger.get('period_year')) is not int or ledger['period_year'] > int(day[:4]):
+                continue
+            positions, duplicates = group['positions'], group['duplicates']
             source_duplicates = ledgers.verified_duplicate_sources(ledger.get('items') or [])
             for item in ledgers.aggregation_members(ledger.get('items') or []):
                 key = position_identity(ledger, item)
@@ -376,16 +452,30 @@ def observation_index(project, cut, snapshot, keys):
                 if key in positions:
                     duplicates.add(key)
                     continue
-                view = position_view(ledger, item, day, day, _duplicates=source_duplicates)
+                view = position_view(ledger, item, day, day, admission_date=admission,
+                    snapshot_id=source.get('snapshot_id'), _duplicates=source_duplicates)
                 positions[key] = _observation(view)
-        for key in duplicates:
-            positions[key] = None
-        out.append({'date': day, 'snapshot_id': source.get('snapshot_id'), 'positions': positions,
-                    'source_unavailable': source.get('source_unavailable') is True,
-                    'source_ambiguous': source.get('source_ambiguous') is True})
+        if not groups:
+            groups[admission] = {'positions': {}, 'duplicates': set(), 'relevant_keys': set(keys)}
+        for day, group in groups.items():
+            if not day:
+                continue
+            for key in group['duplicates']:
+                group['positions'][key] = None
+            out.append({'date': day, 'admission_date': admission, 'snapshot_id': source.get('snapshot_id'),
+                        'positions': group['positions'], 'relevant_keys': sorted(group['relevant_keys']),
+                        'source_unavailable': source.get('source_unavailable') is True,
+                        'source_ambiguous': source.get('source_ambiguous') is True})
     if history_unavailable:
-        out.append({'date': current_day, 'snapshot_id': None, 'positions': {}, 'source_unavailable': True})
-    return sorted(out, key=lambda row: (row['date'], str(row['snapshot_id'])))
+        out.append({'date': current_day, 'admission_date': current_day, 'snapshot_id': None,
+                    'positions': {}, 'source_unavailable': True})
+    return sorted(out, key=lambda row: (row['date'], row.get('admission_date') or row['date'], str(row['snapshot_id'])))
+
+
+def _relevant_record(record, keys):
+    # Old caller-built indexes have no scope proof. Keep their conservative
+    # gap behavior instead of assuming every omitted row is unrelated.
+    return 'relevant_keys' not in record or bool(set(keys) & set(record['relevant_keys']))
 
 
 def component_history(keys, index, current, cut):
@@ -398,7 +488,8 @@ def component_history(keys, index, current, cut):
     if not keys or any(key is None for key in keys) or len(set(keys)) != len(keys):
         return dict(result, state='identity_unknown',
                     reason='Текущий объём известен; для сравнения снимков не подтверждена точная идентичность позиции.')
-    points = []
+    points, same_day, conflicts = [], {}, set()
+    index = [record for record in index if _relevant_record(record, keys)]
     for record in index:
         values = [record['positions'].get(key) for key in keys]
         if any(value is None for value in values):
@@ -408,11 +499,29 @@ def component_history(keys, index, current, cut):
         if any(abs(value - current['plan_quantity']) > max(1e-6, current['plan_quantity'] * 1e-7) for value in plans):
             continue
         done = math.fsum(value['done'] for value in values)
-        points.append({'date': record['date'], 'snapshot_id': record['snapshot_id'],
-                       'completed_quantity': done, 'plan_quantity': current['plan_quantity'],
-                       'progress': done / current['plan_quantity'], 'date_basis': 'snapshot',
-                       'requires_reconciliation': done > current['plan_quantity'] + max(1e-6, current['plan_quantity'] * 1e-7)})
+        point = {'date': record['date'], 'admission_date': record.get('admission_date') or record['date'],
+                 'snapshot_id': record['snapshot_id'], 'completed_quantity': done,
+                 'plan_quantity': current['plan_quantity'], 'progress': done / current['plan_quantity'],
+                 'date_basis': 'snapshot',
+                 'requires_reconciliation': done > current['plan_quantity'] + max(1e-6, current['plan_quantity'] * 1e-7)}
+        # The exact per-position values matter; equal totals can hide
+        # opposite corrections in two annual rows.
+        fingerprint = tuple(tuple(value.get(field) for field in ('plan', 'done', 'unit', 'period_year'))
+                            for value in values)
+        seen = same_day.get(point['date'])
+        if seen is not None:
+            previous_signature, position = seen
+            if previous_signature == fingerprint:
+                points[position] = point  # same factual reading, latest admission only
+                continue
+            conflicts.add(point['date'])
+        same_day[point['date']] = (fingerprint, len(points))
+        points.append(point)
     result['points'] = points
+    if conflicts:
+        return dict(result, state='requires_reconciliation', requires_reconciliation=True,
+                    conflicting_fact_dates=sorted(conflicts),
+                    reason='На одну дату факта сохранены разные объёмы ведомости; требуется сверка.')
     current_day = current.get('observation_date')
     if not points or points[-1]['date'] != current_day:
         return dict(result, state='not_comparable',
@@ -467,7 +576,16 @@ def weighted_history(components, index, current_metric, observation_date):
     result = {'basis': 'smr_cost_weighted_quantities', 'date_basis': 'snapshot', 'points': [],
               'state': 'single_snapshot', 'delta_progress': None, 'delta_quantity': None,
               'reason': 'Для динамики нужен предыдущий сопоставимый снимок ведомостей.'}
+    histories = [component.get('statement_history') or component.get('observation_history') or {}
+                 for component in components]
+    if any(history.get('conflicting_fact_dates') for history in histories):
+        return dict(result, state='requires_reconciliation', requires_reconciliation=True,
+                    reason='На одну дату факта есть разные объёмы; сравнение общего процента требует сверки.')
+    if not observation_date:
+        return dict(result, state='mixed_dates', reason='Составляющие относятся к разным датам факта; общий темп не определён.')
     series = []
+    wanted = {key for component in components for key in (component.get('quantity_member') or {}).get('item_keys') or []}
+    index = [record for record in index if _relevant_record(record, wanted)]
     lookups = [{(point['date'], point.get('snapshot_id')): point
                 for point in (component.get('statement_history') or component.get('observation_history') or {}).get('points') or []}
                for component in components]
@@ -484,10 +602,17 @@ def weighted_history(components, index, current_metric, observation_date):
             members.append(dict(member, progress=point['progress'], **{field: latest.get(field) for field in
                 ('planned_work_amount', 'planned_cost_split', 'planned_work_amount_basis', 'valuation_key')}))
         metric = aggregate_quantities(members) if not invalid else {'ratio': None, 'reason': 'Состав снимка не сопоставлен.'}
-        series.append({'date': record['date'], 'snapshot_id': record.get('snapshot_id'),
-                       'progress': metric['ratio'], 'basis_fingerprint': metric.get('weight_fingerprint'),
-                       'requires_reconciliation': metric.get('requires_reconciliation', False),
-                       'reason': metric.get('reason', ''), 'date_basis': 'snapshot'})
+        point = {'date': record['date'], 'admission_date': record.get('admission_date') or record['date'],
+                 'snapshot_id': record.get('snapshot_id'), 'progress': metric['ratio'],
+                 'basis_fingerprint': metric.get('weight_fingerprint'),
+                 'requires_reconciliation': metric.get('requires_reconciliation', False),
+                 'reason': metric.get('reason', ''), 'date_basis': 'snapshot'}
+        if series and series[-1]['date'] == point['date']:
+            # Component histories already disqualify contradictory factual
+            # readings; take the last admission at a repeated identical date.
+            series[-1] = point
+        else:
+            series.append(point)
     result['points'] = series
     if len(series) < 2 or series[-1]['date'] != observation_date:
         return result

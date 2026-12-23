@@ -304,9 +304,16 @@ def vri_cadastral_change_date(x: dict[str, Any], permit: date) -> date | None:
     change = x.get("land_rent_vri_change")
     if change is False:
         return None
-    if change is not True and not (vri_payment_active(x) or x.get("vri_required") is True):
-        return None
     raw = x.get("land_rent_cadastral_change_date")
+    event = x.get("_mo_vri_event")
+    if change is not True:
+        # Резерв по участку с неизменным/непроверенным ВРИ не доказывает
+        # смену кадастровой базы. Явное решение/введённая дата сохраняются.
+        if isinstance(event, dict) and event.get("model_mode") != "scenario" and raw in (None, ""):
+            return None
+        if not (vri_payment_active(x) or x.get("vri_required") is True
+                or (isinstance(event, dict) and raw not in (None, ""))):
+            return None
     if raw not in (None, ""):
         try:
             return d(raw)

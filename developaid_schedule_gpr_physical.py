@@ -148,14 +148,15 @@ def _carry_across_versions(project, cut, source, snapshot, event):
     kept = {task["task_id"] for task in carried}
     configuration = dict(configuration, tasks=carried,
                          components=[c for c in configuration["components"] if c["task_id"] in kept])
+    issues = []
     if event["snapshot_id"] != snapshot["snapshot_id"]:
         previous = ledgers.effective_snapshot(project, cut, snapshot=ledgers.read_snapshot(project, event["snapshot_id"]))
-        configuration = cumulative_progress.project_configuration(previous, snapshot, configuration)
+        configuration = cumulative_progress.project_configuration(previous, snapshot, configuration, diagnostics=issues)
         if configuration is None:
             skipped += [{"task_id": task["task_id"], "name": source["tasks"][task["task_id"]].get("name") or task["task_id"],
                          "reason": "Позиции накопительных изменились; соответствие нужно подтвердить заново."}
-                        for task in carried]
-    return {"configuration": configuration, "skipped": skipped}
+                        for task in carried if not any(issue["task_id"] == task["task_id"] for issue in issues)]
+    return {"configuration": configuration, "skipped": skipped, "projection_issues": issues}
 
 
 def _history(project):
@@ -170,6 +171,18 @@ def _history(project):
                 or dt.datetime.fromisoformat(event["recorded_at"]).utcoffset() != dt.timedelta(0)):
             raise ValueError("invalid GPR quantity mapping history")
         quantities._validate(event["configuration"], max_bindings=quantities.MAX_ROWS)
+        pending = event.get("pending_binding_origins_v1", [])
+        if (not isinstance(pending, list) or len(pending) > quantities.MAX_ROWS or any(
+                not isinstance(ref, dict) or set(ref) != {"revision", "task_id", "component_id", "snapshot_id", "positions"}
+                or type(ref["revision"]) is not int or not 1 <= ref["revision"] < revision
+                or not isinstance(ref["task_id"], str) or not isinstance(ref["component_id"], str)
+                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{64}", str(ref["snapshot_id"]))
+                or not isinstance(ref["positions"], list) or not 1 <= len(ref["positions"]) <= quantities.MAX_ROWS
+                or any(not isinstance(pos, dict) or set(pos) != {"item_id", "position_key"}
+                       or not re.fullmatch(r"\d{1,5}:\d{1,6}", str(pos["item_id"]))
+                       or not re.fullmatch(r"[0-9a-f]{64}", str(pos["position_key"])) for pos in ref["positions"])
+                for ref in pending)):
+            raise ValueError("invalid pending GPR binding origins")
         events.append(event)
     return events
 
@@ -186,28 +199,137 @@ def _snapshot(project, cut):
     return snapshot
 
 
+def _prior_component_evidence(project, cut, issues):
+    """Prior-only rows, never injected into the current mapping or forecast."""
+    loaded = {}
+    result = []
+    for issue in issues:
+        if issue["reason"] != "prior_contract_missing":
+            continue
+        for origin in issue["origins"]:
+            sid = origin["snapshot_id"]
+            if not sid or sid[:10] > cut:
+                continue
+            if sid not in loaded:
+                try:
+                    old = ledgers.effective_snapshot(project, cut, snapshot=ledgers.read_snapshot(project, sid))
+                    if old.get("snapshot_id") != sid:
+                        loaded[sid] = {}
+                    else:
+                        loaded[sid] = cumulative_progress.quantity_views(old, sid[:10])
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    loaded[sid] = {}
+            view = loaded[sid].get(origin["item_id"], {})
+            if view.get("position_key") != origin["position_key"] or view.get("duplicate_marker_present") is True:
+                continue
+            result.append(dict(origin, task_id=issue["task_id"], component_id=issue["component_id"],
+                               state="prior_only", source_admission_date=sid[:10],
+                               observation_date=view.get("observation_date") or view.get("quantity_date"),
+                               reported_completion_ratio=view.get("reported_completion_ratio"),
+                               completion_ratio=view.get("completion_ratio"),
+                               contract=view.get("contract"), contractor=view.get("contractor"),
+                               name=view.get("name"), current_forecast=None))
+    return result
+
+
+def _pending_origins(project, cut, source, snapshot, applicable, anchor, configuration, issues):
+    """Keep absent-contract bindings linked to the old explicit decision only.
+
+    Never carry across a changed work definition, overlap a current binding,
+    read a later event, or turn a restored component into a confirmed scope.
+    """
+    if not anchor or not snapshot:
+        return configuration, [], issues
+    refs = list(anchor.get("pending_binding_origins_v1", []))
+    refs += [{"revision": anchor["revision"], "task_id": issue["task_id"],
+              "component_id": issue["component_id"], "snapshot_id": anchor["snapshot_id"],
+              "positions": [{"item_id": o["item_id"], "position_key": o["position_key"]} for o in issue["origins"]]}
+             for issue in issues
+             if issue["reason"] == "prior_contract_missing"]
+    tasks = {t["task_id"]: dict(t) for t in configuration["tasks"]}
+    components = list(configuration["components"])
+    used = {row for c in components for row in c["item_ids"]}
+    component_ids = {c["component_id"] for c in components}
+    by_revision = {event["revision"]: event for event in applicable}
+    unresolved = [issue for issue in issues if issue["reason"] != "prior_contract_missing"]
+    pending, seen = [], set()
+    for ref in refs:
+        tid, cid = ref["task_id"], ref["component_id"]
+        if cid in seen or cid in component_ids:
+            continue
+        seen.add(cid)
+        origin = by_revision.get(ref["revision"])
+        if not origin or ref["revision"] > anchor["revision"] or origin["snapshot_id"][:10] > cut or ref["snapshot_id"] != origin["snapshot_id"]:
+            continue
+        old_task = next((t for t in origin["configuration"]["tasks"] if t["task_id"] == tid and t["mode"] == "quantities"), None)
+        old_component = next((c for c in origin["configuration"]["components"] if c["task_id"] == tid and c["component_id"] == cid), None)
+        if old_task is None or old_component is None or tid not in source["tasks"]:
+            continue
+        old_tasks = source["tasks"] if origin["source_sha256"] == source["source_sha256"] else _archived_tasks(project, origin["source_sha256"])
+        if not old_tasks or tid not in old_tasks or definition(old_tasks[tid]) != definition(source["tasks"][tid]):
+            continue
+        if tid in tasks and tasks[tid]["mode"] != "quantities":
+            continue
+        try:
+            previous = ledgers.effective_snapshot(project, origin["recorded_at"][:10],
+                snapshot=ledgers.read_snapshot(project, origin["snapshot_id"]))
+            if not previous or previous.get("snapshot_id") != origin["snapshot_id"]:
+                raise ValueError("binding origin unavailable")
+            original_views = cumulative_progress.quantity_views(previous, origin["recorded_at"][:10])
+            if ([pos["item_id"] for pos in ref["positions"]] != old_component["item_ids"] or any(
+                    original_views.get(pos["item_id"], {}).get("position_key") != pos["position_key"]
+                    for pos in ref["positions"])):
+                raise ValueError("binding origin identity changed")
+            diag = []
+            projected = cumulative_progress.project_configuration(previous, snapshot,
+                {"tasks": [old_task], "components": [old_component], "note": origin["configuration"]["note"]}, diagnostics=diag)
+        except (OSError, ValueError, KeyError, TypeError):
+            projected, diag = None, []
+        tasks[tid] = dict(tasks.get(tid, old_task), scope_confirmed=False)
+        if projected and projected["components"] and not (used & set(projected["components"][0]["item_ids"])):
+            c = projected["components"][0]
+            components.append(c)
+            used.update(c["item_ids"])
+            component_ids.add(cid)
+        else:
+            pending.append(ref)
+            unresolved.extend(diag or [{"task_id": tid, "component_id": cid, "reason": "position_changed_or_ambiguous", "origins": []}])
+    return dict(configuration, tasks=list(tasks.values()), components=components,
+                note=configuration["note"] or (anchor["configuration"]["note"] if pending else "")), pending, unresolved
+
+
 def _state(project, cut, source, snapshot):
     events = _history(project)
     sha, sid = source["source_sha256"], (snapshot or {}).get("snapshot_id") or ""
-    matching = [event for event in events if event["source_sha256"] == sha and event["snapshot_id"] == sid
-                and dt.datetime.fromisoformat(event["recorded_at"]).date().isoformat() <= cut]
-    latest = matching[-1] if matching else None
     applicable = [event for event in events if event["recorded_at"][:10] <= cut]
+    # "Снять все" is an explicit decision, not a snapshot-specific cache
+    # invalidation. An older exact snapshot must not revive it on rollback.
+    # Dated cuts before that decision continue using the original journal.
+    last_revoke = max((event["revision"] for event in applicable
+                       if not event["configuration"]["tasks"]), default=0)
+    active = [event for event in applicable if event["revision"] >= last_revoke]
+    # The latest explicit dated decision owns the mapping. A rollback to a
+    # previously seen archive must project that decision, never replay the
+    # older exact match (which may contain removed tasks/components).
+    decision = active[-1] if active else None
+    latest = (decision if decision and decision["source_sha256"] == sha
+              and decision["snapshot_id"] == sid else None)
     projected_from = None
+    anchor = latest
     unresolved_projection = []
+    projection_issues = []
     configuration = latest["configuration"] if latest else {"tasks": [], "components": [], "note": ""}
     if not latest and sha and sid:
-        prior = [event for event in events if event["source_sha256"] == sha
-                 and event["snapshot_id"] != sid and event["snapshot_id"][:10] <= sid[:10]
-                 and dt.datetime.fromisoformat(event["recorded_at"]).date().isoformat() <= cut]
-        candidate = prior[-1] if prior else None
-        # An explicit revoke is the most recent decision; do not revive an
-        # older positive mapping. A different GPR revision cannot project.
+        candidate = decision if decision and decision["source_sha256"] == sha else None
+        # The candidate is selected by decision date, not archive date. A
+        # later explicit edit may safely project back to a returned archive
+        # only through exact unique identities; missing components stay draft.
         if candidate and candidate["configuration"]["tasks"]:
+            anchor = candidate
             try:
                 previous = ledgers.effective_snapshot(project, cut,
                     snapshot=ledgers.read_snapshot(project, candidate["snapshot_id"]))
-                projected = cumulative_progress.project_configuration(previous, snapshot, candidate["configuration"])
+                projected = cumulative_progress.project_configuration(previous, snapshot, candidate["configuration"], diagnostics=projection_issues)
             except (OSError, ValueError, KeyError, TypeError):
                 projected = None
             if projected is not None:
@@ -216,32 +338,40 @@ def _state(project, cut, source, snapshot):
                     if not task["scope_confirmed"] and any(original["task_id"] == task["task_id"]
                         and original["scope_confirmed"] for original in candidate["configuration"]["tasks"])]
     carried_from, carry_skipped = None, []
-    if (not latest and sha and sid and applicable and source.get("state") == "approved_gpr"
-            and not any(event["source_sha256"] == sha for event in applicable)):
+    if (not latest and sha and sid and decision and source.get("state") == "approved_gpr"
+            and decision["source_sha256"] != sha):
         # Owner decision: a new plan version keeps the last decision for works
         # whose definition is unchanged; an explicit revoke carries nothing.
+        anchor = decision
         try:
-            carried = _carry_across_versions(project, cut, source, snapshot, applicable[-1])
+            carried = _carry_across_versions(project, cut, source, snapshot, decision)
         except (OSError, ValueError, KeyError, TypeError):
             carried = None
         carry_skipped = (carried or {}).get("skipped") or []
+        projection_issues = (carried or {}).get("projection_issues") or []
         if carried and carried["configuration"] is not None:
-            configuration, latest = carried["configuration"], applicable[-1]
+            configuration, latest = carried["configuration"], decision
             carried_from = latest["source_sha256"]
             unresolved_projection = [task["task_id"] for task in configuration["tasks"]
                 if not task["scope_confirmed"] and any(original["task_id"] == task["task_id"]
                     and original["scope_confirmed"] for original in latest["configuration"]["tasks"])]
+    configuration, pending, projection_issues = _pending_origins(project, cut, source, snapshot, active,
+                                                                    anchor, configuration, projection_issues)
     automatic = None
     if not applicable and source.get("state") == "approved_gpr" and snapshot:
         automatic = cumulative_matching.suggest(source, snapshot, cut)
         configuration = automatic["configuration"]
     return {"source_kind": SOURCE_KIND, "source_sha256": sha, "snapshot_id": sid,
             "revision": len(events), "recorded_at": latest["recorded_at"] if latest else None,
-            "source_changed": bool(applicable and not latest),
+            "source_changed": bool(applicable and not latest or (pending and not configuration["components"] and
+                                   all(t["mode"] == "quantities" for t in configuration["tasks"]))),
             "binding_automatic": bool(automatic and (automatic["bindings"] or automatic["cohorts"])),
             "automatic_mapping": automatic,
             "binding_projected": projected_from is not None, "binding_source_snapshot_id": projected_from,
             "binding_projection_unresolved_tasks": unresolved_projection,
+            "binding_projection_issues": projection_issues,
+            "binding_pending_origins": pending,
+            "binding_prior_only_evidence": _prior_component_evidence(project, cut, projection_issues),
             "binding_carried_from_source_sha256": carried_from,
             "binding_not_carried": carry_skipped,
             "binding_confirmed_snapshot_id": latest["snapshot_id"] if latest else None,
@@ -266,10 +396,19 @@ def _observed_component(component, result, items, views, snapshot, cut, observat
     def unqualified():
         return dict(result, known=False, progress=None, plan_quantity=None, completed_quantity=None,
                     forecast_finish=None, rate_per_day=None, requires_reconciliation=True, reason=qualification)
+    admission = cumulative_progress.snapshot_date(snapshot)
+    day = cumulative_progress.common_fact_date(observed)
+    if admission and admission > cut:
+        return dict(result, known=False, progress=None, forecast_finish=None, rate_per_day=None,
+                    reason='Ведомость допущена после выбранного среза.')
+    if ('fact_date' in (snapshot or {}) or 'fact_dates' in (snapshot or {})) and not day:
+        # Distinct dates of annual statements do not prove one comparable
+        # component fact, even if a common plan and unit exist.
+        return dict(result, known=False, progress=None, forecast_finish=None, rate_per_day=None,
+                    reason='Строки компонента относятся к разным или неизвестным датам факта; общий факт не подтверждён.')
     if result.get("progress") is not None:
         return unqualified() if qualification else result
-    day = cumulative_progress.snapshot_date(snapshot)
-    if not day or day > cut or not selected or any(row is None for row in selected + observed):
+    if not admission or not day or day > cut or not selected or any(row is None for row in selected + observed):
         return result
     units = {quantities._unit(row.get("unit")) for row in selected}
     plans = [quantities._number(view.get("plan_quantity")) for view in observed]
@@ -301,7 +440,7 @@ def _observed_component(component, result, items, views, snapshot, cut, observat
     result = dict(result, unit=selected[0]["unit"], plan_quantity=plan,
                   completed_quantity=done, progress=done/plan,
                   progress_origin="cumulative_statement", progress_date_basis="snapshot",
-                  progress_basis="По ведомости", observation_date=day, period_end=None,
+                  progress_basis="По ведомости", observation_date=day, admission_date=admission, period_end=None,
                   reason="Объём известен по ведомости; даты выполнения КС-2 не указаны.")
     history = cumulative_progress.component_history(
         [view.get("position_key") for view in observed], observation_index, result, cut)
@@ -310,6 +449,8 @@ def _observed_component(component, result, items, views, snapshot, cut, observat
     if overrun:
         return dict(result, requires_reconciliation=True, known=False, forecast_finish=None,
                     reason="По ведомости выполненный объём превышает полный план; требуется сверка.")
+    if history.get('conflicting_fact_dates'):
+        return dict(result, requires_reconciliation=True, known=False, forecast_finish=None, rate_per_day=None)
     if done >= plan - max(1e-6, plan*1e-7):
         return dict(result, reason="По ведомости объём выполнен; дата завершения не указана.")
     pace = history.get("rate_per_day")
@@ -337,10 +478,14 @@ def evaluate(source, snapshot, configuration, cut, *, observation_index=(), _pre
     configs = {row["task_id"]: row for row in configuration["tasks"]}
     duplicates = (ledgers.verified_duplicate_sources(list(items.values()))
                   if configuration['components'] else {})
-    components = [_observed_component(component, quantities._component(component, items, day, _duplicates=duplicates),
-                                     items, views, snapshot, cut, observation_index)
-                  for component in configuration["components"]]
-    observation_date = cumulative_progress.snapshot_date(snapshot)
+    def evaluate_component(component):
+        selected = [views.get(key) for key in component['item_ids']]
+        fact = cumulative_progress.common_fact_date(selected)
+        explicit = 'fact_date' in (snapshot or {}) or 'fact_dates' in (snapshot or {})
+        component_cut = min(day, quantities._day(fact)) if explicit and fact else day
+        measured = quantities._component(component, items, component_cut, _duplicates=duplicates)
+        return _observed_component(component, measured, items, views, snapshot, cut, observation_index)
+    components = [evaluate_component(component) for component in configuration["components"]]
     hierarchy = cumulative_progress.source_hierarchy(views)
     for component, binding in zip(components, configuration["components"]):
         selected = [views[key] for key in binding["item_ids"] if key in views]
@@ -356,11 +501,16 @@ def evaluate(source, snapshot, configuration, cut, *, observation_index=(), _pre
             "source_rows": [hierarchy[key] for key in binding["item_ids"] if key in hierarchy],
             **{field: latest.get(field) for field in
                ("planned_work_amount", "planned_cost_split", "planned_work_amount_basis", "valuation_key")}}
+        observation_date = cumulative_progress.common_fact_date(selected)
+        component["statement_observation_date"] = observation_date
         if component.get("observation_history"):
             component["statement_history"] = component["observation_history"]
         elif component.get("progress") is not None and observation_date:
             component["statement_history"] = cumulative_progress.component_history(
                 keys, observation_index, dict(component, observation_date=observation_date), cut)
+        if (component.get('statement_history') or {}).get('conflicting_fact_dates'):
+            component.update(known=False, forecast_finish=None, rate_per_day=None, requires_reconciliation=True,
+                             reason=component['statement_history']['reason'])
     tasks, seeds, actual_finishes = [], {}, {}
     for tid, task in source["tasks"].items():
         config = configs.get(tid)
@@ -393,10 +543,21 @@ def evaluate(source, snapshot, configuration, cut, *, observation_index=(), _pre
                     metric = cumulative_progress.aggregate_bound_quantities([c.get("quantity_member") or {} for c in own])
                     result["quantity_metric"] = metric
                     if metric["ratio"] is not None:
-                        result.update(progress=metric["ratio"], progress_origin="cumulative_statement",
-                                      progress_date_basis="snapshot", progress_date=observation_date,
-                                      progress_basis=metric["label"], observation_history=cumulative_progress.weighted_history(
-                                          own, observation_index, metric, observation_date))
+                        dates = [c.get('statement_observation_date') for c in own]
+                        observation_date = dates[0] if dates and dates[0] and len(set(dates)) == 1 else None
+                        history = cumulative_progress.weighted_history(own, observation_index, metric, observation_date)
+                        if observation_date:
+                            result.update(progress=metric["ratio"], progress_origin="cumulative_statement",
+                                          progress_date_basis="snapshot", progress_date=observation_date,
+                                          progress_basis=metric["label"], observation_history=history)
+                        else:
+                            # Keep the qualified component values/weights in
+                            # diagnostics, not a fictional dated total fact.
+                            present = sorted({value for value in dates if value})
+                            result.update(progress=None, known=False, forecast_finish=None, progress_date=None,
+                                          fact_date_range=[present[0], present[-1]] if present else None,
+                                          observation_history=history, reason=history['reason'])
+                            result.pop("actual_finish", None)
                     elif any(c.get("progress") is not None for c in own):
                         result["reason"] = metric["reason"]
                     if metric.get("requires_reconciliation"):
@@ -708,10 +869,17 @@ def save(project, source_kind, source_sha256, snapshot_id, revision, configurati
             raise PhysicalProblem("Компоненты привязываются только к работам с натуральными объёмами.")
         if any(t["mode"] == "completed" and t["actual_finish"] > cut for t in configuration["tasks"]):
             raise PhysicalProblem("Дата завершения не может быть в будущем.")
+        saved_components = {c["component_id"] for c in configuration["components"]}
+        pending = [ref for ref in state["binding_pending_origins"]
+                   if modes.get(ref["task_id"]) == "quantities" and ref["component_id"] not in saved_components]
+        if any(t["scope_confirmed"] and any(ref["task_id"] == t["task_id"] for ref in pending)
+               for t in configuration["tasks"]):
+            raise PhysicalProblem("Не подтверждайте полный состав: ранее привязанные договоры отсутствуют или изменились.")
         import developaid_schedule_physical_review as review
         event = {"source_kind": SOURCE_KIND, "source_sha256": source_sha256, "snapshot_id": snapshot_id,
                  "revision": revision+1, "recorded_at": _now().isoformat(),
                  "actor": "administrator", "configuration": configuration,
+                 "pending_binding_origins_v1": pending,
                  "review_rules": review.rules(configuration, cumulative_progress.quantity_views(snapshot, cut))}
         fd, temporary = tempfile.mkstemp(prefix=".event-", dir=folder)
         try:
@@ -748,6 +916,8 @@ def build(project, cut):
                     binding_not_carried=state["binding_not_carried"],
                     binding_scope_revoked=state["binding_scope_revoked"],
                     binding_projection_unresolved_tasks=state["binding_projection_unresolved_tasks"],
+                    binding_projection_issues=state["binding_projection_issues"],
+                    binding_prior_only_evidence=state["binding_prior_only_evidence"],
                     binding_automatic=state["binding_automatic"],
                     source_reason=source["reason"], source_calendar_missing=source.get("calendar_missing") or [],
                     available_corpus=source.get("available_corpus"))
@@ -791,7 +961,7 @@ def evidence_status(project, cut, source, snapshot, state, model, *, _prepared_v
         e["source_sha256"] == source["source_sha256"]
         and e["snapshot_id"] == state["snapshot_id"]
         and e["recorded_at"][:10] > cut for e in events)
-    source_changed = bool(dated_events and not state.get("recorded_at"))
+    source_changed = bool(state.get("source_changed"))
     status = {"archive": "available" if snapshot else "missing", "dated_rows": dated,
               "reported_rows": reported, "snapshot_date": cumulative_progress.snapshot_date(snapshot),
               "source_cohorts": len(model.get("source_cohorts") or []),
@@ -818,6 +988,9 @@ def evidence_status(project, cut, source, snapshot, state, model, *, _prepared_v
         return finish("gpr_unapproved", "Для накопительных ещё не подтверждён состав работ ГПР.",
                       "Команде: подтвердите состав работ и соответствия в Мониторе.")
     if source_changed:
+        if any(issue["reason"] == "prior_contract_missing" for issue in state.get("binding_projection_issues", [])):
+            return finish("source_changed", "Исходные файлы изменились; в новом архиве отсутствуют ранее привязанные договоры.",
+                          "Прежние подтверждения остаются в истории. Не пересопоставляйте отсутствующие строки; проверьте наличие исходных накопительных.", "source_changed")
         return finish("source_changed", "Исходные файлы изменились; прежние соответствия не применяются.",
                       "Команде: проверьте и подтвердите соответствия заново.", "source_changed")
     if model.get("source_conflicts"):

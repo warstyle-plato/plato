@@ -83,6 +83,7 @@ class MonitorContractDiskWeekly(MonitorCumulativeProject):
 
 
 class MonitorContractDiskWeeklySettings(MonitorContractDiskWeekly):
+    include_existing: bool = False
     source: str = _CumulativeField(min_length=1, max_length=512)
     enabled: bool
     expected_revision: str = _CumulativeField(pattern=r'^([0-9a-f]{64})?$')
@@ -801,7 +802,7 @@ def _monitor_contract_disk_document_commit(project, cut, row, entry, raw, policy
     return value['document']
 
 
-def _monitor_contract_disk_book_commit(project, cut, books, taken_at, archive, policy):
+def _monitor_contract_disk_book_commit(project, cut, books, taken_at, archive, policy, *, fact_date=None, fact_dates=None):
     """Import into native raw execution scope, without changing a role choice.
 
     The complete union is acquired once in native global order before the
@@ -837,7 +838,7 @@ def _monitor_contract_disk_book_commit(project, cut, books, taken_at, archive, p
                         _monitor_contract_document_context(register,payload,'document-upload')
                         disk.need(disk.legal_identity(disk.native_owner(row,execution=True))==entry['identity'],
                                   'Источник выполнения относится к другой карточке. Сверьте реквизиты КС-6а.')
-                result = ledgers.store_archive(project,archive,taken_at,'Обновление с Диска.zip',source_policy=policy)
+                result = ledgers.store_archive(project,archive,taken_at,'Обновление с Диска.zip',source_policy=policy, fact_date=fact_date, fact_dates=fact_dates)
             return result
     except (journal.IdentityProblem,ownership.OwnershipProblem,contracts.ContractProblem) as exc:
         raise disk.DiskSourceProblem(str(exc)) from None
@@ -887,7 +888,10 @@ def _monitor_cumulative_dispatch(operation: str, payload: dict, archive: bytes =
                 result = function(**values, **kwargs)
                 if operation == 'disk-source-scan':
                     import developaid_contract_disk_weekly as weekly
-                    weekly.request_check(payload['project'], disk_source.source_url(values['source']))
+                    queued = weekly.request_check(payload['project'], disk_source.source_url(values['source']),
+                                                  epoch=_monitor_disk_weekly_epoch)
+                    if queued and _monitor_disk_weekly_ready():
+                        result['automatic_check_requested'] = True
                 return {'ok': True, 'disk_source': result}
         except (disk_source.DiskSourceProblem, ValueError) as exc:
             return {'ok': False, 'detail': str(exc)}
@@ -1804,7 +1808,7 @@ def _monitor_disk_weekly_call(req, operation):
             raise HTTPException(400, 'Выберите проект.')
         common = {'epoch': _monitor_disk_weekly_epoch, 'service_ready': _monitor_disk_weekly_ready()}
         if operation == 'settings':
-            result = weekly.configure(project, req.source, req.enabled, req.expected_revision, **common)
+            result = weekly.configure(project, req.source, req.enabled, req.expected_revision, include_existing=req.include_existing, **common)
         elif operation == 'reviewed':
             result = weekly.acknowledge(project, req.expected_revision, req.pending_revision, req.observation_ids, **common)
         else:
@@ -1842,7 +1846,8 @@ def _start_monitor_disk_weekly():
         return
     import developaid_contract_disk_weekly as weekly
     weekly.start_worker(epoch=_monitor_disk_weekly_epoch, ready=_monitor_disk_weekly_ready,
-                        intake=(_monitor_contract_disk_rows, _monitor_contract_disk_document_commit))
+                        intake=(_monitor_contract_disk_rows, _monitor_contract_disk_document_commit,
+                                _monitor_contract_disk_book_commit))
 
 
 @app.on_event('shutdown')

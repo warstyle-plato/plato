@@ -15,7 +15,7 @@ engine/page_build.py. Стенды на node берут куски скрипт�
 """
 # ruff: noqa
 
-PAGE += r"""const TERRITORY_MARKERS=['_glavapu_import','_other_region','_field_origin','_manual_tep_import','_mo_calc','_mo_vri_relief','_cadastral_analysis','_cadastral_query','_cadastral_origin',
+PAGE += r"""const TERRITORY_MARKERS=['_glavapu_import','_other_region','_field_origin','_manual_tep_import','_mo_calc','_mo_vri_relief','_mo_vri_event','_cadastral_analysis','_cadastral_query','_cadastral_origin',
  '_site_area_user_set','_site_density_user_set','_krt_site','_demolition_source','_land_buyout_source','_vri_relief_source','vri_mpt_override','mo_vri_benefits'];
 
 // Предпосылки аналитика — цены, себестоимость, ставки, сроки, налоги — это не
@@ -2107,6 +2107,7 @@ function renderInputs(){
      // оказывался выше настоящего: 1,16 вместо 1,07.
      if(type==='checkbox')el.checked=(id in inputs)?!!inputs[id]:!!INPUT_DEFAULT[id];
      if(id==='vri_required'){inputs.vri_required=vriPaymentActive();el.checked=inputs.vri_required}
+     else if(id==='land_rights_cost_mln'&&inputs[id]===null)el.value='';
      else el.value=partialTepMode()?(inputs[id]??''):(inputs[id]??INPUT_DEFAULT[id]??'');
      if(mskQuarter){
       el.disabled=true;

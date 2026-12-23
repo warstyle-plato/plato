@@ -119,6 +119,49 @@ run().catch(e=>{console.error(e);process.exit(1)});
     assert result.returncode == 0, result.stderr
 
 
+def test_full_reset_clears_date_ui_and_discards_old_request():
+    # Execute the actual reset, shared territory cancellation and actual date
+    # renderer; only unrelated UI/finance operations are mocked.
+    functions = part('page_js_land.py', 'let tepRunSequence=0;', 'function tepRunLog(')
+    functions += part('page_js_land.py', 'async function obtainServerTep(', '// Браузер сообщает')
+    functions += part('page_js_export_projects.py', 'function forgetTerritoryState(){', 'function applyProjectSnapshot(')
+    functions += part('page_js_export_projects.py', 'function resetInputsWanted(){', 'function blankResultSurfaces(')
+    functions += part('page_js_export_projects.py', 'function resetTepControls(){', 'function resetMoParams(')
+    functions += part('page_js_export_projects.py', 'function resetAll(){', '// Сброс, который проверяет сам себя')
+    harness = r"""
+const assert=require('node:assert/strict');
+const old={vri_region:'msk',_vri_application_date:'2026-10-28',_glavapu_import:{source:{application_date:'2026-10-28'}},land_rights_cost_mln:851.315};
+let inputs=old,tep={},phasing={},phaseBundle=null,reportView='',siteParkingConflictSeen='',vriFeeAskedWithoutSum=false,vriFeeClearedMln=0,rates=[],resetRun=0,calcRun=0,lastResult=null;
+let cadastralAnalysis=null,landLookup=null,otherRegionPending=null,landScreeningLast=null,LAND_MAP=null,calcWentWithoutContour=false,glavapuImport=null,moResult=null,landRentAppliedTerritoryKey=null,landRentCalculatedTerritoryKey=null,sitePositionRun={},tepAutoTimer=null,moAutoApartments=null,moAutoBusy=false,landScreeningRun=0,glavapuScenarioRun=0;
+const scenarioSelect={value:'base'},INPUT_DEFAULT={vri_region:'msk',land_rights_cost_mln:0},TEP_DEFAULT={},TERRITORY_INPUT_KEYS=[],SITE_ONLY_INPUTS=[];
+const el={vriApplicationDate:{value:''},vriApplicationDateBox:{style:{}},vriApplicationDateStatus:{},vriApplicationDateDetails:{open:false},vriApplicationRefresh:{style:{}},cadastralStatus:{append(){}},cadastralAnalyzeButton:{disabled:true},genplanAutomationFrame:{src:'pending'}};
+const document={getElementById:id=>el[id]},projectRegion=()=>({region:inputs.vri_region});
+const cloneValue=x=>structuredClone(x),vriPaymentActive=()=>false,makeDefaultPhasing=()=>({}),localStorage={removeItem(){}};
+const noop=()=>{};
+const [siteHeightForget,siteSunlightForget,resetSalesPeriodCharts,hideKpiTip,siteMassingPlanStop,closeTepConfirm,resetMoTerritoryDraft,closeGlavapuScenario,dropMoPreview,resetMoVriRelief,renderInputs,renderTep,renderStoredGlavapu,renderScenarioNote,syncProjectClassSelector,syncProjectKindSelector,resetMoParams,resetProjectState,blankResultSurfaces,syncRateControlsFromInputs,generateRateCurve,renderRates,refreshCurrentKeyRate,tepRunLog,renderGlavapuPreview,drawLandPreviewQuiet]=Array(27).fill(noop);
+const resetLeftovers=()=>[],dropGlavapuPreview=()=>{glavapuImport=null};
+let release;
+const fetch=()=>new Promise(resolve=>{release=resolve});
+(async()=>{
+ syncMoscowVriApplicationDate();assert.equal(el.vriApplicationDate.value,'2026-10-28');assert.equal(el.vriApplicationDateDetails.open,true);
+ const started=++tepRunSequence;
+ const pending=obtainServerTep({recognized:['77:07:0008006:3'],territory:{area_ha:.58}},el.cadastralStatus,started);
+ resetAll();
+ assert.notEqual(inputs,old);assert.equal(old._vri_application_date,'2026-10-28');
+ assert.equal(moscowVriApplicationDate(),null);assert.equal(inputs._vri_application_date,undefined);
+ assert.equal(el.vriApplicationDate.value,'');assert.equal(el.vriApplicationDateDetails.open,false);assert.equal(el.vriApplicationRefresh.style.display,'none');
+ assert.equal(inputs.land_rights_cost_mln,0);assert.equal(tepRunSequence,started+1);
+ assert.equal(el.cadastralAnalyzeButton.disabled,false);assert.equal(el.genplanAutomationFrame.src,'about:blank');
+ release({ok:true,json:async()=>({source:{application_date:'2026-10-28'}})});
+ assert.equal(await pending,null);assert.equal(glavapuImport,null);assert.equal(inputs._cadastral_analysis,undefined);
+ assert.equal(el.vriApplicationDate.value,'');assert.equal(el.vriApplicationDateDetails.open,false);
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result=subprocess.run(['node','-'],input=functions+harness,text=True,capture_output=True)
+    assert result.returncode==0,result.stderr
+
+
 if __name__ == '__main__':
     test_one_control_lives_in_vri()
     test_date_state_survives_render_and_request_without_other_changes()
+    test_full_reset_clears_date_ui_and_discards_old_request()

@@ -865,9 +865,14 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
     finish_text = date_text(finish) if finish else 'Пока не определён'
     project_attr = ' data-project-forecast="'+esc(finish)+'"'
     summary = model.get('summary') or {}
-    out = [_COMPACT_STYLE, '<div class="report-gpr-compact">', '<section data-gpr-block="forecast"'+project_attr+'><h3>Прогноз учтённых работ</h3><strong class="rg-project-date">'+esc(finish_text)+'</strong>']
+    from developaid_gpr_work_forecast import executive_summary
+    executive = executive_summary(summary) if model.get('work_forecast') else summary
+    weighted = executive.get('executive_weighted')
+    headline = executive['forecast_label'] if weighted else 'Прогноз учтённых работ'
+    headline_date = date_text(executive['finish']) if weighted else finish_text
+    out = [_COMPACT_STYLE, '<div class="report-gpr-compact">', '<section data-gpr-block="forecast"'+project_attr+'><h3>'+esc(headline)+'</h3><strong class="rg-project-date">'+esc(headline_date)+'</strong>']
     if model.get('work_forecast'):
-        out.append('<p>'+esc(summary['forecast_text'])+'</p><p>'+esc(summary['scope_text']+' '+summary['as_of_text'])+'</p>')
+        out.append('<p>'+esc(executive['forecast_text'])+'</p><p>'+esc(summary['scope_text']+' '+summary['as_of_text'])+'</p>')
         if summary.get('plan_finish'):
             out.append('<p>'+esc(summary['plan_text']+(' '+summary['delta_text'] if summary.get('delta_days') is not None else ''))+'</p>')
     elif finish:
@@ -894,11 +899,11 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
         for stage in model['matrix']:
             out.append('<tr><th scope="row">'+esc(stage['stage'])+'</th>'+''.join('<td>'+esc(pct(v))+'</td>' for v in stage['values'])+'</tr>')
         out.append('<tr class="rg-total"><th scope="row">По корпусу</th>'+''.join('<td>'+esc(pct(g['progress']) if model['readiness_qualified'] else 'Нет данных')+(' · частично' if g['partial_progress'] else '')+'</td>' for g in selected_groups)+'</tr>')
-        forecast_label = 'Оценка учтённых работ' if model.get('work_forecast') else 'Прогноз проекта'
+        forecast_label = ('Поздний риск отдельных работ' if weighted else 'Оценка учтённых работ') if model.get('work_forecast') else 'Прогноз проекта'
         out.append('<tr class="rg-project-total"><th scope="row">'+forecast_label+'</th><td colspan="'+str(cols)+'">'+esc(finish_text)+'</td></tr></tbody></table>')
     else:
         out.append('<p>Матрица выбранного состава для этого среза отсутствует.</p>')
-    line_label = 'общая оценка учтённых работ' if model.get('work_forecast') else 'прогноз проекта'
+    line_label = ('поздний риск отдельных работ' if weighted else 'общая оценка учтённых работ') if model.get('work_forecast') else 'прогноз проекта'
     out.append('</section><section data-gpr-block="gantt"'+project_attr+'><h3>Гант по корпусам</h3><p>Пунктир — план учтённых работ, цветная полоса — их оценка окончания. Вертикальная линия — '+line_label+': '+esc(finish_text)+'.</p>')
     dates = [value for g in model['groups'] for value in (g['plan_start'], g['plan_finish'], g['finish']) if _date(value)]
     dates += [v for v in (finish, model['cut']) if _date(v)]

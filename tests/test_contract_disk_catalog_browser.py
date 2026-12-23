@@ -280,3 +280,15 @@ def test_unsupported_new_and_review_items_are_never_selectable_and_search_is_lit
         expect(page.locator('.contract-disk-row')).to_have_count(1)
         expect(page.locator('.contract-disk-choice')).to_have_count(0)
         assert len(calls) == 1 and not errors
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_connected_scan_does_not_require_a_second_manual_stage(width):
+    from playwright.sync_api import expect
+    with browser_page(width) as (page, _, errors):
+        data = dict(catalog(), automatic_check_requested=True, notice='Обход подключённой папки запрошен')
+        calls, _ = install(page, data)
+        expect(page.locator('#contractDiskStage')).to_be_hidden()
+        page.locator('#contractDiskManual > summary').click()
+        expect(page.locator('#contractDiskStage')).to_be_visible()
+        assert len(calls) == 1 and not errors
