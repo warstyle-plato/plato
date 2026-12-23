@@ -666,7 +666,7 @@
       "save": "2c7cfa4b56fe706623762d4e6708f5fa755396d1c2e6bdede1e1afa4ebd1aed3"
     },
     "developaid_monitor_ledgers.py": {
-      "store_archive": "fd79954aed93419a3c57a66b1001fb140622ecfe695dd2e15034a18268cf7dcd",
+      "store_archive": "7dac818d68e1bb55890106be77b9cf73b0aa6efa150c80c20f3df028bf286d71",
       "change_snapshot_activity": "324f0b89ca40f042f44eea70ba354c0da4015d63b5130208a0c402e6e918810c"
     },
     "developaid_contract_identity.py": {

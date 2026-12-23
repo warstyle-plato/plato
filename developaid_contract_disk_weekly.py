@@ -256,7 +256,11 @@ def _due(bundle):
     if s.get('requested'):
         return s['requested']
     interval = RETRY if any(not x['result'] for x in s.get('intake', {}).values()) else INTERVAL
-    return max(c['enabled_at'], s.get('last_success') or 0) + interval
+    due = max(c['enabled_at'], s.get('last_success') or 0) + interval
+    deferred = [(x.get('waiting_for_admission') or {}).get('not_before')
+                for x in s.get('intake', {}).values()]
+    dates = [value for value in deferred if type(value) is int and value > 0]
+    return min(due, *dates) if dates else due
 
 
 def _load_manifest(folder, digest):
@@ -649,16 +653,24 @@ def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, cl
                 raise Deferred('changed')
             yield folder, bundle
 
+    instant = clock()
+    day = dt.datetime.fromtimestamp(instant, dt.timezone.utc).date()
+    cut = day.isoformat()
     with guard() as (_, bundle):
-        pending = {path: item.get('waiting_for_source') for path, item in bundle['state']['intake'].items()
-                   if not item['result'] or item.get('waiting_for_source')}
+        pending = {}
+        for path, item in bundle['state']['intake'].items():
+            wait = item.get('waiting_for_admission') or {}
+            if wait and wait.get('not_before', 0) <= instant:
+                pending[path] = wait.get('binding')
+            elif not wait and (not item['result'] or item.get('waiting_for_source')):
+                pending[path] = item.get('waiting_for_source')
     if not pending:
         return
     with ns.namespace(project):
-        cut = dt.datetime.fromtimestamp(clock(), dt.timezone.utc).date().isoformat()
-        results, retry = auto.process(project, manifest, pending, (client_factory or disk.Client)(), intake, cut, guard)
+        results, retry, deferred = auto.process(project, manifest, pending, (client_factory or disk.Client)(), intake, cut, guard)
     with guard() as (folder, bundle):
         state = bundle['state']
+        tomorrow = dt.datetime.combine(day+dt.timedelta(days=1), dt.time(), tzinfo=dt.timezone.utc)
         for path, reason in results.items():
             item = state['intake'][path]
             item['result'] = reason[:600]
@@ -666,6 +678,14 @@ def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, cl
                 item['waiting_for_source'] = retry[path]
             else:
                 item.pop('waiting_for_source', None)
+            if path in deferred:
+                item['waiting_for_admission'] = {'not_before': int(tomorrow.timestamp()), 'binding': deferred[path]}
+            else:
+                item.pop('waiting_for_admission', None)
+        for path in pending.keys() - results.keys():
+            wait = state['intake'][path].get('waiting_for_admission')
+            if wait:
+                wait['not_before'] = int(instant+RETRY)
         _write(folder/'connection.json', bundle)
 
 

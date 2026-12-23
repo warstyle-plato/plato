@@ -1,3 +1,4 @@
+import pytest
 import datetime as dt
 from test_contract_disk_source_operational import operational, pair, PROJECT, CUT, main, pdf_for, disk, journal
 
@@ -508,3 +509,250 @@ def test_dated_native_archive_admission_guards_and_source_events(monkeypatch, tm
         assert seen == [] and (manifest.read_bytes(), source.read_bytes()) == saved
     finally:
         events.install(None)
+
+
+def test_auto_batches_distinct_contracts_and_retains_per_book_fact_days(monkeypatch, tmp_path):
+    import io
+    import openpyxl
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    from test_contract_disk_source import ks
+
+    def edition(number, day):
+        workbook = openpyxl.load_workbook(io.BytesIO(ks(number=number)))
+        workbook.active['E2'], workbook.active['F2'] = 'Дата среза', day
+        stream = io.BytesIO()
+        workbook.save(stream); workbook.close()
+        return stream.getvalue()
+
+    project = 'Batch dated fixture'
+    cut = '2026-03-16'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    historical = ledgers.store_archive(project, disk.archive_bytes([('old.xlsx', ks(number='OLD-1'))]),
+                                      '2026-03-10')
+    before = contracts.build(project, '2026-03-15', include_history=False)
+    raw = {'A-12': edition('A-12', '2026-03-14'), 'B-22': edition('B-22', '2026-03-15')}
+    rows, sources = [], {}
+    for i, (number, data) in enumerate(raw.items()):
+        book, = ledgers.parse_archive(disk.archive_bytes([('KS.xlsx', data)]), 'test.zip')['ledgers']
+        row = dict(ROW, **{k: book[k] for k in ('contractor','customer','contract','contract_date')})
+        row['id'] = ('a' if not i else 'b')*64
+        rows.append(row)
+        sources['/Сметчик/'+row['contractor']+'/'+number+'/КС-6а/KS.xlsx'] = data
+    native_build = contracts.build
+    monkeypatch.setattr(contracts, 'build', lambda *args, **kw: {'rows': rows})
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    now = int(dt.datetime.fromisoformat(cut).replace(tzinfo=dt.timezone.utc).timestamp())
+    client = Client(sources)
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(
+        main.core._monitor_contract_disk_rows, main.core._monitor_contract_disk_document_commit,
+        main.core._monitor_contract_disk_book_commit))
+    weekly.configure(project, URL, True, '', epoch=epoch, now=now, include_existing=True)
+    assert weekly.run_due(now=now, **worker) == {'checked':1}
+    saved = ledgers.list_snapshots(project)
+    assert len(saved) == 2 and saved[0]['taken_at'] == cut
+    dates = {disk.hashlib.sha256(raw['A-12']).hexdigest():'2026-03-14',
+             disk.hashlib.sha256(raw['B-22']).hexdigest():'2026-03-15'}
+    assert saved[0]['fact_dates'] == dates
+    current = native_build(project, cut, include_history=False)
+    assert current['source_date_range'] == ['2026-03-14', '2026-03-15']
+    assert {r['contract']:r['source_date'] for r in current['rows']} == {
+        'A-12':'2026-03-14','B-22':'2026-03-15','OLD-1':'2026-03-10'}
+    assert native_build(project, '2026-03-15', include_history=False) == before
+    assert {r['intake'] for r in weekly.view(project, epoch=epoch)['pending'] if r['current']} == {'Загружен'}
+    assert weekly.run_due(now=now+weekly.INTERVAL, **worker) == {'checked':1}
+    assert ledgers.list_snapshots(project) == saved
+    assert sorted(client.downloads) == sorted(sources)
+
+
+@pytest.mark.parametrize("change_family", [False, True])
+def test_same_day_archive_defers_books_without_losing_unchanged_sources(monkeypatch, tmp_path, change_family):
+    import io
+    import openpyxl
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    from test_contract_disk_source import ks
+
+    project = 'Deferred dated fixture'
+    cut = '2026-03-16'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    existing = ledgers.store_archive(project, disk.archive_bytes([('old.xlsx', ks(number='OLD-1'))]), cut)
+    old = ledgers.latest_snapshot(project, cut)
+    root = ledgers._root(project)
+    manifest = root/(old['snapshot_id']+'.json')
+    original = manifest.read_bytes()
+    workbook = openpyxl.load_workbook(io.BytesIO(ks()))
+    workbook.active['E2'], workbook.active['F2'] = 'Дата среза', '2026-03-15'
+    stream = io.BytesIO(); workbook.save(stream); workbook.close()
+    raw = stream.getvalue()
+    book, = ledgers.parse_archive(disk.archive_bytes([('KS.xlsx',raw)]), 'test.zip')['ledgers']
+    row = dict(ROW, **{k:book[k] for k in ('contractor','customer','contract','contract_date')})
+    monkeypatch.setattr(contracts, 'build', lambda *args, **kw: {'rows':[row]})
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    now = int(dt.datetime.fromisoformat(cut).replace(tzinfo=dt.timezone.utc).timestamp())
+    path = '/Сметчик/'+row['contractor']+'/'+row['contract']+'/КС-6а/KS.xlsx'
+    client = Client({path:raw})
+    worker = dict(epoch=epoch, client_factory=lambda:client, intake=(
+        main.core._monitor_contract_disk_rows, main.core._monitor_contract_disk_document_commit,
+        main.core._monitor_contract_disk_book_commit))
+    weekly.configure(project, URL, True, '', epoch=epoch, now=now, include_existing=True)
+    assert weekly.run_due(now=now, **worker) == {'checked':1}
+    assert len(ledgers.list_snapshots(project)) == 1
+    view = weekly.view(project, epoch=epoch)
+    assert 'Отложено' in view['pending'][0]['intake']
+    assert view['next_check_at'][:10] == '2026-03-17'
+    assert weekly.run_due(now=now+3600, **worker) == {'checked':0}
+    if change_family:
+        row['document_source_ids'] = ['b'*64]
+    assert weekly.run_due(now=now+86400, **worker) == {'checked':1}
+    if change_family:
+        assert len(ledgers.list_snapshots(project)) == 1
+        pending = weekly.view(project, epoch=epoch)['pending'][0]['intake']
+        assert 'Изменился договор' in pending
+        assert manifest.read_bytes() == original
+        assert weekly.run_due(now=now+86400+weekly.INTERVAL, **worker) == {'checked':1}
+        assert len(ledgers.list_snapshots(project)) == 1
+        return
+    saved = ledgers.list_snapshots(project)
+    assert len(saved)==2 and saved[0]['taken_at']=='2026-03-17' and saved[0]['fact_date']=='2026-03-15'
+    assert manifest.read_bytes()==original and ledgers.latest_snapshot(project, cut)['snapshot_id']==old['snapshot_id']
+    assert client.downloads==[path]
+    assert weekly.run_due(now=now+86400+weekly.INTERVAL, **worker)=={'checked':1}
+    assert ledgers.list_snapshots(project)==saved and client.downloads==[path]
+
+
+def test_batch_competing_revisions_do_not_block_other_contract(monkeypatch, tmp_path):
+    import io
+    import openpyxl
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    from test_contract_disk_source import ks
+
+    project = 'Batch competing fixture'
+    cut='2026-03-16'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    def edition(number, day):
+        wb=openpyxl.load_workbook(io.BytesIO(ks(number=number)))
+        wb.active['E2'],wb.active['F2']='Дата среза',day
+        out=io.BytesIO();wb.save(out);wb.close();return out.getvalue()
+    sources={}
+    rows=[]
+    for i, number in enumerate(('A-12','B-22')):
+        raw=edition(number,'2026-03-15')
+        book,=ledgers.parse_archive(disk.archive_bytes([('KS.xlsx',raw)]), 'test.zip')['ledgers']
+        row=dict(ROW, **{k:book[k] for k in ('contractor','customer','contract','contract_date')})
+        row['id']=('a' if i==0 else 'b')*64
+        rows.append(row)
+        prefix='/Сметчик/'+row['contractor']+'/'+row['contract']+'/КС-6а/'
+        sources[prefix+'KS.xlsx']=raw
+        if i==0:
+            sources[prefix+'Alternative.xlsx']=edition(number,'2026-03-14')
+    monkeypatch.setattr(contracts, 'build', lambda *args, **kw:{'rows':rows})
+    epoch=lambda binding:weekly.authorization_epoch('fixture',binding)
+    now=int(dt.datetime.fromisoformat(cut).replace(tzinfo=dt.timezone.utc).timestamp())
+    client=Client(sources)
+    worker=dict(epoch=epoch,client_factory=lambda:client,intake=(
+        main.core._monitor_contract_disk_rows,main.core._monitor_contract_disk_document_commit,
+        main.core._monitor_contract_disk_book_commit))
+    weekly.configure(project,URL,True,'',epoch=epoch,now=now,include_existing=True)
+    assert weekly.run_due(now=now,**worker)=={'checked':1}
+    snapshot=ledgers.latest_snapshot(project,cut)
+    assert [r['contract'] for r in snapshot['ledgers']]==['B-22']
+    outcomes=[r.get('intake') for r in weekly.view(project,epoch=epoch)['pending'] if r['current']]
+    assert outcomes.count('Загружен')==1 and sum('несколько редакций' in r.casefold() for r in outcomes)==2
+
+
+def test_batch_capacity_overflow_is_resumed_once_next_day(monkeypatch, tmp_path):
+    import io
+    import openpyxl
+    import developaid_monitor_ledgers as ledgers
+    import developaid_monitor_contracts as contracts
+    import developaid_contract_disk_auto as auto
+    from test_contract_disk_source import ks
+
+    monkeypatch.setattr(auto, 'AUTO_ARCHIVE_MAX_BOOKS', 2)
+    project='Batch capacity fixture';cut='2026-03-16'
+    monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
+    monitor._project_dir(project)
+    sources={};rows=[]
+    for i, number in enumerate(('A-12','B-22','C-33')):
+        wb=openpyxl.load_workbook(io.BytesIO(ks(number=number)))
+        wb.active['E2'],wb.active['F2']='Дата среза','2026-03-15'
+        out=io.BytesIO();wb.save(out);wb.close();raw=out.getvalue()
+        book,=ledgers.parse_archive(disk.archive_bytes([('KS.xlsx',raw)]), 'test.zip')['ledgers']
+        row=dict(ROW, **{k:book[k] for k in ('contractor','customer','contract','contract_date')})
+        row['id']='abc'[i]*64;rows.append(row)
+        sources['/Сметчик/'+row['contractor']+'/'+row['contract']+'/КС-6а/KS.xlsx']=raw
+    monkeypatch.setattr(contracts,'build',lambda *args,**kw:{'rows':rows})
+    epoch=lambda binding:weekly.authorization_epoch('fixture',binding)
+    now=int(dt.datetime.fromisoformat(cut).replace(tzinfo=dt.timezone.utc).timestamp())
+    client=Client(sources)
+    worker=dict(epoch=epoch,client_factory=lambda:client,intake=(
+        main.core._monitor_contract_disk_rows, main.core._monitor_contract_disk_document_commit,
+        main.core._monitor_contract_disk_book_commit))
+    weekly.configure(project,URL,True,'',epoch=epoch,now=now,include_existing=True)
+    assert weekly.run_due(now=now,**worker)=={'checked':1}
+    first=ledgers.latest_snapshot(project,cut)
+    assert len(first['ledgers'])==2
+    outcomes=[r.get('intake') for r in weekly.view(project,epoch=epoch)['pending'] if r['current']]
+    assert outcomes.count('Загружен')==2 and sum('Отложено' in r for r in outcomes)==1
+    assert weekly.run_due(now=now+86400,**worker)=={'checked':1}
+    second=ledgers.latest_snapshot(project,'2026-03-17')
+    assert len(second['ledgers'])==1 and second['fact_date']=='2026-03-15'
+    assert {r['contract'] for r in first['ledgers']+second['ledgers']}=={'A-12','B-22','C-33'}
+    assert ledgers.latest_snapshot(project,cut)['snapshot_id']==first['snapshot_id']
+    assert sorted(client.downloads)==sorted(sources)
+    assert weekly.run_due(now=now+86400+weekly.INTERVAL,**worker)=={'checked':1}
+    assert len(ledgers.list_snapshots(project))==2 and sorted(client.downloads)==sorted(sources)
+
+
+def test_native_batch_date_map_must_match_exact_verified_originals(monkeypatch, tmp_path):
+    import pytest
+    import developaid_monitor_ledgers as ledgers
+    import developaid_reports_cache_events as events
+    from test_contract_disk_source import ks
+
+    project='Batch date proof fixture';cut='2026-03-16'
+    monkeypatch.setattr(monitor,'_SNAPSHOT_DIR',tmp_path/'monitor')
+    monitor._project_dir(project)
+    a,b=ks(number='A-12'),ks(number='B-22')
+    archive=disk.archive_bytes([('A.xlsx',a),('B.xlsx',b)])
+    sha_a,sha_b=disk.hashlib.sha256(a).hexdigest(),disk.hashlib.sha256(b).hexdigest()
+    proof={'archive_revision':ledgers.snapshot_inventory(project)['revision']}
+    dates={sha_a:'2026-03-14',sha_b:'2026-03-15'}
+    seen=[];events.install(seen.append)
+    try:
+        cases=[{sha_a:'2026-03-14'}, {**dates,'c'*64:'2026-03-15'},
+               {**dates,sha_a:'2026-03-17'}, {**dates,sha_b:'2026-02-31'}]
+        for wrong in cases:
+            with journal.locked(project):
+                with pytest.raises(ledgers.LedgerProblem):
+                    ledgers.store_archive(project,archive,cut,'batch.zip',source_policy=proof,fact_dates=wrong)
+        with pytest.raises(ledgers.LedgerProblem):
+            ledgers.store_archive(project,archive,cut,'batch.zip',fact_dates=dates)
+        assert not ledgers.list_snapshots(project) and seen==[]
+    finally:
+        events.install(None)
+
+
+def test_deferred_book_binding_keeps_owner_roles_and_excludes_renewed_price_guard():
+    import copy
+    from developaid_contract_disk_auto import _deferred_book_binding as binding
+    entry = dict(sha256='c'*64, contract_id='a'*64, identity='same', source_family=['a','b'],
+                 native_context=dict(logical_contract_id='logical', contract_id='a', correction_id='decision',
+                     member_ids=['a','b'], correction_guard='old',
+                     roles=dict(documents_raw_id='a',price_raw_id='b',execution_raw_id='b',price_token='old')))
+    renewed=copy.deepcopy(entry)
+    renewed['source_family'].reverse()
+    renewed['native_context']['member_ids'].reverse()
+    renewed['native_context']['roles']['price_token']='new'
+    renewed['native_context']['correction_guard']='new'
+    assert binding(entry)==binding(renewed)
+    renewed['native_context']['roles']['execution_raw_id']='c'
+    assert binding(entry)!=binding(renewed)
+    renewed=copy.deepcopy(entry)
+    renewed['source_family'].append('c')
+    assert binding(entry)!=binding(renewed)
