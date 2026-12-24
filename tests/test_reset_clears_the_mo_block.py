@@ -48,7 +48,7 @@ def test_reset_repaints_what_it_cleared() -> None:
     start = core.PAGE.index("function resetTepControls(){")
     body = core.PAGE[start:core.PAGE.index("\n}", start)]
     for call in ("resetMoParams()", "renderSitePanel()", "renderPhasing()",
-                 "renderPhaseFinancing()"):
+                 "renderPhaseFinancing()", "syncMoscowVriApplicationDate()"):
         assert call in body, call
 
 
@@ -75,7 +75,8 @@ def test_every_screen_field_of_the_tep_tab_is_reset() -> None:
     # после сброса покажет актуальное состояние.
     painted = reset_body
     for name in ("resetMoParams", "renderSitePanel", "renderPhasing",
-                 "renderPhaseFinancing", "syncRateControlsFromInputs"):
+                 "renderPhaseFinancing", "syncRateControlsFromInputs",
+                 "syncMoscowVriApplicationDate"):
         where = page.index(f"function {name}(")
         painted += page[where:page.index("\n}", where)]
 

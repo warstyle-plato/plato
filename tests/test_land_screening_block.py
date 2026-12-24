@@ -191,7 +191,7 @@ def test_several_parcels_get_a_breakdown():
 def test_the_block_is_wired_to_the_card():
     body = core.PAGE[core.PAGE.index("async function lookupLand"):]
     body = body[:body.index("function renderStoredLand")]
-    assert "loadLandScreening(raw)" in body, "оценка не запускается после поиска участка"
+    assert "loadLandScreening(raw,owner)" in body, "оценка не запускается после поиска участка"
 
 
 def test_a_dense_parcel_does_not_become_a_wall():
@@ -364,7 +364,7 @@ def test_the_screening_does_not_wait_for_the_picture():
     19.08.2026). Карточка — украшение, скрининг — ответ на вопрос сделки."""
     body = core.PAGE[core.PAGE.index("async function drawLandPreviewQuiet("):]
     body = body[:body.index("\n}\n")]
-    assert body.index("loadLandScreening(raw)") < body.index("if(!response.ok)return"), (
+    assert body.index("loadLandScreening(raw,owner)") < body.index("if(!response.ok)return"), (
         "скрининг запускается до проверок, от которых он не зависит")
 
 

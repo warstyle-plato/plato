@@ -844,6 +844,8 @@ function forgetTerritoryState(){
  // Опрос НСПД по прошлому участку может ещё идти: номер прогона отсекает его
  // ответ, иначе он дорисует чужие зоны поверх нового проекта.
  ++landScreeningRun;
+ // A response for the previous project must not restore its application date.
+ invalidateMoscowTepPreview();
  // Сверка сценария с ГлавАПУ — про прошлый проект: номер запуска отсекает
  // опоздавший ответ, а таблица и статус снимаются вместе с остальным.
  ++glavapuScenarioRun;
@@ -1249,6 +1251,10 @@ function resetTepControls(){
  // Правило: сброс обязан перерисовать всё, что он обнулил. Список того, что
  // рисуется не из inputs, проверяется тестом по самой странице, а не памятью.
  resetMoParams();
+ // Московская дата принадлежит вводным нового проекта, а не старой
+ // разметке. При полном сбросе inputs уже заменены, старый запрос отменён
+ // forgetTerritoryState(); здесь перерисуем дату, статус и раскрытие.
+ syncMoscowVriApplicationDate();
  if(typeof renderSitePanel==='function')renderSitePanel();
  // Загрузка контура КРТ вручную — вписанный каталог и выбранный файл прошлого проекта.
  ['siteKrtCatalog','siteKrtPhoto'].forEach(id=>{const el=document.getElementById(id);if(el)el.value=''});
