@@ -59,6 +59,9 @@ async function obtainTep(){
  const status=document.getElementById('cadastralStatus');
  const raw=(field&&field.value||'').trim();
  if(!raw){status.innerHTML='<span class="import-error">Введите кадастровый номер или адрес.</span>';return}
+ const button=document.getElementById('cadastralAnalyzeButton');
+ if(button?.disabled)return;
+ const owner=tepRunOwner(++tepRunSequence);
  dropStaleLandPreview();
  const entered=raw.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
  // Одна испорченная строка не отменяет разбор остальных. Прежде здесь стояло
@@ -92,7 +95,8 @@ async function obtainTep(){
  if(!looksCadastral){
   // Адрес или координаты: территорию ГлавАПУ по ним не собрать, идём через ЕГРН.
   status.textContent='Ищу участок по адресу…';
-  const found=await lookupLand({quiet:true});
+  const found=await lookupLand({quiet:true,tepOwner:owner});
+  if(!tepRunCurrent(owner))return;
   // Поиск сорвался — причина уже написана в строке состояния, и закрашивать
   // её «участок не найден» нельзя: человек пойдёт искать ошибку в кадастре,
   // которой там нет. Так выключенный VPN выглядел как отсутствующий участок.
@@ -136,14 +140,16 @@ async function obtainTep(){
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cadastral_numbers:raw})
   });
   const data=await response.json();
+  if(!tepRunCurrent(owner))return;
   territoryRefused=response.status===400&&!!response.headers&&response.headers.get('X-DevelopAid-Source-Result')==='territory-not-found';
   if(response.ok&&(data.recognized||[]).length)analysis=data;else failure=serverDetail(data)||'территория не сформирована';
  }catch(e){failure=String(e.message||e)+CONNECTION_HINT}
 
+ if(!tepRunCurrent(owner))return;
  const insideMoscow=!!((analysis||{}).territory||{}).inside_moscow;
- if(insideMoscow)return obtainCadastralTep(analysis);
+ if(insideMoscow)return obtainCadastralTep(analysis,owner);
  if(regionOnly&&(analysis||territoryRefused))return calculateMo(raw);
- if(analysis)return obtainCadastralTep(analysis);
+ if(analysis)return obtainCadastralTep(analysis,owner);
  // Тупик без выхода читается как «сервис сломан»: сведения ЕГРН по этим же
  // номерам доступны всегда, и путь дальше через них есть.
  const appliedTep=typeof inputs==='object'&&inputs?(inputs._glavapu_import||inputs._manual_tep_import):null;
@@ -240,11 +246,66 @@ async function applyOtherRegion(){
 // устаревшего запуска не имеет права трогать интерфейс и данные. Повторный
 // клик при живом запросе игнорируется целиком.
 let tepRunSequence=0;
-function invalidateVriDatePreview(){
+// The application date is a project assumption, not a second editable field
+// in the territory importer. Older saved projects can recover only an explicit
+// application date from the applied source; a scenario date is not one.
+function moscowVriApplicationDate(){
+ if(projectRegion().region!=='msk')return null;
+ const stored=Object.hasOwn(inputs,'_vri_application_date')?inputs._vri_application_date:
+  inputs._glavapu_import?.source?.application_date;
+ return typeof stored==='string'&&stored?stored:null;
+}
+// Async Moscow-source writes belong to the exact project, region and date
+// which started them. A fresh request never inherits an older result.
+function tepRunOwner(runId){
+ return {runId,project:inputs,region:projectRegion().region,date:moscowVriApplicationDate()};
+}
+function tepRunCurrent(owner){
+ return owner.runId===tepRunSequence&&owner.project===inputs&&owner.region===projectRegion().region&&owner.date===moscowVriApplicationDate();
+}
+function invalidateMoscowTepPreview(reason){
  ++tepRunSequence;
- glavapuImport=null;
- document.getElementById('glavapuPreview').style.display='none';
- document.getElementById('cadastralStatus').textContent='Дата изменилась. Получите ТЭП заново.';
+ dropGlavapuPreview();
+ const button=document.getElementById('cadastralAnalyzeButton');
+ if(button){button.disabled=false;button.textContent='Получить ТЭП'}
+ const frame=document.getElementById('genplanAutomationFrame');
+ if(frame)frame.src='about:blank';
+ const status=document.getElementById('cadastralStatus');
+ if(status&&reason)status.textContent=reason;
+}
+function syncMoscowVriApplicationDate(){
+ const box=document.getElementById('vriApplicationDateBox'),field=document.getElementById('vriApplicationDate');
+ const status=document.getElementById('vriApplicationDateStatus'),details=document.getElementById('vriApplicationDateDetails'),refresh=document.getElementById('vriApplicationRefresh');
+ if(!box||!field||!status)return;
+ const moscow=projectRegion().region==='msk';
+ box.style.display=moscow?'':'none';
+ field.disabled=!moscow;
+ if(!moscow){field.value='';status.textContent='';if(details)details.open=false;if(refresh)refresh.style.display='none';return}
+ const selected=moscowVriApplicationDate();
+ if(!Object.hasOwn(inputs,'_vri_application_date')&&selected)inputs._vri_application_date=selected;
+ if(field.value!==(selected||''))field.value=selected||'';
+ if(details)details.open=!!selected;
+ const source=inputs._glavapu_import?.source,base=inputs._glavapu_import?.normalized;
+ const applied=source?.application_date||null;
+ const appliedK1=Number(base?.price_k1);
+ const k1Label=Number.isFinite(appliedK1)&&appliedK1>0?' · k1 = '+appliedK1.toLocaleString('ru-RU',{maximumFractionDigits:6}):'';
+ if(refresh)refresh.style.display=source&&selected!==applied?'':'none';
+ if(source&&selected!==applied){
+  const was=applied||base?.vri_basis_date||'без даты обращения';
+  status.textContent='Последний импорт: '+was+k1Label+'. Введённую в модель плату пока не меняем. Чтобы применить выбранную дату к k1, получите ТЭП заново.';
+ }else if(source&&selected){
+  status.textContent='Дата применённого расчёта k1: '+selected+k1Label+'.';
+ }else if(!source){
+  status.textContent='Сценарий: '+(selected||'на сегодня')+'. k1 ещё не подтверждён импортом. Ручная плата не меняется.';
+ }else status.textContent='Сценарий на сегодня. Последний расчёт: '+(base?.vri_basis_date||'дата не указана')+k1Label+'.';
+}
+function invalidateVriDatePreview(){
+ const field=document.getElementById('vriApplicationDate');
+ if(!field||projectRegion().region!=='msk')return;
+ inputs._vri_application_date=field.value||'';
+ invalidateMoscowTepPreview('Дата изменилась. Получите ТЭП заново.');
+ syncMoscowVriApplicationDate();
+ try{persistLocalSilently()}catch(e){}
 }
 function tepRunLog(runId,stage,detail){
  try{
@@ -450,7 +511,8 @@ async function fetchSiteRestrictions(numbers){
   return data;
  }catch(e){return failed('запрос /land/restrictions не прошёл ('+String(e.message||e).slice(0,120)+')')}
 }
-async function obtainServerTep(analysis,status,runId){
+async function obtainServerTep(analysis,status,runId,owner=tepRunOwner(runId)){
+ if(!tepRunCurrent(owner))return null;
  // Формулы калькулятора, посчитанные сервером: равноценная замена
  // браузерной автоматизации, а не суррогат — сходятся до единицы.
  status.textContent='Считаю ТЭП на сервере…';
@@ -461,15 +523,15 @@ async function obtainServerTep(analysis,status,runId){
   // второй раз за один клик: этот запрос стоит секунд, а расчёт и так не быстр.
   body:JSON.stringify({cadastral_numbers:(analysis.recognized||analysis.requested||[]).join(', '),
    request_id:'tep-'+runId,cadastral_analysis:analysis,
-   application_date:document.getElementById('vriApplicationDate')?.value||null})
+   application_date:owner.date})
  });
  const payload=await response.json();
+ if(!tepRunCurrent(owner)){tepRunLog(runId,'ответ устаревшего запуска отброшен');return null}
  if(!response.ok)throw new Error(serverDetail(payload)||'Серверный расчёт ТЭП не получился');
- if(runId!==tepRunSequence){tepRunLog(runId,'ответ устаревшего запуска отброшен');return null}
  glavapuImport=payload;
  inputs._cadastral_analysis=cloneValue(analysis);
  renderGlavapuPreview(payload);
- drawLandPreviewQuiet();
+ drawLandPreviewQuiet(undefined,owner);
  const areaText=Number((analysis.territory||{}).area_ha||0).toLocaleString('ru-RU',{minimumFractionDigits:4,maximumFractionDigits:4});
  // Кто посчитал — штатный калькулятор или наши формулы, и если формулы, то
  // почему. Браузер живёт на ядре, и с телефона его состояние иначе не увидеть.
@@ -487,7 +549,8 @@ async function obtainServerTep(analysis,status,runId){
  return payload;
 }
 
-async function obtainCadastralTep(preAnalysis){
+async function obtainCadastralTep(preAnalysis,owner=null){
+ if(owner&&!tepRunCurrent(owner))return null;
  const field=document.getElementById('cadastralNumbers');
  const button=document.getElementById('cadastralAnalyzeButton');
  const status=document.getElementById('cadastralStatus');
@@ -495,7 +558,9 @@ async function obtainCadastralTep(preAnalysis){
  const raw=(field&&field.value||'').trim();
  if(!raw){status.innerHTML='<span class="import-error">Введите хотя бы один кадастровый номер.</span>';return null}
  if(button.disabled)return null; // запрос уже идёт — второй клик игнорируется
- const runId=++tepRunSequence;
+ owner=owner||tepRunOwner(++tepRunSequence);
+ if(!tepRunCurrent(owner))return null;
+ const runId=owner.runId;
  tepRunLog(runId,'старт','кадастры: '+raw.slice(0,80));
  button.disabled=true;button.textContent='Получаю ТЭП…';
  document.getElementById('cadastralPreview').style.display='none';
@@ -513,8 +578,10 @@ async function obtainCadastralTep(preAnalysis){
        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cadastral_numbers:raw})
      });
      analysis=await analysisResponse.json();
+     if(!tepRunCurrent(owner))return null;
      if(!analysisResponse.ok)throw new Error(serverDetail(analysis)||'Не удалось определить территорию');
    }
+   if(!tepRunCurrent(owner))return null;
    if(!(analysis.recognized||[]).length)throw new Error('Калькулятор не распознал кадастровые номера');
    cadastralAnalysis=analysis;
    inputs._cadastral_analysis=cloneValue(analysis);
@@ -533,8 +600,8 @@ async function obtainCadastralTep(preAnalysis){
 
    // Telegram WebView не тянет автоматизацию скрытого iframe: сайт собирал
    // ТЭП, мини-приложение падало по таймауту. Здесь сразу серверный расчёт.
-   if(isTelegramWebApp()||document.getElementById('vriApplicationDate')?.value){
-     return await obtainServerTep(analysis,status,runId);
+   if(isTelegramWebApp()||owner.date){
+     return await obtainServerTep(analysis,status,runId,owner);
    }
 
    // Площадь ограничений (охранные зоны, красные линии) — до калькулятора:
@@ -543,6 +610,7 @@ async function obtainCadastralTep(preAnalysis){
    tepStep='ограничения участка';
    status.textContent='2 из 4 · Проверяю ограничения участка…';
    const siteRestrictions=await fetchSiteRestrictions(analysis.recognized||analysis.requested||[]);
+   if(!tepRunCurrent(owner))return null;
    tepStep='расчёт в калькуляторе ГлавАПУ';
    status.textContent='2 из 4 · Открываю калькулятор ГлавАПУ…';
    const area=Number((analysis.territory||{}).area_ha||0).toFixed(4);
@@ -552,18 +620,22 @@ async function obtainCadastralTep(preAnalysis){
      const doc=frame.contentDocument;
      return doc&&genplanButton(doc,'Участок');
    });
+   if(!tepRunCurrent(owner))return null;
    parcelButton.click();
    const cadInput=await waitForGenplan(()=>frame.contentDocument&&frame.contentDocument.querySelector('#id-cad-numbers-text-field'));
+   if(!tepRunCurrent(owner))return null;
    setGenplanInput(frame,cadInput,(analysis.recognized||analysis.requested||[]).join(', '));
    const sendButton=await waitForGenplan(()=>{
      const candidate=frame.contentDocument&&genplanButton(frame.contentDocument,'Отправить');
      return candidate&&!candidate.disabled?candidate:null;
    });
+   if(!tepRunCurrent(owner))return null;
    sendButton.click();
    const proceedButton=await waitForGenplan(()=>{
      const candidate=frame.contentDocument&&genplanButton(frame.contentDocument,'Перейти к расчётам');
      return candidate&&!candidate.disabled?candidate:null;
    });
+   if(!tepRunCurrent(owner))return null;
    proceedButton.click();
 
    tepStep='чтение таблицы ГлавАПУ';
@@ -573,19 +645,20 @@ async function obtainCadastralTep(preAnalysis){
      const codes=new Set(extracted.map(row=>row.code));
      return codes.has('60')&&codes.has('54')&&extracted.length>=60?extracted:null;
    });
+   if(!tepRunCurrent(owner))return null;
    const tepResponse=await fetch('/cadastral/tep-from-calculator',{
      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows,cadastral_analysis:analysis,site_restrictions:siteRestrictions})
    });
    const payload=await tepResponse.json();
+   if(!tepRunCurrent(owner)){tepRunLog(runId,'ответ устаревшего запуска отброшен');return null}
    if(!tepResponse.ok)throw new Error(serverDetail(payload)||'Не удалось перенести ТЭП в DevelopAid');
-   if(runId!==tepRunSequence){tepRunLog(runId,'ответ устаревшего запуска отброшен');return null}
 
    tepStep='перенос ТЭП в модель';
    status.textContent='4 из 4 · Готовлю числа для проверки…';
    glavapuImport=payload;
    inputs._cadastral_analysis=cloneValue(analysis);
    renderGlavapuPreview(payload);
-   drawLandPreviewQuiet();
+   drawLandPreviewQuiet(undefined,owner);
    const areaText=Number((analysis.territory||{}).area_ha||0).toLocaleString('ru-RU',{minimumFractionDigits:4,maximumFractionDigits:4});
    status.innerHTML='<span class="import-ok">ТЭП посчитан калькулятором ГлавАПУ для участка '+areaText+' га.</span> Проверьте числа ниже и нажмите «Подставить в проект».';
    glavapuStatus.innerHTML='<span class="import-ok">ГлавАПУ посчитал ТЭП по кадастровым номерам.</span> Проверьте числа, прежде чем подставлять их в проект.';
@@ -595,19 +668,19 @@ async function obtainCadastralTep(preAnalysis){
    return payload;
  }catch(e){
    tepRunLog(runId,'ошибка',String(e.message||e).slice(0,120));
-   if(runId!==tepRunSequence)return null;
+   if(!tepRunCurrent(owner))return null;
    // Автоматизация штатного калькулятора не отработала — таймаут, сеть или
    // изменившаяся вёрстка genplan. Территория уже известна: докатываемся
    // серверными формулами вместо голой ошибки.
    if(cadastralAnalysis){
-     try{return await obtainServerTep(cadastralAnalysis,status,runId)}catch(e2){}
+     try{return await obtainServerTep(cadastralAnalysis,status,runId,owner)}catch(e2){}
    }
+   if(!tepRunCurrent(owner))return null;
    status.innerHTML='<span class="import-error">'
      +escapeHtml(stepFailure(tepStep||'расчёт ТЭП', e))+'</span>';
    return null;
  }finally{
-   button.disabled=false;button.textContent='Получить ТЭП';
-   frame.src='about:blank';
+   if(tepRunCurrent(owner)){button.disabled=false;button.textContent='Получить ТЭП';frame.src='about:blank';}
  }
 }
 
@@ -683,7 +756,8 @@ let LAND_MAP_VIEWS=null;
 // без картинки участка (замечание владельца, 16.08.2026). Тихо: статусы и
 // кнопки принадлежат основному потоку, карточка — украшение и не имеет права
 // ничего ронять; повторный запрос дешёвый — сведения лежат в серверном кэше.
-async function drawLandPreviewQuiet(query){
+async function drawLandPreviewQuiet(query,owner=null){
+ if(owner&&!tepRunCurrent(owner))return;
  try{
   const raw=String(query!=null?query:((document.getElementById('cadastralNumbers')||{}).value||'')).trim();
   if(!cadastralNumbersIn(raw).length)return;
@@ -692,14 +766,16 @@ async function drawLandPreviewQuiet(query){
   try{
    response=await fetch('/land/lookup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:raw,limit:30,session:activeSession()})});
   }finally{landContourPending=Math.max(0,landContourPending-1)}
+  if(owner&&!tepRunCurrent(owner))return;
   if(!cadastralQueryMatches(raw))return;
   // Ограничения не зависят от картинки: карточка — украшение, а скрининг —
   // ответ на вопрос «можно ли тут строить». Раньше он запускался только после
   // удачного контура, и на 22 участках не показывался вовсе (замечание
   // владельца, 19.08.2026).
-  loadLandScreening(raw);
+  loadLandScreening(raw,owner);
   if(!response.ok)return;
   const data=await response.json();
+  if(owner&&!tepRunCurrent(owner))return;
   if(!Number(data.found_count||0))return;
   if(!cadastralQueryMatches(data.query||raw))return;
   landLookup=data;
@@ -714,7 +790,8 @@ async function drawLandPreviewQuiet(query){
 // не запуская расчёт экономики. Один участок — коротко, несколько — свод плюс
 // разбивка (решение владельца). Блок тихий: своя ошибка его прячет, но ничего
 // не роняет, потому что расчёт от него не зависит.
-async function loadLandScreening(query){
+async function loadLandScreening(query,owner=null){
+ if(owner&&!tepRunCurrent(owner))return;
  const box=document.getElementById('landScreening');
  if(!box)return;
  const raw=String(query!=null?query:((document.getElementById('cadastralNumbers')||{}).value||'')).trim();
@@ -725,7 +802,7 @@ async function loadLandScreening(query){
  const finished=[];
  box.style.display='block';
  const paint=()=>{
-  if(run!==landScreeningRun)return;
+  if(run!==landScreeningRun||(owner&&!tepRunCurrent(owner)))return;
   const state=screeningWorkingHtml(numbers,finished,Math.round((Date.now()-started)/1000));
   box.className=state.cls;box.innerHTML=state.html;
  };
@@ -742,28 +819,31 @@ async function loadLandScreening(query){
    let parcel=null;
    try{
     const one=await fetch('/land/screening?cad='+encodeURIComponent(number));
-    if(run!==landScreeningRun)return;
+    if(run!==landScreeningRun||(owner&&!tepRunCurrent(owner)))return;
     if(one.ok){const data=await one.json();parcel=(data.parcels||[])[0]||null}
    }catch(e){/* участок мог не ответить — ход показываем всё равно */}
+   if(run!==landScreeningRun||(owner&&!tepRunCurrent(owner)))return;
    finished.push({number:number,parcel:parcel});
    paint();
   };
   const queue=numbers.slice();
   const worker=async()=>{
    while(queue.length){
-    if(run!==landScreeningRun)return;
+    if(run!==landScreeningRun||(owner&&!tepRunCurrent(owner)))return;
     await ask(queue.shift());
    }
   };
   await Promise.all([worker(),worker()]);
-  if(run!==landScreeningRun)return;
+  if(run!==landScreeningRun||(owner&&!tepRunCurrent(owner)))return;
   // Свод считает движок, а не страница: даже когда участок один, вердикт
   // приходит с сервера.
   const response=await fetch('/land/screening?cad='+encodeURIComponent(numbers.join(',')));
-  if(run!==landScreeningRun)return;
+  if(run!==landScreeningRun||(owner&&!tepRunCurrent(owner)))return;
   if(!response.ok){box.style.display='none';return}
-  renderLandScreening(await response.json());
- }catch(e){box.style.display='none'}
+  const data=await response.json();
+  if(run!==landScreeningRun||(owner&&!tepRunCurrent(owner)))return;
+  renderLandScreening(data);
+ }catch(e){if(run===landScreeningRun&&(!owner||tepRunCurrent(owner)))box.style.display='none'}
  finally{clearInterval(ticker)}
 }
 
@@ -1130,6 +1210,8 @@ function renderStoredCadastralQuery(){
 }
 
 async function lookupLand(options){
+ const owner=options?.tepOwner||null;
+ if(owner&&!tepRunCurrent(owner))return null;
  const field=document.getElementById('cadastralNumbers');
  const button=document.getElementById('cadastralAnalyzeButton');
  const status=document.getElementById('cadastralStatus');
@@ -1147,6 +1229,7 @@ async function lookupLand(options){
    });
   }finally{landContourPending=Math.max(0,landContourPending-1)}
   const data=await response.json();
+  if(owner&&!tepRunCurrent(owner))return null;
   if(!response.ok)throw new Error(serverDetail(data)||'Не удалось получить данные об участке из госреестра');
   if(!cadastralQueryMatches(raw)||!cadastralQueryMatches(data.query||raw))return;
   landLookup=data;
@@ -1159,7 +1242,7 @@ async function lookupLand(options){
   // права утащить весь поиск в ветку ошибки: сведения ЕГРН уже получены, и
   // сказать про них «не удалось» значит соврать про то, что удалось. Свою
   // неудачу скрининг показывает в своём блоке.
-  try{loadLandScreening(raw)}catch(e){}
+  try{loadLandScreening(raw,owner)}catch(e){}
   const found=Number(data.found_count||0);
   if(!(options&&options.quiet)){
    status.innerHTML=found
@@ -1168,6 +1251,7 @@ async function lookupLand(options){
   }
   return (data.results||[]).filter(x=>x&&x.found);
  }catch(e){
+  if(owner&&!tepRunCurrent(owner))return null;
   // Сорванный запрос — не «участок не найден». Возвращаем null, а не пустой
   // список: вызывающий обязан отличить «спросили, и там пусто» от «спросить
   // не удалось», иначе он закрасит настоящую причину своим диагнозом.
@@ -1175,7 +1259,7 @@ async function lookupLand(options){
    +'</span>'+CONNECTION_HINT;
   return null;
  }finally{
-  button.disabled=false;button.textContent='Получить ТЭП';
+  if(!owner||tepRunCurrent(owner)){button.disabled=false;button.textContent='Получить ТЭП';}
  }
 }
 

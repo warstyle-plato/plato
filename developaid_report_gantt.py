@@ -855,7 +855,56 @@ def compact_model(block: dict[str, Any], cut: Any) -> dict[str, Any]:
                 owner_plan=owner_date, cut=str(cut))
 
 
-def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
+def _weighted_corpus_dates(executive, groups):
+    """Project the qualified scenario onto exact source-object memberships.
+
+    No fuzzy object matching and no fallback to the late individual-work date.
+    A projected date concerns only known modeled weight, never the full corpus.
+    """
+    from developaid_gpr_work_forecast import _day
+    weighted = executive.get('weighted_construction_forecast') or {}
+    candidates = weighted.get('groups', [])
+    if not isinstance(candidates, list):
+        return {}, True
+    aliases = {}
+    for i, group in enumerate(groups):
+        for obj in group.get('objects') or []:
+            aliases.setdefault(obj, set()).add(i)
+    by_group = {}
+    unassigned = False
+    for part in candidates:
+        if not isinstance(part, dict):
+            unassigned = True
+            continue
+        obj = part.get('object')
+        owners = aliases.get(obj, set()) if isinstance(obj, str) else set()
+        if len(owners) != 1:
+            unassigned = True
+            continue
+        by_group.setdefault(next(iter(owners)), []).append(part)
+    result = {}
+    for i, parts in by_group.items():
+        unfinished = []
+        invalid = False
+        for part in parts:
+            fact, weight = part.get('fact'), part.get('weight')
+            if (type(fact) not in (int,float) or not math.isfinite(fact) or not 0 <= fact <= 1
+                    or type(weight) not in (int,float) or not math.isfinite(weight) or weight <= 0):
+                invalid = True
+                break
+            if fact < 1-1e-12:
+                date = _day(part.get('finish'))
+                if date is None or date <= _day(weighted['cut']) or date > _day(executive['finish']):
+                    invalid = True
+                    break
+                unfinished.append(date)
+        if not invalid:
+            result[i] = dict(finish=max(unfinished).isoformat() if unfinished else None,
+                             complete=not unfinished)
+    return result, unassigned
+
+
+def render_compact(model: dict[str, Any], *, stalled_risk: str = '', stalled_brief: str = '', stalled_count: int = 0) -> str:
     """Three report blocks share the same bound project date, on screen and paper."""
     from developaid_schedule_visual import date_text
     esc = lambda value: html.escape(str(value if value is not None else ''), quote=True)
@@ -865,11 +914,24 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
     finish_text = date_text(finish) if finish else 'Пока не определён'
     project_attr = ' data-project-forecast="'+esc(finish)+'"'
     summary = model.get('summary') or {}
-    out = [_COMPACT_STYLE, '<div class="report-gpr-compact">', '<section data-gpr-block="forecast"'+project_attr+'><h3>Прогноз учтённых работ</h3><strong class="rg-project-date">'+esc(finish_text)+'</strong>']
+    from developaid_gpr_work_forecast import executive_summary
+    executive = executive_summary(summary) if model.get('work_forecast') else summary
+    weighted = executive.get('executive_weighted')
+    plot_dates, unassigned = _weighted_corpus_dates(executive, model['groups']) if weighted else ({}, False)
+    chart_finish = executive['finish'] if weighted else finish
+    if weighted:
+        project_attr = ' data-project-forecast="'+esc(chart_finish)+'" data-tail-risk="'+esc(finish)+'"'
+    headline = executive['forecast_label'] if weighted else 'Прогноз учтённых работ'
+    headline_date = date_text(executive['finish']) if weighted else finish_text
+    out = [_COMPACT_STYLE, '<div class="report-gpr-compact">', '<section data-gpr-block="forecast"'+project_attr+'><h3>'+esc(headline)+'</h3><strong class="rg-project-date">'+esc(headline_date)+'</strong>']
     if model.get('work_forecast'):
-        out.append('<p>'+esc(summary['forecast_text'])+'</p><p>'+esc(summary['scope_text']+' '+summary['as_of_text'])+'</p>')
+        if weighted:
+            out.append('<p>'+esc(executive['forecast_short'])+'</p><details class="gpr-explain"><summary aria-label="Пояснение прогноза">ⓘ Пояснение</summary><p>'+esc(executive['forecast_help'])+'</p></details><p><b>Прогноз РНВ:</b> '+esc(date_text(model['rnv_forecast']) if model.get('rnv_forecast') else 'не определён')+'</p><p><b>Поздний риск отдельных работ:</b> '+esc(finish_text)+'</p><details class="gpr-method"><summary>Расчёт и ограничения</summary>')
+        out.append('<p>'+esc(executive['forecast_text'])+'</p><p>'+esc(summary['scope_text']+' '+summary['as_of_text'])+'</p>')
         if summary.get('plan_finish'):
             out.append('<p>'+esc(summary['plan_text']+(' '+summary['delta_text'] if summary.get('delta_days') is not None else ''))+'</p>')
+        if weighted:
+            out.append('</details>')
     elif finish:
         count_text = lambda value: str(value) if type(value) is int and value >= 0 else 'неизвестно'
         out.append('<p>Условная оценка при плановом темпе. Сроки учтены для '+count_text(model['covered'])+' из '+count_text(model['total'])+' работ. Это не прогноз разрешения на ввод.</p>')
@@ -878,12 +940,20 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
     else:
         out.append('<p>Для этого среза нет подтверждённой общей календарной оценки. Плановая дата её не заменяет.</p>')
     if summary:
-        out.append('<p>'+esc(summary['readiness_text'])+'</p>')
+        if weighted:
+            out.append('<p><b>Готовность по ГПР:</b> '+esc(summary.get('value') or 'нет данных')+'</p><details class="gpr-method"><summary>Состав оценки готовности</summary><p>'+esc(summary['readiness_text'])+'</p></details>')
+        else:
+            out.append('<p>'+esc(summary['readiness_text'])+'</p>')
     readiness_reason = model.get('readiness_reason') if model.get('work_forecast') else summary.get('reason')
     if summary.get('progress') is None and readiness_reason:
         out.append('<p class="rg-gap">'+esc(str(readiness_reason)[:240])+'</p>')
     if stalled_risk:
-        out.append('<p class="rg-stalled">По всему текущему ГПР: '+esc(stalled_risk)+'</p>')
+        # Keep a concrete risk and its cause visible. Only additional weighted
+        # details are collapsed; on paper retain the original compact risk list.
+        if weighted and stalled_brief and stalled_count > 1:
+            out.append('<p class="rg-stalled rg-stalled-screen">По всему текущему ГПР: '+esc(stalled_brief)+' Работ без прогноза: '+str(stalled_count)+'.</p><details class="gpr-method rg-stalled-screen"><summary>Остальные работы без прогноза и данные о темпе</summary><p>'+esc(stalled_risk)+'</p></details><p class="rg-stalled rg-stalled-print">По всему текущему ГПР: '+esc(stalled_risk)+'</p>')
+        else:
+            out.append('<p class="rg-stalled">По всему текущему ГПР: '+esc(stalled_risk)+'</p>')
     if model['owner_plan']:
         out.append('<p class="rg-owner-plan">План РНВ владельца: '+esc(date_text(model['owner_plan']))+'.</p>')
     out.append('<p><a href="/monitor#tab=monitor">Подробные работы и источники — в Мониторе</a>.</p></section>')
@@ -894,14 +964,21 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
         for stage in model['matrix']:
             out.append('<tr><th scope="row">'+esc(stage['stage'])+'</th>'+''.join('<td>'+esc(pct(v))+'</td>' for v in stage['values'])+'</tr>')
         out.append('<tr class="rg-total"><th scope="row">По корпусу</th>'+''.join('<td>'+esc(pct(g['progress']) if model['readiness_qualified'] else 'Нет данных')+(' · частично' if g['partial_progress'] else '')+'</td>' for g in selected_groups)+'</tr>')
-        forecast_label = 'Оценка учтённых работ' if model.get('work_forecast') else 'Прогноз проекта'
+        forecast_label = ('Поздний риск отдельных работ' if weighted else 'Оценка учтённых работ') if model.get('work_forecast') else 'Прогноз проекта'
         out.append('<tr class="rg-project-total"><th scope="row">'+forecast_label+'</th><td colspan="'+str(cols)+'">'+esc(finish_text)+'</td></tr></tbody></table>')
     else:
         out.append('<p>Матрица выбранного состава для этого среза отсутствует.</p>')
-    line_label = 'общая оценка учтённых работ' if model.get('work_forecast') else 'прогноз проекта'
-    out.append('</section><section data-gpr-block="gantt"'+project_attr+'><h3>Гант по корпусам</h3><p>Пунктир — план учтённых работ, цветная полоса — их оценка окончания. Вертикальная линия — '+line_label+': '+esc(finish_text)+'.</p>')
+    line_label = ('взвешенный прогноз СМР' if weighted else 'общая оценка учтённых работ') if model.get('work_forecast') else 'прогноз проекта'
+    legend = ('Пунктир — план, синяя полоса — остаток учтённых СМР по сценарию, красная отметка — поздний риск отдельных работ. Вертикальная линия — '
+              if weighted else 'Пунктир — план учтённых работ, цветная полоса — их оценка окончания. Вертикальная линия — ')
+    out.append('</section><section data-gpr-block="gantt"'+project_attr+'><h3>Гант по корпусам</h3><p>'+legend+line_label+': '+esc(date_text(chart_finish) if chart_finish else finish_text)+'.</p>')
+    if weighted and not plot_dates:
+        out.append('<p>Общая оценка показана числом; даты сценария по корпусам не подтверждены.</p>')
+    elif weighted and unassigned:
+        out.append('<p>Часть учтённого веса не сопоставлена однозначно с корпусами; общая оценка показана отдельно.</p>')
     dates = [value for g in model['groups'] for value in (g['plan_start'], g['plan_finish'], g['finish']) if _date(value)]
-    dates += [v for v in (finish, model['cut']) if _date(v)]
+    dates += [v for v in (finish, chart_finish, model['cut']) if _date(v)]
+    dates += [p['finish'] for p in plot_dates.values() if _date(p['finish'])]
     first = datetime.date(min(_date(v).year for v in dates), 1, 1) if dates else None
     last_year = max(_date(v).year for v in dates) if dates else None
     last = datetime.date(last_year + 1, 1, 1) if dates and last_year < 9999 else _date(max(dates)) if dates else None
@@ -913,29 +990,40 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
         for year in years[::stride]:
             out.append('<span data-year="'+str(year)+'" style="left:'+str(pos(str(year)+'-01-01'))+'%">'+str(year)+'</span>')
         out.append('</div></div>')
-    for group in model['groups']:
+    for index, group in enumerate(model['groups']):
         outside = not group['total']
+        projected = plot_dates.get(index) if weighted else None
+        shown_finish = projected.get('finish') if projected is not None else (None if weighted else group['finish'])
         status = 'Вне выбранного состава проекта' if outside else 'Завершено по источнику' if group['complete'] else date_text(group['finish']) if group['finish'] else 'Окончание неизвестно'
+        if weighted:
+            status = ('Вне взвешенного сценария' if projected is None and outside else
+                      'Нет оценки по известному весу' if projected is None else
+                      'Учтённые работы выполнены' if projected['complete'] else date_text(shown_finish))
         note = ('Состав этой оценки не подтверждён' if group['selected'] is None
                 else str(group['selected'])+' из '+str(group['total'])+' выбранных работ') if not outside else str(group.get('outside', 0))+' исходных работ; не включены в общий прогноз'
         if not outside and group.get('outside'):
             note += '; ещё '+str(group['outside'])+' вне выбранного состава'
-        out.append('<article class="rg-corpus" data-corpus="'+esc(group['name'])+'" data-selected="'+esc(group['selected'])+'" data-plan-finish="'+esc(group['plan_finish'])+'" data-corpus-forecast="'+esc(group['finish'])+'"><div><b>'+esc(group['name'])+'</b><small>'+esc(note)+'</small></div><div><div class="rg-track">')
-        start, plan, end = pos(group['plan_start']), pos(group['plan_finish']), pos(group['finish'])
+        out.append('<article class="rg-corpus" data-corpus="'+esc(group['name'])+'" data-selected="'+esc(group['selected'])+'" data-plan-finish="'+esc(group['plan_finish'])+'" data-corpus-forecast="'+esc(shown_finish)+'"'+(' data-corpus-tail-risk="'+esc(group['finish'])+'"' if weighted else '')+'><div><b>'+esc(group['name'])+'</b><small>'+esc(note)+'</small></div><div><div class="rg-track">')
+        start, plan, end = pos(group['plan_start']), pos(group['plan_finish']), pos(shown_finish)
+        forecast_start = pos(model['cut']) if weighted else start
         if start is not None and plan is not None and plan >= start:
             out.append('<span class="rg-plan" style="left:'+str(start)+'%;width:'+str(plan-start)+'%"></span>')
-        if start is not None and end is not None and end >= start:
-            out.append('<span class="rg-forecast" style="left:'+str(start)+'%;width:'+str(end-start)+'%"></span>')
-        if finish:
-            out.append('<i class="rg-project-line" data-date="'+esc(finish)+'" style="left:'+str(pos(finish))+'%"></i>')
-        out.append('</div><div class="rg-dates">План: '+esc(date_text(group['plan_finish']) if group['plan_finish'] else 'нет даты')+' · Оценка: <b>'+esc(status)+'</b></div></div></article>')
+        if forecast_start is not None and end is not None and end >= forecast_start:
+            out.append('<span class="rg-forecast" data-finish="'+esc(shown_finish)+'" style="left:'+str(forecast_start)+'%;width:'+str(end-forecast_start)+'%"></span>')
+        risk = group.get('finish') if weighted else None
+        if risk and pos(risk) is not None:
+            out.append('<i class="rg-risk-marker" data-date="'+esc(risk)+'" style="left:'+str(pos(risk))+'%" title="Поздний риск отдельных работ"></i>')
+        if chart_finish and (not weighted or projected is not None):
+            out.append('<i class="rg-project-line" data-date="'+esc(chart_finish)+'" style="left:'+str(pos(chart_finish))+'%"></i>')
+        out.append('</div><div class="rg-dates">План: '+esc(date_text(group['plan_finish']) if group['plan_finish'] else 'нет даты')+' · '+('СМР (учтённый вес)' if weighted else 'Оценка')+': <b>'+esc(status)+'</b>'+(' · Риск отдельных работ: '+esc(date_text(risk)) if risk else '')+'</div></div></article>')
     if not model['groups']:
         out.append('<p>Канонический состав работ для сводного Ганта отсутствует.</p>')
     return ''.join(out)+'</section></div>'
 
 
 _COMPACT_STYLE = '''<style>
-.report-gpr-compact{max-width:100%;overflow-wrap:anywhere}.report-gpr-compact section{margin:16px 0}.report-gpr-compact p{font-size:12px;line-height:1.5;margin:7px 0}.rg-project-date{font-size:23px;color:#245b93}.rg-matrix{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px}.rg-matrix th,.rg-matrix td{border:1px solid #dce3eb;padding:8px 6px;overflow-wrap:anywhere;text-align:center}.rg-matrix th:first-child{text-align:left;width:34%}.rg-total,.rg-project-total{background:#eef3f8}.rg-axis,.rg-corpus{display:grid;grid-template-columns:minmax(110px,.7fr) minmax(0,2fr);gap:14px}.rg-axis{margin:18px 0 8px;font-size:12px;font-weight:700;break-after:avoid}.rg-years{position:relative;height:25px;min-width:0}.rg-years span{position:absolute;top:0;white-space:nowrap;font-size:12px}.rg-corpus{padding:12px 0;border-bottom:1px solid #dce3eb;break-inside:avoid;page-break-inside:avoid}.rg-corpus b{font-size:13px}.rg-corpus small{display:block;font-size:11px;line-height:1.5;margin-top:4px;color:#526277}.rg-track{position:relative;min-width:0;height:34px;background:#f1f4f8;border:1px solid #dce3eb}.rg-plan,.rg-forecast{position:absolute;height:9px;top:5px}.rg-plan{border:1px dashed #586575}.rg-forecast{top:21px;height:7px;background:#5275a5}.rg-project-line{position:absolute;top:0;bottom:0;border-left:2px dashed #245b93}.rg-dates{font-size:11px;line-height:1.5;margin-top:5px}.rg-dates b{font-size:11px}
+.report-gpr-compact{max-width:100%;overflow-wrap:anywhere}.report-gpr-compact section{margin:16px 0}.report-gpr-compact p{font-size:12px;line-height:1.5;margin:7px 0}.rg-project-date{font-size:23px;color:#245b93}.rg-matrix{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px}.rg-matrix th,.rg-matrix td{border:1px solid #dce3eb;padding:8px 6px;overflow-wrap:anywhere;text-align:center}.rg-matrix th:first-child{text-align:left;width:34%}.rg-total,.rg-project-total{background:#eef3f8}.rg-axis,.rg-corpus{display:grid;grid-template-columns:minmax(110px,.7fr) minmax(0,2fr);gap:14px}.rg-axis{margin:18px 0 8px;font-size:12px;font-weight:700;break-after:avoid}.rg-years{position:relative;height:25px;min-width:0}.rg-years span{position:absolute;top:0;white-space:nowrap;font-size:12px}.rg-corpus{padding:12px 0;border-bottom:1px solid #dce3eb;break-inside:avoid;page-break-inside:avoid}.rg-corpus b{font-size:13px}.rg-corpus small{display:block;font-size:11px;line-height:1.5;margin-top:4px;color:#526277}.rg-track{position:relative;min-width:0;height:34px;background:#f1f4f8;border:1px solid #dce3eb}.rg-plan,.rg-forecast{position:absolute;height:9px;top:5px}.rg-plan{border:1px dashed #586575}.rg-forecast{top:21px;height:7px;background:#5275a5}.rg-risk-marker{position:absolute;top:15px;height:15px;border-left:3px solid #a64237}.rg-project-line{position:absolute;top:0;bottom:0;border-left:2px dashed #245b93}.rg-dates{font-size:11px;line-height:1.5;margin-top:5px}.rg-dates b{font-size:11px}
 @media(max-width:600px){.rg-axis,.rg-corpus{grid-template-columns:minmax(0,1fr);gap:6px}.rg-axis>span{display:none}.rg-matrix{font-size:11px}.rg-matrix th,.rg-matrix td{padding:7px 4px}.rg-matrix th:first-child{width:31%}.rg-years span{font-size:13px}.rg-corpus small,.rg-dates{font-size:12px}.report-gpr-compact p{font-size:13px}}
-@media print{.rg-axis,.rg-corpus{grid-template-columns:minmax(100px,.7fr) minmax(0,2fr)}.rg-axis>span{display:block}.rg-years span{font-size:10pt}.rg-matrix{font-size:9pt}.rg-track{-webkit-print-color-adjust:exact;print-color-adjust:exact}.report-gpr-compact section>h3{break-after:avoid}.rg-corpus{break-inside:avoid}}
+.rg-stalled-print{display:none}
+@media print{.rg-stalled-screen{display:none}.rg-stalled-print{display:block}.rg-axis,.rg-corpus{grid-template-columns:minmax(100px,.7fr) minmax(0,2fr)}.rg-axis>span{display:block}.rg-years span{font-size:10pt}.rg-matrix{font-size:9pt}.rg-track{-webkit-print-color-adjust:exact;print-color-adjust:exact}.report-gpr-compact section>h3{break-after:avoid}.rg-corpus{break-inside:avoid}}
 </style>'''

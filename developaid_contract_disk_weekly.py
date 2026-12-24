@@ -183,7 +183,7 @@ def _storage(project):
 
 
 def _binding(project, config):
-    return {'project_scope': ns.project_scope(project), 'storage_scope': _storage(project),
+    return {**({'include_existing': True} if config.get('include_existing') is True else {}), 'project_scope': ns.project_scope(project), 'storage_scope': _storage(project),
             'source': config['source'], 'generation': config['generation'],
             'source_generation': config['source_generation']}
 
@@ -256,7 +256,11 @@ def _due(bundle):
     if s.get('requested'):
         return s['requested']
     interval = RETRY if any(not x['result'] for x in s.get('intake', {}).values()) else INTERVAL
-    return max(c['enabled_at'], s.get('last_success') or 0) + interval
+    due = max(c['enabled_at'], s.get('last_success') or 0) + interval
+    deferred = [(x.get('waiting_for_admission') or {}).get('not_before')
+                for x in s.get('intake', {}).values()]
+    dates = [value for value in deferred if type(value) is int and value > 0]
+    return min(due, *dates) if dates else due
 
 
 def _load_manifest(folder, digest):
@@ -286,7 +290,7 @@ def _view(folder, bundle, *, service_ready):
     next_check = max(_due(bundle), s.get('retry_after') or 0) if c['enabled'] else None
     status = ('service_off' if not service_ready else 'auth_paused' if s.get('auth_paused') else
               'disabled' if not c['enabled'] else 'checking' if s.get('running') else 'scheduled')
-    return {'configured': True, 'source': c['source'], 'enabled': c['enabled'],
+    return {'configured': True, 'include_existing': c.get('include_existing') is True, 'source': c['source'], 'enabled': c['enabled'],
             'config_revision': _revision(bundle), 'service_ready': service_ready,
             'pending_revision': _pending_revision(bundle), 'pending': pending,
             'files': latest['files'] if latest else [], 'scope': latest['coverage'] if latest else None,
@@ -310,8 +314,8 @@ def view(project, *, epoch, service_ready=True):
         return _view(folder, bundle, service_ready=service_ready)
 
 
-def configure(project, source, enabled, expected_revision, *, epoch, now=None, service_ready=True):
-    if type(enabled) is not bool or not isinstance(expected_revision, str):
+def configure(project, source, enabled, expected_revision, *, epoch, now=None, service_ready=True, include_existing=False):
+    if type(enabled) is not bool or type(include_existing) is not bool or not isinstance(expected_revision, str):
         raise WeeklyProblem('invalid')
     if enabled and not service_ready:
         raise WeeklyProblem('storage', 503)
@@ -323,7 +327,8 @@ def configure(project, source, enabled, expected_revision, *, epoch, now=None, s
         if old is not None:
             trial = copy.deepcopy(old)
             authorized = _auth(trial, project, epoch)
-            if authorized and old['config']['source'] == source and old['config']['enabled'] == enabled:
+            if (authorized and old['config']['source'] == source and old['config']['enabled'] == enabled
+                    and old['config'].get('include_existing', False) == include_existing):
                 return _view(folder, old, service_ready=service_ready)
         changed_source = old is None or old['config']['source'] != source
         state = copy.deepcopy(old['state']) if old else _new_state()
@@ -331,12 +336,16 @@ def configure(project, source, enabled, expected_revision, *, epoch, now=None, s
              'source_generation': secrets.token_hex(16) if changed_source else old['config']['source_generation'],
              'enabled_at': now if old is None or not old['config']['enabled'] or changed_source or not authorized
                                else old['config']['enabled_at']}
+        if include_existing and enabled:
+            c['include_existing'] = True
         c['auth_epoch'] = epoch(_binding(project, c))
         if not c['auth_epoch']:
             raise WeeklyProblem('auth', 403)
         if changed_source:
             state.pop('requested', None)
             state.update(last_success=None, latest_manifest=None, baseline='none', intake={})
+        if enabled and include_existing:
+            state['requested'] = now
         state.update(auth_paused=False, error='', retry_after=None, running=None)
         bundle = {'schema': SCHEMA, 'project': project.strip(), 'project_scope': ns.project_scope(project),
                   'config': c, 'state': state}
@@ -508,6 +517,21 @@ def _merge(bundle, previous, manifest, now):
         event['current'] = bool(event['path'] in current and current[event['path']]['sha256'] == event['sha256']) if same else None
         if event['current']:
             event['last_seen_at'] = _stamp(now)
+            # Discovery predates the intake queue. Recover only still-pending
+            # changes on this connection, never the first inventory or an ACK.
+            legacy = comparable and event['kind'] in ('discovered', 'modified')
+            initial = (config.get('include_existing') is True and event['kind'] == 'baseline'
+                       and (comparable or previous is None))
+            if (legacy or initial) and event['path'] not in state['intake']:
+                item = current[event['path']]
+                loc = disk.location(item.get('classification_path', event['path']))
+                suffix = event['path'].lower()
+                purpose = disk.location_purpose(loc or {})
+                admissible = (purpose == 'legal_pdf' and suffix.endswith('.pdf')
+                              or purpose == 'ks6_book' and suffix.endswith('.xlsx'))
+                if (admissible and event.get('classification_path') == item.get('classification_path')
+                        and event.get('source') == config['source']):
+                    state['intake'][event['path']] = {'sha256': item['sha256'], 'result': ''}
 
 
 def _complete(project, revision, run_id, *, epoch, storage, manifest=None, error='', deferred='', now=None,
@@ -598,14 +622,19 @@ def _connections(epoch):
     return sorted(result)
 
 
-def request_check(project, source):
+def request_check(project, source, *, epoch=None):
     """A successful manual check can wake only the same enabled connection."""
     with _locked(project) as folder:
         bundle = _read(folder, project) if folder.exists() else None
         if (bundle and bundle['config']['enabled'] and bundle['config']['source'] == source
                 and not bundle['state'].get('auth_paused')):
+            if epoch is not None and not _auth(bundle, project, epoch):
+                _write(folder/'connection.json', bundle)
+                return False
             bundle['state']['requested'] = _now()
             _write(folder/'connection.json', bundle)
+            return bool(bundle['state'].get('latest_manifest') or bundle['config'].get('include_existing'))
+    return False
 
 
 def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, client_factory, intake):
@@ -624,16 +653,24 @@ def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, cl
                 raise Deferred('changed')
             yield folder, bundle
 
+    instant = clock()
+    day = dt.datetime.fromtimestamp(instant, dt.timezone.utc).date()
+    cut = day.isoformat()
     with guard() as (_, bundle):
-        pending = {path: item.get('waiting_for_source') for path, item in bundle['state']['intake'].items()
-                   if not item['result'] or item.get('waiting_for_source')}
+        pending = {}
+        for path, item in bundle['state']['intake'].items():
+            wait = item.get('waiting_for_admission') or {}
+            if wait and wait.get('not_before', 0) <= instant:
+                pending[path] = wait.get('binding')
+            elif not wait and (not item['result'] or item.get('waiting_for_source')):
+                pending[path] = item.get('waiting_for_source')
     if not pending:
         return
     with ns.namespace(project):
-        cut = dt.datetime.fromtimestamp(clock(), dt.timezone.utc).date().isoformat()
-        results, retry = auto.process(project, manifest, pending, (client_factory or disk.Client)(), intake, cut, guard)
+        results, retry, deferred = auto.process(project, manifest, pending, (client_factory or disk.Client)(), intake, cut, guard)
     with guard() as (folder, bundle):
         state = bundle['state']
+        tomorrow = dt.datetime.combine(day+dt.timedelta(days=1), dt.time(), tzinfo=dt.timezone.utc)
         for path, reason in results.items():
             item = state['intake'][path]
             item['result'] = reason[:600]
@@ -641,6 +678,18 @@ def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, cl
                 item['waiting_for_source'] = retry[path]
             else:
                 item.pop('waiting_for_source', None)
+            if path in deferred:
+                wait = deferred[path]
+                # Date-only eligibility is evaluated in UTC, just like cut.
+                # Capacity deferrals are tomorrow; a future fact may be later.
+                item['waiting_for_admission'] = {'not_before': max(int(tomorrow.timestamp()), wait['not_before']),
+                                                 'binding': wait['binding']}
+            else:
+                item.pop('waiting_for_admission', None)
+        for path in pending.keys() - results.keys():
+            wait = state['intake'][path].get('waiting_for_admission')
+            if wait:
+                wait['not_before'] = int(instant+RETRY)
         _write(folder/'connection.json', bundle)
 
 

@@ -262,10 +262,10 @@ def test_every_tep_path_draws_the_land_card():
         assert owned not in helper, f"тихая карточка трогает чужое: {owned}"
     server_path = main.PAGE[main.PAGE.index("async function obtainServerTep"):]
     server_path = server_path[:server_path.index("async function obtainCadastralTep")]
-    assert "drawLandPreviewQuiet()" in server_path
+    assert "drawLandPreviewQuiet(undefined,owner)" in server_path
     iframe_path = main.PAGE[main.PAGE.index("async function obtainCadastralTep"):]
     iframe_path = iframe_path[:iframe_path.index("function renderCadastralPreview")]
-    assert "drawLandPreviewQuiet()" in iframe_path
+    assert "drawLandPreviewQuiet(undefined,owner)" in iframe_path
     mo_path = main.PAGE[main.PAGE.index("async function calculateMo"):]
     mo_path = mo_path[:mo_path.index("async function applyMo")]
     assert "drawLandPreviewQuiet(query)" in mo_path

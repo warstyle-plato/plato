@@ -102,7 +102,13 @@ def test_confirmed_corpus_readings_reach_both_surfaces_without_rebasing(api, sit
     assert weighted['fact'] == pytest.approx(.575)
     assert weighted['state'] == 'partial'
     assert current['work_forecast']['summary']['weighted_construction_forecast'] == weighted
-    assert any(tile.get('gpr_role') == 'weighted_forecast' for tile in report.tiles(built))
+    cards = report.tiles(built)
+    assert any(tile.get('gpr_role') == 'forecast' and tile['label']=='Взвешенный прогноз СМР (условный)' for tile in cards)
+    assert any(tile.get('gpr_role') == 'tail_risk' for tile in cards)
+    displayed = report._report_gpr_summary(built)
+    assert displayed['finish'] == weighted['finish']
+    assert displayed['tail_finish'] == current['work_forecast']['summary']['finish']
+    assert report._executive_schedule(built)['rnv_forecast'] is None
 
 
 def test_ambiguous_names_and_newer_manual_fact(api, site):

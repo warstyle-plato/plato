@@ -877,26 +877,26 @@
       ]
     },
     "developaid_monitor_page.py": {
-      "sha256": "d063febc7410a26a1154fd4b3edf6a64f4837a236ca9542a9125caa04c19bd54",
+      "sha256": "aa2136f50e58e8f717694869fa6f86bc47ef3d197ca2f95a44542121caddbd4b",
       "owner": {
         "target": "MONITOR_PAGE",
         "kind": "Assign",
         "lines": [
           21,
-          3269
+          3315
         ],
         "value_kind": "Call"
       },
       "literal_lines": [
         21,
-        3269
+        3315
       ],
-      "literal_sha256": "e27f519e5afaa5da181de1aa2edf4d1165caab6af901f730437f149b36588d38",
+      "literal_sha256": "519734c89062246e9203e9376445ff9a127c50c139ad68f02026b98f7146b9dd",
       "style_lines": [
         27,
         169
       ],
-      "css_sha256": "ffa2fc18478af4c0f5f64d5a4eff7d816ea8861fea5bb88f0d26da40bee4f3e6",
+      "css_sha256": "b4a9907f993a3de1ad3a9ed77593c43c0e025ed16aac823ca66847e896e274c5",
       "candidates": 123,
       "reason": "Оформление монитора стройки и карточек договоров: сетки, типографика, полосы/легенды, мобильные таблицы и печать. 12.5% — шаг фоновой сетки, 27%/30% — ширины колонок, 100 и 1cqw в calc — экранная позиция подписи даты; эти числа не задают прогресс, срок, ковенант, стоимость или принятие факта. Добавления main1325: мобильная полоса карточки, перенос кнопки и оформление раскрывающихся календарной/лифтовой сверок; новые восемь точных ID разобраны отдельно в main_integration.",
       "custom_properties": {
@@ -1057,7 +1057,7 @@
         "developaid_monitor_page.py:91c4b1190f7d2796a1b4:1",
         "developaid_monitor_page.py:c1cddbd92179f46aa5ea:1",
         "developaid_monitor_page.py:9804d35fcf35e2a61f0f:1",
-        "developaid_monitor_page.py:584bd56c73b9deb8157c:1",
+        "developaid_monitor_page.py:b8efff55344d7f5f147a:1",
         "developaid_monitor_page.py:5ea7a34ac206e46c9f4c:1",
         "developaid_monitor_page.py:4451884f8a29cfb3af52:1",
         "developaid_monitor_page.py:1547cbd8c8487207cac6:1",
@@ -1266,10 +1266,20 @@
         ],
         "reason": "Девять строк из main1325 задают только узкую мобильную сетку, высоту и перенос кнопки, отступы, границы, цвета, толщину шрифта, курсор и перенос текста календарной/лифтовой сверки. Селектор data-additional-review выбирает оформление уже созданной карточки; CSS не изменяет данные, права или признание выполнения. Само вычисление сверки этим списком не подтверждается.",
         "occurrence_note": "Все прежние115 ID сохранены внутри CSS. Новая строка @media(max-width:700px){ стала первым вхождением того же текста (ID ...:1); прежнее первое вхождение стало вторым (новый ID ...:2 на строке147). Оба остаются одинаковым условием ширины окна внутри того же CSS-блока; порядковый ID не выдаётся за неизменную физическую строку."
+      },
+      "gpr_compact_integration": {
+        "main_head": "0dcc5d6b2b84632f7f319341260fd800aa1d3091",
+        "previous_source_sha256": "d063febc7410a26a1154fd4b3edf6a64f4837a236ca9542a9125caa04c19bd54",
+        "previous_css_sha256": "ffa2fc18478af4c0f5f64d5a4eff7d816ea8861fea5bb88f0d26da40bee4f3e6",
+        "retired_id": "developaid_monitor_page.py:584bd56c73b9deb8157c:1",
+        "replacement_id": "developaid_monitor_page.py:b8efff55344d7f5f147a:1",
+        "line": 127,
+        "inserted_text": ".gpr-explain{position:relative;margin:5px 0}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4}.gpr-explain p{position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:3000;width:min(330px,85vw);padding:12px;margin:0;background:#fff;color:#18202a;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}@media print{.gpr-explain{display:none}}",
+        "reason": "Static visual-only explanation popup: sizing, placement, typography, color, print visibility. No readiness, scope, cost, duration, or regulatory inputs."
       }
     },
     "developaid_management_report.py": {
-      "sha256": "123b482c8cee25b4044c00d4810db17754f95eddcbdd6918a95af5e1a76c658e",
+      "sha256": "3d9b6253aaed14381323e4dc27c9a0a4c9fd701a2990adb18e0fcb5562db63b9",
       "owner": {
         "target": "REPORT_STYLE",
         "kind": "Assign",

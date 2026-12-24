@@ -47,13 +47,16 @@ def _style_info(raw):
     # Exact leftmost unconditional static prefix, never a nested Constant in
     # JoinedStr/conditional/source interpolation or another owner's string.
     assert type(first) is ast.Constant and type(first.value) is str
-    assert first.value.startswith("<style>@media print{\n")
+    assert first.value.startswith("<style>")
     assert first.value.count("<style>") == first.value.count("</style>") == 1
     start = first.value.index("<style>")
     end = first.value.index("</style>")
     style = first.value[start+len("<style>"):end]
-    assert style.startswith("@media print{\n") and style.endswith("\n}")
-    bounds = [first.lineno + first.value[:start].count("\n"),
+    print_marker = "@media print{.gpr-explain{display:none}\n"
+    assert style.count(print_marker) == 1 and style.endswith("\n}")
+    # The new #1338 screen CSS is not part of this finite print review.
+    print_start = first.value.index(print_marker)
+    bounds = [first.lineno + first.value[:print_start].count("\n"),
               first.lineno + first.value[:end].count("\n")]
     renderer = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "render_html")
     calls = [n for n in ast.walk(renderer) if isinstance(n, ast.Call)
@@ -185,7 +188,7 @@ def test_identical_line_outside_the_actual_owner_style_interval_is_rejected(wher
 
 def test_style_f_string_is_rejected_even_when_its_css_constants_look_the_same():
     raw = (ROOT / PATH).read_bytes()
-    start = raw.index(b'"""<style>@media print{')
+    start = raw.index(b'"""<style>', raw.index(b'def _tiles_html('))
     end = raw.index(b'</style>"""', start) + len(b'</style>"""')
     literal = raw[start+3:end-3].replace(b"{", b"{{").replace(b"}", b"}}")
     changed = raw[:start] + b'f"""' + literal + b'"""' + raw[end:]
@@ -201,7 +204,7 @@ def test_new_business_css_declaration_remains_outside_the_finite_manifest():
     extra = b'.unreviewed_business{--purchase-price:12345}\n'
     while extra in raw:
         extra = extra.replace(b"business", b"extra_business", 1)
-    changed = _replace_owner_once(raw, b'@media print{\n', b'@media print{\n'+extra)
+    changed = _replace_owner_once(raw, b'@media print{.gpr-explain{display:none}\n', b'@media print{.gpr-explain{display:none}\n'+extra)
     old, new = set(dict(candidates(PATH, raw))), set(dict(candidates(PATH, changed)))
     added = new-old
     assert added and not added & {row["id"] for row in REVIEW["sites"]}
@@ -218,7 +221,7 @@ def test_fully_virtual_valid_extra_classification_does_not_freeze_live_registry(
     if same_file:
         while extra.encode() in raw:
             extra = extra.replace("extra", "extra_more", 1)
-        changed = _replace_owner_once(raw, b'@media print{\n', b'@media print{\n'+extra.encode()+b'\n')
+        changed = _replace_owner_once(raw, b'@media print{.gpr-explain{display:none}\n', b'@media print{.gpr-explain{display:none}\n'+extra.encode()+b'\n')
         keys = set(dict(candidates(PATH, changed))) - set(dict(candidates(PATH, raw)))
         review = _bookkeeping(changed, REVIEW)
     else:

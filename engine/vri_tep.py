@@ -132,8 +132,8 @@ def _glavapu_rows(values: dict[str, str]) -> list[list[str]]:
 
 
 def _manual_tep_filled_template(project_name: str, region_label: str,
-                                area_ha: float, vri_mln: float, comp_mln: float,
-                                products: dict[str, dict[str, float]]) -> bytes:
+                                area_ha: float, vri_mln: float | None, comp_mln: float,
+                                products: dict[str, dict[str, float]], vri_event: dict | None = None) -> bytes:
     """Шаблон DevelopAid, заполненный расчётом: тот же файл, что отдаёт
     /template, — его можно поправить руками и загрузить обратно боту."""
     from openpyxl import load_workbook
@@ -153,7 +153,10 @@ def _manual_tep_filled_template(project_name: str, region_label: str,
     put("Название проекта", project_name)
     put("Регион / город", region_label)
     put("Площадь территории", round(float(area_ha or 0), 4))
-    put("Смена ВРИ / земельные права", round(float(vri_mln or 0), 3))
+    if vri_mln is None:
+        sheet.cell(row=rows_by_label["Смена ВРИ / земельные права"], column=2).value = "Не установлена"
+    else:
+        put("Смена ВРИ / земельные права", round(float(vri_mln), 6))
     put("Социальная компенсация", round(float(comp_mln or 0), 3))
     columns = {"gns": 3, "total_area": 4, "useful": 5,
                "saleable": 6, "transfer": 7, "units": 8}
@@ -168,6 +171,8 @@ def _manual_tep_filled_template(project_name: str, region_label: str,
                 # выглядят ошибкой ввода.
                 sheet.cell(row=row, column=column,
                            value=round(value) if field == "units" else round(value, 2))
+    if vri_event:
+        sheet.append(["Применимость ВРИ", ("Сценарий · " if vri_event.get("model_mode") == "scenario" else "Не установлена · ") + str(vri_event.get("model_basis") or "")])
     out = io.BytesIO()
     book.save(out)
     return out.getvalue()
@@ -244,7 +249,11 @@ def vri_tep_quick(region: str, query: str,
         area = float(parcel.get("site_area_ha") or site_area_ha or 0)
         apartments = float((tep.get("apartments") or {}).get("saleable") or 0)
         density = float(result.get("density_sqm_per_ha") or 0)
-        vri_mln = float(vri.get("payment_used_mln") or vri.get("payment_mln") or 0)
+        vri_event = vri.get("event") or {}
+        vri_mln = (result.get("inputs") or {}).get("land_rights_cost_mln")
+        fee_label = ("не установлена" if vri_mln is None else
+                     ("условный сценарий " if vri_event.get("model_mode") == "scenario" else "")
+                     + fmt(vri_mln, 1) + " млн ₽")
         dou = float((social.get("kindergarten") or {}).get("places") or 0)
         school = float((social.get("school") or {}).get("places") or 0)
         clinic = float((social.get("clinic") or {}).get("capacity") or 0)
@@ -279,6 +288,9 @@ def vri_tep_quick(region: str, query: str,
         permanent = float(parking_row.get("permanent_spaces") or 0)
         temporary = float(parking_row.get("temporary_spaces") or 0)
         th = lambda v, d=3: fmt(v / 1000.0, d)
+        # Preserve the three-decimal calculator format for ordinary fees;
+        # use six where a compensated scenario has real additional precision.
+        vri_decimals = 6 if vri_mln is not None and round(vri_mln, 6) != round(vri_mln, 3) else 3
         values = {
             "1": fmt(area, 4),
             "2": fmt(density / 1000.0, 2),
@@ -325,8 +337,8 @@ def vri_tep_quick(region: str, query: str,
             "42": fmt(permanent + temporary, 0),
             "42.1": fmt(permanent, 0),
             "42.2": fmt(temporary, 0),
-            "#Расчёт стоимости смены ВРИ:": fmt(vri_mln, 3),
-            "44": fmt(vri_mln, 3),
+            "#Расчёт стоимости смены ВРИ:": fmt(vri_mln, vri_decimals),
+            "44": fmt(vri_mln, vri_decimals),
             "57": fmt(float(green.get("quarter_sqm") or 0) / 10000.0, 4),
             "60": fmt(float(green.get("public_ha") or 0), 4),
         }
@@ -357,6 +369,7 @@ def vri_tep_quick(region: str, query: str,
             ["Округ", str(parcel.get("district") or ""), "—"],
             ["Плотность застройки", fmt(density, 0), "м² квартир / га"],
             ["Стоимость смены ВРИ", "", ""],
+            ["Применимость ВРИ", ("Сценарий · " if vri_event.get("model_mode") == "scenario" else "Не установлена · ") + (vri_event.get("reason") or "") + " " + (vri_event.get("model_basis") or ""), ""],
             ["Методика", "Нормативы РНГП МО, УПКС, Кд (Таблица 3)", "—"],
         ]
         card = (
@@ -370,7 +383,7 @@ def vri_tep_quick(region: str, query: str,
             f"• соцобъекты — ДОО {fmt(dou, 0)} мест, СОШ {fmt(school, 0)} мест, "
             f"поликлиника {fmt(clinic, 0)} пос./см.\n"
             f"• подземный паркинг — {fmt(parking, 0)} м/м\n"
-            f"• <b>плата за смену ВРИ — {fmt(vri_mln, 1)} млн ₽</b>\n"
+            f"• <b>плата за смену ВРИ — {fee_label}</b>\n"
         )
         warn = [str(w) for w in (result.get("warnings") or [])][:3]
         if warn:
@@ -750,7 +763,7 @@ def vri_tep_quick(region: str, query: str,
         result_payload["template_file"] = _manual_tep_filled_template(
             str(query or district or "Участок").strip()[:80] or "Участок",
             template_region, area, template_vri, template_comp,
-            template_products)
+            template_products, vri_event if region == "mo" else None)
         result_payload["template_filename"] = f"ТЭП_DevelopAid_{safe}_{today}.xlsx"
     except Exception as exc:
         _TELEGRAM_RUNTIME["last_error"] = "Шаблон ВРИ/ТЭП: " + _error_location(exc)

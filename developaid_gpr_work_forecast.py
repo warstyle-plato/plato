@@ -422,11 +422,12 @@ def describe(value, cut):
     text = label+': '+date_text(finish)+'.' if finish else ('Работы отмечены выполненными; дата их окончания не подтверждена.' if f.get('complete') else 'Расчётная дата окончания работ не определена.')
     if f.get('conditional'):
         text += ' Условный сценарий при плановом темпе, а не измеренная скорость.'
-    weighted = value.get('weighted_construction_forecast') or {}
+    weighted = value.get('weighted_construction_forecast')
+    weighted = weighted if isinstance(weighted, dict) else {}
     if (weighted.get('cut') == str(cut) and weighted.get('source_sha256') == value.get('source_sha256')
             and weighted.get('profile_revision') == value.get('profile_revision')
             and weighted.get('finish')):
-        text += (' Взвешенный сценарий СМР при плановом темпе групп: '+date_text(weighted['finish'])
+        text += (' Взвешенный сценарий СМР при плановом темпе отдельных работ: '+date_text(weighted['finish'])
                  +'. Это условная дата завершения учтённого веса, не РНВ; индивидуальные сроки сохраняются как риски.')
         if weighted.get('target') and weighted.get('at_target') is not None:
             text += (' На '+date_text(weighted['target'])+' оценка '+
@@ -441,6 +442,72 @@ def describe(value, cut):
                   delta_text=(f'{delta:+g} дн. к плану того же состава.' if delta is not None else 'Отклонение не рассчитано: нет сопоставимой пары дат.'),
                   reason=value.get('reason') or '', cut=str(cut), source_sha256=value.get('source_sha256'))
     return result
+
+
+def executive_summary(summary):
+    """Presentation only: calendar scenario is primary, individual dates stay risks.
+
+    Do not substitute this view for the canonical project assessment used in
+    the explanation, Gantt, source checks or RNV qualification.
+    """
+    out = dict(summary or {})
+    w = out.get('weighted_construction_forecast')
+    w = w if isinstance(w, dict) else {}
+    raw_groups = w.get('groups', [])
+    if (w.get('cut') != out.get('cut') or w.get('source_sha256') != out.get('source_sha256')
+            or w.get('profile_revision') != out.get('profile_revision') or not _day(w.get('finish'))
+            or not isinstance(raw_groups, list) or any(not isinstance(g, dict) for g in raw_groups)):
+        return out
+    from developaid_schedule_visual import date_text
+    def pct(number):
+        return f'{number*100:.1f}%'.replace('.', ',')
+    label = 'Взвешенный прогноз СМР (условный)'
+    text = label+': '+date_text(w['finish'])+'. '+str(w.get('note') or '')
+    target, share = w.get('target'), w.get('at_target')
+    if _day(target) and type(share) in (float,int) and math.isfinite(share) and 0 <= share <= 1:
+        text += (' На '+date_text(target)+': '+pct(share)+' известного веса; остаётся '+pct(1-share)+'.')
+    groups = [g for g in w.get('groups') or [] if isinstance(g,dict)]
+    drivers = [g for g in groups if g.get('finish') == w['finish']]
+    if drivers:
+        names = '; '.join(str(g.get('object') or '')+' / '+str(g.get('group') or '') for g in drivers[:3])
+        text += ' Последняя группа сценария: '+names+'.'
+        driver = drivers[0]
+        if _day(driver.get('earned_date')) and _day(driver.get('plan_finish')):
+            text += (' Диагностика — эквивалент факта на исходной кривой: '+date_text(driver['earned_date'])+
+                     '; исходное окончание группы: '+date_text(driver['plan_finish'])+
+                     '. Остаток каждой работы считается от её собственного факта и не ранее планового начала; параллельность сохранена.')
+    unfinished = [g for g in groups if type(g.get('at_target')) in (int,float)
+                  and type(g.get('weight')) in (int,float) and 0 <= g['at_target'] < 1 and g['weight'] > 0]
+    known = w.get('known_weight')
+    if _day(target) and unfinished and type(known) in (int,float) and known > 0:
+        unfinished.sort(key=lambda g:g['weight']*(1-g['at_target']),reverse=True)
+        contributions = '; '.join(str(g.get('object') or '')+' / '+str(g.get('group') or '')+
+                        ' '+pct(g['weight']*(1-g['at_target'])/known) for g in unfinished[:3])
+        text += ' Вклад групп в остаток на эту дату: '+contributions+'.'
+    tail = out.get('finish')
+    text += (' Отдельный риск: самая поздняя оценка отдельной учтённой работы '+date_text(tail)+'.'
+             if _day(tail) else ' Для индивидуального хвоста подтверждённая дата не определена.')
+    text += ' Это не прогноз РНВ.'
+    short = 'Условный сценарий, не РНВ.'
+    if _day(target) and type(share) in (float,int) and math.isfinite(share) and 0 <= share <= 1:
+        short = 'На '+date_text(target)+': '+pct(share)+' учтённого веса. Не РНВ.'
+    help_text = 'Оставшиеся работы рассчитаны при плановом темпе с учётом параллельности.'
+    if drivers:
+        help_text += ' Позже всего заканчивается «'+str(drivers[0].get('group') or 'не указана')+'».'
+    help_text += ' Дату ввода нужно оценить отдельно по обязательным работам.'
+    coverage = w.get('readiness_weight_coverage')
+    if type(coverage) in (float,int) and math.isfinite(coverage) and 0 <= coverage < 100:
+        short += ' Покрытие готовности: '+f'{coverage:.1f}%'.replace('.', ',')+'.'
+    calendar_coverage = w.get('weight_coverage')
+    if type(calendar_coverage) in (float,int) and math.isfinite(calendar_coverage) and 0 <= calendar_coverage < 1:
+        short += ' Покрытие сценария: '+pct(calendar_coverage)+'.'
+    out.update(finish=w['finish'], forecast_label=label, forecast_text=text,
+               forecast_short=short, forecast_help=help_text,
+               tail_finish=tail, tail_forecast_label='Поздний риск отдельных работ',
+               tail_forecast_text=summary.get('forecast_text') or '',
+               method='conditional', method_label='При плановом темпе отдельных работ',
+               plan_finish=None, delta_days=None, plan_text='', delta_text='', executive_weighted=True)
+    return out
 
 
 def report_model(block, cut):

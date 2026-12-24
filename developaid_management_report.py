@@ -4453,19 +4453,27 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
     if readiness is not None:
         add(readiness['label'], readiness['value'] if readiness['progress'] is not None else None,
             readiness['scope_text']+' '+readiness['as_of_text'], hint=readiness['reason'])
+        full_note = readiness['forecast_text']+' '+readiness['scope_text']+' '+readiness['as_of_text']
         add(readiness.get('forecast_label') or 'Оценка окончания учтённых работ', _day(readiness['finish']) if readiness['finish'] else None,
-            readiness['forecast_text']+' '+readiness['scope_text']+' '+readiness['as_of_text'])
+            readiness.get('forecast_short') or full_note)
+        if readiness.get('forecast_short'):
+            out[-1]['details'] = readiness['forecast_help']
         for role, tile in zip(('readiness', 'forecast'), out[-2:]):
             tile['group'] = 'gpr_readiness'
             tile['gpr_role'] = role
-        weighted = readiness.get('weighted_construction_forecast') or {}
-        if weighted.get('finish'):
-            add('Взвешенный прогноз СМР (условный)', _day(weighted['finish']),
-                weighted['note'] + (' Оценка учтённого веса на '+str(weighted['target'])+': '
-                +f"{weighted['at_target']*100:.1f}%".replace('.', ',')+'.'
-                if weighted.get('target') and weighted.get('at_target') is not None else ''))
+        if readiness.get('executive_weighted'):
+            tail = readiness.get('tail_finish')
+            add(readiness['tail_forecast_label'], _day(tail) if tail else None,
+                'Самая поздняя оценка отдельной учтённой работы. Не РНВ.')
             out[-1]['group'] = 'gpr_readiness'
-            out[-1]['gpr_role'] = 'weighted_forecast'
+            out[-1]['gpr_role'] = 'tail_risk'
+            # RNV stays an independent qualified milestone, never the work tail.
+            rnv = _executive_schedule(report)
+            add('Прогноз РНВ', _day(rnv['rnv_forecast']) if rnv.get('rnv_forecast') else None,
+                'Подтверждённая цепочка до ввода.' if rnv.get('rnv_forecast')
+                else 'Нужен подтверждённый состав работ до ввода.')
+            out[-1]['group'] = 'gpr_readiness'
+            out[-1]['gpr_role'] = 'rnv'
     elif _report_uses_owner(report):
         add('Готовность по ГПР', None, _GPR_UNCONFIRMED)
         add('Оценка окончания учтённых работ', None, _GPR_UNCONFIRMED)
@@ -4789,8 +4797,12 @@ def _executive_schedule(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def _gantt_html(report: dict[str, Any]) -> str:
+    schedule = report.get('schedule') or {}
+    stalled = schedule.get('stalled') or []
     return report_gantt.render_compact(_report_gpr_compact(report),
-        stalled_risk=_stalled_words(report.get('schedule') or {}))
+        stalled_risk=_stalled_words(schedule),
+        stalled_brief=report_schedule.stalled_text(stalled[:1], (schedule.get('qualification') or {}).get('basis')),
+        stalled_count=len(stalled))
 
 
 def _report_uses_owner(report: dict[str, Any]) -> bool:
@@ -4803,7 +4815,10 @@ def _report_gpr_compact(report: dict[str, Any]) -> dict[str, Any]:
     block = report.get('gantt') or {}
     if _report_uses_owner(report):
         from developaid_gpr_work_forecast import report_model
-        return report_model(block, report.get('end'))
+        model = report_model(block, report.get('end'))
+        rnv = (block.get('dependency_timeline') or {}).get('rnv') or (report.get('schedule') or {}).get('qualification') or {}
+        model['rnv_forecast'] = rnv.get('forecast') if rnv.get('state') == 'complete' else None
+        return model
     from developaid_gpr_work_forecast import legacy_report_model
     return legacy_report_model(block, report.get('end'))
 
@@ -4816,7 +4831,8 @@ def _report_gpr_summary(report: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if not model.get('assessment_qualified'):
         return None
-    return dict(model['summary'])
+    from developaid_gpr_work_forecast import executive_summary
+    return executive_summary(model['summary'])
 
 
 
@@ -4864,7 +4880,7 @@ def _tiles_html(items: list[dict[str, str]], footnote: str = "") -> str:
     esc = html.escape
     # Keep full source/forecast notes at their normal font size on the cover.
     # Inline print rules leave REPORT_PAGE's scoped screen styles intact.
-    return ("""<style>@media print{
+    return ("""<style>.gpr-explain{margin-top:5px;position:relative}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4;color:inherit}.gpr-explain p{position:fixed;z-index:120;left:50%;top:40%;transform:translateX(-50%);margin:4px 0;padding:12px;background:#fff;color:#192434;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;width:min(320px,80vw);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.gpr-method{margin-top:8px;overflow-wrap:anywhere}.gpr-method summary{cursor:pointer;font-size:inherit;line-height:1.4}.gpr-method p{font-size:inherit;line-height:1.45}@media(max-width:600px){.gpr-explain p{position:fixed;left:12px;right:12px;top:auto;bottom:85px;width:auto;transform:none;z-index:120}}@media print{.gpr-explain{display:none}
 ol.toc{columns:4;column-gap:12px;margin-bottom:6px}
 .tiles{gap:4px;margin-top:6px}.tile{padding:3px 5px}
 .tile .v{margin:0;line-height:1.1}.tile .n{line-height:1.2}
@@ -4879,11 +4895,14 @@ table.readiness-corpus-table :is(th,td),table.credit-due :is(th,td),.report-sale
         "<div class='tiles'>" + "".join(
         f"<div class='tile {esc(item['tone'])}'"
         + (f" data-group='{esc(item['group'], quote=True)}'" if item.get('group') else "")
+        + (f" data-gpr-role='{esc(item['gpr_role'], quote=True)}'" if item.get('gpr_role') else "")
         + f"><div class='k'>{esc(item['label'])}"
         + (f" <span class='i' tabindex='0' role='note' title='{esc(item['hint'], quote=True)}' "
            f"aria-label='{esc(item['hint'], quote=True)}'>i</span>" if item.get("hint") else "")
         + "</div>"
-        f"<div class='v'>{esc(item['value'])}</div><div class='n'>{esc(item['note'])}</div></div>"
+        f"<div class='v'>{esc(item['value'])}</div><div class='n'>{esc(item['note'])}</div>"
+        + (f"<details class='gpr-explain'><summary aria-label='Пояснение прогноза'>ⓘ Пояснение</summary><p>{esc(item['details'])}</p></details>" if item.get('details') else "")
+        + "</div>"
         for item in items) + "</div>"
         + (f"<p class='note tiles-note'>{esc(footnote)}</p>" if footnote else ""))
 
@@ -5312,7 +5331,7 @@ def render_html(report: dict[str, Any]) -> str:
 
     cover = [item for item in tiles(report)
              if (item.get('group') != 'gpr_readiness' and item['label'] != 'Выполнение по ГПР')
-             or item.get('gpr_role') == 'forecast']
+             or item.get('gpr_role') in ('forecast', 'rnv', 'tail_risk')]
     if not any(item.get('gpr_role') == 'forecast' for item in cover):
         cover.append(dict(label='Оценка окончания учтённых работ', value='нет данных',
                           note='На выбранную дату нет подтверждённого прогноза окончания работ. Плановая дата не заменяет прогноз.',

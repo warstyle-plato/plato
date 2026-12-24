@@ -270,7 +270,7 @@ def run_parcel(base: str, ref: dict[str, Any], timeout: float) -> list[Check]:
     if screening is None:
         return [Check(cad, "З0", NO_DATA, f"скрининг не ответил ({error})")]
     if ref["region"] == "mo":
-        mo, error = _call(base, "/mo/calculate", {"query": cad}, timeout)
+        mo, error = _call(base, "/mo/calculate", {"query": cad, "scenario_contract": 2}, timeout)
         if mo is None:
             return [Check(cad, "Т0", NO_DATA, f"расчёт МО не ответил ({error})")]
         said = (mo.get("warnings") or []) + ((mo.get("vri") or {}).get("warnings") or [])

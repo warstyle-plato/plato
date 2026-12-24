@@ -899,11 +899,13 @@ def _cumulative_money(physical: list[dict], warnings: list[str],
 
 def _qualify(snapshot: dict, cut: str) -> tuple[list[dict], list[dict], list[dict], dict]:
     """One archive's contracts and header notes, each tagged with its own archive."""
-    archive_day, identifier = snapshot.get("taken_at"), snapshot.get("snapshot_id")
+    archive_day, identifier = snapshot.get("fact_date") or snapshot.get("taken_at"), snapshot.get("snapshot_id")
     owners: dict[int, dict] = {}
     primary, unresolved = [], []
     for original in snapshot.get("ledgers") or []:
-        ledger = dict(original, kind="ledger", source_date=archive_day, archive_snapshot_id=identifier)
+        from developaid_monitor_ledgers import statement_fact_date
+        fact_day = statement_fact_date(snapshot, original)
+        ledger = dict(original, kind="ledger", source_date=fact_day, archive_snapshot_id=identifier)
         missing = [label for field, label in (("customer", "заказчик"), ("contractor", "контрагент"),
                    ("contract", "номер договора"), ("contract_date", "действительная дата договора"))
                    if not (_date(ledger.get(field)) if field == "contract_date" else str(ledger.get(field) or "").strip())]
@@ -917,7 +919,7 @@ def _qualify(snapshot: dict, cut: str) -> tuple[list[dict], list[dict], list[dic
                 "identity_warnings": ledger.get("identity_warnings") or [],
                 "party_evidence": ledger.get("party_evidence") or {},
                 "date_confirmation": ledger.get("date_confirmation"),
-                "snapshot_id": identifier, "source_date": archive_day, "file_sha256": ledger.get("file_sha256"),
+                "snapshot_id": identifier, "source_date": fact_day, "file_sha256": ledger.get("file_sha256"),
                 "reason": "В шапке не подтверждены: " + ", ".join(missing) + ". Источник не потерян и не объединён по догадке."})
             if missing == ["действительная дата договора"]:
                 # Known contractor + number are enough to display the source
@@ -1030,7 +1032,7 @@ def _composition(project: str, cut: str, cache: dict | None = None, *, _verified
                     unresolved.append({"source": _source(item.get("source"), "Накопительная ведомость работ"),
                         "contractor": item.get("contractor") or "", "contract": item.get("contract") or "",
                         "contract_date": _date(item.get("contract_date")),
-                        "snapshot_id": archive.get("snapshot_id"), "source_date": day,
+                        "snapshot_id": archive.get("snapshot_id"), "source_date": item.get("source_date") or day,
                         'file_sha256': item.get('file_sha256'),
                         'date_evidence': _date_evidence(archive, item),
                         'identity_warnings': item.get('identity_warnings') or [],
@@ -1074,7 +1076,10 @@ def _composition(project: str, cut: str, cache: dict | None = None, *, _verified
         if len(matches) == 1:
             newest_ids.update(matches)
     snapshot = archives[0] if archives else None
-    return {"snapshot": snapshot, "source_date": (snapshot or {}).get("taken_at"),
+    dates = sorted(set(((snapshot or {}).get('fact_dates') or {}).values()))
+    latest_fact = dates[-1] if dates else (snapshot or {}).get("fact_date") or (snapshot or {}).get("taken_at")
+    return {"snapshot": snapshot, "source_date": latest_fact,
+            "source_date_range": [dates[0], dates[-1]] if len(dates) > 1 else None,
             "by_snapshot": {archive.get("snapshot_id"): archive for archive in archives},
             "primary": primary, "summaries": summaries, "unresolved": unresolved,
             "carried": carried, "warnings": warnings, "reduced_sheets": {}, 'newest_ids': newest_ids}
@@ -1448,14 +1453,16 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                 row['source_selection'] = detail_history['source_selection']
         if snapshot and row_snapshot.get("snapshot_id") != snapshot.get("snapshot_id"):
             # Not a source warning: the figures are complete for their own date.
+            row_day = row.get('source_date') or row_snapshot.get('fact_date') or row_snapshot.get('taken_at')
+            admission = snapshot.get('taken_at')
             row["carried_from_archive"] = {"snapshot_id": row_snapshot.get("snapshot_id"),
-                "taken_at": row_snapshot.get("taken_at"), "newest_taken_at": archive_day,
-                "text": (f"Подробные КС на {_ru_date(row_snapshot.get('taken_at'))}. "
+                "taken_at": row_day, "newest_taken_at": admission,
+                "text": (f"Подробные КС на {_ru_date(row_day)}. "
                          f"Сводная обновлена на {_ru_date(row.get('summary_source_date'))}; прежние ведомости сохранены."
-                         if row.get('summary_source_date') and row['summary_source_date'] > str(row_snapshot.get('taken_at') or '')
+                         if row.get('summary_source_date') and row['summary_source_date'] > str(row_day or '')
                          else ("Сводная по закрытию" if summary_only else "Накопительная КС-6а")
-                              + f" на {_ru_date(row_snapshot.get('taken_at'))}. "
-                              + f"Загрузка КС от {_ru_date(archive_day)} не обновила эти данные.")}
+                              + f" на {_ru_date(row_day)}. "
+                              + f"Загрузка КС от {_ru_date(admission)} не обновила эти данные.")}
         if deadline_documents and deadline_documents['history']:
             row['deadline_documents'] = deadline_documents
         if amount_documents and amount_documents['history']:
@@ -1522,6 +1529,9 @@ def _build_raw(project: str, cut: str = "", *, include_history: bool = True,
                            "по точному номеру и имеющимся реквизитам полного реестра проекта; "
                            "отсутствующая дата договора не мешает однозначной привязке. "
                            "Распределение L/M/N показано отдельно и не является второй банковской оплатой.")}
+    if composition.get('source_date_range'):
+        result['source_date_range'] = composition['source_date_range']
+        result['snapshots']['cumulative_admission'] = snapshot.get('taken_at')
     if any(item.get('document_form') == 'closing_summary' for item in summary_sources):
         result['counts']['contracts_from_documents'] = len(rows)
         result['counts']['contracts_from_closing_summary_only'] = sum(row['source_kind'] == 'closing_summary' for row in rows)

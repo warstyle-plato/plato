@@ -157,14 +157,20 @@ def test_prior_finite_monitor_set_does_not_accept_new_main_css_after_hash_rebind
     delta = record["main_integration"]
     previous, added = set(delta["previous_ids"]), set(delta["added_ids"])
     assert len(previous) == 115 and len(added) == 8 and not previous & added
-    assert previous | added == set(record["ids"])
+    compact = record["gpr_compact_integration"]
+    retired, replacement = compact["retired_id"], compact["replacement_id"]
+    assert retired in previous and replacement not in previous | added
+    assert (previous | added) - {retired} | {replacement} == set(record["ids"])
+    assert retired not in BINDINGS and BINDINGS[replacement] == "technical"
+    line = raw.decode().splitlines()[compact["line"]-1]
+    assert line.startswith(compact["inserted_text"])
     lines = raw.decode().splitlines()
     assert len(delta["added_source_lines"]) == 9
     assert all(lines[item["line"] - 1] == item["text"]
                for item in delta["added_source_lines"])
     # The current source/AST/CSS hashes alone cannot silently expand the
     # previously reviewed115-ID set. The eight additions require explicit IDs.
-    record["ids"] = delta["previous_ids"]
+    record["ids"] = sorted(previous - {retired} | {replacement})
     record["candidates"] = len(previous)
     with pytest.raises(AssertionError):
         _validate(path, raw, record, BINDINGS)

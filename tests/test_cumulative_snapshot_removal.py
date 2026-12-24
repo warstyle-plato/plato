@@ -1,7 +1,6 @@
 """Reversible removal selects active immutable sources, never deletes evidence."""
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import hashlib
 import json
@@ -142,24 +141,41 @@ def test_removed_source_does_not_reappear_as_an_orphan_in_project_audit(sources,
     assert seen==[old['snapshot_id']]
 
 
-def test_removed_confirmation_is_not_rebound_to_identical_fallback_indices(sources, monkeypatch):
+def test_removed_confirmation_is_not_rebound_to_identical_fallback_indices(sources):
     import developaid_schedule_gpr_physical as physical
-    _,(old,new)=sources
-    event={'source_sha256':'a'*64,'snapshot_id':new['snapshot_id'],
-           'recorded_at':'2026-01-21T12:00:00+00:00',
-           'configuration':{'tasks':[{'task_id':'1','mode':'quantities','scope_confirmed':True}],
-                            'components':[{'component_id':'part','task_id':'1','item_ids':['0:0']}], 'note':''}}
-    monkeypatch.setattr(physical,'_history',lambda _:[copy.deepcopy(event)])
+    from test_schedule_scope_revoke import ledger, work
+    folder,(old,new)=sources
+    # Use the actual validated legacy revision journal and matching row IDs.
+    # An explicitly removed archive cannot authorize fallback rebinding.
+    for archive in (old,new):
+        archive['ledgers']=[ledger([work('Монтаж','1',year=2025,planned_amount_basis='unspecified',completed_amount_basis='unspecified')],year=2025)]
+        (folder/(archive['snapshot_id']+'.json')).write_text(json.dumps(archive))
+    event={'revision':1,'source_kind':physical.SOURCE_KIND,
+           'source_sha256':'a'*64,'snapshot_id':new['snapshot_id'],
+           'recorded_at':'2026-01-21T12:00:00+00:00','actor':'administrator',
+           'configuration':{'tasks':[{'task_id':'1','mode':'quantities','scope_confirmed':True,'actual_finish':''}],
+                            'components':[{'component_id':'part','task_id':'1','item_ids':['0:0']}], 'note':'Учебное подтверждение'}}
+    history=monitor._project_dir(PROJECT)/'gpr_physical_links'
+    history.mkdir()
+    path=history/'000000000001.json'
+    path.write_text(json.dumps(event))
+    original=path.read_bytes()
+    assert physical._history(PROJECT)==[event]
     change(new['snapshot_id'])
     source={'source_sha256':'a'*64,'tasks':{'1':{'task_id':'1'}},'state':'approved_gpr'}
-    state=physical._state(PROJECT,'2026-02-01',source,ledgers.latest_snapshot(PROJECT))
+    fallback=ledgers.latest_snapshot(PROJECT)
+    assert fallback['snapshot_id']==old['snapshot_id']
+    assert physical.quantities._items(fallback)['0:0']['position']=='1'
+    state=physical._state(PROJECT,'2026-02-01',source,fallback)
     assert state['source_changed'] and not state['binding_projected']
     assert state['configuration']['components']==[]
     assert state['binding_confirmed_snapshot_id'] is None
+    assert state['revision']==1 and path.read_bytes()==original
     # Restoration makes the saved exact-source decision usable again.
     change(new['snapshot_id'],restore=True)
     state=physical._state(PROJECT,'2026-02-01',source,ledgers.latest_snapshot(PROJECT))
     assert not state['source_changed'] and state['configuration']==event['configuration']
+    assert state['revision']==1 and path.read_bytes()==original
 
 
 def _finish(store, owner, profile, response):

@@ -3,38 +3,38 @@
   "scope": "Six static print declaration carriers only; no business/conditional/HTML exemption",
   "source": {
     "path": "developaid_management_report.py",
-    "sha256": "123b482c8cee25b4044c00d4810db17754f95eddcbdd6918a95af5e1a76c658e",
-    "git_blob": "910c280be5d4747092412936953deb8478aad343"
+    "sha256": "3d9b6253aaed14381323e4dc27c9a0a4c9fd701a2990adb18e0fcb5562db63b9",
+    "git_blob": "480b3ada4d2592ae045ffc1cc1acd984c1562b18"
   },
   "context": {
     "owner": "_tiles_html",
     "owner_kind": "FunctionDef",
     "owner_lines": [
-      4863,
-      4888
+      4879,
+      4907
     ],
     "literal_lines": [
-      4867,
-      4879
+      4883,
+      4895
     ],
     "style_marker_lines": [
-      4867,
-      4878
+      4883,
+      4894
     ],
-    "literal_sha256": "b9ee4c271ba834e74ac7495b743e39b2fe27fb49d8c1d7df0e8a84e4bfdba3b7",
-    "style_sha256": "7c1d781f27b691201238762f3cae02c5f1232ef1b2904909ca6bb336c2a1c540",
+    "literal_sha256": "3a9a81587a4357438a7234657983efe1c892d49f4da98f7faa25f2e2aec640fa",
+    "style_sha256": "9ff999d8db63f88b2709140add19d9c750736aeac5f01ae4506c826c65b552c8",
     "static_unconditional_prefix_only": true
   },
   "consumer": {
     "owner": "render_html",
-    "line": 5320,
+    "line": 5339,
     "call": "_tiles_html(cover, tiles_footnote(report))",
     "ast_sha256": "f99522fbddcba7e008411dd9f1d16ee21b12b4a6e18cc680abbbf57b99fc6818"
   },
   "sites": [
     {
       "id": "developaid_management_report.py:ca1a1ff9fe22cdac7cbd:1",
-      "line": 4868,
+      "line": 4884,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": "ol.toc{columns:4;column-gap:12px;margin-bottom:6px}",
@@ -81,7 +81,7 @@
     },
     {
       "id": "developaid_management_report.py:d83a6c7309f42f35043e:1",
-      "line": 4869,
+      "line": 4885,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": ".tiles{gap:4px;margin-top:6px}.tile{padding:3px 5px}",
@@ -138,7 +138,7 @@
     },
     {
       "id": "developaid_management_report.py:f04022efe3cf5528b351:1",
-      "line": 4870,
+      "line": 4886,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": ".tile .v{margin:0;line-height:1.1}.tile .n{line-height:1.2}",
@@ -190,7 +190,7 @@
     },
     {
       "id": "developaid_management_report.py:32e0b067e974affb3e12:1",
-      "line": 4871,
+      "line": 4887,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": ".tile .k{line-height:1.2;text-transform:none;letter-spacing:0}",
@@ -237,7 +237,7 @@
     },
     {
       "id": "developaid_management_report.py:31d5381fe66b978d8988:1",
-      "line": 4876,
+      "line": 4892,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": "table.readiness-corpus-table,table.credit-due,.report-sales>table{table-layout:fixed;width:100%;max-width:100%}",
@@ -284,7 +284,7 @@
     },
     {
       "id": "developaid_management_report.py:96ea6f2f6d3355ea5ae8:1",
-      "line": 4877,
+      "line": 4893,
       "owner": "_tiles_html",
       "kind": "technical",
       "text": "table.readiness-corpus-table :is(th,td),table.credit-due :is(th,td),.report-sales>table :is(th,td){white-space:normal;overflow-wrap:anywhere;min-width:0}",
@@ -334,20 +334,20 @@
     {
       "line": 4859,
       "id": "developaid_management_report.py:e90d6fc01e40e02b2996:1",
-      "reason": "Python return and <style>/@media wrapper, not a pure declaration carrier."
+      "reason": "Python return and <style>/@media wrapper, not a pure declaration carrier. Исторический локатор до #1338; новой классификации нет."
     },
     {
-      "line": 4864,
+      "line": 4888,
       "id": "developaid_management_report.py:59f501026f2f0fed4f8c:1",
       "reason": "Domain-coded gpr_readiness data-group selector excluded conservatively from this minimal pure-visual scope."
     },
     {
-      "line": 4865,
+      "line": 4889,
       "id": "developaid_management_report.py:b9d4952620f684b7ec33:1",
       "reason": "credit_due and :not(.missing) business/availability-state selector excluded."
     },
     {
-      "line": 4866,
+      "line": 4890,
       "id": "developaid_management_report.py:e8dd311099b16646bad7:1",
       "reason": ":has / :not(.missing) combines credit_due/monthly_budget state; excluded."
     },
@@ -357,14 +357,19 @@
       "reason": "Line begins #; stock scanner skips it. No ID proposed and no scanner change suggested."
     },
     {
-      "line": 4870,
+      "line": 4894,
       "id": "developaid_management_report.py:fa5e7e0c82bbedddb75b:1",
       "reason": "Closing style/Python string delimiter, not a CSS declaration."
     },
     {
-      "line": 4871,
+      "line": 4895,
       "id": "developaid_management_report.py:555d919da40fc0ca7405:1",
       "reason": "Following HTML outside the actual style interval; excluded even though Python merges adjacent string literals."
+    },
+    {
+      "line": 4883,
+      "id": "developaid_management_report.py:cd5812b7b84f01a7b51b:1",
+      "reason": "New #1338 static screen explanation and print wrapper combined into one carrier; excluded from six-line review."
     }
   ],
   "counts": {

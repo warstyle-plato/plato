@@ -116,10 +116,6 @@ PAGE += r"""</head>
             <button class="btn" onclick="lookupLand()">Только данные об участке</button>
             <span style="font-size:11px;color:#777">Покажем адрес, площадь, категорию земли, разрешённое использование и кадастровую стоимость — без расчёта ТЭП.</span>
           </div>
-          <label>Москва · дата обращения для k1 ВРИ
-            <input type="date" id="vriApplicationDate" min="2026-07-30" oninput="invalidateVriDatePreview()">
-            <small>Без даты — сценарий на сегодня. Дата меняет только k1.</small>
-          </label>
           <div id="cadastralStatus" class="import-status">Наружу мы отправляем только адрес или кадастровый номер. Ваши цифры и расчёт никуда не уходят.</div>
           <div id="landPreview" class="cadastral-preview" style="display:none">
             <div id="landSummary" class="import-summary"></div>
@@ -360,6 +356,16 @@ PAGE += r"""</head>
           <small>Влияет на размер БРИДЖа, потребность в ПФ и стоимость денег</small>
         </div>
         <div class="note" id="vriObligationNote"><b>Дата обязательства по умолчанию — экспертно за месяц до РнС.</b> На этапе инвестиционного анализа точная дата соглашения обычно неизвестна; после появления утверждённых документов и графика её необходимо заменить на фактическую. Платежи до открытия ПФ несёт БРИДЖ или собственный капитал, после — ПФ, и только если ВРИ включена в банковский бюджет. Проценты по рассрочке считаются отдельно от процентов по кредитам.</div>
+        <div class="field" id="vriApplicationDateBox" style="display:none;max-width:440px;margin:12px 0">
+          <div class="hint" id="vriApplicationDateStatus" role="status"></div>
+          <details id="vriApplicationDateDetails">
+            <summary>Ранее поданное обращение (при наличии)</summary>
+            <label for="vriApplicationDate">Москва · дата обращения для k1 ВРИ</label>
+            <input type="date" id="vriApplicationDate" min="2026-07-30" oninput="invalidateVriDatePreview()">
+            <small class="hint">Без даты — сценарий на сегодня. Дата меняет только k1, не дату обязательства или график оплаты. Укажите дату фактического обращения, если оно уже подано. Сохранённая будущая дата остаётся лишь сценарием.</small>
+          </details>
+          <button type="button" class="btn" id="vriApplicationRefresh" style="display:none" onclick="openTab('inputs');document.getElementById('cadastralNumbers')?.scrollIntoView({block:'center'})">Перейти к получению ТЭП</button>
+        </div>
         <div id="vriInputGroups"></div>
       </div>
       <!-- Льготы по плате за ВРИ, посчитанные по проекту: за создание МПТ
