@@ -2819,6 +2819,14 @@ def _work_schedule_summary(view: dict[str, Any]) -> str | None:
             return 'Срок. '+summary['forecast_text'] if summary else 'Срок. Оценка окончания работ не определена.'
         return None
     summary = executive_summary(summary)
+    if summary.get('executive_weighted'):
+        from developaid_schedule_visual import date_text
+        q = (view.get('dashboard') or {}).get('schedule', {}).get('qualified_rnv') or {}
+        rnv = q.get('forecast') if q.get('state') == 'complete' else None
+        return ('Срок. Взвешенный прогноз СМР (условный): '+date_text(summary['finish'])+'. '
+                +summary['forecast_short']+' Поздний риск отдельных работ: '
+                +(date_text(summary['tail_finish']) if summary.get('tail_finish') else 'нет даты')
+                +'. Прогноз РНВ: '+(date_text(rnv) if monitor._day(rnv) else 'не определён')+'.')
     return 'Срок. ' + ' '.join(filter(None, [summary['forecast_text'], summary['scope_text'],
         summary['as_of_text'], summary['plan_text'],
         summary['delta_text'] if summary.get('delta_days') is not None else '']))
