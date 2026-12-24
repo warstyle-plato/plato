@@ -872,9 +872,13 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
     headline_date = date_text(executive['finish']) if weighted else finish_text
     out = [_COMPACT_STYLE, '<div class="report-gpr-compact">', '<section data-gpr-block="forecast"'+project_attr+'><h3>'+esc(headline)+'</h3><strong class="rg-project-date">'+esc(headline_date)+'</strong>']
     if model.get('work_forecast'):
+        if weighted:
+            out.append('<p>'+esc(executive['forecast_short'])+'</p><details class="gpr-method"><summary>Расчёт и ограничения</summary>')
         out.append('<p>'+esc(executive['forecast_text'])+'</p><p>'+esc(summary['scope_text']+' '+summary['as_of_text'])+'</p>')
         if summary.get('plan_finish'):
             out.append('<p>'+esc(summary['plan_text']+(' '+summary['delta_text'] if summary.get('delta_days') is not None else ''))+'</p>')
+        if weighted:
+            out.append('</details>')
     elif finish:
         count_text = lambda value: str(value) if type(value) is int and value >= 0 else 'неизвестно'
         out.append('<p>Условная оценка при плановом темпе. Сроки учтены для '+count_text(model['covered'])+' из '+count_text(model['total'])+' работ. Это не прогноз разрешения на ввод.</p>')
@@ -888,7 +892,7 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
     if summary.get('progress') is None and readiness_reason:
         out.append('<p class="rg-gap">'+esc(str(readiness_reason)[:240])+'</p>')
     if stalled_risk:
-        out.append('<p class="rg-stalled">По всему текущему ГПР: '+esc(stalled_risk)+'</p>')
+        out.append('<details class="gpr-method"><summary>Работы без прогноза и данные о темпе</summary><p class="rg-stalled">По всему текущему ГПР: '+esc(stalled_risk)+'</p></details>')
     if model['owner_plan']:
         out.append('<p class="rg-owner-plan">План РНВ владельца: '+esc(date_text(model['owner_plan']))+'.</p>')
     out.append('<p><a href="/monitor#tab=monitor">Подробные работы и источники — в Мониторе</a>.</p></section>')
