@@ -135,13 +135,22 @@ def test_native_print_contains_the_gantt_and_every_original_row(monkeypatch):
     serve(monkeypatch, view)
     with browser_page(1440) as (page, _, errors):
         show(page, view)
+        analysis = page.locator('#gprAutomaticAnalysis details')
+        expect(analysis).to_be_visible()
+        assert analysis.get_attribute('open') is None
         page.evaluate('beginGprPrint()')
         page.emulate_media(media='print')
+        expect(analysis).to_have_attribute('open', '')
+        expect(analysis.locator('.gpr-analysis-paragraph').first).to_be_visible()
         expect(page.locator('#gprAutomaticAnalysis')).to_be_visible()
         expect(page.locator('#gantt')).to_be_visible()
         assert page.locator('#gantt .g-row[data-work-id]:visible').count() == 73
         pdf = page.pdf(format='A4', landscape=True, print_background=True, prefer_css_page_size=True)
         text = '\n'.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(pdf)).pages)
-        assert 'Платон: пояснение' in text and 'Условное окончание' in text
+        assert 'Платон: подробности расчёта и рисков' in text and 'Условное окончание' in text
+        for paragraph in view['schedule']['work_forecast']['project']['forecast']['display']['paragraphs']:
+            assert ' '.join(paragraph.split()) in ' '.join(text.split())
+        page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+        assert analysis.get_attribute('open') is None
         assert 'Работа вне выбранного состава' in text and 'Учебная работа без начала' in text
         assert not errors
