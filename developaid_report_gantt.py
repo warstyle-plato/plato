@@ -863,7 +863,9 @@ def _weighted_corpus_dates(executive, groups):
     """
     from developaid_gpr_work_forecast import _day
     weighted = executive.get('weighted_construction_forecast') or {}
-    candidates = weighted.get('groups') or []
+    candidates = weighted.get('groups', [])
+    if not isinstance(candidates, list):
+        return {}, True
     aliases = {}
     for i, group in enumerate(groups):
         for obj in group.get('objects') or []:

@@ -451,8 +451,10 @@ def executive_summary(summary):
     """
     out = dict(summary or {})
     w = out.get('weighted_construction_forecast') or {}
+    raw_groups = w.get('groups', [])
     if (w.get('cut') != out.get('cut') or w.get('source_sha256') != out.get('source_sha256')
-            or w.get('profile_revision') != out.get('profile_revision') or not _day(w.get('finish'))):
+            or w.get('profile_revision') != out.get('profile_revision') or not _day(w.get('finish'))
+            or not isinstance(raw_groups, list) or any(not isinstance(g, dict) for g in raw_groups)):
         return out
     from developaid_schedule_visual import date_text
     def pct(number):

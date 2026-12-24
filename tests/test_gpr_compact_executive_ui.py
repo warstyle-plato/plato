@@ -95,3 +95,17 @@ w.groups[0].finish='2028-04-22';roots.push({key:'ambiguous',children:[{level:'ta
 """
     result = subprocess.run(['node','-'],input=helper+harness,text=True,capture_output=True)
     assert result.returncode==0,result.stderr
+
+
+def test_malformed_weighted_group_list_fails_closed():
+    from developaid_gpr_work_forecast import executive_summary
+    for bad in (12, [None], {'object': 'Корпус 1'}):
+        v = fixture()
+        w = v['gantt']['readiness']['weighted_construction_forecast']
+        w['groups'] = bad
+        model = report._report_gpr_compact(v)
+        raw = model['summary']
+        result = executive_summary(raw)
+        assert not result.get('executive_weighted')
+        assert result['finish'] == '2029-05-17'
+        assert 'Гант по корпусам' in report._gantt_html(v)
