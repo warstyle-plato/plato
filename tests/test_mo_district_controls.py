@@ -47,7 +47,13 @@ def test_real_district_and_replay(alekseevo, tmp_path):
     for district in (NAME, "Городской округ Павловский Посад", "г.о. Павлово-Посадский", ""):
         after = alekseevo(district=district)["vri"]
         assert after["kd"] == .01 and after["market_price_rub_per_sqm"] == 117028
-        assert after["payment_used_rub"] == 3510804.89
+        # An arithmetic result is still available for the dated table check;
+        # the source has no permitted-use evidence, so #1327 must not turn it
+        # into a legal obligation or an automatically admitted CAPEX amount.
+        assert after["scenario"]["payment_used_rub"] == 3510804.89
+        assert after["payment_used_rub"] is None
+        assert after["event"]["payable_rub"] is None
+        assert after["event"]["model_amount_mln"] is None
         assert after["table_versions"] == dict(kd="mo-1745-vri-kd", ksr="mo-114r-market-price",
             as_of="2026-12-20", scenario_date=False, official=False)
     assert saved.read_bytes() == snapshot
