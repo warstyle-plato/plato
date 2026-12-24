@@ -4,17 +4,17 @@ from auction_search.models import AuctionLot, AuctionSource, LotKind, SourceKind
 
 
 def test_unique_live_saved_lots_and_concrete_reasons():
-    known = {'a': {'lots': [{'url': 'u1', 'deadline': '30.11.2099 15:00'},
-                           {'url': 'old', 'deadline': '01.01.20 15:00'}]},
-             'b': {'lots': [{'url': 'u1', 'deadline': '30.11.2099 15:00'}]},
-             'c': {'lots': [{'url': 'u2', 'deadline': '30.11.2099 15:00'}]},
-             'd': {'lots': [{'url': 'u3', 'deadline': '30.11.2099 15:00'}]}}
+    known = {'a': {'lots': [{'url': 'https://example.test/u1', 'deadline': '30.11.2099 15:00'},
+                           {'url': 'https://example.test/old', 'deadline': '01.01.20 15:00'}]},
+             'b': {'lots': [{'url': 'https://example.test/u1', 'deadline': '30.11.2099 15:00'}]},
+             'c': {'lots': [{'url': 'https://example.test/u2', 'deadline': '30.11.2099 15:00'}]},
+             'd': {'lots': [{'url': 'https://example.test/u3', 'deadline': '30.11.2099 15:00'}]}}
     expected = expected_lots(known)
     assert len(expected) == 3
     assert expected[0]['slugs'] == ['a', 'b']
-    result = reconcile(expected, [{'source': {'lot_url': 'u1'}, 'main_selection': True}],
-                       {'u2': {'state': 'excluded', 'reason': 'статус «Отменен»'},
-                        'u3': {'state': 'unread', 'reason': 'HTTP 429'}})
+    result = reconcile(expected, [{'source': {'lot_url': 'https://example.test/u1'}, 'main_selection': True}],
+                       {'https://example.test/u2': {'state': 'excluded', 'reason': 'статус «Отменен»'},
+                        'https://example.test/u3': {'state': 'unread', 'reason': 'HTTP 429'}})
     assert result['included'] == 1
     assert [r['state'] for r in result['rows']] == ['included', 'excluded', 'unread']
     assert [r['reason'] for r in result['rows']][1:] == ['статус «Отменен»', 'HTTP 429']

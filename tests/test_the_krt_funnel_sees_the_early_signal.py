@@ -43,7 +43,7 @@ def stage(site: dict, *, lots=None, press=None, intent=None, mark=None, order=No
     """
     slug = site.get("slug", "x")
     prelude = (
-        f"const state={{krtTenders:{json.dumps({slug: lots or []})},"
+        f"const state={{krtTendersAuthoritative:true,krtTenders:{json.dumps({slug: lots or []})},"
         f"krtPress:{json.dumps({slug: press} if press else {})},"
         f"krtRank:{{}},krtTenderLinks:{json.dumps(mark or {})},"
         f"krtOrderBySite:{json.dumps(order or {})},"
@@ -80,16 +80,24 @@ def test_the_catalogue_status_about_tenders_counts_too() -> None:
     assert got["key"] == "upcoming"
 
 
+def verified(**kwargs):
+    return {"title": "лот", "verification_state":"verified", "last_verified_at":time.time(), **kwargs}
+
+
+def future_deadline():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time()+10*86400))
+
+
 def test_a_published_lot_moves_the_site_further() -> None:
-    got = stage({"slug": "d", "status": "Планируемый"}, lots=[{"title": "лот"}])
+    got = stage({"slug": "d", "status": "Планируемый"}, lots=[verified()])
     assert got["key"] == "auction"
 
 
 def test_an_open_application_window_is_bidding() -> None:
     got = stage({"slug": "e", "status": "Планируемый"},
-                lots=[{"title": "лот", "deadline": "2026-09-30"}])
+                lots=[verified(deadline=future_deadline(), deadline_iso=future_deadline())])
     assert got["key"] == "bidding"
-    assert "2026-09-30" in got["why"][0]
+    assert "заявки до" in got["why"][0]
 
 
 def test_a_passed_deadline_is_not_bidding() -> None:
@@ -106,8 +114,8 @@ def test_a_passed_deadline_is_not_bidding() -> None:
     отдельный открытый вопрос: «срока не поняли» пока значит «живой».
     """
     got = stage({"slug": "past", "status": "Планируемый"},
-                lots=[{"title": "лот", "deadline": "01.08.26 15:00",
-                       "deadline_iso": "2026-08-01T15:00:00+03:00"}])
+                lots=[verified(deadline="01.08.26 15:00",
+                               deadline_iso="2026-08-01T15:00:00+03:00")])
     assert got["key"] == "auction", "прошедший срок объявлен идущими торгами"
     assert any("закончился" in line for line in got["why"]), got["why"]
     assert any("01.08.26" in line for line in got["why"]), "срок не назван"
@@ -118,7 +126,7 @@ def test_an_open_deadline_with_a_moment_is_still_bidding() -> None:
     ahead = time.strftime("%Y-%m-%dT%H:%M:%S+03:00",
                           time.gmtime(time.time() + 10 * 86400))
     got = stage({"slug": "live", "status": "Планируемый"},
-                lots=[{"title": "лот", "deadline": "заявки до", "deadline_iso": ahead}])
+                lots=[verified(deadline=ahead, deadline_iso=ahead)])
     assert got["key"] == "bidding"
 
 
@@ -210,7 +218,7 @@ def test_a_live_lot_beats_an_operator_from_the_press() -> None:
     а противоречие названо в основании шага.
     """
     got = stage({"slug": "g", "status": "Планируемый"},
-                lots=[{"title": "лот", "deadline": "2026-09-21"}],
+                lots=[verified(deadline=future_deadline(), deadline_iso=future_deadline())],
                 intent={"decision_read": True, "taken": True,
                         "operator": ["публикация: оператор Х"], "operator_name": "Х",
                         "city_needs": []})
@@ -218,7 +226,7 @@ def test_a_live_lot_beats_an_operator_from_the_press() -> None:
     assert any("торги сильнее" in line for line in got["why"])
     # Слово города «В реализации» лот не отменяет: противоречие названо.
     still = stage({"slug": "h", "status": "В реализации"},
-                  lots=[{"title": "лот", "deadline": "2026-09-21"}])
+                  lots=[verified(deadline=future_deadline(), deadline_iso=future_deadline())])
     assert still["key"] == "taken"
     assert any("противоречат" in line for line in still["why"])
 
@@ -243,3 +251,11 @@ def test_a_draft_decision_can_be_chosen_by_status() -> None:
     assert "if(x.status_kind)return x.status_kind;" in page
     # Прочерк на месте статуса читался как пробел в данных, а это ответ.
     assert "kind==='draft'?'Проект решения'" in page
+
+def test_legacy_or_stale_lot_cannot_claim_current_bidding():
+    future = future_deadline()
+    bare = {"title":"лот","deadline":future,"deadline_iso":future}
+    assert stage({"slug":"legacy","status":"Планируемый"}, lots=[bare])["key"] == "unknown"
+    saved = {**bare,"verification_state":"stale","last_verified_at":time.time()-30*86400}
+    got = stage({"slug":"saved","status":"Планируемый"}, lots=[saved])
+    assert got["key"] == "auction" and "не подтверждена" in got["why"][0]

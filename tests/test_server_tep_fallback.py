@@ -72,7 +72,7 @@ def test_the_page_goes_server_side_in_telegram_and_on_failure():
     # Признак телеграма — параметры, которыми бот открыл окно. Проверка по
     # initData была всегда ложной: SDK Telegram на странице не подключён.
     assert "initData" not in body
-    assert "await obtainServerTep(cadastralAnalysis,status,runId)" in body, \
+    assert "await obtainServerTep(cadastralAnalysis,status,runId,owner)" in body, \
         "падение автоматизации должно докатываться серверными формулами"
     assert "function obtainServerTep" in core.PAGE
     assert "/cadastral/tep-server" in core.PAGE
@@ -207,10 +207,10 @@ def test_the_telegram_flow_only_uses_this_runs_result():
 
 def test_every_run_is_tokenized_and_double_clicks_are_ignored():
     assert "let tepRunSequence=0" in core.PAGE
-    assert "const runId=++tepRunSequence" in core.PAGE
+    assert "tepRunOwner(++tepRunSequence)" in core.PAGE
     flow = re.search(r"async function obtainCadastralTep\(.*?\n\}", core.PAGE, re.S).group(0)
     assert "if(button.disabled)return null" in flow, "повторный клик не должен запускать второй запрос"
-    assert flow.count("runId!==tepRunSequence") >= 2, \
+    assert flow.count("!tepRunCurrent(owner)") >= 2, \
         "ответы устаревших запусков обязаны отбрасываться"
     assert "finally" in flow
 

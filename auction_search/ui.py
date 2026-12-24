@@ -746,7 +746,7 @@ function lotRange(min,max,fmt){
  if(min===null||min===undefined)return '—';
  return min===max?fmt(min):fmt(min)+' … '+fmt(max);
 }
-function lotPriceBasis(l){return (l.verification_state==='stale'?'Ранее: ':'')+(l.current_price_rub!=null?'текущая по источнику':l.start_price_rub!=null?'начальная (текущая не подтверждена)':'не указана')}
+function lotPriceBasis(l){const b=l.price_basis||(l.current_price_rub!=null?'current_price_rub':l.start_price_rub!=null?'start_price_rub':'unspecified');return (l.verification_state==='stale'?'Ранее: ':'')+(b==='current_price_rub'?'текущая по источнику':b==='start_price_rub'?'начальная (текущая не подтверждена)':l.current_price_rub!=null||l.start_price_rub!=null?'вид цены не подтверждён':'не указана')}
 function lotRowHtml(l){
  const sc=lotScore(l);
  const parse=lotAnalysis(l);
@@ -1691,9 +1691,11 @@ function krtStage(x){
   // Лот есть, а живого приёма заявок нет: это «торги были», а не «идут».
   // Срок называется — без него строка неотличима от лота без срока вовсе.
   const past=lots.find(v=>v.verification_state==='verified'&&v.last_verified_at&&Date.parse(v.deadline_iso||'')<Date.now());
+  const verified=lots.some(v=>v.verification_state==='verified'&&v.last_verified_at);
+  const known=lots.some(v=>['verified','stale'].includes(v.verification_state)&&v.last_verified_at);
   why.push(past?('лот на торгах опубликован, приём заявок закончился '+past.deadline)
-    :'ранее найдена связка, актуальность торгов не подтверждена');
-  return {key:'auction',why};
+    :verified?'лот опубликован, срок подачи заявок не подтверждён':'ранее найдена связка, актуальность торгов не подтверждена');
+  if(known)return {key:'auction',why};
  }
  const auto=krtCityOrder(x);
  if(auto){
@@ -1722,7 +1724,7 @@ function krtStage(x){
   why.push('ранний сигнал '+(x.signal_date||'без даты')+' · '+(x.source_label||'предварительный источник'));
   return {key:'early',why};
  }
- return {key:'unknown',why:['ни решения, ни лота не прочитано — это «не знаем», а не «ничего нет»']};
+ return {key:'unknown',why:why.length?why:['ни решения, ни лота не прочитано — это «не знаем», а не «ничего нет»']};
 }
 // Де-юре площадка остаётся «Планируемой» — это слово города, и трогать его
 // нельзя (владелец, 01.09.2026: «планируемой площадка де-юре остаётся, но по
@@ -1847,7 +1849,9 @@ function krtStatusCell(x){
 }
 function krtStageCell(x){
  const stage=krtStage(x), meta=KRT_STAGES.find(s=>s.key===stage.key)||KRT_STAGES[5];
- return `<span class="tag ${meta.tone}" title="${esc(stage.why.join('; '))}">${esc(meta.name)}</span>`;
+ const announced=krtAnnouncedEntryPriceText(x);
+ return `<span class="tag ${meta.tone}" title="${esc(stage.why.join('; '))}">${esc(meta.name)}</span>`
+   +(announced?' <div class="source">'+esc(announced)+'</div>':'');
 }
 function krtIntent(x){
  const rank=state.krtRank[x.slug]||{};
@@ -3125,8 +3129,16 @@ function krtSiteMap(subject,areaHa){
 // 994 млн — при том что заявки идут на 2 404 млн (владелец, 04.09.2026: «по
 // цене чушь полная, при торгах с 2,4 лимит стоит 1»). Числа верны оба, неверно
 // было молчание между ними.
+function krtAnnouncedEntryPriceText(x){
+ const order=krtCityOrder(x);
+ const price=order&&Number(order.start_price_rub);
+ if(!Number.isFinite(price)||price<=0)return '';
+ return 'Начальная цена по распоряжению '+krtOrderName(order)
+   +(order.published_at?' от '+krtCityDay(order.published_at):'')
+   +': '+new Intl.NumberFormat('ru-RU').format(price)+' ₽ · историческая цена, не текущая цена торгов';
+}
 function krtAskingPrice(x){
- const now=Date.now(), live=(krtLots(x)||[]).filter(v=>v.verification_state==='verified'&&v.last_verified_at&&Date.parse(v.deadline_iso||'')>=now&&Number(v.price_rub)>0).sort((a,b)=>a.price_rub-b.price_rub)[0];
+ const now=Date.now(), live=(krtLots(x)||[]).filter(v=>v.verification_state==='verified'&&v.last_verified_at&&Date.parse(v.deadline_iso||'')>=now&&v.price_basis==='current_price_rub'&&typeof v.price_rub==='number'&&Number.isFinite(v.price_rub)&&v.price_rub>0).sort((a,b)=>a.price_rub-b.price_rub)[0];
  if(live)
   return {mln:Number(live.price_rub)/1e6, from:'лот на торгах'+(live.source?' · '+live.source:'')};
  // City order is an archival announced price, not a current auction quote.
@@ -4200,9 +4212,11 @@ function krtEntryHead(x){
  const facts=[];
  if(live&&live.deadline)facts.push('заявки до '+esc(live.deadline));
  const price=(live&&live.price_rub)||0;
- if(price)facts.push('цена права '+esc(money(price)));
+ if(price)facts.push((live.price_basis==='current_price_rub'?'текущая цена права ':live.price_basis==='start_price_rub'?'начальная цена; текущая не подтверждена: ':'цена без подтверждённого основания: ')+esc(money(price)));
  if(live&&live.source)facts.push(esc(live.source));
  if(!live&&lots.length)facts.push('ранее найден лот, актуальность не подтверждена');
+ const announcedPrice=krtAnnouncedEntryPriceText(x);
+ if(announcedPrice)facts.push(esc(announcedPrice));
  const why=(stage.why||[]).slice(0,2).map(esc).join('; ');
  // Объявленная цена против потолка входа — первый вопрос инвестора после
  // «можно ли войти»: цена, по которой не проходит, закрывает разговор.
@@ -4397,7 +4411,7 @@ function krtTenderBlock(x){
  return '<div class="section"><h3>Лоты на торгах</h3><div class="items">'
   +lots.map(v=>`<div class="item"><b>${esc(v.source||'торги')}${v.deadline?' · заявки до '+esc(v.deadline):''}</b>`
    +`${v.url?`<a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title||v.address||'лот')}</a>`:esc(v.title||'')}`
-   +`${v.verification_state!=='verified'||!v.last_verified_at?'<div class="source warn">Актуальность не подтверждена</div>':''}${v.price_rub?'<div class="source">'+esc((v.verification_state==='verified'?'':'Ранее: ')+fmtMln(Number(v.price_rub)/1e6))+'</div>':''}</div>`).join('')
+   +`${v.verification_state!=='verified'||!v.last_verified_at?'<div class="source warn">Актуальность не подтверждена</div>':''}${v.price_rub?'<div class="source">'+esc((v.verification_state==='verified'?'':'Ранее: ')+(v.price_basis==='current_price_rub'?'текущая цена: ':v.price_basis==='start_price_rub'?'начальная цена: ':'вид цены не подтверждён: ')+fmtMln(Number(v.price_rub)/1e6))+'</div>':''}</div>`).join('')
   +'</div><div class="source">Совпадение по улице и владению или по кадастровому номеру. '
   +'Лот, привязанный неверно, объявил бы площадку проданной, поэтому правило строгое.</div></div>';
 }

@@ -12,8 +12,8 @@ def test_partial_and_out_of_order_keep_links_without_false_refresh(monkeypatch, 
     now = datetime(2098, 1, 1, tzinfo=timezone.utc).timestamp()
     monkeypatch.setattr(module.time, "time", lambda: now)
     reg = KrtRegistry(tmp_path)
-    a = {"url":"https://www.roseltorg.ru/procedure/COM123/1","deadline":"2099-01-01","price_rub":100}
-    b = {"url":"https://www.roseltorg.ru/procedure/COM456/1","deadline":"2099-01-01","price_rub":50}
+    a = {"url":"https://www.roseltorg.ru/procedure/COM123/1","deadline":"2099-01-01","price_rub":100,"price_basis":"current_price_rub"}
+    b = {"url":"https://www.roseltorg.ru/procedure/COM456/1","deadline":"2099-01-01","price_rub":50,"price_basis":"current_price_rub"}
     def scan(at, lots, checks={}):
         reg.remember_tender_lots({"site":lots}, {"at":at,"checks":checks,"all_sources":True})
         return {x["url"]:x for x in reg.tender_lots_known()["site"]["lots"]}

@@ -1237,6 +1237,7 @@ def _mo_territory_balance(social: dict[str, Any], site_area_ha: float, norms: di
 
 class MoCalculateRequest(BaseModel):
     query: str = ""
+    scenario_contract: int = 0
     site_area_ha: float = 0.0
     density_sqm_per_ha: float = _MO_DENSITY_DEFAULT_SQM_PER_HA
     district: str = ""
@@ -1319,6 +1320,18 @@ def normalize_mo_vri_region(inputs: dict) -> dict:
         or (isinstance(applied, dict) and compensation_origin.get("source") != "manual"
             and compensation is not None and recorded_compensation is not None
             and abs(compensation * 1e6 - recorded_compensation) < .005))
+    event = inputs.pop("_mo_vri_event", None)
+    if isinstance(event, dict):
+        # Условная плата МО (исходная или после расчётного уменьшения)
+        # не становится платой другого региона. Только самостоятельный
+        # ручной резерв сохраняет пользовательский ввод.
+        if fee_origin.get("source") != "manual" and (
+                event.get("model_mode") == "scenario"
+                or current == event.get("model_amount_mln")):
+            inputs["land_rights_cost_mln"] = None
+            origins.pop("inputs.land_rights_cost_mln", None)
+        if event.get("model_mode") == "scenario":
+            derived_compensation = True
     if derived_compensation:
         inputs.pop("mo_vri_compensation_mln", None)
         origins.pop("inputs.mo_vri_compensation_mln", None)
@@ -1601,7 +1614,7 @@ def _core_forward_payload(req: BaseModel) -> dict[str, Any]:
 
 def _mo_calculate_remote(query: str, limit: int) -> dict[str, Any]:
     return _core_post(
-        _MO_CALC_API_URL, {"query": query, "limit": int(limit)}, _MO_CALC_TIMEOUT_SECONDS
+        _MO_CALC_API_URL, {"query": query, "limit": int(limit), "scenario_contract": 2}, _MO_CALC_TIMEOUT_SECONDS
     )
 
 
@@ -1615,13 +1628,91 @@ def land_lookup_via_core(query: str, limit: int = 30) -> dict[str, Any]:
     return land_lookup(LandLookupRequest(query=query, limit=limit))
 
 
+def _mo_change_review(query, parcels, restrictions):
+    """Скрининг не доказывает ни подачу заявления, ни отсутствие события."""
+    if not query:
+        return "scenario", "Ручной сценарий без участка. Обязанность смены ВРИ не проверена."
+    if (restrictions or {}).get("ban_whole"):
+        return "blocked", "По скринингу строительство запрещено на всём участке. Проверьте основание запрета."
+    if (restrictions or {}).get("ban"):
+        return "restricted", "Нужно проверить границы запрета и допустимость проекта."
+    if not parcels or not (restrictions or {}).get("checked"):
+        return "unverified", "Сведения ЕГРН или результаты проверки ограничений неполны."
+    if all(vri_already_multistorey([p.get("permitted_use")]) for p in parcels):
+        return "same_code", "В ЕГРН указан код 2.6. Проверьте параметры проекта и необходимость изменения ВРИ."
+    return "unverified", "Для МКД проверьте действующий ВРИ, допустимость проекта и заявление собственника."
+
+
+def _mo_protect_payment(vri, review, parcels):
+    status, reason = review
+    # Ограничения — справочная проверка; экономический сценарий не является
+    # установленным правом строить. Само совпадение 2.6 не означает ни платежа,
+    # ни юридически подтверждённого освобождения.
+    uses = [str(p.get("permitted_use") or "").strip() for p in (parcels or [])]
+    different = bool(uses) and all(uses) and all(not vri_already_multistorey([u]) for u in uses)
+    amount = vri.get("payment_used_mln") if different else None
+    basis = ("Условный сценарий при согласовании смены ВРИ и, если требуется, снятии ограничений. "
+             "Право строительства, срок и стоимость снятия ограничений не установлены.")
+    vri["event"] = {"status": status, "target": "2.6", "reason": reason, "payable_rub": None,
+                    "model_mode": "scenario" if amount is not None else "unverified",
+                    "model_amount_mln": amount, "model_basis": basis,
+                    "model_compensation_rub": vri.get("compensation_applied_rub") if amount is not None else None}
+    scenario = (basis + " Площадь квартир рассчитана по плотности. "
+                "Для п. 4.8 нужны ПЗЗ, выписка Градсовета или утверждённые ППТ и ПМТ. "
+                "Право на Ксу* и обеспечение гарантией не проверены.")
+    if status == "scenario":
+        vri["warnings"].append(reason + " " + scenario)
+        if vri.get("payment_used_rub") is not None:
+            vri["payment_basis"] = "Сценарий без участка · " + vri["payment_basis"]
+        return
+    # Не передаём условную сумму в график, зачёты, повторный импорт и старые клиенты.
+    vri["scenario"] = {"basis": scenario, "formula": vri["payment_basis"], "warnings": vri["warnings"],
+                       "included_in_model": amount is not None}
+    for key in list(vri):
+        if key.startswith(("payment_", "compensation_")):
+            vri["scenario"][key] = vri[key]
+            vri[key] = None
+    vri["payment_basis"] = reason + " Обязательство не установлено."
+    vri["warnings"] = [vri["payment_basis"] + " " + scenario]
+
+
 @app.post("/mo/calculate")
+def mo_calculate_http(req: MoCalculateRequest, request: Request) -> dict[str, Any]:
+    # Старые страницы превращают null в демонстрационные 2864 млн. Нужен
+    # явный контракт на обеих сторонах, иначе смешанная версия не считает.
+    ua = request.headers.get("user-agent", "").lower()
+    browser = bool(request.headers.get("sec-fetch-mode") or request.headers.get("sec-fetch-site")
+                   or request.headers.get("origin") or ua.startswith("mozilla/"))
+    # Старый Render делает model_dump всех прежних полей и urllib POST.
+    # Обычный API с query или частичным набором полей остаётся доступен.
+    legacy_fields = set(MoCalculateRequest.model_fields) - {"scenario_contract"}
+    old_proxy = ua.startswith("python-urllib/") and legacy_fields.issubset(req.model_fields_set)
+    result = mo_calculate(req)
+    if (req.query.strip() and req.scenario_contract != 2 and (browser or old_proxy)
+            and (result.get("inputs") or {}).get("land_rights_cost_mln") is None):
+        raise HTTPException(status_code=409, detail="Обновите страницу: старый интерфейс подставляет демонстрационную сумму вместо неизвестной платы ВРИ.")
+    return result
+
+
 def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     """ТЭП, социальная нагрузка и плата за смену ВРИ для участка в Подмосковье."""
     # Пересылаем целиком: кроме запроса пользователь мог задать площадь, округ,
     # плотность, Кср и Кд вручную — потерять их означало бы посчитать не то.
     if _MO_CALC_API_URL:
-        return _core_post(_MO_CALC_API_URL, _core_forward_payload(req), _MO_CALC_TIMEOUT_SECONDS)
+        payload = _core_forward_payload(req)
+        payload["scenario_contract"] = 2
+        result = _core_post(_MO_CALC_API_URL, payload, _MO_CALC_TIMEOUT_SECONDS)
+        if req.query.strip():
+            event = (result.get("vri") or {}).get("event") or {}
+            model = (result.get("inputs") or {})
+            if (result.get("scenario_contract") != 2 or not event
+                    or event.get("payable_rub") is not None
+                    or (result.get("vri") or {}).get("payment_used_mln") is not None
+                    or "land_rights_cost_mln" not in model
+                    or model["land_rights_cost_mln"] != event.get("model_amount_mln")
+                    or model.get("_mo_vri_event") != event):
+                raise HTTPException(status_code=503, detail="Ядро не подтвердило формат сценария ВРИ. Повторите после обновления.")
+        return result
     warnings: list[str] = []
     parcels: list[dict[str, Any]] = []
     query = _land_text(req.query)
@@ -1655,19 +1746,18 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
             detail="Не определена площадь участка: введите кадастровый номер, адрес или площадь в гектарах.",
         )
 
-    # Ограничения участка из скрининга (`land_restrictions`): охранные зоны и
-    # красные линии отнимают площадь у застройки, запреты и высота — оговорки.
-    # Без этого ООПТ на всём участке в Мытищах давала 453 тыс. м² квартир без
-    # единого слова (прогон «Посадка ↔ нормативы», 25.10.2026). Площадь
-    # вычитается, только когда участок — это участки ЕГРН из запроса: ручная
-    # площадь могла быть задана уже за вычетом.
+    # Ограничения участка передаются для справки и отдельно от исходных ТЭП.
     numbers = [str(item.get("cadastral_number") or "") for item in parcels
                if item.get("cadastral_number")]
     restrictions = land_restrictions(numbers, "mo") if numbers else None
     restrict_ha = 0.0
     if restrictions and area_from_parcels > 0:
         restrict_ha = min(site_area_ha, float(restrictions.get("restrict_ha") or 0.0))
-    buildable_ha = max(0.0, site_area_ha - restrict_ha)
+    # По решению владельца (22.12) ограничения — справочные, а экономика
+    # гипотетического нового строительства считается по заданной территории.
+    # Не превращаем оценку в подтверждение разрешённого строительства.
+    screened_buildable_ha = max(0.0, site_area_ha - restrict_ha)
+    buildable_ha = site_area_ha
     if restrictions:
         warnings[:0] = [str(text) for text in restrictions.get("warnings") or [] if text]
 
@@ -1770,6 +1860,7 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
                 )
                 + "впишите коэффициент доходности вручную (vri_kd)."
             )
+    review = _mo_change_review(query, parcels, restrictions)
     vri = mo_vri_payment(
         parcels,
         upks_target=upks["upks_land_residential"],
@@ -1786,6 +1877,7 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     vri["market_price_source"] = market_price_source
     vri["market_price_period"] = market_price_period
     vri["market_price_document"] = market_price_document
+    _mo_protect_payment(vri, review, parcels)
     warnings.extend(vri.get("warnings") or [])
 
     # Ноль в запросе — «не задано», и тогда делитель берётся у РНГП области,
@@ -1803,6 +1895,17 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     inputs_patch["mo_vri_compensation_mln"] = (
         round(vri["compensation_rub"] / 1_000_000.0, 6) if vri.get("compensation_rub") is not None else 0
     )
+    if vri.get("scenario"):
+        inputs_patch.pop("mo_vri_compensation_mln", None)
+        inputs_patch["_mo_vri_event"] = vri["event"]
+        # Пропуск ключа воскресил бы демонстрационную плату DEFAULT_INPUTS.
+        inputs_patch["land_rights_cost_mln"] = vri["event"]["model_amount_mln"]
+        inputs_patch["vri_required"] = None  # флаг юридического события неизвестен
+        # В модель приходит уже уменьшенная условная сумма. Сохраняем вводную
+        # соглашения только для пересчёта сценария/проверки двойного зачёта.
+        if vri["event"]["model_mode"] == "scenario":
+            inputs_patch["mo_vri_compensation_mln"] = round(
+                (vri["scenario"].get("compensation_rub") or 0) / 1e6, 6)
     balance = _mo_territory_balance(social, site_area_ha, norms)
     if balance["remaining_ha"] < 0:
         warnings.append(
@@ -1816,14 +1919,15 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
 
     return {
         "region": "Московская область",
+        "scenario_contract": 2,
         "query": query,
         "territory": {
             "site_area_ha": round(site_area_ha, 4),
             "site_area_sqm": round(site_area_ha * 10000.0, 2),
-            # Площадь, на которой посчитаны квартиры и баланс: участок за
-            # вычетом охранных зон и красных линий с измеренной долей.
+            # Площадь условного сценария; измеренные зоны отдельно, справочно.
             "restrict_ha": round(restrict_ha, 4),
             "buildable_area_ha": round(buildable_ha, 4),
+            "screened_buildable_area_ha": round(screened_buildable_ha, 4),
             "parcel_count": len(parcels),
             "cadastral_numbers": [str(item.get("cadastral_number") or "") for item in parcels],
             "district": upks["district"] or district,

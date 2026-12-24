@@ -21,7 +21,9 @@
 
 from __future__ import annotations
 
+import math
 import re
+from urllib.parse import urlsplit
 from typing import Any, Iterable
 
 from auction_search import krt_pipeline
@@ -39,13 +41,13 @@ _KRT_WORDS = ("комплексн", "крт")
 
 def looks_like_krt(lot: dict[str, Any]) -> bool:
     """Лот про КРТ — по словам самого лота, а не по нашему предположению."""
-    text = " ".join(str(lot.get(key) or "") for key in
+    text = " ".join(_public_text(lot.get(key)) for key in
                     ("title", "procedure_type", "permitted_use", "lot_kind")).lower()
     return any(word in text for word in _KRT_WORDS)
 
 
 def _where(lot: dict[str, Any]) -> str:
-    return " ".join(str(lot.get(key) or "") for key in ("address", "title")).strip()
+    return " ".join(_public_text(lot.get(key)) for key in ("address", "title")).strip()
 
 
 def lot_hectares(lot: dict[str, Any]) -> float | None:
@@ -63,7 +65,7 @@ def lot_hectares(lot: dict[str, Any]) -> float | None:
         value = 0.0
     if value > 0:
         return round(value / 10_000.0, 2)
-    found = _HECTARES.search(" ".join(str(lot.get(key) or "")
+    found = _HECTARES.search(" ".join(_public_text(lot.get(key))
                                       for key in ("title", "address")))
     if not found:
         return None
@@ -134,30 +136,49 @@ def match(lots: Iterable[dict[str, Any]], sites: Iterable[dict[str, Any]]) -> di
                     or lot["okrug"] == by_area["okrug"]):
                 hit = by_area
                 matched_by_area += 1
+        # Browser submissions are untrusted metadata: never turn a value of
+        # the wrong type into printable text before the public projection.
+        source = lot.get("source")
+        source = source if isinstance(source, dict) else {}
+        provenance = lot.get("provenance")
+        provenance = provenance if isinstance(provenance, dict) else {}
+        date_source = provenance.get("auction_date")
+        date_source = date_source if isinstance(date_source, dict) else {}
+        deadline = _public_text(lot.get("application_deadline"), 300) or None
+        # Keep the source amount and its basis distinct; a starting price is
+        # useful evidence but not a verified current entry price.
+        price, price_basis = lot_price(lot)
         summary = {
-            "title": str(lot.get("title") or ""),
-            "url": str((lot.get("source") or {}).get("lot_url") or lot.get("url") or ""),
-            "address": str(lot.get("address") or ""),
-            "price_rub": lot.get("current_price_rub") or lot.get("start_price_rub"),
-            "last_verified_at": lot.get("last_verified_at"),
-            "deadline": lot.get("application_deadline"),
+            "title": _public_text(lot.get("title")),
+            "url": _public_url(source.get("lot_url")) or _public_url(lot.get("url")),
+            "address": _public_text(lot.get("address")),
+            "price_rub": price,
+            "price_basis": price_basis,
+            "last_verified_at": public_tender_timestamp(lot.get("last_verified_at")),
+            "deadline": deadline,
             # Момент считает сервер: строку площадки браузер разбирает
             # американским порядком дня и месяца (см. `deadline_moment`),
             # и живой лот от этого выглядит просроченным.
-            "deadline_iso": deadline_iso(lot.get("application_deadline")),
-            "auction_date": lot.get("auction_date"),
+            "deadline_iso": deadline_iso(deadline),
+            "auction_date": _public_text(lot.get("auction_date"), 300) or None,
             # Откуда дата торгов: поле или подпись у источника. Без этого дата
             # из «Этапов» Росэлторга и дата из ключа API ГПБ неразличимы.
-            "auction_date_origin": str(
-                (((lot.get("provenance") or {}).get("auction_date") or {})
-                 .get("source_section")) or ""),
-            "source": str((lot.get("source") or {}).get("catalogue")
-                          or (lot.get("source") or {}).get("name") or ""),
+            "auction_date_origin": _public_text(date_source.get("source_section"), 300),
+            "source": (_public_text(source.get("catalogue"), 300)
+                       or _public_text(source.get("source_name"), 300)
+                       or _public_text(source.get("name"), 300)),
+            "source_platform": _public_text(source.get("platform"), 100),
+            "external_lot_id": _public_text(source.get("external_lot_id"), 240),
+            "lot_kind": _public_text(lot.get("lot_kind"), 80),
+            "status": _public_text(lot.get("status"), 300),
             # Чей это склад скачанного и разобранного. Ключ объявлен один раз —
             # в пайплайне (`store_key`), — и хранится рядом со связкой: без
             # него свод территории площадки не знает, в каком складе лежат её
             # выписки, и «выписок нет» читалось бы как ответ документов.
-            "store_key": krt_pipeline.store_key(dict(lot)),
+            "store_key": krt_pipeline.store_key({
+                "source": {"external_lot_id": _public_text(source.get("external_lot_id"), 240)},
+                "canonical_key": _public_text(lot.get("canonical_key"), 500),
+            }),
         }
         summary.update(auction_date_fields(summary))
         if hit:
@@ -208,28 +229,152 @@ def with_moment(lots: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]]:
     return out
 
 
+def public_tender_timestamp(value: Any) -> float | int | None:
+    """Only finite positive numeric stamps cross the public API boundary."""
+    return value if type(value) in (int, float) and 0 < value <= 253402300799 and math.isfinite(value) else None
+
+
+def _public_price(value: Any) -> float | int | None:
+    """Only finite bounded numeric ruble amounts, never bool or coerced text."""
+    return value if type(value) in (int, float) and 0 <= value <= 10**16 and math.isfinite(value) else None
+
+
+_PRICE_BASIS = {"current_price_rub", "start_price_rub", "unspecified"}
+_START_ONLY_PLATFORMS = {"roseltorg", "nistp", "etp_gpb", "etp_rf", "sberbank_ast"}
+
+
+def lot_price(lot: dict[str, Any]) -> tuple[float | int | None, str]:
+    """Typed amount and source role for both the catalogue and KRT linkage.
+
+    Several legacy adapters populated both numeric fields from one starting
+    price. GIS Торги's priceMin is expressly ambiguous. Neither is evidence
+    of a verified current price. An explicitly malformed current value is
+    not repaired from a different field.
+    """
+    raw_current = lot.get("current_price_rub")
+    current = _public_price(raw_current)
+    start = _public_price(lot.get("start_price_rub"))
+    source = lot.get("source")
+    platform = source.get("platform") if isinstance(source, dict) else None
+    provenance = lot.get("provenance")
+    current_proof = isinstance(provenance, dict) and isinstance(provenance.get("current_price_rub"), dict)
+    if current is None and raw_current is not None:
+        return None, "unspecified"
+    if current is not None and current > 0:
+        if platform == "torgi_gov" and not current_proof:
+            return current, "unspecified"
+        if (isinstance(platform, str) and platform in _START_ONLY_PLATFORMS
+                and start == current and not current_proof):
+            return start, "start_price_rub"
+        return current, "current_price_rub"
+    if start is not None:
+        return start, "start_price_rub"
+    return current, "unspecified"
+
+
+def _public_text(value: Any, limit: int = 1500) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+def _public_url(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 2000 or any(ord(c) < 32 for c in value):
+        return ""
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme in {"https", "http"} and parsed.hostname and parsed.username is None and parsed.password is None:
+            return value
+    except ValueError:
+        pass
+    return ""
+
+
+def public_tender_lots(lots: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Public projection of saved links: never serialize arbitrary archive keys.
+
+    This is also used for the authenticated catalogue response: saved legacy
+    rows can have internal fields or malformed nested values. No repr/string
+    conversion of dictionaries, and labels/ISO are computed from safe fields.
+    """
+    out: list[dict[str, Any]] = []
+    for raw in lots or []:
+        if not isinstance(raw, dict):
+            continue
+        source = raw.get("source")
+        source_map = source if isinstance(source, dict) else {}
+        verified = public_tender_timestamp(raw.get("last_verified_at"))
+        state = raw.get("verification_state")
+        if not isinstance(state, str) or state not in {"verified", "stale", "unverified"} or not verified:
+            state = "unverified"
+        price = _public_price(raw.get("price_rub"))
+        basis = raw.get("price_basis")
+        if not isinstance(basis, str) or basis not in _PRICE_BASIS or price is None:
+            basis = "unspecified"
+        deadline = _public_text(raw.get("deadline"), 300) or None
+        auction_date = _public_text(raw.get("auction_date"), 300) or None
+        lot = {
+            "title": _public_text(raw.get("title")),
+            "url": _public_url(raw.get("url")) or _public_url(source_map.get("lot_url")),
+            "address": _public_text(raw.get("address")),
+            "source": (_public_text(source, 300) or _public_text(source_map.get("source_name"), 300)
+                       or _public_text(source_map.get("catalogue"), 300) or _public_text(source_map.get("platform"), 100)),
+            "source_platform": _public_text(raw.get("source_platform"), 100) or _public_text(source_map.get("platform"), 100),
+            "external_lot_id": _public_text(raw.get("external_lot_id"), 240) or _public_text(source_map.get("external_lot_id"), 240),
+            "lot_kind": _public_text(raw.get("lot_kind"), 80),
+            "status": _public_text(raw.get("status"), 300),
+            "price_rub": price,
+            "price_basis": basis,
+            "deadline": deadline,
+            "deadline_iso": deadline_iso(deadline),
+            "auction_date": auction_date,
+            "auction_date_origin": _public_text(raw.get("auction_date_origin"), 300),
+            "verification_state": state,
+            "last_verified_at": verified,
+            "last_checked_at": public_tender_timestamp(raw.get("last_checked_at")),
+        }
+        lot.update(auction_date_fields(lot))
+        out.append(lot)
+    return out
+
+
 def asking_price_mln(lots: Iterable[dict[str, Any]]) -> float | None:
-    """Цена входа, объявленная торгами по этой площадке, в млн ₽.
+    """Подтверждённая текущая цена входа по этой площадке, в млн ₽.
 
     Лотов у площадки бывает несколько, и берётся НАИМЕНЬШАЯ названная цена:
     это самый мягкий вход, и модель по ней отвечает «даже так не проходит», а
     не «не проходит по самому дорогому лоту». Неназванная цена — не ноль: лот
     без неё в счёт не идёт вовсе, иначе бесплатный вход выглядел бы посчитанным.
     """
+    # The protected model uses the same validated DTO as the public card.
+    # Never trust raw legacy fields or a caller-provided parsed deadline.
+    from auction_search.parsing import deadline_is_current
     prices: list[float] = []
-    for lot in lots or []:
-        if lot.get("verification_state") != "verified" or not lot.get("last_verified_at"):
-            continue  # remembered/legacy price is not confirmed now
-        from auction_search.parsing import deadline_is_current
-        if not deadline_is_current(lot.get("deadline")):
+    for lot in public_tender_lots(lots):
+        if lot["verification_state"] != "verified" or not lot["last_verified_at"]:
             continue
-        try:
-            value = float(lot.get("price_rub"))
-        except (TypeError, ValueError):
+        if lot["price_basis"] != "current_price_rub" or not deadline_is_current(lot["deadline"]):
             continue
-        if value > 0:
+        value = lot["price_rub"]
+        if value is not None and value > 0:
             prices.append(value / 1_000_000.0)
     return min(prices) if prices else None
+
+
+def saved_current_price(known: Any, slug: str) -> float | None:
+    record = known.get(slug) if isinstance(known, dict) else None
+    lots = record.get("lots") if isinstance(record, dict) else None
+    return asking_price_mln(lots) if isinstance(lots, list) else None
+
+
+def current_priced_view(value: dict[str, Any], confirmed_price_mln: float | None) -> dict[str, Any]:
+    """Suppress an obsolete price-specific scenario, without rewriting the saved model."""
+    priced = value.get("at_asking_price")
+    if not isinstance(priced, dict):
+        return value
+    expected = _public_price(priced.get("exact_price_mln"))
+    if (confirmed_price_mln is not None and expected is not None
+            and abs(expected - confirmed_price_mln) < 0.000001):
+        return value
+    return {**value, "at_asking_price": None}
 
 
 # Правило «идут торги» для страниц — одно на каталог и карточку КРТ. Живой лот —

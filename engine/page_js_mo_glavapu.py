@@ -268,6 +268,14 @@ function normalizeMoVriRegion(){
   delete inputs.mo_vri_compensation_mln;delete origins['inputs.mo_vri_compensation_mln'];
  }
  if(config&&typeof config==='object'){delete config.applied;delete config.result}
+ const event=inputs._mo_vri_event;
+ if(event){
+  if(feeOrigin.source!=='manual'&&(event.model_mode==='scenario'||current===event.model_amount_mln)){
+   inputs.land_rights_cost_mln=null;delete (inputs._field_origin||{})['inputs.land_rights_cost_mln'];
+  }
+  if(event.model_mode==='scenario'){delete inputs.mo_vri_compensation_mln;delete origins['inputs.mo_vri_compensation_mln']}
+ }
+ delete inputs._mo_vri_event;
  delete inputs._mo_vri_relief;
  if(stored?.vri&&typeof stored.vri==='object'){
   // Accepted parcels retain their cadastral rent bases; only the fee is detached.
@@ -279,7 +287,7 @@ function moVriSavedBasis(){
  const own=inputs._mo_vri_relief;
  const calc=inputs._mo_calc;
  if(own!=null&&(!own||typeof own!=='object'||own.schema!==1))return null;
- const vri=own&&own.schema===1?own.vri:(calc&&calc.vri);
+ const vri=own&&own.schema===1?own.vri:(calc?.vri?.scenario?.included_in_model?calc.vri.scenario:calc&&calc.vri);
  if(!vri||typeof vri!=='object')return null;
  const gross=moVriNumber(vri.payment_before_compensation_rub);
  const used=moVriNumber(vri.payment_used_mln),current=moVriNumber(inputs.land_rights_cost_mln);
@@ -288,7 +296,7 @@ function moVriSavedBasis(){
  const saved=moVriNumber(vri.compensation_rub)||0;
  if(Math.abs(entered*1e6-saved)>=0.005)return null;
  return {gross,kind:own&&own.schema===1?(own.source||{}).kind||'manual':'mo_calculation',
-  label:own&&own.schema===1?(own.source||{}).label||'Плата до уменьшения введена вручную':'Плата до уменьшения из сохранённого расчёта по Московской области',vri};
+  label:own&&own.schema===1?(own.source||{}).label||'Плата до уменьшения введена вручную':calc?.vri?.scenario?.included_in_model?'Условная плата сценария до уменьшения, не установленное обязательство':'Плата до уменьшения из сохранённого расчёта по Московской области',vri};
 }
 function moVriModelKey(){
  const basis=moVriSavedBasis();
@@ -474,6 +482,7 @@ function moCompensationRub(){
 // Плата после уменьшения бывает 1 ₽: в миллионах с одним знаком это «0,0»,
 // и строка читалась бы как отсутствие платы. Малую сумму пишем в рублях.
 function moFeeText(v){
+ if(v.event&&v.payment_used_rub==null)return "обязательство не установлено";
  const rub=v.payment_used_rub;
  if(rub!=null&&rub>0&&rub<100000)return landNum(rub,0)+' ₽';
  return v.payment_used_mln!=null?landNum(v.payment_used_mln,1)+' млн ₽':'—';
@@ -553,6 +562,7 @@ async function calculateMo(queryText){
    method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({
     query,
+    scenario_contract:2,
     limit:30,
     site_area_ha:area||0,
     density_sqm_per_ha:Number(document.getElementById('moDensity').value||0)||30000,
@@ -568,6 +578,7 @@ async function calculateMo(queryText){
   const data=await response.json();
   if(!current())return;
   if(!response.ok)throw new Error(serverDetail(data)||'Не удалось рассчитать проект');
+  if(query&&data.scenario_contract!==2)throw new Error('Обновите страницу: ядро вернуло старый формат сценария ВРИ.');
   moResult=data;
   moLastQuery=query;
   renderMo(data);
@@ -607,7 +618,7 @@ function syncMoParams(data){
  const area=document.getElementById('moArea');
  if(area&&t.site_area_ha)area.placeholder=landNum(t.site_area_ha,4)+' га из ЕГРН';
  const compensation=document.getElementById('moCompensation');
- if(compensation&&!moVriHasCompensationDraft())compensation.value=v.compensation_rub!=null?String(v.compensation_rub/1e6):'';
+ if(compensation&&!moVriHasCompensationDraft())compensation.value=(v.scenario?.included_in_model?v.scenario.compensation_rub:v.compensation_rub)!=null?String((v.scenario?.included_in_model?v.scenario.compensation_rub:v.compensation_rub)/1e6):'';
 }
 
 // Дефицит рабочих мест — это будущий объект, а не строка справки. РНГП МО
@@ -636,7 +647,7 @@ function renderMo(data){
   ['Площадь участка',landNum(t.site_area_ha,4)+' га'],
   ['Площадь квартир',landNum(s.apartments_sqm,0)+' м²'],
   ['Население',landNum(s.population,0)+' чел.'],
-  ['Плата за смену ВРИ',moFeeText(v)]
+  [v.scenario?.included_in_model?'Условная плата ВРИ в модели':'Плата за смену ВРИ',v.scenario?.included_in_model?moFeeText(v.scenario):moFeeText(v)]
  ].map(x=>`<div><small>${escapeHtml(x[0])}</small><b>${escapeHtml(x[1])}</b></div>`).join('');
  const tables=[];
  tables.push(moTable('Территория',[
@@ -644,6 +655,7 @@ function renderMo(data){
   ['Городской округ',(t.district||'—')+(t.district_source?' ('+t.district_source+')':'')],
   ['Кадастровый квартал',t.quarter||'—'],
   ['Адрес по госреестру',t.address||'—'],
+  ...(t.restrict_ha>0?[['Ограничения площади (справочно)',landNum(t.restrict_ha,4)+' га; на ТЭП сценария автоматически не влияют']]:[]),
   ['Плотность',landNum(data.density_sqm_per_ha,0)+' м² квартир на 1 га']
  ]));
  tables.push(moTable('Школы, детсады и другие объекты по нормам Московской области',[
@@ -664,6 +676,7 @@ function renderMo(data){
  const upksSource=(data.upks||{}).source||{};
  const landSource=upksSource.land||{},oksSource=upksSource.oks||{};
  tables.push(moTable('Смена ВРИ',[
+  ...(v.scenario?[[v.scenario.included_in_model?'Условная плата ВРИ в модели':'Условный сценарий, вне модели',moFeeText(v.scenario)+' · '+v.scenario.basis]]:[]),
   ['УПКС земли под жильё',(v.upks_target!=null?landNum(v.upks_target,2)+' ₽/м²':'—')+
     (landSource.valuation_date?' · оценка на '+landSource.valuation_date:'')],
   ['УПКС ОКС МКД округа',(v.upks_average_oks!=null?landNum(v.upks_average_oks,2)+' ₽/м²':'—')+
@@ -705,11 +718,13 @@ async function applyMo(options){
  const incoming=moResult;
  const sameTerritory=silent&&inputs._mo_calc&&JSON.stringify([inputs._mo_calc.query,inputs._mo_calc.territory])===JSON.stringify([incoming.query,incoming.territory]);
  const keepBenefits=sameTerritory&&inputs.mo_vri_benefits?cloneValue(inputs.mo_vri_benefits):null;
+ const keepManualLand=sameTerritory&&isFieldManual('inputs.land_rights_cost_mln'),manualLand=inputs.land_rights_cost_mln;
  const leaseTerritoryBefore=landRentMoTerritoryKey(inputs._mo_calc);
  const keepLeaseTerms=silent&&!!leaseTerritoryBefore&&leaseTerritoryBefore===landRentMoTerritoryKey(incoming);
  resetTerritoryData({keepPhasing:silent,keepLeaseTerms,keepMoVriDraft:sameTerritory});
  moResult=incoming;
  Object.assign(inputs,moResult.inputs||{});
+ if(keepManualLand){inputs.land_rights_cost_mln=manualLand;markFieldManual('inputs.land_rights_cost_mln')}
  if(keepBenefits&&keepBenefits.applied&&moResult.vri?.payment_before_compensation_rub!=null){
   keepBenefits.applied={gross_rub:moResult.vri.payment_before_compensation_rub,net_mln:moResult.vri.payment_used_mln};
   inputs.mo_vri_benefits=keepBenefits;
@@ -754,7 +769,7 @@ async function applyMo(options){
  renderInputs();renderTep();renderPhasing();
  if(status){
   status.style.display='';
-  status.innerHTML=silent
+  status.innerHTML=moResult.vri?.scenario?(moResult.vri.scenario.included_in_model?'ТЭП и условная плата ВРИ применены к сценарию. Обязательство не установлено; срок и стоимость снятия ограничений неизвестны.':'ТЭП применён. Плата за смену ВРИ не установлена и не перенесена в модель. При необходимости введите резерв вручную.') :silent
    ? '<span class="import-ok">Параметры Подмосковья обновлены и применены к модели.</span>'
    : '<span class="import-ok">ТЭП, социальные мощности и стоимость смены ВРИ применены к модели.</span> Проверьте цены и себестоимость на вкладке «Вводные».';
  }

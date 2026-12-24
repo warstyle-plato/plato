@@ -224,7 +224,7 @@ function renderEntry(p,rank){
   const at=Date.parse(v.deadline_iso||'');
   return Number.isFinite(at)&&at<Date.now();
  });
- if(live){title='Идёт аукцион — вход открыт';if(live.deadline)facts.push('Заявки до '+live.deadline);facts.push(live.auction_date_label?'Торги '+live.auction_date_label:(live.auction_date_note||'дата торгов не получена от источника'));if(live.price_rub)facts.push('Цена права '+fmt(live.price_rub/1e6,1)+' млн ₽');}
+ if(live){title='Идёт аукцион — вход открыт';if(live.deadline)facts.push('Заявки до '+live.deadline);facts.push(live.auction_date_label?'Торги '+live.auction_date_label:(live.auction_date_note||'дата торгов не получена от источника'));if(live.price_rub)facts.push((live.price_basis==='current_price_rub'?'Текущая цена права ':live.price_basis==='start_price_rub'?'Начальная цена; текущая не подтверждена: ':'Цена без подтверждённого основания: ')+fmt(live.price_rub/1e6,1)+' млн ₽');}
  else if(op.taken){title='Вход закрыт / площадка занята';if(op.operator)facts.push('Оператор: '+op.operator);if(op.agreement)facts.push('Есть упоминание заключённого договора КРТ');if(op.selling.length)facts.push('Есть текущие продажи на связанной площадке');}
  // Лот есть, а срок подачи прошёл: «торги были», не «идут» и не «лота нет».
  else if(past){title='Приём заявок закончился';facts.push('Лот на торгах опубликован, приём заявок закончился '+past.deadline);}
@@ -238,7 +238,7 @@ function renderEntry(p,rank){
  const links=(row.tender_lots||[]).map(v=>{
   const active=!!activeTender({tender_lots:[v]});
   const status=active?'Заявки открыты':v.verification_state==='stale'?'Ранее подтверждён, сейчас не проверен':'Актуальность не подтверждена';
-  return '<div class="metric"><span>'+esc(status)+' · '+esc(v.title||v.address||'лот')+'</span><b>'+(active&&v.price_rub?esc(fmt(v.price_rub/1e6,1)+' млн ₽'):'')+'</b>'+(v.url?'<a target="_blank" rel="noopener" href="'+esc(safeUrl(v.url))+'">Карточка ЭТП</a>':'')+'</div>';
+  return '<div class="metric"><span>'+esc(status)+' · '+esc(v.title||v.address||'лот')+'</span><b>'+(active&&v.price_rub?esc((v.price_basis==='current_price_rub'?'Текущая: ':v.price_basis==='start_price_rub'?'Начальная: ':'Вид цены не подтверждён: ')+fmt(v.price_rub/1e6,1)+' млн ₽'):'')+'</b>'+(v.url?'<a target="_blank" rel="noopener" href="'+esc(safeUrl(v.url))+'">Карточка ЭТП</a>':'')+'</div>';
  }).join('');
  $('entry').innerHTML='<div class="statusline">'+esc(title)+'</div><div class="notice '+(op.taken?'bad':live?'':'warn')+'">'+esc(facts.join(' · '))+'</div>'
   +(live&&live.url?'<div class="actionbar"><a class="primary" target="_blank" rel="noopener" href="'+esc(safeUrl(live.url))+'">Открыть лот торгов</a></div>':'')

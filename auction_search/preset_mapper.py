@@ -10,7 +10,8 @@ TBD = "TBD"
 
 
 def _price_mln(lot: AuctionLot) -> float | None:
-    value = lot.current_price_rub if lot.current_price_rub is not None else lot.start_price_rub
+    from auction_search.krt_tenders import lot_price
+    value, _ = lot_price(lot.to_dict())
     return None if value is None else float(value) / 1_000_000.0
 
 
@@ -106,6 +107,8 @@ def build_project_preset(lot: AuctionLot) -> dict[str, Any]:
     prefilled `purchase_price_mln` for the existing `/api/project-presets/import`
     flow. Unknown TEP/product/cost fields remain explicit open items.
     """
+    from auction_search.krt_tenders import lot_price
+    _, price_basis = lot_price(lot.to_dict())
     price_mln = _price_mln(lot)
     objects: list[dict[str, Any]] = []
     open_items: list[str] = []
@@ -216,7 +219,7 @@ def build_project_preset(lot: AuctionLot) -> dict[str, Any]:
             "filled_inputs": ({"purchase_price_mln": price_mln} if price_mln is not None else {}),
             "source_url": lot.source.lot_url,
             "legal_structure": lot.lot_kind.value,
-            "price_basis": "current_price_rub" if lot.current_price_rub is not None else "start_price_rub",
+            "price_basis": price_basis,
         },
         "krt": {
             "source_of_truth": "official_etp_documents",

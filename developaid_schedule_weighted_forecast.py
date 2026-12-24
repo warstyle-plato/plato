@@ -1,8 +1,9 @@
 """Weighted calendar scenario for the construction portion of an approved GPR.
 
 The original plan and the measured dates of individual works are unchanged.
-A group is advanced along its planned weighted curve, not at a constant
-percentage of the building per day. No missing weight is replaced by a count.
+Each unfinished work advances its own remaining fraction at planned duration;
+parallel fronts aggregate by their actual weights, not a portfolio speed.
+No missing weight is replaced by a count.
 """
 from __future__ import annotations
 
@@ -55,54 +56,99 @@ def _earned(rows, progress):
     return prior.toordinal() + max(0.0, min(1.0, (progress-before)/(after-before)))
 
 
-def _cohort_rate(rows, cut, history):
-    # Exactly common dated GPR snapshots; no assumed progress on a missing date.
-    observations = []
-    for r in rows:
-        if r.get('origin') not in ('weekly_gpr', 'approved_gpr', 'manual'):
-            return None, None
-        obs = {d: v for d, v, _ in history.get(r['id'], [])
-               if isinstance(d, date) and d <= cut and _number(v) and 0 <= v <= 1}
-        observations.append(obs)
-    common = set.intersection(*(set(obs) for obs in observations)) if observations else set()
-    common = sorted(d for d in common if 0 <= (cut-d).days <= 90)
+def _row_rate(row, cut, history):
+    """Measured pace only from the same unfinished work's dated observations."""
+    origins = ('weekly_gpr', 'approved_gpr', 'manual')
+    if row.get('origin') not in origins:
+        return None, None, 'unqualified_origin'
+    obs = {d: v for d, v, origin in history.get(row['id'], [])
+           if isinstance(d, date) and d <= cut and origin in origins and _number(v) and 0 <= v <= 1}
+    common = sorted(d for d in obs if 0 <= (cut-d).days <= 90)
     if len(common) < 2 or (cut-common[-1]).days > 45 or (common[-1]-common[0]).days < 14:
-        return None, None
+        return None, None, 'insufficient_recent_history'
     a, b = common[0], common[-1]
-    if any(r['source_date'] != b or abs(obs[b]-r['progress']) > 1e-9
-           for r, obs in zip(rows, observations)):
-        return None, None
-    dp = _curve(rows, b)-_curve(rows, a)
-    # A tiny/no planned increment is not evidence for a productivity ratio.
+    window = [a.isoformat(), b.isoformat()]
+    if row['source_date'] != b or abs(obs[b]-row['progress']) > 1e-9:
+        return None, window, 'history_fact_mismatch'
+    dp = _plan(row, b)-_plan(row, a)
     if dp < .01:
-        return None, None
-    df = fsum(r['weight']*(obs[b]-obs[a]) for r, obs in zip(rows, observations))/fsum(r['weight'] for r in rows)
-    if df < -1e-9:
-        return None, None
-    return max(0.0, df/dp), [a.isoformat(), b.isoformat()]
+        return None, window, 'insufficient_own_plan_increment'
+    df = obs[b]-obs[a]
+    if df < 0:
+        return None, window, 'regressing_fact'
+    rate = df/dp
+    if not isfinite(rate):
+        return None, window, 'nonfinite_rate'
+    return rate, window, 'stalled' if rate == 0 else None
+
+
+def _row_at(row, cut, day, rate):
+    """Advance only this work's remaining fraction from its own start."""
+    fact = row['progress']
+    anchor = max(cut, row['start'])
+    if fact >= 1-1e-12:
+        return 1.0
+    if rate is None or day <= anchor:
+        return fact
+    days = (row['end']-row['start']).days
+    if days == 0:
+        return 1.0 if rate > 0 else fact
+    elapsed = min(36500, (day-anchor).days * rate)
+    return min(1.0, fact + elapsed/days)
 
 
 def _at(group, day, rate=1.0):
-    if group['actual'] >= 1-1e-12:
-        return 1.0
-    if rate is None or day <= group['anchor']:
-        return group['actual']
-    advance = (day-group['anchor']).days * rate
-    # Keep the as-of fact at the anchor even with a discrete earned date.
-    on_plan = group['earned'] + min(36500, advance)
-    return max(group['actual'], _curve(group['rows'], on_plan))
+    return fsum(r['weight'] * _row_at(r, group['cut'], day, rate)
+                for r in group['rows']) / group['weight']
 
 
-def _finish(group, rate=1.0):
-    if group['actual'] >= 1-1e-12:
+def _row_finish(row, cut, rate):
+    if row['progress'] >= 1-1e-12 or not _number(rate) or rate <= 0:
         return None
-    if not rate or rate < 0:
+    remaining = (row['end']-row['start']).days * (1-row['progress'])
+    # Even a finite positive subnormal rate can overflow this ratio.
+    ratio = remaining/rate
+    if not isfinite(ratio) or ratio > 36500:
         return None
-    remaining = max(0.0, group['end'].toordinal()-group['earned'])
-    days = max(1, ceil(remaining/rate-1e-10))
-    if days > 36500:
+    days = max(1, ceil(ratio-1e-10))
+    anchor = max(cut, row['start'])
+    if days > (date.max-anchor).days:
         return None
-    return group['anchor'] + timedelta(days=days)
+    return anchor + timedelta(days=days)
+
+
+def _finish(group):
+    incomplete = [r for r in group['rows'] if r['progress'] < 1-1e-12]
+    finishes = [_row_finish(row, group['cut'], 1.0) for row in incomplete]
+    return max(finishes) if finishes and all(f is not None for f in finishes) else None
+
+
+def _calibration(rows, cut, history):
+    pending = [row for row in rows if row['progress'] < 1-1e-12]
+    details = []
+    for row in pending:
+        rate, window, reason = _row_rate(row, cut, history)
+        finish = _row_finish(row, cut, rate)
+        if reason is None and finish is None:
+            reason = 'outside_forecast_horizon'
+        details.append(dict(id=row['id'], weight=row['weight'], rate=rate, window=window,
+                            finish=finish.isoformat() if finish else None, reason=reason))
+    required = fsum(r['weight'] for r in pending)
+    known = fsum(r['weight'] for r in details if r['rate'] is not None)
+    forecastable = fsum(r['weight'] for r in details if r['finish'] is not None)
+    complete = bool(details) and all(r['finish'] is not None for r in details)
+    state = ('completed' if not details else 'complete' if complete else
+             'partial' if forecastable > 0 else 'unavailable')
+    # Old scalar only if it represents all remaining rows; never apply its average.
+    rates = {r['rate'] for r in details}
+    windows = {tuple(r['window']) if r['window'] else None for r in details}
+    rate = next(iter(rates)) if len(rates) == 1 else None
+    window = next(iter(windows)) if len(windows) == 1 else None
+    return dict(calibrated_finish=max(r['finish'] for r in details) if complete else None,
+                calibrated_rate=rate, window=list(window) if window else None,
+                calibration_state=state, calibration_required_weight=required,
+                calibration_known_weight=known, calibration_forecastable_weight=forecastable,
+                calibration_rows=details)
 
 
 def calculate(records, cut, *, history=None, target=None):
@@ -129,6 +175,8 @@ def calculate(records, cut, *, history=None, target=None):
             gaps.append(dict(id=key, reason='no_positive_weight'))
             continue
         total_weight += weight
+        if r.get('gap_reason') == 'unclassified_construction':
+            gaps.append(dict(id=key, reason='unclassified_construction')); continue
         start, end, fact_date = _day(r.get('start')), _day(r.get('end')), _day(r.get('source_date'))
         fact = r.get('progress')
         if not start or not end or start > end:
@@ -144,33 +192,44 @@ def calculate(records, cut, *, history=None, target=None):
     for (obj, section), rows in sorted(groups.items()):
         w = fsum(r['weight'] for r in rows)
         actual = fsum(r['weight']*r['progress'] for r in rows)/w
+        # Group earned date is a diagnostic against the original baseline only.
+        # Never allocate this group progress to individual unfinished works.
         earned = _earned(rows, actual)
-        start, end = min(r['start'] for r in rows), max(r['end'] for r in rows)
-        model = dict(rows=rows, weight=w, actual=actual, earned=earned, anchor=max(cut,start),end=end)
-        rate, window = _cohort_rate(rows, cut, history)
-        model['rate'] = rate
+        end = max(r['end'] for r in rows)
+        model = dict(rows=rows, weight=w, actual=actual, cut=cut)
         models.append(model)
-        base, measured = _finish(model), _finish(model, rate)
+        base = _finish(model)
+        calibration = _calibration(rows, cut, history)
         output.append(dict(object=obj, group=section, weight=w, fact=actual, plan=_curve(rows, cut),
                            earned_date=date.fromordinal(int(earned)).isoformat(), finish=base.isoformat() if base else None,
-                           calibrated_finish=measured.isoformat() if measured else None,
-                           calibrated_rate=rate, window=window, plan_finish=end.isoformat(),
-                           at_target=_at(model,target) if target else None, work_count=len(rows)))
+                           plan_finish=end.isoformat(),
+                           at_target=_at(model,target) if target else None, work_count=len(rows),
+                           **calibration))
     known = fsum(g['weight'] for g in models)
     if not known:
         return dict(state='unavailable', cut=cut.isoformat(), gaps=gaps, groups=[])
     dates = [d for g in output if (d:=g['finish'])]
     calibrated = [d for g in output if (d:=g['calibrated_finish'])]
-    complete_calibration = all(g['actual']>=1-1e-12 or (_finish(g,g['rate']) is not None) for g in models)
+    complete_projection = all(all(r['progress']>=1-1e-12 for r in g['rows']) or (_finish(g) is not None) for g in models)
+    complete_calibration = not gaps and all(g['calibration_state'] in ('completed', 'complete') for g in output)
+    calibration_required = fsum(g['calibration_required_weight'] for g in output)
+    calibration_known = fsum(g['calibration_known_weight'] for g in output)
+    calibration_forecastable = fsum(g['calibration_forecastable_weight'] for g in output)
+    calibration_state = ('completed' if not calibration_required and not gaps else
+                         'complete' if complete_calibration else
+                         'partial' if calibration_forecastable else 'unavailable')
     return dict(state='partial' if gaps else 'conditional', cut=cut.isoformat(),
                 known_weight=known, total_mapped_weight=total_weight,
                 weight_coverage=known/total_weight if total_weight else None,
                 fact=fsum(g['weight']*g['actual'] for g in models)/known,
                 plan=fsum(g['weight']*_curve(g['rows'],cut) for g in models)/known,
-                finish=max(dates,default=None), calibrated_finish=max(calibrated,default=None) if complete_calibration else None,
+                finish=max(dates,default=None) if complete_projection else None, calibrated_finish=max(calibrated,default=None) if complete_calibration else None,
+                calibration_state=calibration_state, calibration_required_weight=calibration_required,
+                calibration_known_weight=calibration_known, calibration_forecastable_weight=calibration_forecastable,
+                calibration_unmapped_weight=max(0.0, total_weight-known),
                 target=target.isoformat() if target else None,
                 at_target=fsum(g['weight']*_at(g,target) for g in models)/known if target else None,
-                groups=output, gaps=gaps, note='Условная дата завершения учтённого веса при плановом темпе групп; не РНВ и не критический путь.')
+                groups=output, gaps=gaps, note='Условная дата завершения учтённого веса при плановом темпе отдельных работ с учётом параллельности; не РНВ и не критический путь.')
 
 
 def from_readiness(state, rows, history, target=None):
@@ -199,7 +258,10 @@ def from_readiness(state, rows, history, target=None):
             if outside.get('construction_work') is True:
                 rid = 'confirmed-outside:'+str(ref)
                 r = outside
+        if r and r.get('construction_work') is False:
+            continue
         if r and r.get('construction_work') is not True:
+            records.append(dict(id=rid, weight=weight, gap_reason='unclassified_construction'))
             continue
         if not r:
             records.append(dict(id='unlinked:'+str(ref), weight=weight))

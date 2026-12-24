@@ -132,7 +132,7 @@ def test_the_cheapest_named_price_is_the_one_asked() -> None:
     from auction_search.krt_tenders import asking_price_mln
 
     # Числа со снимка прода 05.09.2026 — Варшавское ш., вл. 37 и Шипиловский.
-    proof = {"verification_state": "verified", "last_verified_at": 1, "deadline": "2099-01-01"}
+    proof = {"verification_state": "verified", "last_verified_at": 1, "deadline": "2099-01-01", "price_basis": "current_price_rub"}
     assert asking_price_mln([{"price_rub": 2_403_657_113.51, **proof},
                              {"price_rub": 4_113_340.42, **proof}]) == 4.11334042
     assert asking_price_mln([{"price_rub": 1}]) is None
@@ -141,7 +141,22 @@ def test_the_cheapest_named_price_is_the_one_asked() -> None:
     assert asking_price_mln([{"price_rub": "не число"}]) is None
 
 
-def test_the_run_puts_the_announced_price_into_the_row(monkeypatch) -> None:
+def test_private_model_and_public_projection_agree_on_typed_price_and_evidence():
+    from auction_search.krt_tenders import asking_price_mln, public_tender_lots
+    proof = {"verification_state":"verified","last_verified_at":1,"deadline":"2099-01-02","price_rub":100000000,
+             "url":"https://example.test/lot", "price_basis":"current_price_rub"}
+    bad = [dict(proof,last_verified_at=v) for v in ({"invalid":"private metadata"}, [], True, "1", 0,-1,float("inf"),float("nan"),10**500)]
+    bad += [dict(proof,price_rub=v) for v in ({"private":"metadata"}, [], True, "100000000", -1, 0, float("inf"),float("nan"),10**500,10**16+1)]
+    bad += [dict(proof,deadline=v,deadline_iso="2099-01-02T00:00:00Z") for v in ({"private":"metadata"},[],True,20990102,"unparsed","2000-01-01")]
+    bad += [dict(proof,price_basis=v) for v in ("start_price_rub","unspecified",None,{"private":"metadata"})]
+    bad += [dict(proof,verification_state=v) for v in ("stale","unverified",["verified"])]
+    for raw in bad:
+        assert asking_price_mln([raw]) is None
+        assert asking_price_mln(public_tender_lots([raw])) is None
+    assert asking_price_mln([*bad,proof]) == asking_price_mln(public_tender_lots([*bad,proof])) == 100
+
+
+def test_the_run_puts_the_announced_price_into_the_row(monkeypatch, tmp_path) -> None:
     """Проверка идёт настоящим прогоном, а не поиском строки в исходнике.
 
     Чтение цены живёт внутри `install` и снаружи не вызывается: строковая
@@ -159,10 +174,11 @@ def test_the_run_puts_the_announced_price_into_the_row(monkeypatch) -> None:
 
     spec = importlib.util.spec_from_file_location("developaid_core", ROOT / "main_legacy.py")
     core = importlib.util.module_from_spec(spec)
-    sys.modules["developaid_core"] = core
+    monkeypatch.setitem(sys.modules, "developaid_core", core)
     spec.loader.exec_module(core)
 
     monkeypatch.setenv("MARKET_CABINET_KEY", "test-key")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     site = {"slug": "varshavskoe", "name": "Варшавское ш., вл. 37", "okrug": "ЮАО",
             "status": "Планируемый", "area_ha": 14.0,
             "total_gfa_sqm": 200_000.0, "housing_gfa_sqm": 150_000.0}
@@ -184,7 +200,15 @@ def test_the_run_puts_the_announced_price_into_the_row(monkeypatch) -> None:
             card_facts=lambda slug, **_: {"available": False},
             # Связка «площадка ↔ лот» в том виде, в каком её помнит сервер.
             tender_lots_known=lambda: {
-                "varshavskoe": {"lots": [{"price_rub": 2_403_657_113.51, "verification_state": "verified", "last_verified_at": 1, "deadline": "2099-01-01"}], "seen_at": 1},
+                "varshavskoe": {"lots": [
+                    {"price_rub": 2_403_657_113.51, "price_basis":"current_price_rub", "verification_state": "verified", "last_verified_at": 1, "deadline": "2099-01-01"},
+                    {"price_rub":100000000,"price_basis":"current_price_rub","verification_state":"verified","last_verified_at":{"invalid":"private metadata"},"deadline":"2099-01-01","url":"https://example.test/private"},
+                    {"price_rub":1000000,"price_basis":"start_price_rub","verification_state":"verified","last_verified_at":1,"deadline":"2099-01-01"},
+                    {"price_rub":True,"verification_state":"verified","last_verified_at":1,"deadline":"2099-01-01"},
+                    {"price_rub":"42","verification_state":"verified","last_verified_at":1,"deadline":"2099-01-01"},
+                    {"price_rub":{"private":"metadata"},"verification_state":"verified","last_verified_at":1,"deadline":"2099-01-01"},
+                    {"price_rub":1,"verification_state":"verified","last_verified_at":1,"deadline":{"private":"metadata"},"deadline_iso":"2099-01-01T00:00:00Z"},
+                 ], "seen_at": 1},
             },
         ),
     )
@@ -216,3 +240,15 @@ def test_the_run_puts_the_announced_price_into_the_row(monkeypatch) -> None:
     assert row.get("project_llcr_x") is not None
     assert priced["project_llcr_x"] <= row["project_llcr_x"] + 1e-9, (
         "цена входа 2,4 млрд не может улучшить LLCR")
+
+    # The cached model must no longer expose a current-price result after the
+    # source becomes stale, even if a ranking refresh did not run yet.
+    old_read = app.state.market_discovery_service.krt.tender_lots_known
+    def stale_only():
+        saved = old_read()
+        saved["varshavskoe"]["lots"][0]["verification_state"] = "stale"
+        return saved
+    app.state.market_discovery_service.krt.tender_lots_known = stale_only
+    after = {row["slug"]:row for row in client.get("/auctions/krt/ranking").json()["rows"]}["varshavskoe"]
+    assert after.get("at_asking_price") is None
+    assert after.get("project_llcr_x") == row.get("project_llcr_x")

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import time
 import subprocess
 import sys
 from pathlib import Path
@@ -73,6 +74,9 @@ for(const [slug,row] of Object.entries(rows)){{
     live:!!live(x), announced:!!announced(x), on_tender:krtOnTender(x),
     order:!!krtCityOrder(x), stage:(krtStage(x)||{{}}).key,
     price:(krtAskingPrice(x)||{{}}).from||'',
+    historical:krtAnnouncedEntryPriceText(x),
+    visible_stage:krtStageCell(x),
+    tender_mark:krtTenderMark(x),
   }};
 }}
 console.log(JSON.stringify(out));
@@ -84,15 +88,17 @@ def test_a_live_auction_and_an_old_announcement_are_different_answers():
     said = _answers(
         {
             "live": {"tender_lots": [{"deadline": "09.10.31 15:00",
-                                      "deadline_iso": AHEAD, "price_rub": 2_403_700_000}]},
-            "held": {"tender_lots": [{"deadline": "28.11.23 15:00", "deadline_iso": PAST}]},
+                                      "deadline_iso": AHEAD, "price_rub": 2_403_700_000, "price_basis":"current_price_rub",
+                                      "verification_state":"verified", "last_verified_at":time.time()}]},
+            "held": {"tender_lots": [{"deadline": "28.11.23 15:00", "deadline_iso": PAST,
+                                      "verification_state":"verified", "last_verified_at":time.time()}]},
             "announced": {},
         },
         {"announced": {"number": "ДГП-Р-54/26", "title": HOLD,
                        "action": "hold", "published_at": 1786914000,
                        "start_price_rub": 110_760_951}},
     )
-    assert said["live"]["live"] and not said["live"]["announced"]
+    assert said["live"]["live"] and not said["live"]["announced"] and said["live"]["price"]
     assert said["held"]["announced"] and not said["held"]["live"]
     assert said["announced"]["announced"] and not said["announced"]["live"]
     # Обе оси вместе дают прежний союз — площадка не выпадает из отбора.
@@ -111,6 +117,7 @@ def test_a_cancelled_order_is_not_a_tender_anywhere():
     assert not row["live"] and not row["announced"], "отмена — не объявленные торги"
     assert not row["order"], "действующего распоряжения у площадки нет"
     assert not row["on_tender"]
+    assert not row["historical"]
     assert row["stage"] != "upcoming", "шаг воронки не говорит «объявлено о торгах»"
     assert not row["price"], "начальная цена отменённого аукциона в модель не идёт"
 
@@ -172,3 +179,18 @@ def test_a_record_without_a_title_keeps_what_was_read():
     old = {"orders": [{"id": "1", "number": "ДГП-Р-54/26", "title": ""}]}
     fresh = krt_registry.KrtRegistry._with_order_actions(old)
     assert fresh["orders"][0]["number"] == "ДГП-Р-54/26"
+
+def test_verified_expired_and_unverified_legacy_marks_are_distinct():
+    future = "2099-01-01T10:00:00+03:00"
+    now = time.time()
+    said = _answers({
+        "verified": {"tender_lots":[{"deadline":"01.01.2099","deadline_iso":future,"verification_state":"verified","last_verified_at":now,"price_rub":100,"price_basis":"current_price_rub"}]},
+        "ended": {"tender_lots":[{"deadline":"28.11.23","deadline_iso":PAST,"verification_state":"verified","last_verified_at":now,"price_rub":100,"price_basis":"current_price_rub"}]},
+        "legacy": {"tender_lots":[{"deadline":"28.11.23","deadline_iso":PAST,"price_rub":100}]},
+        "stale": {"tender_lots":[{"deadline":"01.01.2099","deadline_iso":future,"verification_state":"stale","last_verified_at":now,"price_rub":100,"price_basis":"current_price_rub"}]}
+    }, {})
+    assert ">идут торги<" in said["verified"]["tender_mark"] and said["verified"]["price"]
+    assert ">торги были<" in said["ended"]["tender_mark"] and not said["ended"]["price"]
+    for key in ("legacy", "stale"):
+        assert ">торги не подтверждены<" in said[key]["tender_mark"] and not said[key]["price"]
+        assert not said[key]["live"]

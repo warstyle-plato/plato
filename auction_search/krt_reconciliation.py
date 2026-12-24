@@ -16,9 +16,11 @@ def lot_url_key(url: str) -> str:
     return url
 
 def expected_lots(known: dict[str, Any]) -> list[dict[str, Any]]:
+    from auction_search.krt_tenders import public_tender_lots
+
     by_url: dict[str, dict[str, Any]] = {}
     for slug, entry in known.items():
-        for lot in (entry or {}).get("lots") or []:
+        for lot in public_tender_lots((entry or {}).get("lots") or []):
             url = str(lot.get("url") or "")
             if not url or (deadline_moment(lot.get("deadline")) is not None and not deadline_is_current(lot.get("deadline"))):
                 continue

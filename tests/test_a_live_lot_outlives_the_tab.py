@@ -162,7 +162,9 @@ def test_in_a_real_browser_the_auction_beats_the_publication(tmp_path):
             empty = page.evaluate("Object.keys(state.krtTenders||{}).length")
             # А со вчерашним сроком подачи «идут торги» больше не обещаем.
             page.evaluate("()=>{state.krt[0].tender_lots=[{deadline:'2020-01-01',"
-                          "deadline_iso:'2020-01-01T23:59:59+03:00'}]}")
+                          "deadline_iso:'2020-01-01T23:59:59+03:00',verification_state:'verified',last_verified_at:1577836800}]}")
+            ended = page.evaluate(READ)
+            page.evaluate("()=>{state.krt[0].tender_lots[0].verification_state='unverified';delete state.krt[0].tender_lots[0].last_verified_at}")
             stale = page.evaluate(READ)
             browser.close()
     finally:
@@ -184,6 +186,7 @@ def test_in_a_real_browser_the_auction_beats_the_publication(tmp_path):
     assert "ГК ФСК" in got["tender"], "молча снятая находка читается как «ничего нет»"
     # Прошедший срок подачи живым лотом не считается — и обещать «идут» нельзя.
     assert stale["live"] is False, "вчерашний срок обещает идущий аукцион"
-    assert ">торги были<" in stale["tender"], stale["tender"]
+    assert not ended["live"] and ">торги были<" in ended["tender"], ended["tender"]
+    assert ">торги не подтверждены<" in stale["tender"], stale["tender"]
     assert ">идут торги<" not in stale["tender"], stale["tender"]
     assert ">ГК ФСК<" in stale["marks"], "без живого лота находка обязана вернуться"

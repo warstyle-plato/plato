@@ -912,6 +912,8 @@ def _nspd_land_area(data: dict[str, Any], points: dict[str, dict[str, Any]]) -> 
 def _public_lot_dict(lot) -> dict[str, Any]:
     data = lot.to_dict()
     data.pop("raw", None)
+    from .krt_tenders import lot_price
+    _, data["price_basis"] = lot_price(data)
     observation = lot.raw.get("discovery_observation") or {}
     if observation:
         data.update(verification_state=observation.get("verification_state"),
@@ -2636,19 +2638,16 @@ def install(app: FastAPI) -> None:
             площадки-решения, — то есть у половины строк её не бывало по
             построению.
             """
-            if not remembered:
-                return rows
             out = []
             for row in rows:
                 known = remembered.get(str(row.get("slug") or ""))
-                out.append({**row,
-                            # Момент срока считает сервер и для запомненных
-                            # лотов тоже: связка старше правила, и без него
-                            # прошедший срок читается как идущие торги.
-                            "tender_lots": _krt_tenders.with_moment(
-                                (known or {}).get("lots") or []),
-                            "tender_lots_seen_at": (known or {}).get("seen_at") or 0}
-                           if known else row)
+                if known or "tender_lots" in row:
+                    lots = (known or {}).get("lots") if known else row.get("tender_lots")
+                    seen = (known or {}).get("seen_at") if known else row.get("tender_lots_seen_at")
+                    out.append({**row, "tender_lots": _krt_tenders.public_tender_lots(lots or []),
+                                "tender_lots_seen_at": _krt_tenders.public_tender_timestamp(seen) or 0})
+                else:
+                    out.append(row)
             return out
 
         status = krt_registry.status()
@@ -3131,7 +3130,7 @@ def install(app: FastAPI) -> None:
         except Exception:  # noqa: BLE001
             logger.exception("KRT tender lots read failed")
             return None
-        return krt_tenders.asking_price_mln((known.get(slug) or {}).get("lots") or [])
+        return krt_tenders.saved_current_price(known, slug)
 
     def _krt_market_subject(
         project: dict[str, Any], *, allow_remote_geocode: bool = True,
@@ -3669,7 +3668,7 @@ def install(app: FastAPI) -> None:
             known = await run_in_threadpool(reader)
             if not isinstance(known, dict):
                 raise ValueError("Связка лотов не разобрана")
-            lots = krt_tenders.with_moment((known.get(slug) or {}).get("lots") or [])
+            lots = krt_tenders.public_tender_lots((known.get(slug) or {}).get("lots") or [])
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Связка лотов недоступна") from exc
         return {"slug": slug, "links_authoritative": True, "lots": lots}
@@ -4070,7 +4069,7 @@ def install(app: FastAPI) -> None:
             return []
         out: list[dict[str, Any]] = []
         for slug, record in known.items():
-            lots = rules.with_moment((record or {}).get("lots") or [])
+            lots = rules.public_tender_lots((record or {}).get("lots") or [])
             if not lots:
                 continue
             out.append({
@@ -4327,7 +4326,7 @@ def install(app: FastAPI) -> None:
         if callable(known_reader):
             try:
                 saved = await run_in_threadpool(known_reader)
-                known_links = {slug: krt_tenders.with_moment((entry or {}).get("lots"))
+                known_links = {slug: krt_tenders.public_tender_lots((entry or {}).get("lots"))
                                for slug, entry in (saved or {}).items()}
                 known = sum(len(rows) for rows in known_links.values())
             except Exception:  # noqa: BLE001 — связка необязательна для свода
@@ -4979,6 +4978,18 @@ def install(app: FastAPI) -> None:
             logger.exception("KRT ranking: catalogue for rating marks failed")
             catalogue = None
         rows = [_row_without_stale_facts(row) for row in krt_ranking.rows()]
+        # A saved scenario priced at yesterday's observed quote must not
+        # appear as current economics after an incomplete auction refresh.
+        from . import krt_tenders
+        reader = getattr(krt_registry, "tender_lots_known", None)
+        try:
+            known = await run_in_threadpool(reader) if callable(reader) else {}
+            known = known if isinstance(known, dict) else {}
+        except Exception:  # noqa: BLE001
+            known = {}
+        rows = [krt_tenders.current_priced_view(
+            row, krt_tenders.saved_current_price(known, str(row.get("slug") or "")))
+            for row in rows]
         rows = [
             krt_ranking_rules.rating_by_current_methodology(
                 row, rating_version, catalogue_slugs=catalogue)
@@ -5412,6 +5423,11 @@ def install(app: FastAPI) -> None:
                 detail="Эта площадка ещё не считалась. Запустите прогон — или дождитесь "
                        "еженедельного: он идёт в ночь с субботы на воскресенье.",
             )
+        from . import krt_tenders
+        screening = stored.get("screening")
+        if isinstance(screening, dict) and screening.get("at_asking_price"):
+            stored = {**stored, "screening": krt_tenders.current_priced_view(
+                screening, _asking_price_mln(slug))}
         cached_plato = stored.get("plato")
         validate_reply = getattr(core, "_agent_public_reply_valid", None)
         if cached_plato and (not callable(validate_reply) or not validate_reply(slug, cached_plato)):
