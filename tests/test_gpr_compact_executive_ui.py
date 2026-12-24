@@ -122,3 +122,64 @@ def test_malformed_weighted_dto_fails_closed():
         assert not result.get('executive_weighted')
         assert result['finish'] == '2029-05-17'
         assert 'Гант по корпусам' in report._gantt_html(v)
+
+
+def _fixture_with_stalled():
+    value = fixture()
+    value['schedule'] = dict(value.get('schedule') or {})
+    value['schedule']['stalled'] = [
+        dict(name='Демонтаж учебного крана', reason='Срок по плану прошёл, процент в ГПР не рос'),
+        dict(name='Учебная кровля', reason='Нет подтверждённого темпа'),
+    ]
+    return value
+
+
+def test_weighted_stalled_risk_stays_compact_and_the_print_content_is_preserved():
+    value = _fixture_with_stalled()
+    body = report._gantt_html(value)
+    rendered = html.fragment_fromstring(body, create_parent='div')
+    block = rendered.xpath(".//section[@data-gpr-block='forecast']")[0]
+    screen = block.xpath("./p[@class='rg-stalled rg-stalled-screen']")[0]
+    paper = block.xpath("./p[@class='rg-stalled rg-stalled-print']")[0]
+    assert 'Демонтаж учебного крана' in screen.text_content() and 'процент в ГПР' in screen.text_content()
+    assert 'Работ без прогноза: 2' in screen.text_content()
+    assert 'Учебная кровля' not in screen.text_content()
+    assert 'Демонтаж учебного крана' in paper.text_content() and 'Учебная кровля' in paper.text_content()
+    assert block.xpath("./details[contains(@class,'rg-stalled-screen') and not(@open)]")
+    assert block.xpath("./p[contains(., 'Прогноз РНВ: не определён')]")
+    assert '21.04.2028' in block.xpath('./strong')[0].text_content()
+    assert block.xpath("./p[contains(., '17.05.2029')]")
+    assert block.xpath("./p[contains(., '97,9%')]")
+
+
+def test_weighted_stalled_risk_visible_on_desktop_mobile_and_real_pdf():
+    import io
+    from browser import chromium_or_skip
+    from playwright.sync_api import sync_playwright
+    from pypdf import PdfReader
+    value = _fixture_with_stalled()
+    body = report._gantt_html(value)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(chromium_or_skip()))
+        try:
+            page = browser.new_page()
+            page.set_content('<meta charset="utf-8"><style>'+report.REPORT_STYLE+'</style>'+body)
+            block = page.locator('[data-gpr-block=forecast]')
+            screen = block.locator('p.rg-stalled-screen')
+            paper = block.locator('p.rg-stalled-print')
+            for width in (390, 1440):
+                page.set_viewport_size(dict(width=width, height=1000))
+                assert screen.is_visible() and not paper.is_visible()
+                assert block.locator('.rg-project-date').inner_text() == '21.04.2028'
+                assert block.locator('p:has-text("Поздний риск отдельных работ")').is_visible()
+                assert block.locator('p:has-text("Прогноз РНВ: не определён")').is_visible()
+                assert block.locator('p:has-text("97,9%")').first.is_visible()
+                assert block.locator('details[open]').count() == 0
+                assert block.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+            page.emulate_media(media='print')
+            assert paper.is_visible() and not screen.is_visible()
+            text=' '.join(' '.join((p.extract_text() or '').split()) for p in PdfReader(io.BytesIO(page.pdf(format='A4', print_background=True))).pages)
+            assert all(x in text for x in ('21.04.2028', '17.05.2029', 'Прогноз РНВ: не определён', '97,9%', 'Демонтаж учебного крана', 'Учебная кровля', 'процент в ГПР'))
+            assert text.count('Демонтаж учебного крана') == 1
+        finally:
+            browser.close()

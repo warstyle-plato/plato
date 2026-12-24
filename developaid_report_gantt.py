@@ -904,7 +904,7 @@ def _weighted_corpus_dates(executive, groups):
     return result, unassigned
 
 
-def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
+def render_compact(model: dict[str, Any], *, stalled_risk: str = '', stalled_brief: str = '', stalled_count: int = 0) -> str:
     """Three report blocks share the same bound project date, on screen and paper."""
     from developaid_schedule_visual import date_text
     esc = lambda value: html.escape(str(value if value is not None else ''), quote=True)
@@ -948,7 +948,12 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
     if summary.get('progress') is None and readiness_reason:
         out.append('<p class="rg-gap">'+esc(str(readiness_reason)[:240])+'</p>')
     if stalled_risk:
-        out.append('<details class="gpr-method"><summary>Работы без прогноза и данные о темпе</summary><p class="rg-stalled">По всему текущему ГПР: '+esc(stalled_risk)+'</p></details>')
+        # Keep a concrete risk and its cause visible. Only additional weighted
+        # details are collapsed; on paper retain the original compact risk list.
+        if weighted and stalled_brief and stalled_count > 1:
+            out.append('<p class="rg-stalled rg-stalled-screen">По всему текущему ГПР: '+esc(stalled_brief)+' Работ без прогноза: '+str(stalled_count)+'.</p><details class="gpr-method rg-stalled-screen"><summary>Остальные работы без прогноза и данные о темпе</summary><p>'+esc(stalled_risk)+'</p></details><p class="rg-stalled rg-stalled-print">По всему текущему ГПР: '+esc(stalled_risk)+'</p>')
+        else:
+            out.append('<p class="rg-stalled">По всему текущему ГПР: '+esc(stalled_risk)+'</p>')
     if model['owner_plan']:
         out.append('<p class="rg-owner-plan">План РНВ владельца: '+esc(date_text(model['owner_plan']))+'.</p>')
     out.append('<p><a href="/monitor#tab=monitor">Подробные работы и источники — в Мониторе</a>.</p></section>')
@@ -1019,5 +1024,6 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
 _COMPACT_STYLE = '''<style>
 .report-gpr-compact{max-width:100%;overflow-wrap:anywhere}.report-gpr-compact section{margin:16px 0}.report-gpr-compact p{font-size:12px;line-height:1.5;margin:7px 0}.rg-project-date{font-size:23px;color:#245b93}.rg-matrix{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px}.rg-matrix th,.rg-matrix td{border:1px solid #dce3eb;padding:8px 6px;overflow-wrap:anywhere;text-align:center}.rg-matrix th:first-child{text-align:left;width:34%}.rg-total,.rg-project-total{background:#eef3f8}.rg-axis,.rg-corpus{display:grid;grid-template-columns:minmax(110px,.7fr) minmax(0,2fr);gap:14px}.rg-axis{margin:18px 0 8px;font-size:12px;font-weight:700;break-after:avoid}.rg-years{position:relative;height:25px;min-width:0}.rg-years span{position:absolute;top:0;white-space:nowrap;font-size:12px}.rg-corpus{padding:12px 0;border-bottom:1px solid #dce3eb;break-inside:avoid;page-break-inside:avoid}.rg-corpus b{font-size:13px}.rg-corpus small{display:block;font-size:11px;line-height:1.5;margin-top:4px;color:#526277}.rg-track{position:relative;min-width:0;height:34px;background:#f1f4f8;border:1px solid #dce3eb}.rg-plan,.rg-forecast{position:absolute;height:9px;top:5px}.rg-plan{border:1px dashed #586575}.rg-forecast{top:21px;height:7px;background:#5275a5}.rg-risk-marker{position:absolute;top:15px;height:15px;border-left:3px solid #a64237}.rg-project-line{position:absolute;top:0;bottom:0;border-left:2px dashed #245b93}.rg-dates{font-size:11px;line-height:1.5;margin-top:5px}.rg-dates b{font-size:11px}
 @media(max-width:600px){.rg-axis,.rg-corpus{grid-template-columns:minmax(0,1fr);gap:6px}.rg-axis>span{display:none}.rg-matrix{font-size:11px}.rg-matrix th,.rg-matrix td{padding:7px 4px}.rg-matrix th:first-child{width:31%}.rg-years span{font-size:13px}.rg-corpus small,.rg-dates{font-size:12px}.report-gpr-compact p{font-size:13px}}
-@media print{.rg-axis,.rg-corpus{grid-template-columns:minmax(100px,.7fr) minmax(0,2fr)}.rg-axis>span{display:block}.rg-years span{font-size:10pt}.rg-matrix{font-size:9pt}.rg-track{-webkit-print-color-adjust:exact;print-color-adjust:exact}.report-gpr-compact section>h3{break-after:avoid}.rg-corpus{break-inside:avoid}}
+.rg-stalled-print{display:none}
+@media print{.rg-stalled-screen{display:none}.rg-stalled-print{display:block}.rg-axis,.rg-corpus{grid-template-columns:minmax(100px,.7fr) minmax(0,2fr)}.rg-axis>span{display:block}.rg-years span{font-size:10pt}.rg-matrix{font-size:9pt}.rg-track{-webkit-print-color-adjust:exact;print-color-adjust:exact}.report-gpr-compact section>h3{break-after:avoid}.rg-corpus{break-inside:avoid}}
 </style>'''

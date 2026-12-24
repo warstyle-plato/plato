@@ -4797,8 +4797,12 @@ def _executive_schedule(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def _gantt_html(report: dict[str, Any]) -> str:
+    schedule = report.get('schedule') or {}
+    stalled = schedule.get('stalled') or []
     return report_gantt.render_compact(_report_gpr_compact(report),
-        stalled_risk=_stalled_words(report.get('schedule') or {}))
+        stalled_risk=_stalled_words(schedule),
+        stalled_brief=report_schedule.stalled_text(stalled[:1], (schedule.get('qualification') or {}).get('basis')),
+        stalled_count=len(stalled))
 
 
 def _report_uses_owner(report: dict[str, Any]) -> bool:
