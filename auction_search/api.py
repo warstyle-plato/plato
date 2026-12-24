@@ -914,6 +914,8 @@ def _public_lot_dict(lot) -> dict[str, Any]:
     data.pop("raw", None)
     from .krt_tenders import lot_price
     _, data["price_basis"] = lot_price(data)
+    from .krt_reconciliation import lot_store_key
+    data["egrn_store_key"] = lot_store_key(data)
     observation = lot.raw.get("discovery_observation") or {}
     if observation:
         data.update(verification_state=observation.get("verification_state"),
@@ -1252,8 +1254,9 @@ def install(app: FastAPI) -> None:
         matched = krt_tenders.match([lot for lot in lots or [] if lot.get("verification_state") != "stale"], _krt_all_sites())
         by_site = matched.get("by_site") or {}
         if isinstance(scan, dict):
-            scan = {**scan, "checks": {**(scan.get("checks") or {}), **{
-                str((lot.get("source") or {}).get("lot_url") or ""): {"state": "unread", "reason": "Сохранённая карточка не проверена"}
+            from .krt_reconciliation import lot_identity
+            scan = {**scan, "identity_checks": {**(scan.get("identity_checks") or {}), **{
+                lot_identity(lot): {"state": "unread", "reason": "Сохранённая карточка не проверена"}
                 for lot in lots or [] if lot.get("verification_state") == "stale"}}}
         keeper = getattr(krt_registry, "remember_tender_lots", None)
         if callable(keeper):
@@ -1281,8 +1284,11 @@ def install(app: FastAPI) -> None:
         for adapter in adapters:
             checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_checks") or {})
         checks.update(service.last_selection_checks)
+        identity_checks = dict(service.last_selection_checks_by_identity)
+        for adapter in adapters:
+            identity_checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_identity_checks") or {})
         by_site = _remember_tender_links([_public_lot_dict(lot) for lot in lots],
-                                         {"at": started, "checks": checks, "all_sources": True})
+                                         {"at": started, "checks": checks, "identity_checks": identity_checks, "all_sources": True})
         _read_krt_notices(by_site)
         return by_site
 
@@ -3951,8 +3957,7 @@ def install(app: FastAPI) -> None:
             except Exception:  # noqa: BLE001
                 logger.exception("КРТ: связка с лотами не прочитана slug=%s", slug)
                 lots = []
-            key = next((str(lot.get("store_key") or "") for lot in lots
-                        if lot.get("store_key")), "")
+            key = next((value for lot in lots if (value := krt_pipeline.store_key(lot))), "")
         site = krt_territory.site_for(
             slug, str(project.get("name") or slug), key=key,
             decision_numbers=numbers, root=_market_dir())
@@ -3981,8 +3986,7 @@ def install(app: FastAPI) -> None:
             except Exception:  # noqa: BLE001
                 logger.exception("КРТ: связка с лотами не прочитана slug=%s", slug)
                 lots = []
-            key = next((str(lot.get("store_key") or "") for lot in lots
-                        if lot.get("store_key")), "")
+            key = next((value for lot in lots if (value := krt_pipeline.store_key(lot))), "")
         if not key:
             raise nagatino_parcels.OutlinePictureProblem(
                 "рисунок города берётся из документации лота, а лота у этой "
@@ -6253,10 +6257,13 @@ def install(app: FastAPI) -> None:
         for adapter in adapters:
             checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_checks") or {})
         checks.update(service.last_selection_checks)
+        identity_checks = dict(service.last_selection_checks_by_identity)
+        for adapter in adapters:
+            identity_checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_identity_checks") or {})
         try:
             await run_in_threadpool(_remember_tender_links,
                                     [_public_lot_dict(lot) for lot in lots],
-                                    {"at": started, "checks": checks, "all_sources": source == "all"})
+                                    {"at": started, "checks": checks, "identity_checks": identity_checks, "all_sources": source == "all"})
         except Exception:  # noqa: BLE001 — каталог лотов не роняем связкой
             logger.exception("KRT: связка лотов с площадками при сборе не записалась")
         # Лоты сбора — очередь фонового комментария Платона (`lot_notes`).
@@ -6276,9 +6283,6 @@ def install(app: FastAPI) -> None:
         try:
             memory_checks = {**checks, **{url: {**check, "selection_check": True}
                                         for url, check in service.last_selection_checks.items()}}
-            identity_checks = dict(service.last_selection_checks_by_identity)
-            for adapter in adapters:
-                identity_checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_identity_checks") or {})
             catalogue = await run_in_threadpool(lambda: catalogue_memory.merge(
                 _market_dir() / "auctions", source, include_noise, public_rows, memory_checks, at=started,
                 identity_checks=identity_checks))
@@ -6289,7 +6293,7 @@ def install(app: FastAPI) -> None:
                          for row in public_rows]
         return {
             "krt_reconciliation": {**krt_reconciliation.reconcile(
-                expected, public_rows, checks, source=source), "error": reconciliation_error},
+                expected, public_rows, checks, source=source, identity_checks=identity_checks), "error": reconciliation_error},
             "source_policy": "official_etp_only",
             "source": source,
             "count": sum(row.get("verification_state") == "verified" for row in catalogue),

@@ -45,24 +45,9 @@ def krt_territory():
 
 
 def store_key(lot: AuctionLot | dict) -> str:
-    """Ключ лота на складе скачанного. Один ответ на «чей это файл».
-
-    Берётся номер процедуры площадки: адрес лота у Росэлторга меняется вместе
-    со строкой запроса, а номер — то, чем лот зовут и люди, и сама площадка.
-    Нет номера — канонический ключ лота, тот же, которым он сводится внутри
-    DevelopAid.
-
-    Принимает и сам лот, и его словарь: связка «площадка ↔ лот» хранится
-    словарём, и ключ склада ей нужен тот же. Свой второй разбор номера из
-    адреса лота был бы второй реализацией формата площадки — а формат этот
-    объявлен в её адаптере.
-    """
-    if isinstance(lot, dict):
-        source = lot.get("source") or {}
-        external = str(source.get("external_lot_id") or "").strip()
-        return external or str(lot.get("canonical_key") or "")
-    external = str(getattr(lot.source, "external_lot_id", "") or "").strip()
-    return external or lot.canonical_key
+    """Scoped lot archive identity; a shared bare number is not a key."""
+    from auction_search.krt_reconciliation import lot_store_key
+    return lot_store_key(lot if isinstance(lot, dict) else lot.to_dict())
 
 
 def _bytes_of(document, *, store: Path | None, key: str,
@@ -149,7 +134,7 @@ def enrich_krt_from_official_documents(
     parcels: list[dict] = []
     egrn_documents: list[dict] = []
     key = store_key(lot)
-    store = Path(store_dir) if store_dir else None
+    store = Path(store_dir) if store_dir and key else None
     ledger: dict[str, object] = {
         "asked": 0, "fetched": 0, "read": 0, "from_store": 0,
         "refused": [], "skipped": [], "again": [],
@@ -434,7 +419,7 @@ def read_notices(by_site: dict[str, Any], *,
             if not isinstance(lot_row, dict):
                 continue
             url = str(lot_row.get("url") or "").strip()
-            key = str(lot_row.get("store_key") or "") or store_key(lot_row)
+            key = store_key(lot_row)
             if not url or not key or key in seen:
                 continue
             seen.add(key)
@@ -488,6 +473,8 @@ def read_notices(by_site: dict[str, Any], *,
                 lot = fetch_lot(url)
                 if lot.lot_kind != LotKind.KRT:
                     raise ValueError("лот прочитан не как КРТ")
+                if store_key(lot) != key:
+                    raise ValueError("площадка вернула другую карточку лота")
                 lot = enrich_krt_from_official_documents(
                     lot, store_dir=store, deadline=until)
             except ValueError as exc:

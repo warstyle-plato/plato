@@ -1907,7 +1907,8 @@ class KrtRegistry:
         remove a confirmed negative. Keep per-link timestamps, not one date
         for all links found on a site.
         """
-        from auction_search.krt_reconciliation import lot_url_key
+        from auction_search.krt_reconciliation import (lot_url_key, lot_url, lot_identity,
+            lot_store_key, shared_url, sibling_keys, legacy_alias_safe, identity_check)
         from auction_search.parsing import deadline_moment
         import fcntl
 
@@ -1917,6 +1918,7 @@ class KrtRegistry:
         at = float(scan["at"]) if trusted else None
         checks = {lot_url_key(str(url)): value for url, value in (scan.get("checks") or {}).items()
                   if isinstance(value, dict)} if trusted else {}
+        identity_checks = scan.get("identity_checks") or {} if trusted else {}
         all_sources = bool(trusted and scan.get("all_sources") is True)
         self.tender_lots_path.parent.mkdir(parents=True, exist_ok=True)
         with self.tender_lots_path.with_suffix(".lock").open("a+b") as lock:
@@ -1926,18 +1928,33 @@ class KrtRegistry:
                 raise ValueError("Сохранённые связи лотов повреждены; перезапись запрещена")
             stored = stored if isinstance(stored, dict) else {}
             sites = stored.get("sites") if isinstance(stored.get("sites"), dict) else {}
+            siblings = sibling_keys([lot for group in [*((entry or {}).get("lots") or [] for entry in sites.values()),
+                                         *(value or [] for value in rows.values())]
+                                     for lot in group if isinstance(lot, dict)])
             slugs = set(sites) | set(rows)
             for slug in slugs:
                 clean = str(slug or "").strip()
                 if not re.fullmatch(r"[a-zA-Z0-9_:-]{2,180}", clean):
                     continue
                 prior = sites.get(clean) or {}
-                old_lots = {lot_url_key(str(lot.get("url") or "")): dict(lot)
-                            for lot in prior.get("lots") or [] if isinstance(lot, dict) and lot.get("url")}
-                incoming = {lot_url_key(str(lot.get("url") or (lot.get("source") or {}).get("lot_url"))):
-                            {**lot, "url": lot.get("url") or (lot.get("source") or {}).get("lot_url")}
-                            for lot in rows.get(slug) or [] if isinstance(lot, dict) and
-                            (lot.get("url") or (isinstance(lot.get("source"), dict) and lot["source"].get("lot_url")))}
+                old_lots = {lot_identity(lot): dict(lot)
+                            for lot in prior.get("lots") or [] if isinstance(lot, dict) and lot_url(lot)}
+                incoming = {lot_identity(lot): {**lot, "url": lot_url(lot)}
+                            for lot in rows.get(slug) or [] if isinstance(lot, dict) and lot_url(lot)}
+                # An exact, uniquely addressable current lot can supersede an
+                # old browser-only URL row, but EFRSB message URLs never can.
+                if trusted:
+                    for key, old in list(old_lots.items()):
+                        if key in incoming:
+                            continue
+                        matches = [ident for ident, lot in incoming.items()
+                                   if legacy_alias_safe(old, lot, siblings)]
+                        if len(matches) == 1 and at >= (old.get("last_checked_at") or 0):
+                            old_lots.setdefault(matches[0], old)
+                            del old_lots[key]
+                # All typed lots get a scoped archive key; never adopt a bare one.
+                for lot in incoming.values():
+                    lot["store_key"] = lot_store_key(lot)
                 negatives = dict(prior.get("confirmed_exclusions") or {})
                 if trusted:
                     for key, old in list(old_lots.items()):
@@ -1945,27 +1962,39 @@ class KrtRegistry:
                         if key in incoming or at < checked:
                             continue
                         due = deadline_moment(old.get("deadline"))
-                        negative = checks.get(key) or {}
+                        negative = identity_check(old, checks, identity_checks, siblings)
+                        observed_at = negative.get("last_observed_at")
+                        if type(observed_at) in (float, int) and observed_at < (old.get("last_verified_at") or 0):
+                            negative = {}
                         if ((due is not None and due.timestamp() < now)
                                 or negative.get("confirmed_exclusion") is True):
-                            negatives[key] = max(float(negatives.get(key) or 0), at)
+                            negatives[key] = max(float(negatives.get(key) or 0), float(negative.get("last_observed_at") or at))
                             del old_lots[key]
-                        elif all_sources or key in checks or incoming:
+                        elif all_sources or negative or lot_url(old) in checks or incoming:
                             old.update(verification_state="stale" if old.get("last_verified_at") else "unverified",
                                        last_verified_at=old.get("last_verified_at"),
                                        last_checked_at=at)
                 for key, lot in incoming.items():
                     old = old_lots.get(key)
-                    if key in negatives and (not trusted or at <= negatives[key]):
+                    tombstone = negatives.get(key)
+                    if not shared_url(lot) and len(siblings.get(lot_url(lot), ())) <= 1:
+                        tombstone = max(float(tombstone or 0), float(negatives.get(lot_url(lot)) or 0))
+                    observed = lot.get("last_verified_at")
+                    observed = observed if type(observed) in (float, int) and observed > 0 else at
+                    if tombstone and (not trusted or observed <= tombstone):
                         continue
                     checked = (old or {}).get("last_checked_at") or 0
                     if old is not None and (not trusted or at < checked):
+                        continue
+                    if old is not None and observed is not None and observed < (old.get("last_verified_at") or 0):
+                        old.update(verification_state="stale", last_checked_at=at)
                         continue
                     if trusted:
                         # An earlier scan completing after a newer scan is
                         # useful evidence, not a new verification time.
                         newer_scan = at < float(stored.get("last_scan_at") or 0)
-                        lot.update(verification_state="stale" if newer_scan else "verified",
+                        ambiguous = shared_url(lot) and lot_identity(lot) == lot_url(lot)
+                        lot.update(verification_state="stale" if newer_scan else "unverified" if ambiguous else "verified",
                                    last_verified_at=lot.get("last_verified_at") or at, last_checked_at=at)
                     else:
                         # Browser supplied links are not source verification.
@@ -1999,11 +2028,13 @@ class KrtRegistry:
         sites = stored.get("sites")
         if not isinstance(sites, dict):
             raise ValueError("Сохранённые связи лотов повреждены")
+        from auction_search.krt_reconciliation import lot_store_key, lot_identity, lot_url, shared_url
         # Old schema rows may carry seen_at for the whole site; never infer
         # per-lot official verification from it.
         for entry in sites.values():
             for lot in entry.get("lots") or []:
-                if not lot.get("last_verified_at"):
+                lot["store_key"] = lot_store_key(lot)
+                if (not lot.get("last_verified_at") or shared_url(lot) and lot_identity(lot) == lot_url(lot)):
                     lot.update(verification_state="unverified", last_verified_at=None)
         return sites
 

@@ -11,8 +11,11 @@ TBD = "TBD"
 
 def _price_mln(lot: AuctionLot) -> float | None:
     from auction_search.krt_tenders import lot_price
-    value, _ = lot_price(lot.to_dict())
-    return None if value is None else float(value) / 1_000_000.0
+    value, basis = lot_price(lot.to_dict())
+    observation = lot.raw.get("discovery_observation") or {}
+    return (float(value) / 1_000_000.0
+            if basis == "current_price_rub" and value is not None and value > 0
+            and observation.get("verification_state") not in {"stale", "unverified"} else None)
 
 
 def _provenance_note(item: KrtProgramItem | KrtObligation) -> str:
@@ -112,6 +115,8 @@ def build_project_preset(lot: AuctionLot) -> dict[str, Any]:
     price_mln = _price_mln(lot)
     objects: list[dict[str, Any]] = []
     open_items: list[str] = []
+    if price_mln is None:
+        open_items.append("Текущая цена входа не подтверждена; введите и подтвердите свою цену вручную до расчёта. Начальная цена не является текущей.")
 
     if lot.lot_kind == LotKind.KRT:
         if not lot.krt_program:
@@ -201,7 +206,8 @@ def build_project_preset(lot: AuctionLot) -> dict[str, Any]:
         "transaction": {
             "type": legal,
             "start_price_rub": lot.start_price_rub,
-            "current_price_rub": lot.current_price_rub,
+            "current_price_rub": lot.current_price_rub if price_basis == "current_price_rub" else None,
+            "price_basis": price_basis,
             "minimum_price_rub": lot.min_price_rub,
             "deposit_rub": lot.deposit_rub,
             "application_deadline": lot.application_deadline,
@@ -213,7 +219,7 @@ def build_project_preset(lot: AuctionLot) -> dict[str, Any]:
         # from economics, while the import API already accepts explicit filled fields.
         "economics": {
             "purchase_price_mln": price_mln if price_mln is not None else TBD,
-            "origins": {"purchase_price_mln": "source"},
+            "origins": {"purchase_price_mln": "source"} if price_mln is not None else {},
         },
         "auction_import": {
             "filled_inputs": ({"purchase_price_mln": price_mln} if price_mln is not None else {}),

@@ -10,7 +10,7 @@ from market_search.krt_registry import KrtRegistry
 def test_fresh_initial_quote_survives_without_becoming_current_price(tmp_path):
     reg = KrtRegistry(tmp_path)
     site = {"slug":"site", "name":"КРТ 77:01:1234567:1", "cadastral_numbers":"77:01:1234567:1"}
-    raw = {"title":"КРТ, право заключения договора", "cadastral_numbers":["77:01:1234567:1"],
+    raw = {"title":"КРТ, право заключения договора","lot_kind":"krt", "cadastral_numbers":["77:01:1234567:1"],
            "source":{"platform":"efrsb","lot_url":"https://example.test/lot/1","external_lot_id":"1"},
            "application_deadline":"2099-01-01","start_price_rub":3_600_000_000}
     def observed(row, stamp):

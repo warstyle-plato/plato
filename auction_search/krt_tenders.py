@@ -175,10 +175,7 @@ def match(lots: Iterable[dict[str, Any]], sites: Iterable[dict[str, Any]]) -> di
             # в пайплайне (`store_key`), — и хранится рядом со связкой: без
             # него свод территории площадки не знает, в каком складе лежат её
             # выписки, и «выписок нет» читалось бы как ответ документов.
-            "store_key": krt_pipeline.store_key({
-                "source": {"external_lot_id": _public_text(source.get("external_lot_id"), 240)},
-                "canonical_key": _public_text(lot.get("canonical_key"), 500),
-            }),
+            "store_key": krt_pipeline.store_key(lot),
         }
         summary.update(auction_date_fields(summary))
         if hit:

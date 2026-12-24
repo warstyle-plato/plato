@@ -126,7 +126,8 @@ def test_the_share_price_is_the_entry_price_and_the_assets_are_matched(monkeypat
     screened = equity_stake.screen(lot)
     assert screened["asset_match"] is True and screened["price_ok"] is True
     preset = build_project_preset(lot)
-    assert abs(preset["auction_import"]["filled_inputs"]["purchase_price_mln"] - 595.986) < 1e-6
+    assert preset["auction_import"]["filled_inputs"] == {}
+    assert preset["economics"]["purchase_price_mln"] == "TBD"
 
 
 def test_an_unreadable_document_is_named_not_read_as_no_assets(monkeypatch):

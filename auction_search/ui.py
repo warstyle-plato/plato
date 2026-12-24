@@ -1176,7 +1176,7 @@ function renderLotLiveMap(l){
  box.innerHTML='<div class="section">'+head+'<div class="lm-host"></div><div class="source warn">'+esc(why)+' Адрес: '+esc(p.address)+'.</div></div>';
  liveMap(box.querySelector('.lm-host'),[],p)}
 function selectLot(l){
- state.selected=l;state.ingested=null;
+ state.selected=l;state.ingested=null;state.egrnStore=null;state.egrnGeneration=(state.egrnGeneration||0)+1;
  const sc=lotScore(l),side=$('side');
  side.innerHTML=`<h2>${esc(l.title||'Лот')}</h2><div class="sub">${esc(l.source?.source_name||l.source?.platform||'ЭТП')} · ${esc(l.source?.external_lot_id||'')}</div><div class="notice"><div class="fit ${sc.tone}"><span class="light"></span>Балл лота: ${sc.score}/100 · ${esc(sc.label)}</div><div class="source">Потенциал лота — ${sc.base}. ${sc.cut?`Снято ${sc.cut}%: `+esc(sc.cuts.map(c=>c.label+' −'+c.points+'%').join(', ')):'Снижать нечего.'}</div></div>${sc.cuts.length?`<div class="items">${sc.cuts.map(c=>`<div class="item"><b>Балл снижен на ${c.points}%</b>${esc(c.label)}</div>`).join('')}</div>`:''}<div class="kv"><div>Юр. конструкция</div><div>${esc(kindLabel(l.lot_kind))} · ${esc(ORIGIN_LABEL[l.origin||'other']||'—')}</div><div>Кадастр</div><div class="cad">${esc((l.cadastral_numbers||[]).join(', ')||'—')}</div><div>Площадь по ЭТП</div><div>${areaLine(l)}</div><div>${esc(lotPriceBasis(l))}</div><div class="money">${fmtMoney(l.current_price_rub??l.start_price_rub)}</div><div>Минимальная цена</div><div>${fmtMoney(l.min_price_rub)}</div><div>Заявка до</div><div>${esc(lotDeadline(l))}</div><div>ВРИ площадки</div><div>${esc(l.permitted_use||'—')}</div></div>${lotCaveats(l)}<div id="lotLiveMap"></div><div id="lotCadastre"></div><div id="egrnBox"></div><div class="actions"><button class="primary" id="ingestBtn"${lotAnalysis(l).available?'':' disabled'}>${lotAnalysis(l).partial?'Сверить выбранный лот':'Разобрать лот'}</button><button id="sourceBtn">Открыть ЭТП</button></div><div id="detailStatus" class="notice${lotAnalysis(l).available?'':' warn'}">${esc(lotAnalysis(l).partial?lotAnalysis(l).reason:lotAnalysis(l).available?'Документы пока только перечислены. Полный разбор запускается по выбранному лоту, чтобы не нагружать ЭТП массовыми скачиваниями.':'Разобрать этот лот нечем: '+lotAnalysis(l).reason+' Карточку можно открыть на самой площадке — кнопка «Открыть ЭТП».')}</div><div id="analysis"></div>`;
  $('ingestBtn').onclick=ingest;
@@ -1192,7 +1192,7 @@ function selectLot(l){
 // смешать две выборки значит выдумать третью, — поэтому каждый назван своим
 // именем, а рисует их ОДНА функция: две копии однажды показали бы про один
 // объект разное, и обе выглядели бы верными.
-function egrnKey(l){const s=(l||{}).source||{};return String(s.external_lot_id||s.lot_url||'').trim()}
+function egrnKey(l){const key=l?.egrn_store_key,s=l?.source||{};if(typeof key!=='string'||!key.startsWith('lot-v2:'))return '';try{const [p,id,right,...extra]=JSON.parse(key.slice(7));return p&&id&&right&&!extra.length&&p===s.platform&&id===s.external_lot_id&&(right===l.lot_kind||right==='maip')?key:''}catch(e){return ''}}
 function egrnOwnerLine(o){
  const bits=[];
  if(o.inn)bits.push('ИНН '+o.inn);
@@ -1225,11 +1225,11 @@ function renderEgrn(){
  const box=$('egrnBox'),l=state.selected;
  if(!box||!l)return;
  const lot=(state.ingested||{}).screening||{};
- const store=state.egrnStore||null;
+ const store=state.egrnStore&&state.egrnStore.key===egrnKey(l)?state.egrnStore:null;
  const parts=[];
  if(lot.egrn)parts.push(egrnBlock(lot.egrn,'Объекты по вложениям лота',''));
  parts.push(egrnBlock(store&&store.view,'Объекты по присланному архиву',
-  store&&store.note||'Зип с выписками можно загрузить руками: у Росэлторга загрузчик получает 503 через раз.'));
+  store&&store.note||'Зип с выписками можно загрузить руками. Прежние архивы с одним номером не подставляются без точной привязки к лоту.'));
  // Кнопка отказа, о котором сказано заранее, не обещает того, чего не будет:
  // без ключа площадки грузить некуда, и это видно до нажатия.
  const key=egrnKey(l);
@@ -1240,19 +1240,22 @@ function renderEgrn(){
  if(btn)btn.onclick=uploadEgrn;
 }
 async function loadEgrnStore(){
- const l=state.selected,key=egrnKey(l);
+ const l=state.selected,key=egrnKey(l),generation=state.egrnGeneration=(state.egrnGeneration||0)+1;
+ const current=()=>state.selected===l&&state.egrnGeneration===generation&&egrnKey(state.selected)===key;
  state.egrnStore=null;
  if(!key)return;
  try{
   const d=await askJson('/auctions/egrn/archive?key='+encodeURIComponent(key),{cache:'no-store'});
+  if(!current())return;
   const up=(d.uploads||[])[0];
-  state.egrnStore={view:d.egrn||null,note:up?`Последний архив: ${up.file||'—'} · ${krtWhenExact(Date.parse(up.at)/1000)}`:'',records:d.records||[]};
+  state.egrnStore={key,view:d.egrn||null,note:up?`Последний архив: ${up.file||'—'} · ${krtWhenExact(Date.parse(up.at)/1000)}`:'',records:d.records||[]};
  }catch(e){
   // «Не проверили» и «не заполнено» — разные ответы: отказ называет причину,
   // а не выдаёт себя за пустой склад.
-  state.egrnStore={view:null,note:'Склад не прочитан: '+String(e.message||e)};
+  if(!current())return;
+  state.egrnStore={key,view:null,note:'Склад не прочитан: '+String(e.message||e)};
  }
- renderEgrn();
+ if(current())renderEgrn();
 }
 async function uploadEgrn(){
  const l=state.selected,key=egrnKey(l);
@@ -1262,14 +1265,17 @@ async function uploadEgrn(){
  // Раннему возврату без слов верить нельзя: молчание неотличимо от сломанной
  // кнопки.
  if(!file){status.className='notice warn';status.textContent='Файл не выбран: нажмите «Обзор» и укажите зип с выписками.';return}
+ const generation=state.egrnGeneration=(state.egrnGeneration||0)+1;
+ const current=()=>state.selected===l&&state.egrnGeneration===generation&&egrnKey(state.selected)===key;
  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Читаю выписки';
  status.className='notice';status.textContent='Разбираю архив: машинные выписки XML и печатные формы PDF.';
  try{
   const d=await askJson('/auctions/egrn/archive?key='+encodeURIComponent(key)
    +'&file='+encodeURIComponent(file.name),
    {method:'POST',body:file}).catch(needLogin);
+  if(!current())return;
   const u=d.upload||{};
-  state.egrnStore={view:d.egrn||null,
+  state.egrnStore={key,view:d.egrn||null,
    note:`Файл ${d.file||file.name}: записей в архиве ${u.entries||0}, прочитано ${u.read||0}`
     +(u.added?`, новых ${u.added}`:'')+(u.replaced?`, обновлено ${u.replaced}`:'')
     +(u.superseded?`, печатных форм рядом с машинной выпиской ${u.superseded}`:''),
@@ -1278,9 +1284,9 @@ async function uploadEgrn(){
   const after=$('egrnStatus');
   if(after){after.className='notice';after.textContent=`Архив прочитан: ${u.read||0} из ${u.entries||0} записей. Разобранное лежит на ядре.`}
  }catch(e){
-  status.className='notice warn';status.textContent=String(e.message||e);
+  if(current()){status.className='notice warn';status.textContent=String(e.message||e)}
  }finally{
-  const b=$('egrnUpload');if(b){b.disabled=false;b.textContent='Загрузить зип с выписками'}
+  if(current()){const b=$('egrnUpload');if(b){b.disabled=false;b.textContent='Загрузить зип с выписками'}}
  }
 }
 // Точка по адресу — для лота без кадастрового номера: контура тогда нет, и

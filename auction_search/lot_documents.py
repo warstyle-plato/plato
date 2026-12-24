@@ -55,6 +55,8 @@ class Refused(RuntimeError):
 
 def slug(key: str) -> str:
     """Имя каталога лота. Пустой ключ — тоже ключ, и у него своё имя."""
+    if isinstance(key, str) and key.startswith("lot-v2:"):
+        return "lot-v2-" + hashlib.sha256(key.encode("utf-8")).hexdigest()
     out = _SLUG.sub("-", str(key or "").strip().lower()).strip("-")
     return (out or "без-имени")[:120]
 

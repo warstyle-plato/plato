@@ -312,7 +312,7 @@ def test_efrsb_ingest_exact_selected_sibling_and_fail_closed(tmp_path, monkeypat
     assert d['lot']['start_price_rub']==1230000000 and d['lot']['current_price_rub'] is None
     assert d['developaid_seed']['auction']['start_price_rub']==1230000000
     assert d['project_preset']['sources']['auction_lot_id']=='3031-ОТПП-1#2'
-    assert d['project_preset_import']['filled_inputs']['purchase_price_mln']==1230
+    assert d['project_preset_import']['filled_inputs']=={}
     assert d['project_preset']['auction_import']['price_basis']=='start_price_rub'
     assert d['lot']['lot_kind']==d['screening']['legal_structure']==d['project_preset']['auction_import']['legal_structure']
     for kw in ({},{'external_lot_id':'wrong#2'},{'external_lot_id':'3031-ОТПП-1#3'},{'external_lot_id':'3031-ОТПП-1#2','lot_kind':'krt'}):

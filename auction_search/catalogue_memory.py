@@ -19,16 +19,8 @@ def _url(row):
 
 
 def identity(row):
-    from .classifier import maip_right
-    source = row.get("source") or {}
-    platform = str(source.get("platform") or "")
-    external = str(source.get("external_lot_id") or "")
-    right = "maip" if maip_right(row.get("title") or "") else str(row.get("lot_kind") or "")
-    if platform and external:
-        # EFRSB messages may describe several independent lot numbers.
-        ident = _url(row) if platform == "roseltorg" else external
-        return json.dumps([platform, ident, right], ensure_ascii=False, separators=(",", ":"))
-    return _url(row)
+    from .krt_reconciliation import lot_identity
+    return lot_identity(row)
 
 
 def _key(row):
