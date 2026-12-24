@@ -24,7 +24,9 @@ def test_separate_rnv_and_tail_and_collapsed_method():
     assert rendered.xpath(".//*[@data-gpr-role='rnv']/div[@class='v']")[0].text_content() == 'нет данных'
     compact = html.fragment_fromstring(report._gantt_html(value),create_parent='div')
     assert compact.xpath(".//section[@data-gpr-block='forecast']/details[not(@open)]")
-    assert not compact.xpath(".//section[@data-gpr-block='forecast']/p[contains(., '17.05.2029')]")
+    risk = compact.xpath(".//section[@data-gpr-block='forecast']/p[contains(., '17.05.2029')]")
+    assert len(risk) == 1 and 'Поздний риск отдельных работ' in risk[0].text_content()
+    assert compact.xpath(".//section[@data-gpr-block='forecast']/p[contains(., 'Прогноз РНВ: не определён')]")
 
 
 def test_pwa_both_sections_keep_the_same_compact_dates_and_help():
@@ -41,3 +43,55 @@ def test_pwa_both_sections_keep_the_same_compact_dates_and_help():
         assert 'Диагностика' not in help_box.text_content()
         assert rendered.xpath(".//*[@data-gpr-role='rnv']/div[@class='v']")[0].text == 'нет данных'
         assert rendered.xpath(".//*[@data-gpr-role='tail_risk']/div[@class='v']")[0].text == '17.05.2029'
+
+
+def test_gantt_uses_exact_modeled_corpus_dates_and_separate_individual_risk():
+    value = fixture()
+    weighted = value['gantt']['readiness']['weighted_construction_forecast']
+    weighted['groups'] = [
+        dict(object='Корпус 1', group='Благоустройство', weight=10, fact=.30, finish='2028-04-21'),
+        dict(object='Корпус 1', group='ВИС', weight=20, fact=.70, finish='2027-11-30'),
+        dict(object='Корпус 2', group='Фасады', weight=18, fact=.9, finish='2027-12-01'),
+        dict(object='Корпус 3', group='Монолит', weight=9, fact=1., finish=None),
+        dict(object='Похожий корпус 1', group='ВИС', weight=3, fact=.5, finish='2028-03-01'),
+    ]
+    doc = html.fragment_fromstring(report._gantt_html(value), create_parent='div')
+    rows = {r.get('data-corpus'): r for r in doc.xpath(".//article[@data-corpus]")}
+    assert rows['Корпус 1'].get('data-corpus-forecast') == '2028-04-21'
+    assert rows['Корпус 1'].get('data-corpus-tail-risk') == '2029-05-17'
+    assert rows['Корпус 1'].xpath(".//span[@class='rg-forecast']/@data-finish") == ['2028-04-21']
+    assert rows['Корпус 1'].xpath(".//i[@class='rg-risk-marker']/@data-date") == ['2029-05-17']
+    assert rows['Корпус 2'].get('data-corpus-forecast') == '2027-12-01'
+    assert rows['Корпус 3'].get('data-corpus-forecast') == ''
+    assert 'Учтённые работы выполнены' in rows['Корпус 3'].text_content()
+    assert rows['ПАРКИНГ'].get('data-corpus-forecast') == ''
+    assert 'Вне взвешенного сценария' in rows['ПАРКИНГ'].text_content()
+    assert not rows['ПАРКИНГ'].xpath(".//span[@class='rg-forecast']")
+    assert 'не сопоставлена однозначно' in doc.text_content()
+    assert set(doc.xpath(".//i[@class='rg-project-line']/@data-date")) == {'2028-04-21'}
+    # Missing/inconsistent dates must not fall back to the individual risk.
+    weighted['groups'][0]['finish'] = None
+    doc = html.fragment_fromstring(report._gantt_html(value), create_parent='div')
+    row = doc.xpath(".//article[@data-corpus='Корпус 1']")[0]
+    assert row.get('data-corpus-forecast') == ''
+    assert not row.xpath(".//span[@class='rg-forecast']")
+    assert row.xpath(".//i[@class='rg-risk-marker']/@data-date") == ['2029-05-17']
+
+
+def test_monitor_weighted_corpus_projection_exact_objects():
+    from pathlib import Path
+    import subprocess
+    js = (Path(__file__).parents[1] / 'developaid_monitor_page.py').read_text()
+    helper = 'function weightedCorpusProjection(w,roots){' + js.split('function weightedCorpusProjection(w,roots){',1)[1].split('function renderGantt(v){',1)[0]
+    harness = """
+const assert=require('node:assert/strict');
+const allNodes=(ns,out=[])=>{for(const n of ns){out.push(n);allNodes(n.children||[],out)}return out};
+const toDate=x=>typeof x==='string'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(x);
+const roots=[{key:'one',children:[{level:'task',object:'Корпус 1'}]},{key:'two',children:[{level:'task',object:'Корпус 2'}]}];
+const w={cut:'2026-12-24',finish:'2028-04-22',groups:[{object:'Корпус 1',weight:10,fact:.5,finish:'2028-04-22'},{object:'Корпус 1',weight:5,fact:.9,finish:'2027-12-01'},{object:'Корпус 2',weight:5,fact:1,finish:null},{object:'К1',weight:5,fact:.5,finish:'2028-04-22'}]};
+let p=weightedCorpusProjection(w,roots);assert.deepEqual(p.dates.get('one'),{finish:'2028-04-22',complete:false});assert.deepEqual(p.dates.get('two'),{finish:null,complete:true});assert.equal(p.unassigned,true);
+w.groups[0].finish=null;p=weightedCorpusProjection(w,roots);assert.equal(p.dates.has('one'),false);
+w.groups[0].finish='2028-04-22';roots.push({key:'ambiguous',children:[{level:'task',object:'Корпус 1'}]});p=weightedCorpusProjection(w,roots);assert.equal(p.dates.has('one'),false);assert.equal(p.dates.has('ambiguous'),false);
+"""
+    result = subprocess.run(['node','-'],input=helper+harness,text=True,capture_output=True)
+    assert result.returncode==0,result.stderr

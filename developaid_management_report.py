@@ -4811,7 +4811,10 @@ def _report_gpr_compact(report: dict[str, Any]) -> dict[str, Any]:
     block = report.get('gantt') or {}
     if _report_uses_owner(report):
         from developaid_gpr_work_forecast import report_model
-        return report_model(block, report.get('end'))
+        model = report_model(block, report.get('end'))
+        rnv = (block.get('dependency_timeline') or {}).get('rnv') or (report.get('schedule') or {}).get('qualification') or {}
+        model['rnv_forecast'] = rnv.get('forecast') if rnv.get('state') == 'complete' else None
+        return model
     from developaid_gpr_work_forecast import legacy_report_model
     return legacy_report_model(block, report.get('end'))
 
@@ -4873,7 +4876,7 @@ def _tiles_html(items: list[dict[str, str]], footnote: str = "") -> str:
     esc = html.escape
     # Keep full source/forecast notes at their normal font size on the cover.
     # Inline print rules leave REPORT_PAGE's scoped screen styles intact.
-    return ("""<style>.gpr-explain{margin-top:5px;position:relative}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4;color:inherit}.gpr-explain p{position:absolute;z-index:40;left:0;top:100%;margin:4px 0;padding:12px;background:#fff;color:#192434;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;width:min(320px,80vw);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.gpr-method{margin-top:8px;overflow-wrap:anywhere}.gpr-method summary{cursor:pointer;font-size:inherit;line-height:1.4}.gpr-method p{font-size:inherit;line-height:1.45}@media(max-width:600px){.gpr-explain p{position:fixed;left:12px;right:12px;top:auto;bottom:85px;width:auto;z-index:120}}@media print{.gpr-explain{display:none}
+    return ("""<style>.gpr-explain{margin-top:5px;position:relative}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4;color:inherit}.gpr-explain p{position:fixed;z-index:120;left:50%;top:40%;transform:translateX(-50%);margin:4px 0;padding:12px;background:#fff;color:#192434;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;width:min(320px,80vw);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.gpr-method{margin-top:8px;overflow-wrap:anywhere}.gpr-method summary{cursor:pointer;font-size:inherit;line-height:1.4}.gpr-method p{font-size:inherit;line-height:1.45}@media(max-width:600px){.gpr-explain p{position:fixed;left:12px;right:12px;top:auto;bottom:85px;width:auto;transform:none;z-index:120}}@media print{.gpr-explain{display:none}
 ol.toc{columns:4;column-gap:12px;margin-bottom:6px}
 .tiles{gap:4px;margin-top:6px}.tile{padding:3px 5px}
 .tile .v{margin:0;line-height:1.1}.tile .n{line-height:1.2}

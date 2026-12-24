@@ -61,7 +61,7 @@ def test_shared_weighted_scenario_report_html_money_and_canonical_tail():
     assert next(t for t in cover if t.get('gpr_role')=='tail_risk')['value']=='17.05.2029'
     body=report._gantt_html(v)
     check_text(body)
-    assert 'data-project-forecast="2029-05-17"' in body
+    assert 'data-project-forecast="2028-04-21"' in body
     assert report._executive_schedule(v)['rnv_forecast'] is None
     d=dict(schedule=dict(qualified_rnv=v['gantt']['dependency_timeline']['rnv'],
                          weighted_construction_forecast=raw['weighted_construction_forecast']))
