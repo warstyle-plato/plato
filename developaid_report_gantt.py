@@ -967,7 +967,9 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '') -> str:
     legend = ('Пунктир — план, синяя полоса — остаток учтённых СМР по сценарию, красная отметка — поздний риск отдельных работ. Вертикальная линия — '
               if weighted else 'Пунктир — план учтённых работ, цветная полоса — их оценка окончания. Вертикальная линия — ')
     out.append('</section><section data-gpr-block="gantt"'+project_attr+'><h3>Гант по корпусам</h3><p>'+legend+line_label+': '+esc(date_text(chart_finish) if chart_finish else finish_text)+'.</p>')
-    if weighted and unassigned:
+    if weighted and not plot_dates:
+        out.append('<p>Общая оценка показана числом; даты сценария по корпусам не подтверждены.</p>')
+    elif weighted and unassigned:
         out.append('<p>Часть учтённого веса не сопоставлена однозначно с корпусами; общая оценка показана отдельно.</p>')
     dates = [value for g in model['groups'] for value in (g['plan_start'], g['plan_finish'], g['finish']) if _date(value)]
     dates += [v for v in (finish, chart_finish, model['cut']) if _date(v)]

@@ -422,7 +422,8 @@ def describe(value, cut):
     text = label+': '+date_text(finish)+'.' if finish else ('Работы отмечены выполненными; дата их окончания не подтверждена.' if f.get('complete') else 'Расчётная дата окончания работ не определена.')
     if f.get('conditional'):
         text += ' Условный сценарий при плановом темпе, а не измеренная скорость.'
-    weighted = value.get('weighted_construction_forecast') or {}
+    weighted = value.get('weighted_construction_forecast')
+    weighted = weighted if isinstance(weighted, dict) else {}
     if (weighted.get('cut') == str(cut) and weighted.get('source_sha256') == value.get('source_sha256')
             and weighted.get('profile_revision') == value.get('profile_revision')
             and weighted.get('finish')):
@@ -450,7 +451,8 @@ def executive_summary(summary):
     the explanation, Gantt, source checks or RNV qualification.
     """
     out = dict(summary or {})
-    w = out.get('weighted_construction_forecast') or {}
+    w = out.get('weighted_construction_forecast')
+    w = w if isinstance(w, dict) else {}
     raw_groups = w.get('groups', [])
     if (w.get('cut') != out.get('cut') or w.get('source_sha256') != out.get('source_sha256')
             or w.get('profile_revision') != out.get('profile_revision') or not _day(w.get('finish'))

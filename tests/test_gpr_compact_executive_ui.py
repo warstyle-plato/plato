@@ -109,3 +109,16 @@ def test_malformed_weighted_group_list_fails_closed():
         assert not result.get('executive_weighted')
         assert result['finish'] == '2029-05-17'
         assert 'Гант по корпусам' in report._gantt_html(v)
+
+
+def test_malformed_weighted_dto_fails_closed():
+    from developaid_gpr_work_forecast import executive_summary
+    for bad in (12, [None], 'bad'):
+        v = fixture()
+        v['gantt']['readiness']['weighted_construction_forecast'] = bad
+        model = report._report_gpr_compact(v)
+        raw = model['summary']
+        result = executive_summary(raw)
+        assert not result.get('executive_weighted')
+        assert result['finish'] == '2029-05-17'
+        assert 'Гант по корпусам' in report._gantt_html(v)
