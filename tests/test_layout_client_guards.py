@@ -61,3 +61,35 @@ def test_native_exports_and_busy_canvas_are_guarded():
     assert "if(token!==navSequence||apartment!==a||operation!==op)return" in app
     assert "cloned.querySelector('#AlignmentGuides')?.remove()" in app
     assert "data-transient-label-hitbox" in app
+
+
+def test_move_existing_added_label_via_button():
+    """Execute the actual native button and canvas placement handler, rejecting malformed CSS."""
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node unavailable")
+    ui=Path(__file__).resolve().parents[1]/"layouts_editor_ui"
+    app=(ui/"app.js").read_text()
+    button=next(l for l in app.splitlines() if l.startswith("$('moveRoom').onclick="))
+    handler=next(l for l in app.splitlines() if l.startswith("function placeRoom("))
+    script="""
+import assert from 'node:assert/strict';
+let placing=null,placingGuide=null,savePending=false;
+const apartment={scale:10},guidePrefs={};
+const labelChanges={label_123:{existing:false,name:'Room',area:'4,0',x:10,y:15}};
+const fields={moveRoom:{},roomList:{value:'label_123'},drawing:{classList:{add(){},remove(){}}}};
+const $=id=>fields[id], CSS={escape:s=>s};
+const g={id:'label_123'},svg={querySelector(q){assert.equal(q,'[data-label-id="label_123"]');return g;}};
+let captures=0, rebuilt=0;
+function captureGesture(_svg,selected){assert.equal(selected,g);captures++;return {};}
+const point=()=>({x:20,y:25}),snapPoint=(_svg,_guide,p)=>p;
+function clearGuides(){} function snapshot(){} function rebuildLabels(){rebuilt++} function msg(){}
+""" + button + "\n" + handler + """
+$('moveRoom').onclick();
+assert.equal(placing.mode,'move');
+placeRoom({preventDefault(){},stopImmediatePropagation(){},pointerType:'mouse'});
+assert.deepEqual(labelChanges.label_123,{existing:false,name:'Room',area:'4,0',x:20,y:25});
+assert.equal(placing,null);assert.equal(captures,1);assert.equal(rebuilt,1);
+"""
+    r=subprocess.run([node,"--input-type=module","-e",script],text=True,capture_output=True,timeout=30)
+    assert r.returncode==0,r.stderr
