@@ -927,7 +927,7 @@ def install(app: FastAPI, core) -> None:
         denied = _gate(request)
         if denied:
             return denied
-        media = {'app.js': 'text/javascript', 'floor-state.js': 'text/javascript', 'style.css': 'text/css', 'upload.js': 'text/javascript'}.get(ui_name)
+        media = {'app.js': 'text/javascript', 'floor-state.js': 'text/javascript', 'smart-guides.js': 'text/javascript', 'draft-validation.js': 'text/javascript', 'style.css': 'text/css', 'upload.js': 'text/javascript'}.get(ui_name)
         if not media:
             return _letter(404, 'Нет такого файла')
         return Response((UI / ui_name).read_bytes(), media_type=media, headers=PRIVATE)
