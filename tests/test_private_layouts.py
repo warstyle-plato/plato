@@ -77,7 +77,7 @@ class PrivateLayoutsTests(unittest.TestCase):
         assert client.post(base+'/import',content=data,headers={'content-type':'application/zip'}).status_code==401
         assert client.post(base+'/import',content=data,headers={**HEADERS,'content-type':'application/zip'}).status_code==403
         assert client.post(base+'/import',content=data,headers=ADMIN_HEADERS).status_code==200
-        for url in ('/', '/app.js', '/style.css','/upload.js','/assets/catalog.json','/assets/apt.svg','/assets/exp.dxf','/assets/furniture.json','/assets/label-glyphs.json','/assets/Montserrat-Regular.ttf','/palette'):
+        for url in ('/', '/app.js', '/floor-state.js', '/style.css','/upload.js','/assets/catalog.json','/assets/apt.svg','/assets/exp.dxf','/assets/furniture.json','/assets/label-glyphs.json','/assets/Montserrat-Regular.ttf','/palette'):
             for variant in ('','?shared=untrusted','?demo=untrusted'):
                 r=client.get(base+url+variant)
                 assert r.status_code==401,(url,r.status_code)
