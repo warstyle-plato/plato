@@ -12,6 +12,8 @@ from contextlib import contextmanager
 import hmac
 import io
 import json
+import math
+from collections import Counter
 import os
 import re
 import tempfile
@@ -87,6 +89,101 @@ def _svg_safe(raw: bytes) -> None:
                         raise ValueError('Недопустимый стиль SVG')
 
 
+def _finite(value) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _positive(value) -> bool:
+    return _finite(value) and value > 0
+
+
+def _text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _area(value) -> bool:
+    try:
+        return isinstance(value, str) and _positive(float(value.replace(',', '.')))
+    except ValueError:
+        return False
+
+
+def _drawing(raw: bytes) -> tuple[ET.Element, dict, list[float]]:
+    _svg_safe(raw)
+    root = ET.fromstring(raw)
+    prefix = '{' + SVG_NS + '}'
+    if root.tag != prefix + 'svg':
+        raise ValueError('Ожидается корневой SVG')
+    groups = {}
+    seen = set()
+    for element in root.iter():
+        id_ = element.get('id')
+        if id_ is not None:
+            if id_ in seen:
+                raise ValueError('Повторяющийся идентификатор SVG')
+            seen.add(id_)
+    for element in root:
+        if element.tag == prefix + 'g' and element.get('id'):
+            groups[element.get('id')] = element
+    if not {'Floor','Furniture','Labels'} <= groups.keys():
+        raise ValueError('Нет обязательных слоёв SVG')
+    if not len(groups['Floor']) or any(e.tag != prefix+'path' or not _text(e.get('d')) for e in groups['Floor']):
+        raise ValueError('Нет контура плана')
+    try:
+        vb = [float(x) for x in root.get('viewBox','').replace(',', ' ').split()]
+    except ValueError as exc:
+        raise ValueError('Неверные границы SVG') from exc
+    if len(vb) != 4 or not all(_finite(x) for x in vb) or not all(_positive(x) for x in vb[2:]):
+        raise ValueError('Неверные границы SVG')
+    return root, groups, vb
+
+
+def _apt_runtime(apt: dict, floor: str, z: zipfile.ZipFile, floor_groups: dict) -> None:
+    if apt.get('floor') != floor or not _text(apt.get('num')) or not _area(apt.get('area')) or not _positive(apt.get('scale')):
+        raise ValueError('Неверные сведения о квартире')
+    vb = apt.get('viewBox')
+    if not isinstance(vb,list) or len(vb)!=4 or not all(_finite(x) for x in vb) or not all(_positive(x) for x in vb[2:]):
+        raise ValueError('Неверные границы квартиры')
+    _, groups, svg_vb = _drawing(z.read(apt['svg']))
+    if any(not math.isclose(x,y,abs_tol=1e-5,rel_tol=1e-7) for x,y in zip(vb,svg_vb)):
+        raise ValueError('Границы квартиры не соответствуют SVG')
+    paths = apt.get('hitPaths')
+    if not isinstance(paths,list) or not paths or not all(_text(x) for x in paths):
+        raise ValueError('Нет интерактивного контура квартиры')
+    if Counter(paths) != Counter(e.get('d') for e in groups['Floor']) or Counter(paths) - Counter(e.get('d') for e in floor_groups['Floor']):
+        raise ValueError('Контур квартиры не соответствует планам')
+    objects = apt.get('objects')
+    labels = apt.get('labels')
+    if not isinstance(objects,dict) or not isinstance(labels,list):
+        raise ValueError('Нет данных мебели или подписей')
+    furn_ids = [e.get('id') for e in groups['Furniture']]
+    if None in furn_ids or len(furn_ids)!=len(set(furn_ids)) or set(furn_ids)!=set(objects):
+        raise ValueError('Мебель каталога не соответствует SVG')
+    if any(not _text(apt.get(k)) for k in ('owner',)) or any(type(apt.get(k)) is not int or apt[k]<0 for k in ('endEntities','handseed','nextHandle')):
+        raise ValueError('Нет служебных данных DXF')
+    lines=z.read(apt['exportDxf']).decode('utf-8').splitlines()
+    if not (0 <= apt['handseed'] < len(lines) and 0 <= apt['endEntities'] < len(lines)) or apt['nextHandle']<1:
+        raise ValueError('Неверные позиции DXF')
+    for o in objects.values():
+        if not isinstance(o,dict) or not all(_finite(o.get(k)) for k in ('x','y','rot','cx','cy')) or not _text(o.get('handle')):
+            raise ValueError('Неверные координаты мебели')
+        keys=('start','end','xline','yline','nameline')
+        if any(type(o.get(k)) is not int for k in keys) or not (0<=o['start']<o['end']<=apt['endEntities']):
+            raise ValueError('Неверный диапазон мебели DXF')
+        if any(not o['start']<=o[k]<o['end'] for k in keys[2:]) or (o.get('rline') is not None and (type(o['rline']) is not int or not o['start']<=o['rline']<o['end'])):
+            raise ValueError('Неверная позиция мебели DXF')
+    label_ids=set()
+    if len(labels)!=len(groups['Labels']):
+        raise ValueError('Подписи каталога не соответствуют SVG')
+    for l in labels:
+        if not isinstance(l,dict) or not _text(l.get('id')) or l['id'] in label_ids or not isinstance(l.get('name'),str) or not _area(l.get('area')) or not all(_finite(l.get(k)) for k in ('x','y')):
+            raise ValueError('Неверные сведения о подписи помещения')
+        label_ids.add(l['id'])
+
+
 def _validate_zip(raw: bytes) -> dict:
     """Flat ZIP, checksummed complete dataset, no filesystem extraction."""
     if len(raw) > MAX_ZIP:
@@ -126,10 +223,13 @@ def _validate_zip(raw: bytes) -> dict:
             refs = set(REQUIRED)
             apt_ids = set()
             for floor, apartments in catalog['floors'].items():
+                if not isinstance(floor,str) or not re.fullmatch(r'[0-9]{1,3}',floor):
+                    raise ValueError('Неверный номер этажа')
                 floor_file = catalog['floorFiles'][floor]
                 if not isinstance(floor_file, str) or not floor_file.endswith('.svg'):
                     raise ValueError('Неверная схема этажа')
                 refs.add(floor_file)
+                _, floor_groups, _ = _drawing(z.read(floor_file))
                 if not isinstance(apartments, list) or not apartments:
                     raise ValueError('Этаж без квартир')
                 for apt in apartments:
@@ -141,20 +241,27 @@ def _validate_zip(raw: bytes) -> dict:
                         if not isinstance(ref, str) or not ref.endswith(suffix):
                             raise ValueError('Неверный файл квартиры')
                         refs.add(ref)
-                    if not isinstance(apt.get('labels'), list) or not isinstance(apt.get('objects'), dict):
-                        raise ValueError('Нет данных мебели или подписей')
+                    _apt_runtime(apt,floor,z,floor_groups)
             if refs != set(hashes):
                 raise ValueError('Лишние или отсутствующие файлы каталога')
             furniture = json.loads(z.read('furniture.json'))
             if not isinstance(furniture, list) or not furniture:
                 raise ValueError('Нет библиотеки мебели')
+            furniture_ids=set()
             for item in furniture:
-                if not isinstance(item, dict) or not isinstance(item.get('svg'), str):
+                if not isinstance(item, dict) or not all(_text(item.get(k)) for k in ('id','title','svg','source')) or item['id'] in furniture_ids or not all(_positive(item.get(k)) for k in ('w','h')) or not all(_finite(item.get(k)) for k in ('cx','cy')):
                     raise ValueError('Неверный элемент библиотеки')
+                furniture_ids.add(item['id'])
                 _svg_safe(item['svg'].encode('utf-8'))
             glyphs = json.loads(z.read('label-glyphs.json'))
             if not isinstance(glyphs, dict) or not glyphs:
                 raise ValueError('Нет глифов подписей')
+            for char,g in glyphs.items():
+                if not isinstance(char,str) or len(char)!=1 or not isinstance(g,dict) or not _finite(g.get('advance')) or not isinstance(g.get('polys'),list):
+                    raise ValueError('Неверная структура глифа')
+                for poly in g['polys']:
+                    if not isinstance(poly,list) or len(poly)<3 or any(not isinstance(point,list) or len(point)!=2 or not all(_finite(x) for x in point) for point in poly):
+                        raise ValueError('Неверная геометрия глифа')
             return {'schema': 1, 'files': hashes, 'apartments': len(apt_ids), 'floors': len(catalog['floors'])}
     except (zipfile.BadZipFile, RuntimeError, TypeError, KeyError, json.JSONDecodeError, UnicodeDecodeError, NotImplementedError) as exc:
         raise ValueError('Повреждённый пакет планировок') from exc
@@ -164,8 +271,14 @@ PALETTE_TYPES = {'studio', 'one', 'two', 'three', 'four', 'unknown'}
 COLOR = re.compile(r'#[0-9a-fA-F]{6}\Z')
 
 
-def _palette_context() -> tuple[Path, dict]:
+class DatasetChanged(Exception):
+    pass
+
+
+def _palette_context(expected: str | None = None) -> tuple[Path, dict]:
     path, active = _active()
+    if expected is not None and expected != active['sha256']:
+        raise DatasetChanged()
     with zipfile.ZipFile(path) as z:
         raw = z.read('catalog.json')
     if not hmac.compare_digest(sha(raw), active['files']['catalog.json']):
@@ -365,14 +478,30 @@ def install(app: FastAPI, core) -> None:
             return _letter(503, 'Не удалось сохранить пакет на диске')
         return JSONResponse(result, headers=PRIVATE)
 
+    @app.get(BASE + '/dataset', include_in_schema=False)
+    async def layouts_dataset(request: Request):
+        denied = _gate(request)
+        if denied:
+            return denied
+        try:
+            _, info = _active()
+        except FileNotFoundError:
+            return _letter(503, 'Пакет планировок ещё не загружен')
+        expected = request.query_params.get('dataset')
+        if expected is not None and expected != info['sha256']:
+            return _letter(409, 'Пакет планировок изменён. Обновите страницу.')
+        return JSONResponse({'dataset':info['sha256']},headers={**PRIVATE,'X-Layouts-Dataset':info['sha256']})
+
     @app.get(BASE + '/palette', include_in_schema=False)
     async def layouts_palette_get(request: Request):
         denied = _gate(request)
         if denied:
             return denied
         try:
-            path, catalog = _palette_context()
+            path, catalog = _palette_context(request.query_params.get('dataset'))
             palette, revision = _read_palette(path, catalog)
+        except DatasetChanged:
+            return _letter(409, 'Пакет планировок изменён. Обновите страницу.')
         except (OSError, ValueError, RuntimeError, KeyError, zipfile.BadZipFile):
             return _letter(503, 'Палитра недоступна')
         return JSONResponse({'palette': palette, 'revision': revision}, headers=PRIVATE)
@@ -391,14 +520,18 @@ def install(app: FastAPI, core) -> None:
             if not isinstance(payload, dict) or 'palette' not in payload or set(payload) - {'palette','revision'}:
                 return _letter(400, 'Неверный формат палитры')
             with _storage_lock():
-                path, catalog = _palette_context()
+                path, catalog = _palette_context(request.query_params.get('dataset'))
                 palette = _check_palette(payload['palette'], catalog)
                 _, old_revision = _read_palette(path, catalog)
                 supplied_revision = payload.get('revision')
-                if supplied_revision is not None and (not isinstance(supplied_revision,str) or not hmac.compare_digest(supplied_revision, old_revision)):
+                if not isinstance(supplied_revision, str) or not DIGEST.fullmatch(supplied_revision):
+                    return _letter(400, 'Для записи требуется revision, полученный с сервера')
+                if not hmac.compare_digest(supplied_revision, old_revision):
                     return _letter(409, 'Палитра уже изменена. Обновите страницу перед повторной записью.')
                 _write_private(path, json.dumps(palette, sort_keys=True).encode('utf-8'))
                 _, revision = _read_palette(path, catalog)
+        except DatasetChanged:
+            return _letter(409, 'Пакет планировок изменён. Обновите страницу.')
         except (ValueError, UnicodeDecodeError) as exc:
             return _letter(400, str(exc))
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile):
@@ -426,6 +559,9 @@ def install(app: FastAPI, core) -> None:
             path, info = _active()
         except FileNotFoundError:
             return _letter(503, 'Пакет планировок ещё не загружен')
+        requested_dataset = request.query_params.get('dataset')
+        if requested_dataset is not None and requested_dataset != info['sha256']:
+            return _letter(409, 'Пакет планировок изменён. Обновите страницу.')
         expected = info['files'].get(name)
         if not isinstance(expected, str) or not DIGEST.fullmatch(expected):
             return _letter(404, 'Нет такого файла')
@@ -439,7 +575,7 @@ def install(app: FastAPI, core) -> None:
                 return _letter(503, 'Пакет повреждён')
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile):
             return _letter(503, 'Пакет повреждён')
-        headers = dict(PRIVATE)
+        headers = {**PRIVATE, 'X-Layouts-Dataset': info['sha256']}
         if name.endswith('.svg'):
             headers['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
         return Response(raw, media_type=TYPES[Path(name).suffix], headers=headers)

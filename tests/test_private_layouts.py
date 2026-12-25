@@ -18,13 +18,17 @@ ADMIN_HEADERS={**HEADERS,'x-developaid-admin-key':ADMIN,'content-type':'applicat
 PALETTE={'mode':'types','mono':'#ffffff','colors':{k:'#aabbcc' for k in layouts.PALETTE_TYPES},'types':{'example-1':'two'}}
 
 
-def package(unsafe_svg=False, extras=None):
-    svg=b'<svg xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="1" height="1"/></svg>'
-    catalog={'datasetId':'synthetic','version':'initial','project':'Synthetic','source':'Synthetic source','building':1,'buildings':[1],
-             'floorFiles':{'01':'floor.svg'},'floors':{'01':[{'id':'example-1','svg':'apt.svg','dxf':'apt.dxf','exportDxf':'exp.dxf','labels':[],'objects':{}}]}}
+def package(unsafe_svg=False, extras=None, apt_patch=None, floor_patch=None, omit=None, version='initial'):
+    svg=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><g id="Floor"><path d="M0 0H1V1H0Z"/></g><g id="Furniture"/><g id="Labels"/></svg>'
+    catalog={'datasetId':'synthetic','version':version,'project':'Synthetic','source':'Synthetic source','building':1,'buildings':[1],
+             'floorFiles':{'01':'floor.svg'},'floors':{'01':[{'id':'example-1','svg':'apt.svg','dxf':'apt.dxf','exportDxf':'exp.dxf','labels':[],'objects':{},'floor':'01','num':'1','area':'1,0','scale':1,'viewBox':[0,0,1,1],'hitPaths':['M0 0H1V1H0Z'],'owner':'1','endEntities':2,'handseed':1,'nextHandle':3}]}}
+    apt=catalog['floors']['01'][0]
+    if apt_patch: apt.update(apt_patch)
+    if omit: apt.pop(omit,None)
     files={'catalog.json':json.dumps(catalog).encode(),'floor.svg':svg,'apt.svg':svg,
-           'apt.dxf':b'DUMMY-DXF','exp.dxf':b'DUMMY-EXPORT','Montserrat-Regular.ttf':b'DUMMY-FONT','OFL.txt':b'LICENSE',
-           'furniture.json':json.dumps([{'svg':svg.decode()}]).encode(),'label-glyphs.json':b'{"A":{}}'}
+           'apt.dxf':b'DUMMY-DXF','exp.dxf':b'0\n1\n0\nENDSEC\n','Montserrat-Regular.ttf':b'DUMMY-FONT','OFL.txt':b'LICENSE',
+           'furniture.json':json.dumps([{'svg':svg.decode(),'id':'synthetic','title':'Synthetic block','source':'Synthetic source','w':1,'h':1,'cx':0,'cy':0}]).encode(),'label-glyphs.json':b'{"A":{"advance":1,"polys":[]}}'}
+    if floor_patch: files['floor.svg']=floor_patch
     if unsafe_svg: files['apt.svg']=b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
     if extras: files.update(extras)
     manifest={'schema':1,'files':{name:hashlib.sha256(raw).hexdigest() for name,raw in files.items()}}
@@ -78,6 +82,22 @@ class PrivateLayoutsTests(unittest.TestCase):
             assert client.get(base+'/assets/apt.dxf',headers=HEADERS).content==b'DUMMY-DXF'
 
 
+    def test_runtime_incompatible_packages_rejected(self):
+        client=self.client
+        base='/cabinet/layouts'
+        assert client.post(base+'/import',content=package(),headers=ADMIN_HEADERS).status_code==200
+        for field in ('hitPaths','floor','num','area','scale','viewBox','objects','labels','owner','handseed'):
+            assert client.post(base+'/import',content=package(omit=field),headers=ADMIN_HEADERS).status_code==400,field
+        for bad in (package(apt_patch={'hitPaths':['M0 0H9V9Z']}),
+                    package(apt_patch={'viewBox':[0,0,9,9]}),
+                    package(apt_patch={'scale':0}),
+                    package(apt_patch={'floor':'02'}),
+                    package(floor_patch=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'),
+                    package(extras={'apt.svg':b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><g id="Floor"><path d="M0 0H1V1H0Z"/></g></svg>'})):
+            assert client.post(base+'/import',content=bad,headers=ADMIN_HEADERS).status_code==400
+        assert client.get(base+'/assets/apt.dxf',headers=HEADERS).content==b'DUMMY-DXF'
+
+
     def test_palette_cabinet_csrf_and_type_validation(self):
         client=self.client
         base='/cabinet/layouts'
@@ -87,9 +107,12 @@ class PrivateLayoutsTests(unittest.TestCase):
         assert len(first['revision'])==64
         assert client.post(base+'/palette',json={'palette':PALETTE}).status_code==401
         assert client.post(base+'/palette',json={'palette':PALETTE},headers={**HEADERS,'origin':'https://evil.example'}).status_code==403
-        assert client.post(base+'/palette',json={'palette':{**PALETTE,'types':{'other':'two'}}},headers=HEADERS).status_code==400
-        assert client.post(base+'/palette',json={'palette':{**PALETTE,'mono':'url(bad)'}},headers=HEADERS).status_code==400
-        assert client.post(base+'/palette',json={'palette':PALETTE},headers=HEADERS).status_code==200
+        assert client.post(base+'/palette',json={'palette':{**PALETTE,'types':{'other':'two'}},'revision':first['revision']},headers=HEADERS).status_code==400
+        assert client.post(base+'/palette',json={'palette':{**PALETTE,'mono':'url(bad)'},'revision':first['revision']},headers=HEADERS).status_code==400
+        for bad in ({'palette':PALETTE},{'palette':PALETTE,'revision':None},{'palette':PALETTE,'revision':'x'},{'palette':PALETTE,'revision':32}):
+            assert client.post(base+'/palette',json=bad,headers=HEADERS).status_code==400
+        assert client.get(base+'/palette',headers=HEADERS).json()==first
+        assert client.post(base+'/palette',json={'palette':PALETTE,'revision':first['revision']},headers=HEADERS).status_code==200
         current=client.get(base+'/palette',headers=HEADERS).json()
         assert current['palette']==PALETTE and current['revision']!=first['revision']
         assert client.post(base+'/palette',json={'palette':PALETTE,'revision':first['revision']},headers=HEADERS).status_code==409
@@ -97,7 +120,27 @@ class PrivateLayoutsTests(unittest.TestCase):
         assert r.status_code==303 and 'HttpOnly' in r.headers['set-cookie'] and 'Secure' in r.headers['set-cookie']
         assert client.get(base+'/palette').status_code==200
         assert client.post(base+'/palette',json={'palette':PALETTE}).status_code==403
-        assert client.post(base+'/palette',json={'palette':PALETTE},headers={'origin':'https://testserver'}).status_code==200
+        assert client.post(base+'/palette',json={'palette':PALETTE,'revision':current['revision']},headers={'origin':'https://testserver'}).status_code==200
+
+
+    def test_dataset_pin_rejects_mixed_versions(self):
+        client=self.client
+        base='/cabinet/layouts'
+        old=client.post(base+'/import',content=package(),headers=ADMIN_HEADERS).json()['sha256']
+        catalog=client.get(base+'/assets/catalog.json',headers=HEADERS)
+        assert catalog.headers['X-Layouts-Dataset']==old
+        revision=client.get(base+'/palette?dataset='+old,headers=HEADERS).json()['revision']
+        assert client.get(base+'/dataset?dataset='+old,headers=HEADERS).json()['dataset']==old
+        assert client.get(base+'/assets/apt.svg?dataset='+old,headers=HEADERS).status_code==200
+        assert client.get(base+'/assets/exp.dxf?dataset='+old,headers=HEADERS).status_code==200
+        new=client.post(base+'/import',content=package(version='changed'),headers=ADMIN_HEADERS).json()['sha256']
+        assert new!=old
+        for url in ('/dataset','/assets/catalog.json','/assets/apt.svg','/assets/exp.dxf','/assets/Montserrat-Regular.ttf','/palette'):
+            assert client.get(base+url+'?dataset='+old,headers=HEADERS).status_code==409,url
+            assert client.get(base+url+'?dataset='+old).status_code==401,url
+            assert client.get(base+url+'?dataset='+new,headers=HEADERS).status_code==200,url
+        assert client.post(base+'/palette?dataset='+old,json={'palette':PALETTE,'revision':revision},headers=HEADERS).status_code==409
+        assert client.post(base+'/palette?dataset='+new,json={'palette':PALETTE,'revision':revision},headers=HEADERS).status_code==409
 
 
     def test_missing_key_fails_closed(self):
