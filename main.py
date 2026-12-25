@@ -2038,7 +2038,8 @@ def _deliver_normatives_announcements() -> None:
     Получают владельцы: нормативная база — их ответственность, отдельной
     подписки под неё не заводим.
     """
-    _NORMATIVES_DELIVERY.update({"at": int(time.time()), "taken": 0, "targets": 0,
+    _NORMATIVES_DELIVERY.update({"status": "unconfirmed", "accepted": 0, "pending": None,
+                                 "at": int(time.time()), "taken": 0, "targets": 0,
                                  "sent": 0, "last_error": "", "stopped_by": ""})
     if not core._telegram_token():
         _NORMATIVES_DELIVERY["stopped_by"] = "нет TELEGRAM_BOT_TOKEN"
@@ -2048,56 +2049,76 @@ def _deliver_normatives_announcements() -> None:
         return
     admins = core.usage_admin_ids()
     if not admins:
-        # Очередь НЕ забираем: забранное уже не вернуть, а адресат появится,
+        # Адресат появится,
         # как только будет задан DEVELOPAID_ADMIN_IDS. Молчание при этом
         # названо — иначе оно неотличимо от «в базе ничего не менялось».
         _NORMATIVES_DELIVERY["stopped_by"] = "некому слать: DEVELOPAID_ADMIN_IDS пуст"
         return
     remote = core._projects_remote_url("/internal/normatives/announcements")
+    def exchange(command):
+        if not remote:
+            return core.app.state.normatives_delivery(command)
+        raw = json.dumps(command, sort_keys=True)
+        payload = {"code": "normatives-announcements", "chat_id": 0, "name": raw,
+                   "sign": core._web_login_sign("normatives-announcements:" + raw, 0)}
+        return core._core_post(remote, payload, 30.0)
+
     try:
         if remote:
-            payload = {"code": "normatives-announcements", "chat_id": 0,
-                       "sign": core._web_login_sign("normatives-announcements", 0)}
-            data = core._core_post(remote, payload, 30.0)
-            records = list(data.get("announcements") or [])
-            overrides = dict(data.get("notifications") or {})
+            data = exchange({"action": "inspect"})
+            count = data["pending"]
+            overrides = data["notifications"]
         else:
-            # Один хост на всё — очередь та же, только идти за ней некуда.
             take = getattr(core.app.state, "normatives_announcements_take", None)
             if take is None:
                 _NORMATIVES_DELIVERY["stopped_by"] = "реестра на этом хосте нет"
                 return
-            records = list(take())
+            count = len(take())
             overrides = core.chat_notification_overrides()
-    except Exception as exc:  # noqa: BLE001
-        # Ядро не ответило — это ответ, а не «изменений нет».
-        _NORMATIVES_DELIVERY.update({"stopped_by": "очередь у ядра не забрана",
-                                     "last_error": str(exc)[:300]})
+        admins = _notification_targets("normatives", admins=admins, overrides=overrides)
+        _NORMATIVES_DELIVERY.update(taken=count, targets=len(admins), pending=count)
+        if not count or not admins:
+            _NORMATIVES_DELIVERY["stopped_by"] = "очередь пуста" if not count else "выключено получателями"
+            return
+        batch = exchange({"action": "claim", "targets": admins})
+    except Exception as exc:
+        _NORMATIVES_DELIVERY.update(stopped_by="очередь у ядра не забрана", last_error=type(exc).__name__)
         raise
-    _NORMATIVES_DELIVERY["taken"] = len(records)
-    admins = set(_notification_targets("normatives", admins=admins, overrides=overrides))
-    _NORMATIVES_DELIVERY["targets"] = len(admins)
-    if not records:
-        _NORMATIVES_DELIVERY["stopped_by"] = "очередь пуста"
-        return
-    if not admins:
-        # Выключено получателями — это ответ, а не «изменений нет»: без этой
-        # строки молчание по просьбе человека и поломка выглядят одинаково.
-        _NORMATIVES_DELIVERY["stopped_by"] = "выключено получателями"
-        return
-    text = _normatives_announcement_text(records)
-    sent = 0
-    for chat_id in admins:
-        try:
-            core._telegram_send_message(chat_id, text)
-            sent += 1
-        except Exception as exc:  # noqa: BLE001
-            # Один недоставленный адресат не отменяет рассылку остальным, а
-            # молчаливый отказ ВСЕХ неотличим от отсутствия изменений.
-            _NORMATIVES_DELIVERY["last_error"] = str(exc)[:300]
+    pending = batch["pending"]
+    accepted = 0
+    complete, failed = set(), set()
+    for packet in batch["packets"]:
+        chat = packet["chat"]
+        if chat not in admins:
             continue
-    _NORMATIVES_DELIVERY.update({"sent": sent, "delivered_at": int(time.time()),
-                                 "stopped_by": "" if sent else "ни один адресат не принял"})
+        action = dict(packet=packet["_packet"], lease=packet["lease"], chat=chat)
+        try:
+            reply = core._telegram_send_message(chat, packet["text"])
+            mid = reply.get("message_id") if isinstance(reply, dict) else None
+            if type(mid) is not int or mid <= 0:
+                raise ValueError("Telegram не подтвердил отправку")
+            action.update(action="ack", message_id=mid)
+        except Exception as exc:
+            _NORMATIVES_DELIVERY["last_error"] = type(exc).__name__
+            action.update(action="release")
+            failed.add(chat)
+        try:
+            receipt = exchange(action)
+            if not receipt["saved"]:
+                raise RuntimeError("захват истёк")
+            pending = receipt["pending"]
+            if action["action"] == "ack":
+                accepted += 1
+                complete.add(chat)
+        except Exception as exc:
+            failed.add(chat)
+            _NORMATIVES_DELIVERY["last_error"] = type(exc).__name__
+    status = "full" if accepted and not pending and not failed else "partial" if accepted else "unconfirmed"
+    _NORMATIVES_DELIVERY.update(sent=len(complete - failed), accepted=accepted, pending=pending,
+                                status=status, stopped_by={"full": "", "partial": "частично подтверждено",
+                                "unconfirmed": "ни один адресат не принял или очередь занята"}[status])
+    if status == "full":
+        _NORMATIVES_DELIVERY["delivered_at"] = int(time.time())
 
 
 def _normatives_announcement_text(records: list[dict]) -> str:
@@ -2156,6 +2177,7 @@ def krt_delivery_state() -> dict[str, Any]:
 # молчал, «в базе ничего не менялось», «адресатов нет», «ядро не ответило» и
 # «сторож выключен» были одним и тем же молчанием — а спрашивают про это бота.
 _NORMATIVES_DELIVERY: dict[str, Any] = {
+    "status": "unconfirmed", "accepted": 0, "pending": None,
     "at": 0, "stopped_by": "ещё не заходили", "taken": 0,
     "targets": 0, "sent": 0, "last_error": "", "delivered_at": 0,
 }

@@ -184,6 +184,7 @@ DATA_ITEMS: tuple[tuple[str, str, str, str], ...] = (
     # печатает её под названием проекта и, как всё остальное, читает отсюда.
     ("land_rent_status", "Аренда ЗУ: что не подтверждено в условиях", "текст",
      f"'{v4_land_rent.SHEET}'!$L$13"),
+    ("parking_basis_note", "Парковка: основание расчётной потребности", "текст", ""),
 )
 DATA_ROWS: dict[str, int] = {item[0]: index + 2 for index, item in enumerate(DATA_ITEMS)}
 # Строки источника, которые несут ЧИСЛО движка, а не формулу книги: ключ
@@ -519,8 +520,12 @@ def build_data_sheet(origin: dict[str, Any], llcr_target: float, last_column: st
                      else _cell(f"C{r}", text="не считается"))
         elif key == "parking_provision":
             value = _cell(f"C{r}", formula=(
+                f'IF(COUNT(C{DATA_ROWS["parking_built_total"]},'
+                f'C{DATA_ROWS["parking_required_total"]})=2,'
                 f'IFERROR(C{DATA_ROWS["parking_built_total"]}'
-                f'/C{DATA_ROWS["parking_required_total"]},"")'))
+                f'/C{DATA_ROWS["parking_required_total"]},""),"")'))
+        elif key == "parking_basis_note":
+            value = _cell(f"C{r}", text=str((parking or {}).get("basis_note") or ""))
         else:
             value = _cell(f"C{r}", formula=formula)
         rows.append(_row(r, [(f"A{r}", _cell(f"A{r}", text=key)), (f"B{r}", _cell(f"B{r}", text=label)),
@@ -856,6 +861,7 @@ def build_dashboard_sheet(styles: Styles, drawing_rel_id: str, phased: bool,
                           shown_extras: frozenset[str] | None = None,
                           hidden_products: frozenset[str] = frozenset(),
                           queues: int | None = None,
+                          parking_note: str = "",
                           ) -> tuple[str, list[tuple[int, int, int, int]]]:
     """Лист «Дашборд» — формулы на Dashboard_Data, узкая вертикальная
     раскладка. Возвращает xml листа и якоря трёх диаграмм (мост, кольцо,
@@ -877,7 +883,6 @@ def build_dashboard_sheet(styles: Styles, drawing_rel_id: str, phased: bool,
     sh.band("DEVELOPAID · ИНВЕСТИЦИОННЫЙ ДАШБОРД", None, sh.title, 24)
     sh.band(None, data_cell("project_name"), sh.subtitle, 15)
     sh.band(None, data_cell("land_rent_status"), sh.subtitle, 18)
-
     # Шесть карточек KPI — те же, что у тизера.
     cards = list(KPI_CATALOGUE[:CARD_COUNT])
     for band in range(2):
@@ -903,7 +908,15 @@ def build_dashboard_sheet(styles: Styles, drawing_rel_id: str, phased: bool,
             sh.put(cells, sh.td, height=20, styles=line_styles)
         for left, right in CARD_SLOTS:
             sh.merges.append(f"{_col(left)}{top}:{_col(right)}{top + 2}")
-        sh.blank()
+        # Последний разделитель уже занимает строку перед показателями:
+        # полное основание парковки использует её, сохраняя адреса метрик.
+        if band == 0 or not parking_note:
+            sh.blank()
+
+    if parking_note:
+        note_style = styles.xf(0, font=2, fill=0, border=0, halign="left", wrap=True)
+        sh.band(None, data_cell("parking_basis_note"), note_style,
+                max(36, 12 * (2 + len(parking_note) // 90)))
 
     # Показатели эффективности | финансирование и сроки — две колонки пар.
     sh.section_row("ПОКАЗАТЕЛИ ЭФФЕКТИВНОСТИ ПРОЕКТА", "ФИНАНСИРОВАНИЕ И СРОКИ")
@@ -1393,7 +1406,8 @@ def build(archive: Any, sheet_path: str, styles_xml: str, origin: dict[str, Any]
     dropped = [path for _rel, path in existing[len(charts):]]
     sheet_xml, anchors = build_dashboard_sheet(styles, where["drawing_rel"], phased,
                                                tuple(extra_products), shown_extras,
-                                               hidden_products, queues)
+                                               hidden_products, queues,
+                                               str((parking or {}).get("basis_note") or ""))
     if len(anchors) != len(charts):
         raise ValueError(f"диаграмм {len(charts)}, а мест на листе {len(anchors)}")
     parts[where["drawing_path"]] = drawing_xml(rel_ids, anchors)

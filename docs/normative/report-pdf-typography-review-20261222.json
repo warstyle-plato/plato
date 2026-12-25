@@ -1,0 +1,415 @@
+{
+ "schema": "report-pdf-typography-finite-v1",
+ "source": {
+  "path": "engine/report_pdf.py",
+  "git_blob": "943f9a4b3623613e74092b4ec8e33f5caee980bd",
+  "sha256": "7cbdfa15d26ae256ebdc7b93fd97c1794261f82e89b573f1390228bba5485dca"
+ },
+ "observed_parent": "3324c1da18db22cb5114a9af5bf52c90b251b5db",
+ "scope": "Exactly11 line IDs/10 ParagraphStyle assignments. Typography points/font/colors/alignment only; no business units/defaults/flags/source/access/truncation admission.",
+ "statements": {
+  "_phase_comparison_pdf:cell": {
+   "owner": "_phase_comparison_pdf",
+   "target": "cell",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='pc_cell')], keywords=[keyword(arg='fontName', value=Name(id='regular', ctx=Load())), keyword(arg='fontSize', value=Constant(value=6.8)), keyword(arg='leading', value=Constant(value=8.2)), keyword(arg='textColor', value=Call(func=Attribute(value=Name(id='colors', ctx=Load()), attr='HexColor', ctx=Load()), args=[Constant(value='#222222')], keywords=[]))])"
+  },
+  "_phase_comparison_pdf:num": {
+   "owner": "_phase_comparison_pdf",
+   "target": "num",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='pc_num')], keywords=[keyword(arg='parent', value=Name(id='cell', ctx=Load())), keyword(arg='alignment', value=Constant(value=2))])"
+  },
+  "_phase_comparison_pdf:strong": {
+   "owner": "_phase_comparison_pdf",
+   "target": "strong",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='pc_strong')], keywords=[keyword(arg='parent', value=Name(id='cell', ctx=Load())), keyword(arg='fontName', value=Name(id='bold', ctx=Load())), keyword(arg='textColor', value=Call(func=Attribute(value=Name(id='colors', ctx=Load()), attr='HexColor', ctx=Load()), args=[Constant(value='#111111')], keywords=[]))])"
+  },
+  "_phase_comparison_pdf:strong_num": {
+   "owner": "_phase_comparison_pdf",
+   "target": "strong_num",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='pc_strong_num')], keywords=[keyword(arg='parent', value=Name(id='strong', ctx=Load())), keyword(arg='alignment', value=Constant(value=2))])"
+  },
+  "_phase_comparison_pdf:head": {
+   "owner": "_phase_comparison_pdf",
+   "target": "head",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='pc_head')], keywords=[keyword(arg='parent', value=Name(id='strong', ctx=Load())), keyword(arg='fontSize', value=Constant(value=6.6))])"
+  },
+  "_phase_comparison_pdf:muted": {
+   "owner": "_phase_comparison_pdf",
+   "target": "muted",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='pc_muted')], keywords=[keyword(arg='parent', value=Name(id='cell', ctx=Load())), keyword(arg='textColor', value=Call(func=Attribute(value=Name(id='colors', ctx=Load()), attr='HexColor', ctx=Load()), args=[Constant(value='#666666')], keywords=[]))])"
+  },
+  "_build_developaid_pdf:normal": {
+   "owner": "_build_developaid_pdf",
+   "target": "normal",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='normal_ru')], keywords=[keyword(arg='parent', value=Subscript(value=Name(id='styles', ctx=Load()), slice=Constant(value='BodyText'), ctx=Load())), keyword(arg='fontName', value=Name(id='regular', ctx=Load())), keyword(arg='fontSize', value=Constant(value=8.8)), keyword(arg='leading', value=Constant(value=12)), keyword(arg='textColor', value=Call(func=Attribute(value=Name(id='colors', ctx=Load()), attr='HexColor', ctx=Load()), args=[Constant(value='#222222')], keywords=[]))])"
+  },
+  "_build_developaid_pdf:small": {
+   "owner": "_build_developaid_pdf",
+   "target": "small",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='small_ru')], keywords=[keyword(arg='parent', value=Name(id='normal', ctx=Load())), keyword(arg='fontSize', value=Constant(value=7.4)), keyword(arg='leading', value=Constant(value=9.5)), keyword(arg='textColor', value=Call(func=Attribute(value=Name(id='colors', ctx=Load()), attr='HexColor', ctx=Load()), args=[Constant(value='#666666')], keywords=[]))])"
+  },
+  "_build_developaid_pdf:h1": {
+   "owner": "_build_developaid_pdf",
+   "target": "h1",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='h1_ru')], keywords=[keyword(arg='parent', value=Subscript(value=Name(id='styles', ctx=Load()), slice=Constant(value='Title'), ctx=Load())), keyword(arg='fontName', value=Name(id='bold', ctx=Load())), keyword(arg='fontSize', value=Constant(value=20)), keyword(arg='leading', value=Constant(value=24)), keyword(arg='spaceAfter', value=Constant(value=5)), keyword(arg='textColor', value=Call(func=Attribute(value=Name(id='colors', ctx=Load()), attr='HexColor', ctx=Load()), args=[Constant(value='#111111')], keywords=[]))])"
+  },
+  "_build_developaid_pdf:h2": {
+   "owner": "_build_developaid_pdf",
+   "target": "h2",
+   "approved_constructor": "Call(func=Name(id='ParagraphStyle', ctx=Load()), args=[Constant(value='h2_ru')], keywords=[keyword(arg='parent', value=Subscript(value=Name(id='styles', ctx=Load()), slice=Constant(value='Heading2'), ctx=Load())), keyword(arg='fontName', value=Name(id='bold', ctx=Load())), keyword(arg='fontSize', value=Constant(value=12.5)), keyword(arg='leading', value=Constant(value=16)), keyword(arg='spaceBefore', value=Constant(value=8)), keyword(arg='spaceAfter', value=Constant(value=6)), keyword(arg='textColor', value=Call(func=Attribute(value=Name(id='colors', ctx=Load()), attr='HexColor', ctx=Load()), args=[Constant(value='#111111')], keywords=[]))])"
+  }
+ },
+ "sites": [
+  {
+   "id": "engine/report_pdf.py:1aaa562c46feb4d15b5e:1",
+   "line_at_review": 231,
+   "owner": "_phase_comparison_pdf",
+   "kind": "technical",
+   "text": "cell = ParagraphStyle(\"pc_cell\", fontName=regular, fontSize=6.8, leading=8.2,",
+   "statement_ref": "_phase_comparison_pdf:cell",
+   "all_on_line_constants": [
+    [
+     "str",
+     "pc_cell"
+    ],
+    [
+     "float",
+     6.8
+    ],
+    [
+     "float",
+     8.2
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:31e968dd551f40f89c5d:1",
+   "line_at_review": 232,
+   "owner": "_phase_comparison_pdf",
+   "kind": "technical",
+   "text": "textColor=colors.HexColor(\"#222222\"))",
+   "statement_ref": "_phase_comparison_pdf:cell",
+   "all_on_line_constants": [
+    [
+     "str",
+     "#222222"
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:6814af26cbf5bd2c3988:1",
+   "line_at_review": 233,
+   "owner": "_phase_comparison_pdf",
+   "kind": "technical",
+   "text": "num = ParagraphStyle(\"pc_num\", parent=cell, alignment=2)",
+   "statement_ref": "_phase_comparison_pdf:num",
+   "all_on_line_constants": [
+    [
+     "str",
+     "pc_num"
+    ],
+    [
+     "int",
+     2
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:9dbc7b8fcbf5e5307c90:1",
+   "line_at_review": 235,
+   "owner": "_phase_comparison_pdf",
+   "kind": "technical",
+   "text": "textColor=colors.HexColor(\"#111111\"))",
+   "statement_ref": "_phase_comparison_pdf:strong",
+   "all_on_line_constants": [
+    [
+     "str",
+     "#111111"
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:53b1ab7a9a94ca2a4124:1",
+   "line_at_review": 236,
+   "owner": "_phase_comparison_pdf",
+   "kind": "technical",
+   "text": "strong_num = ParagraphStyle(\"pc_strong_num\", parent=strong, alignment=2)",
+   "statement_ref": "_phase_comparison_pdf:strong_num",
+   "all_on_line_constants": [
+    [
+     "str",
+     "pc_strong_num"
+    ],
+    [
+     "int",
+     2
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:9f29cea4bee9d1752a23:1",
+   "line_at_review": 237,
+   "owner": "_phase_comparison_pdf",
+   "kind": "technical",
+   "text": "head = ParagraphStyle(\"pc_head\", parent=strong, fontSize=6.6)",
+   "statement_ref": "_phase_comparison_pdf:head",
+   "all_on_line_constants": [
+    [
+     "str",
+     "pc_head"
+    ],
+    [
+     "float",
+     6.6
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:0843e277ec815c25a45a:1",
+   "line_at_review": 238,
+   "owner": "_phase_comparison_pdf",
+   "kind": "technical",
+   "text": "muted = ParagraphStyle(\"pc_muted\", parent=cell, textColor=colors.HexColor(\"#666666\"))",
+   "statement_ref": "_phase_comparison_pdf:muted",
+   "all_on_line_constants": [
+    [
+     "str",
+     "pc_muted"
+    ],
+    [
+     "str",
+     "#666666"
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:1bdf62aad9e7293478d7:1",
+   "line_at_review": 1346,
+   "owner": "_build_developaid_pdf",
+   "kind": "technical",
+   "text": "normal = ParagraphStyle(\"normal_ru\",parent=styles[\"BodyText\"],fontName=regular,fontSize=8.8,leading=12,textColor=colors.HexColor(\"#222222\"))",
+   "statement_ref": "_build_developaid_pdf:normal",
+   "all_on_line_constants": [
+    [
+     "str",
+     "normal_ru"
+    ],
+    [
+     "float",
+     8.8
+    ],
+    [
+     "int",
+     12
+    ],
+    [
+     "str",
+     "BodyText"
+    ],
+    [
+     "str",
+     "#222222"
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:471f384cfe80257ed3f3:1",
+   "line_at_review": 1347,
+   "owner": "_build_developaid_pdf",
+   "kind": "technical",
+   "text": "small = ParagraphStyle(\"small_ru\",parent=normal,fontSize=7.4,leading=9.5,textColor=colors.HexColor(\"#666666\"))",
+   "statement_ref": "_build_developaid_pdf:small",
+   "all_on_line_constants": [
+    [
+     "str",
+     "small_ru"
+    ],
+    [
+     "float",
+     7.4
+    ],
+    [
+     "float",
+     9.5
+    ],
+    [
+     "str",
+     "#666666"
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:8dcb8aa12b1e1cd369a9:1",
+   "line_at_review": 1348,
+   "owner": "_build_developaid_pdf",
+   "kind": "technical",
+   "text": "h1 = ParagraphStyle(\"h1_ru\",parent=styles[\"Title\"],fontName=bold,fontSize=20,leading=24,spaceAfter=5,textColor=colors.HexColor(\"#111111\"))",
+   "statement_ref": "_build_developaid_pdf:h1",
+   "all_on_line_constants": [
+    [
+     "str",
+     "h1_ru"
+    ],
+    [
+     "int",
+     20
+    ],
+    [
+     "int",
+     24
+    ],
+    [
+     "int",
+     5
+    ],
+    [
+     "str",
+     "Title"
+    ],
+    [
+     "str",
+     "#111111"
+    ]
+   ]
+  },
+  {
+   "id": "engine/report_pdf.py:c91cc4159c00ce56b925:1",
+   "line_at_review": 1349,
+   "owner": "_build_developaid_pdf",
+   "kind": "technical",
+   "text": "h2 = ParagraphStyle(\"h2_ru\",parent=styles[\"Heading2\"],fontName=bold,fontSize=12.5,leading=16,spaceBefore=8,spaceAfter=6,textColor=colors.HexColor(\"#111111\"))",
+   "statement_ref": "_build_developaid_pdf:h2",
+   "all_on_line_constants": [
+    [
+     "str",
+     "h2_ru"
+    ],
+    [
+     "float",
+     12.5
+    ],
+    [
+     "int",
+     16
+    ],
+    [
+     "int",
+     8
+    ],
+    [
+     "int",
+     6
+    ],
+    [
+     "str",
+     "Heading2"
+    ],
+    [
+     "str",
+     "#111111"
+    ]
+   ]
+  }
+ ],
+ "approved_consumers": {
+  "P-return": "Call(func=Name(id='Paragraph', ctx=Load()), args=[Call(func=Attribute(value=Call(func=Attribute(value=Name(id='html', ctx=Load()), attr='escape', ctx=Load()), args=[Name(id='text', ctx=Load())], keywords=[]), attr='replace', ctx=Load()), args=[Constant(value='\\n'), Constant(value='<br/>')], keywords=[]), Name(id='style', ctx=Load())], keywords=[])",
+  "phase-call": "Call(func=Name(id='_phase_comparison_pdf', ctx=Load()), args=[Call(func=Name(id='phase_comparison_table', ctx=Load()), args=[Name(id='result', ctx=Load())], keywords=[]), Name(id='regular', ctx=Load()), Name(id='bold', ctx=Load()), Name(id='colors', ctx=Load())], keywords=[])",
+  "doc-build": "Call(func=Attribute(value=Name(id='doc', ctx=Load()), attr='build', ctx=Load()), args=[Name(id='story', ctx=Load())], keywords=[keyword(arg='onFirstPage', value=Name(id='footer', ctx=Load())), keyword(arg='onLaterPages', value=Name(id='footer', ctx=Load()))])"
+ },
+ "style_selection": [
+  "lab_style = strong if role == 'total' else muted if role in ('part', 'sub') else cell",
+  "num_style = strong_num if role == 'total' else num"
+ ],
+ "context_fingerprints": {
+  "statements": {
+   "_phase_comparison_pdf:cell": "dd3cc26c1d8a3d992ee524c339ca72f720c26c82e83c75694d9f0ac450a809de",
+   "_phase_comparison_pdf:num": "76fb3830b66ca5cc10c65b6f252f86c20218d5e35ade5e41faf41da3447eaa6c",
+   "_phase_comparison_pdf:strong": "8d477029413b980fb2b5bc59b15b3826317b836a06e93adac96975d845136b79",
+   "_phase_comparison_pdf:strong_num": "19677485b92cb07f415c0495938571c40f0d19b8ab1c8be0c62613943ea453a3",
+   "_phase_comparison_pdf:head": "ac34a51e48becc155280c7fa494bf521aa821f07362e0b0c6e54c31aaf500080",
+   "_phase_comparison_pdf:muted": "640cd5f58b41891c4ac91472d54e60573c39701efbeccaaebc29036429feb60a",
+   "_build_developaid_pdf:normal": "b277edc43d24f3f484bc764a606282cd202fd09ecbf61f9dd01bf9c161fcef51",
+   "_build_developaid_pdf:small": "9b99bce8d8f665397bbd31746cae8bb83beae024b81af91a3e0e6a79582906ee",
+   "_build_developaid_pdf:h1": "bd42e5787a64a949fd0d0cdd5f31484ebda3571e077c30eb443ccc7566b7467a",
+   "_build_developaid_pdf:h2": "f79e69ed6f45018959ea78da82294757b4628455c0662a4009c806b781b23f00"
+  },
+  "consumers": {
+   "P-return": "029255ece61ee451dcc0314747834f7a64f9cf1f90b796cda8daaaeee9334493",
+   "phase-call": "9148d842e7a700efabcc303c6eaa96655d3a6a59e75923f70f14e852d7a4022a",
+   "doc-build": "36853609443dda506a41336ff28b0628251ed735f3977c97b893ea92ea403877"
+  }
+ },
+ "resolved_styles": {
+  "normal_ru": {
+   "fontSize": 8.8,
+   "leading": 12,
+   "alignment": 0,
+   "spaceBefore": 6,
+   "spaceAfter": 0
+  },
+  "small_ru": {
+   "fontSize": 7.4,
+   "leading": 9.5,
+   "alignment": 0,
+   "spaceBefore": 6,
+   "spaceAfter": 0
+  },
+  "h1_ru": {
+   "fontSize": 20,
+   "leading": 24,
+   "alignment": 1,
+   "spaceBefore": 0,
+   "spaceAfter": 5
+  },
+  "h2_ru": {
+   "fontSize": 12.5,
+   "leading": 16,
+   "alignment": 0,
+   "spaceBefore": 8,
+   "spaceAfter": 6
+  },
+  "pc_cell": {
+   "fontSize": 6.8,
+   "leading": 8.2,
+   "alignment": 0,
+   "spaceBefore": 0,
+   "spaceAfter": 0
+  },
+  "pc_num": {
+   "fontSize": 6.8,
+   "leading": 8.2,
+   "alignment": 2,
+   "spaceBefore": 0,
+   "spaceAfter": 0
+  },
+  "pc_strong": {
+   "fontSize": 6.8,
+   "leading": 8.2,
+   "alignment": 0,
+   "spaceBefore": 0,
+   "spaceAfter": 0
+  },
+  "pc_strong_num": {
+   "fontSize": 6.8,
+   "leading": 8.2,
+   "alignment": 2,
+   "spaceBefore": 0,
+   "spaceAfter": 0
+  },
+  "pc_head": {
+   "fontSize": 6.6,
+   "leading": 8.2,
+   "alignment": 0,
+   "spaceBefore": 0,
+   "spaceAfter": 0
+  },
+  "pc_muted": {
+   "fontSize": 6.8,
+   "leading": 8.2,
+   "alignment": 0,
+   "spaceBefore": 0,
+   "spaceAfter": 0
+  }
+ },
+ "excluded": "All other lines, existing4linked+2technical, mixed DocTemplate margins/title, P missing/text handling, table policies/caps, footer, charts, values/financial units and source/current/legal facts. No whole-owner exemption."
+}

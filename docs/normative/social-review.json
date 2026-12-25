@@ -1,0 +1,853 @@
+{
+  "cohort": "de22907676ba0a4de86f3e008bdf8e777aae9d96",
+  "evidence": {
+    "1025-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2024-09-19_1025-ПП.ocr.txt",
+      "pdf_sha256": "0607ff390dcf4bdbbe778d0fd0c519046f9bd6e1d84907c432303a6caafb0297",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202409200003",
+      "sha256": "5abd9399516efa835d00d5317f37f7b715bf1abfb865130af7a2f1640b3a7627",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-19092024-1025-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "1080-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2026-09-01_1080-ПП.ocr.txt",
+      "pdf_sha256": "e47b9bf78ce24e5c02e42a9b0154ea1ef1be57266ecfe6e26d45cdebe748d5a4",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202609020006",
+      "portal_publication": "2026-09-02",
+      "reference_discrepancy": "PP_1080.in_force_since=2026-09-03",
+      "regional_publication": "2026-09-01",
+      "sha256": "e29556f399860968e33d070ea39d7f52f71f91af290967671e9e4a877cb04110",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-01-09-2026-1080-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "1238-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2025-09-25_1238-ПП.ocr.txt",
+      "pdf_sha256": "661790dd594640fe75eb7df494143bec2eb0196a876f3d125b4ed2f63c2b1b49",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202509290008",
+      "portal_publication": "2025-09-29",
+      "regional_publication": "2025-09-26",
+      "sha256": "c4c436e6e40f124f2044be1fe2d6c6072a0378ce04136b7c300848b93bf80762",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-25092025-1238-pp-o-vnesenii-izmenenii-v-postanovlenie-pravitelstva-moskovskoi-oblasti-ot-17082015-71330-ob-utverzdenii-normativov-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti"
+    },
+    "136-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2025-02-12_136-ПП.ocr.txt",
+      "pdf_sha256": "090869891028df6811ad6c251ca093b0ac8551e0b094a1e0882f6157439ad23d",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202502180006",
+      "sha256": "3fe737dcf3edb0ee8de6129453d2c0800844478600352ea30c359a8af0a96ac6",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-12022025-136-pp-o-vnesenii-izmeneniya-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "1420-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2026-10-26_1420-ПП.ocr.txt",
+      "pdf_sha256": "684aae8c30437d073bedd1e0174c87cb1ce60e5e39fbc0559bcccdc6ae985e3c",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202610260001",
+      "sha256": "ca74a59993f2ccf33bd6f06b683d52f7e1ee6a5b446a15d99c945b29c3b45608",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-26-10-2026-1420-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "1480/45": {
+      "file": "docs/normative/mo_rngp_app10_parking_1480-45_20211229.pdf",
+      "pages": [
+        12,
+        13,
+        14,
+        17
+      ],
+      "pdf_sha256": "394ac6f598ac3eff8763dcbd71578b652d8e79ec09157aa772326cf5d32cf0d0",
+      "sha256": "394ac6f598ac3eff8763dcbd71578b652d8e79ec09157aa772326cf5d32cf0d0",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/30-12-2021-14-37-20-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
+    },
+    "1504/47": {
+      "dates": "https://base.garant.ru/19135476/",
+      "text": "https://mosoblpravo.ru/postanovlenie/2022/12/30/n-1504-47/",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/16-01-2023-18-21-18-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
+    },
+    "1762-ПП": {
+      "sha256": "39c689b8a51c34b468e9f9938c57f32b66d244d94ac4b874c870f4304ba90f55",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/07/zhurnal-vestnik-moskvy-%E2%84%96-42.pdf#page=89"
+    },
+    "2118-ПП": {
+      "pages": {
+        "permanent": 26,
+        "transition": 25
+      },
+      "sha256": "600f9a0cc732e7f8a008ff34078c710c95236845aff4fd6e1de86c1fa4515fbe",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/08/zhurnal-vestnik-moskvy-%E2%84%96-45.pdf#page=25"
+    },
+    "2150-ПП": {
+      "sha256": "2e642e921eadb52161013abf0e76cc976158c0e7dd27cf6e8e92f0e4a76704d2",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2021/12/zhurnal-vestnik-moskvy-%E2%84%96-36-tom-1.pdf#page=295"
+    },
+    "2260-ПП": {
+      "sha256": "cbf9aef43e099d3faedfdb701488ab0f849a2aabb54f3aa63e0837d9a20f1db5",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/09/zhurnal-vestnik-moskvy-%E2%84%96-49.pdf#page=7"
+    },
+    "2579-ПП": {
+      "pages": {
+        "attached": 36,
+        "exceptions": 39,
+        "population": 45,
+        "stop": 40
+      },
+      "sha256": "b1bd009eff3df674d538d8cde83052ce8df468feeb363109f8d0a028e00daf0f",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/11/zhurnal-vestnik-moskvy-%E2%84%96-61-tom-2.pdf#page=36"
+    },
+    "2755-ПП": {
+      "sha256": "a55d6be6872e1e2917bcea65ea4491f254afa8bfcfe209adbcafa6a9337030ed",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/11/zhurnal-vestnik-moskvy-%E2%84%96-65.pdf#page=94"
+    },
+    "3074-ПП": {
+      "pages": {
+        "business": 437,
+        "guest": 427,
+        "rail": 441,
+        "stop": 443
+      },
+      "sha256": "6f7bd4be13c0718618ff533051493a2a3576328e4d4a4b4d59cbbd13979ecb76",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2024/12/zhurnal-vestnik-moskvy-speczialnyj-vypusk-%E2%84%96-51-tom-1.pdf#page=443"
+    },
+    "369-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2026-04-09_369-ПП.ocr.txt",
+      "mosreg_visual_review": {
+        "checked_at": "2026-12-23",
+        "pdf_pages": [
+          2,
+          5,
+          7
+        ],
+        "url": "https://mosreg.ru/download/document/1353921"
+      },
+      "pdf_sha256": "73405de31a485c3cf86b30eeafb59476e2380ca728d5731325298c7fd0c3f773",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202604090003",
+      "sha256": "eb5b5f6f2b930ec2e22ab159a40a048234155b979471f330ad458c581235486b",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-09042026-369-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti/amp"
+    },
+    "60-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2025-01-28_60-ПП.ocr.txt",
+      "mosreg_visual_review": {
+        "checked_at": "2026-12-23",
+        "pdf_pages": [
+          3
+        ],
+        "url": "https://mosreg.ru/download/document/1315958"
+      },
+      "pdf_sha256": "5228f71f0eb70eab67fd916cf8a55da8268b668da6aadc669c206dcb98e14581",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202501280006",
+      "sha256": "c360099cef98e6b6443d29ca5fb7c351c78682122f5614b8db0fefedc63d7b65",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-28012025-60-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "61-ПП": {
+      "sha256": "0666c269b6ad4cd4379aaf5eb9e5a9cbdcb75ef87e320fae2ea65c72ce4b504d",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2026/02/zhurnal-vestnik-moskvy-%E2%84%96-7.pdf#page=32"
+    },
+    "622/28": {
+      "dates": "https://base.garant.ru/74626938/",
+      "edition": "11.09.2020 № 622/28, изменения в пп. 5.22 и 5.23",
+      "method": "Текст PDF на портале Правительства МО через поисковый индекс 20.12.2026. Прямой запрос вернул HTML Forbidden. Байтовая копия не получена.",
+      "url": "https://mosreg.ru/download/document/1080053",
+      "values": {
+        "clinic_site_min": 0.3,
+        "clinic_site_per_100": 0.1,
+        "clinic_urban": [
+          14.75,
+          3
+        ],
+        "pharmacy_range": [
+          60,
+          70
+        ]
+      }
+    },
+    "713/30": {
+      "edition": "2026-04-09",
+      "sha256": "f0736a8a6cd0c44e78e251671d3278c4bcd0133a91e497be5e895fc7430d36e2",
+      "url": "https://meganorm.ru/mega_doc/dop1/89/reshenie_soveta_deputatov_gorodskogo_okruga_serpukhov_mo_ot_66929/0/postanovlenie_pravitelstva_mo_ot_17_08_2015_N_713_30_red_ot.html"
+    },
+    "762/18": {
+      "file": "docs/normative/mo_rngp_chain/2022-07-26_762-18.ocr.txt",
+      "pdf_sha256": "2744ada836ca0fff72ae0efe72c27666b4461f3153682486a1ff506c16a8b804",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202207290002",
+      "sha256": "a972910243a0bde70899de8f8da43d9d5ea4523121d4a0d60be159ebc4113efd",
+      "url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202207290002"
+    },
+    "774-ПП": {
+      "file": "docs/normative/mo_rngp_chain/2026-07-02_774-ПП.ocr.txt",
+      "pdf_sha256": "ce49ca6cf5cc1b90ea0dc71e9c4898af4870bac4a8ade9e9dd70466b7907f85f",
+      "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202607030006",
+      "portal_publication": "2026-07-03",
+      "regional_publication": "2026-07-02",
+      "sha256": "b1b96064af7afd4eeea12f06904171397d9759af7d5b11440dd8ef8ec44ad1c7",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-02072026-774-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti"
+    },
+    "921-ПП": {
+      "pages": {
+        "district": 20,
+        "rates": 22,
+        "transition": 21
+      },
+      "sha256": "a38dbaad3754729ab39f979019d20ff2882224a7b65ee54a8c44eb102ef4dcc2",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/05/zhurnal-vestnik-moskvy-%E2%84%96-25.pdf#page=22"
+    },
+    "945-ПП": {
+      "file": "docs/normative/moscow_945pp_red_20250901.pdf",
+      "sha256": "b18a9e87cee4e4eb01870c0b1756d8481a5379eb872956eb25ea8aece40c7be3",
+      "text": "https://base.garant.ru/412931782/27125f41ccce45260deddbff2aa5f70a/",
+      "url": "https://meganorm.ru/mega_doc/dop1/15/postanovlenie_pravitelstva_moskvy_ot_01_08_2017_N_497-pp_red/0/postanovlenie_pravitelstva_moskvy_ot_23_12_2015_N_945-pp_red.html"
+    },
+    "mytishchi": {
+      "adopted": "I24",
+      "file": "docs/reference/rngp_mo_200k_sqm_reference.xlsx",
+      "formula": "G24",
+      "kind": "Проектный пример Мытищ, не акт",
+      "label": "E24",
+      "sha256": "baefff8010d48ff3837272e6a81dfa839a85ab83ab4a218c145e2f4b0dc9d8d5",
+      "sheet": "соц",
+      "url": "https://github.com/warstyle-plato/plato/blob/5eeba0b0fab8d9753933331c44bd40e0745984c9/docs/reference/rngp_mo_200k_sqm_reference.xlsx"
+    }
+  },
+  "groups": {
+    "mo.app10": {
+      "act": "mo-713-30",
+      "applies": "МО, 1 место на диапазон единиц. Проверять функцию, абз. 27 п. 5.12 и исключение ТК/ТРК. Выбор края модельный.",
+      "checked": "2026-12-20",
+      "clause": "изм. № 1480/45 от 29.12.2021 п. 4, прил. 10",
+      "consumer": "parking_norms.py:mo_required",
+      "proof": [
+        "1480/45",
+        "1080-ПП"
+      ],
+      "since": "2022-01-30",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/30-12-2021-14-37-20-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
+    },
+    "mo.club": {
+      "act": "mo-713-30",
+      "applies": "МО, клубное учреждение. Рекомендованная общая площадь на 1000 жителей обоих типов поселений.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.22 пп. 1 абз. 3, № 60-ПП от 28.01.2025",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "622/28",
+        "60-ПП",
+        "369-ПП"
+      ],
+      "since": "2025-01-29",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-28012025-60-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "mo.fire": {
+      "act": "mo-713-30",
+      "applies": "МО, пожарное депо на 1000 жителей одного или нескольких населённых пунктов. Проверить исключения п. 4 акта.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.24.1, № 1238-ПП от 25.09.2025",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "1238-ПП",
+        "1420-ПП"
+      ],
+      "since": "2025-09-27",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-25092025-1238-pp-o-vnesenii-izmenenii-v-postanovlenie-pravitelstva-moskovskoi-oblasti-ot-17082015-71330-ob-utverzdenii-normativov-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti"
+    },
+    "mo.jobs": {
+      "act": "mo-713-30",
+      "applies": "МО, новое строительство многоэтажных МКД. П. 3 распространяет действие на ранее возникшие отношения.",
+      "checked": "2026-12-20",
+      "clause": "п. 1.7, № 369-ПП от 09.04.2026",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "369-ПП"
+      ],
+      "since": "2026-04-10",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-09042026-369-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti/amp"
+    },
+    "mo.medical": {
+      "act": "mo-713-30",
+      "applies": "МО, рекомендованные показатели сети. См. также № 996/41 с 23.01.2021 по размещению и № 369-ПП.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.23 пп. 2, 6, № 622/28 от 11.09.2020",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "622/28",
+        "713/30",
+        "369-ПП"
+      ],
+      "since": "2020-09-12",
+      "url": "https://mosreg.ru/download/document/1080053"
+    },
+    "mo.mfc": {
+      "act": "mo-713-30",
+      "applies": "МО, рекомендуемая площадь МФЦ, первый этаж с отдельным входом, по населению поселения.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.23.1 абз. 3 в ред. № 136-ПП от 12.02.2025",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "136-ПП"
+      ],
+      "since": "2025-02-19",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-12022025-136-pp-o-vnesenii-izmeneniya-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "mo.plan": {
+      "act": "mo-713-30",
+      "applies": "МО, редакция условий. Значения из № 1504/47.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.18 пп. 1 и 3, № 60-ПП от 28.01.2025",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "1504/47",
+        "60-ПП"
+      ],
+      "since": "2025-01-29",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-28012025-60-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "mo.police": {
+      "act": "mo-713-30",
+      "applies": "МО, новое строительство, участковый пункт. Не любое отделение полиции.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.24, № 124/7 от 21.02.2017",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "713/30"
+      ],
+      "since": "2017-03-22",
+      "url": "https://base.garant.ru/43178678/"
+    },
+    "mo.services": {
+      "act": "mo-713-30",
+      "applies": "МО, на 1000 жителей. Пп. 1 и 3 изменены № 60-ПП от 28.01.2025. Спорт в КРТ дополнительно пп. 9¹ с 21.09.2024 с оговорками п. 3 № 1025-ПП.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.18 в ред. № 1504/47 от 30.12.2022",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "762/18",
+        "1504/47",
+        "60-ПП",
+        "1025-ПП",
+        "1420-ПП"
+      ],
+      "since": "2023-01-17",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/16-01-2023-18-21-18-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
+    },
+    "mo.unassigned": {
+      "act": "mo-713-30",
+      "applies": "МО, без конкретной функции, встроенные и пристроенные первые этажи жилья и многоуровневые паркинги. Кроме ДОО и поликлиник.",
+      "checked": "2026-12-20",
+      "clause": "п. 5.12 абз. 27, № 1080-ПП от 01.09.2026 п. 1",
+      "consumer": "parking_norms.py:mo_required",
+      "proof": [
+        "1080-ПП"
+      ],
+      "since": "2026-09-02",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-01-09-2026-1080-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti"
+    },
+    "mo.workarea": {
+      "act": "mo-713-30",
+      "applies": "МО, усреднённая общая площадь на рабочее место для ДПТ. Проверить обратный пересчёт в ГНС.",
+      "checked": "2026-12-20",
+      "clause": "прил. 8, № 996/41 от 22.12.2020, редакция № 1480/45",
+      "consumer": "engine/mo_calc.py:mo_social_program",
+      "proof": [
+        "713/30",
+        "1480/45"
+      ],
+      "since": "2022-01-30",
+      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/30-12-2021-14-37-20-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
+    },
+    "msk.health": {
+      "act": "moscow-2150-pp",
+      "applies": "Москва, поликлиники, посещения в смену на 1000 жителей, без районного деления. Проверить переходные положения.",
+      "checked": "2026-12-20",
+      "clause": "табл. 1.4.1 п. 1, № 2150-ПП от 21.12.2021 в ред. № 61-ПП",
+      "consumer": "engine/vri_tep.py:vri_tep_quick engine/norms.py:tep_derived_norms",
+      "proof": [
+        "2150-ПП",
+        "2579-ПП",
+        "61-ПП"
+      ],
+      "since": "2026-01-28",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2021/12/zhurnal-vestnik-moskvy-%E2%84%96-36-tom-1.pdf#page=295"
+    },
+    "msk.stop": {
+      "act": "moscow-945-pp",
+      "applies": "Москва, места остановки, минимум одно на объект, вверх. Проверить прим. 3 в ред. № 2755-ПП с 17.11.2025.",
+      "checked": "2026-12-20",
+      "clause": "прил. 8 стр. 1, 4, № 2579-ПП от 28.10.2025, прил. 2",
+      "consumer": "engine/vri_tep.py:vri_tep_quick",
+      "proof": [
+        "3074-ПП",
+        "2579-ПП",
+        "2755-ПП"
+      ],
+      "since": "2025-11-06",
+      "url": "https://vestnikmoscow.mos.ru/wp-content/uploads/2025/11/zhurnal-vestnik-moskvy-%E2%84%96-61-tom-2.pdf#page=40"
+    }
+  },
+  "pending": {
+    "mo.catering_sqm_per_seat": "Прил. 8 даёт 6 посадочных мест на работника. Нужна методика перевода места в м².",
+    "mo.clinic_gba_sqm_per_visit": "П. 5.23 пп. 2 требует задание на проектирование. Нужен расчёт площади кабинетов на посещение.",
+    "mo.green_public_sqm_per_person": "Дать тип поселения, население, этажность и применимую таблицу 7–32 для озеленения общего пользования.",
+    "mo.green_quarter_sqm_per_person": "Дать режим застройки и строку РНГП или стандарта 435/18 для квартала.",
+    "mo.kindergarten_gba_sqm_per_place": "Подтвердить 27 м² ГНС на место заданием ДОО, отличать от площади участка.",
+    "mo.kindergarten_site_sqm_per_place": "П. 5.18 в ред. 1420-ПП, нужна таблица Л.1 СП 42.13330.2026, вместимость и режим ДОО.",
+    "mo.pool_gba_factor": "Подтвердить у владельца основание множителя площади зеркала 1,5 для ГНС.",
+    "mo.retail_gba_factor": "Подтвердить у владельца основание множителя торговой площади 1,3 для ГНС.",
+    "mo.school_gba_sqm_per_place": "Нужен проектный норматив ГНС школы. Не переносить из ДОО.",
+    "mo.school_site_sqm_per_place": "Проверить диапазон вместимости и тип школы по действующим СП, основание постоянных 31 м²."
+  },
+  "positions": {
+    "MO_FALLBACK_DENOMINATOR": {
+      "expected": 50,
+      "group": "mo.unassigned",
+      "level": "primary",
+      "note": "м² общей площади. Неизвестный код функции не доказывает отсутствие назначения. Расхождение даты со справочником 03.09."
+    },
+    "mo.ambulance_cars_per_1000": {
+      "expected": 0.1,
+      "group": "mo.services",
+      "level": "reprint",
+      "note": "Пп. 2, городская станция в пределах 15 мин. Для сельского выдвижного пункта 0,2 в пределах 30 мин"
+    },
+    "mo.catering_seats_per_1000": {
+      "expected": 40,
+      "group": "mo.services",
+      "level": "reprint",
+      "note": "Пп. 4, посадочные места"
+    },
+    "mo.clinic_site_ha": {
+      "expected": 0.3,
+      "group": "mo.medical",
+      "level": "primary",
+      "note": "Пп. 2, нижний предел на объект. 0,1 га на 100 посещений в смену, свыше 100 требуется отдельное здание"
+    },
+    "mo.clinic_visits_per_1000": {
+      "expected": 17.75,
+      "group": "mo.medical",
+      "level": "primary",
+      "note": "Пп. 2, городское поселение, взрослая 14,75 и детская 3. Для сельской амбулатории 20% общего норматива"
+    },
+    "mo.club_sqm_per_1000": {
+      "expected": 15,
+      "group": "mo.club",
+      "level": "conflict",
+      "note": "Модель 150 совпадает с формулой Мытищ, но расходится с подписью 15. Принятые 1200 м² не переносить в Солманово. Нужны классификация и задание."
+    },
+    "mo.fire_cars_per_1000": {
+      "expected": 0.2,
+      "group": "mo.fire",
+      "level": "primary",
+      "note": "Рекомендуемая обеспеченность. Не считать размером компенсации."
+    },
+    "mo.hospital_beds_per_1000": {
+      "expected": 6,
+      "group": "mo.plan",
+      "level": "reprint",
+      "note": "Пп. 1, минимум при территориальном планировании. В п. 5.23 пп. 1 самостоятельная рекомендация 8,1 для городского округа."
+    },
+    "mo.jobs_share_of_population": {
+      "expected": 0.5,
+      "group": "mo.jobs",
+      "level": "primary",
+      "note": "Мало- и среднеэтажные МКД 35%, блокированная и индивидуальная застройка 20%. Исключение для расселения ветхого и аварийного жилья в рамках КРТ."
+    },
+    "mo.mfc_sqm_per_2000": {
+      "expected": 14,
+      "group": "mo.mfc",
+      "level": "primary",
+      "note": "Свыше 4000 жителей на каждые 2000. До 4000 — 27 м². Не переносить на полицию или произвольное население участка."
+    },
+    "mo.object.admin.max_denominator": {
+      "expected": 120,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 12. Административно-управленческие учреждения"
+    },
+    "mo.object.admin.min_denominator": {
+      "expected": 100,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 12. Административно-управленческие учреждения"
+    },
+    "mo.object.bank.max_denominator": {
+      "expected": 35,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 13. Только с операционными залами, без них 55–60"
+    },
+    "mo.object.bank.min_denominator": {
+      "expected": 30,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 13. Только с операционными залами, без них 55–60"
+    },
+    "mo.object.catering.max_denominator": {
+      "expected": 5,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Рестораны, кафе, бары. Посадочные места"
+    },
+    "mo.object.catering.min_denominator": {
+      "expected": 4,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Рестораны, кафе, бары. Посадочные места"
+    },
+    "mo.object.fitness.0.below": {
+      "expected": 1000,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 17. Первая ступень строго до 1000 м² общей площади, вторая с 1000 включительно."
+    },
+    "mo.object.fitness.0.max": {
+      "expected": 40,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 17. Первая ступень строго до 1000 м² общей площади, вторая с 1000 включительно."
+    },
+    "mo.object.fitness.0.min": {
+      "expected": 25,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 17. Первая ступень строго до 1000 м² общей площади, вторая с 1000 включительно."
+    },
+    "mo.object.fitness.1.max": {
+      "expected": 55,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 17. Первая ступень строго до 1000 м² общей площади, вторая с 1000 включительно."
+    },
+    "mo.object.fitness.1.min": {
+      "expected": 40,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 17. Первая ступень строго до 1000 м² общей площади, вторая с 1000 включительно."
+    },
+    "mo.object.fitness.max_denominator": {
+      "expected": 55,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 17. Оздоровительные комплексы. Общая вилка, применять ступень по площади"
+    },
+    "mo.object.fitness.min_denominator": {
+      "expected": 25,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 17. Оздоровительные комплексы. Общая вилка, применять ступень по площади"
+    },
+    "mo.object.hypermarket.max_denominator": {
+      "expected": 35,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Магазины-склады, гипермаркеты"
+    },
+    "mo.object.hypermarket.min_denominator": {
+      "expected": 30,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Магазины-склады, гипермаркеты"
+    },
+    "mo.object.mall.max_denominator": {
+      "expected": 50,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Широкий ассортимент периодического спроса. Нужен подтип, торговые и торгово-развлекательные комплексы исключены п. 5.12"
+    },
+    "mo.object.mall.min_denominator": {
+      "expected": 40,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Широкий ассортимент периодического спроса. Нужен подтип, торговые и торгово-развлекательные комплексы исключены п. 5.12"
+    },
+    "mo.object.market.max_denominator": {
+      "expected": 40,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Постоянные универсальные и непродовольственные рынки"
+    },
+    "mo.object.market.min_denominator": {
+      "expected": 30,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Постоянные универсальные и непродовольственные рынки"
+    },
+    "mo.object.market_food.max_denominator": {
+      "expected": 50,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Постоянные продовольственные и сельскохозяйственные рынки"
+    },
+    "mo.object.market_food.min_denominator": {
+      "expected": 40,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Постоянные продовольственные и сельскохозяйственные рынки"
+    },
+    "mo.object.office.max_denominator": {
+      "expected": 60,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 12. Деловые центры, офисы и страховые компании (продолжение с. 13)"
+    },
+    "mo.object.office.min_denominator": {
+      "expected": 50,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 12. Деловые центры, офисы и страховые компании (продолжение с. 13)"
+    },
+    "mo.object.public_admin.max_denominator": {
+      "expected": 220,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 12. Органы власти и местного самоуправления"
+    },
+    "mo.object.public_admin.min_denominator": {
+      "expected": 200,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 12. Органы власти и местного самоуправления"
+    },
+    "mo.object.science.max_denominator": {
+      "expected": 170,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 13. НИИ и проектные институты"
+    },
+    "mo.object.science.min_denominator": {
+      "expected": 140,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 13. НИИ и проектные институты"
+    },
+    "mo.object.specialty_shop.max_denominator": {
+      "expected": 70,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Непродовольственные специализированные магазины эпизодического спроса"
+    },
+    "mo.object.specialty_shop.min_denominator": {
+      "expected": 60,
+      "group": "mo.app10",
+      "level": "primary",
+      "note": "PDF с. 14. Непродовольственные специализированные магазины эпизодического спроса"
+    },
+    "mo.office_sqm_per_job": {
+      "expected": 10,
+      "group": "mo.workarea",
+      "level": "reprint",
+      "note": "Отдельное офисное здание или выделенный проектом офис первого этажа жилого дома."
+    },
+    "mo.pharmacy_sqm": {
+      "expected": 60,
+      "group": "mo.medical",
+      "level": "primary",
+      "note": "Пп. 6, нижняя граница 60–70 м², городское поселение 10–12 тыс., сельское 6 тыс."
+    },
+    "mo.police_sqm": {
+      "expected": 45,
+      "group": "mo.police",
+      "level": "reprint",
+      "note": "Минимум для помещения, также не менее 20 м² на каждого уполномоченного. Недостаточно при трёх и более."
+    },
+    "mo.pool_mirror_sqm_per_1000": {
+      "expected": 9.96,
+      "group": "mo.services",
+      "level": "reprint",
+      "note": "Пп. 8, площадь зеркала воды"
+    },
+    "mo.retail_sqm_per_1000": {
+      "expected": 1530,
+      "group": "mo.plan",
+      "level": "reprint",
+      "note": "Пп. 3, торговая площадь. Условие 300 м² отдельно стоящих исключено."
+    },
+    "mo.service_jobs_per_1000": {
+      "expected": 10.9,
+      "group": "mo.services",
+      "level": "reprint",
+      "note": "Пп. 5, рабочие места бытовых услуг"
+    },
+    "mo.service_sqm_per_job": {
+      "expected": 30,
+      "group": "mo.workarea",
+      "level": "reprint",
+      "note": "Отдельно стоящее здание бытового обслуживания."
+    },
+    "mo.sport_hall_sqm_per_1000": {
+      "expected": 106,
+      "group": "mo.services",
+      "level": "reprint",
+      "note": "Пп. 7, площадь залов, не ГНС"
+    },
+    "msk.clinic.1": {
+      "expected": 19,
+      "group": "msk.health",
+      "level": "primary",
+      "note": "1.3 смешанная"
+    },
+    "msk.clinic.2": {
+      "expected": 19,
+      "group": "msk.health",
+      "level": "primary",
+      "note": "1.3 смешанная"
+    },
+    "msk.clinic_adult": {
+      "expected": 13.2,
+      "group": "msk.health",
+      "level": "primary",
+      "note": "1.2 взрослая"
+    },
+    "msk.clinic_child": {
+      "expected": 5.8,
+      "group": "msk.health",
+      "level": "primary",
+      "note": "1.1 детская"
+    },
+    "msk.short_home": {
+      "expected": 22100,
+      "group": "msk.stop",
+      "level": "primary",
+      "note": "Стр. 1, м² площади квартир"
+    },
+    "msk.short_max": {
+      "expected": 4,
+      "group": "msk.stop",
+      "level": "primary",
+      "note": "№ 3074-ПП от 24.12.2024 с 28.12.2024, прил. 8 сноска 2. От 1 до 4 на объект по строке 4. № 2579 изменил делитель 500 на 450."
+    },
+    "msk.short_store": {
+      "expected": 450,
+      "group": "msk.stop",
+      "level": "primary",
+      "note": "Стр. 4, м² ННП встроенно-пристроенной коммерции первых этажей"
+    }
+  },
+  "sites": {
+    "grodno": {
+      "as_of": "2026-12-20",
+      "cad": "77:07:0008006:3",
+      "education": [
+        {
+          "act": "921-ПП",
+          "district": "Можайский",
+          "rates": [
+            63,
+            124
+          ],
+          "since": "2025-04-28",
+          "zone": 2
+        },
+        {
+          "act": "1762-ПП",
+          "district": "Можайский",
+          "rates": [
+            44,
+            90
+          ],
+          "since": "2025-07-23",
+          "zone": 1
+        }
+      ],
+      "legal_inputs": {
+        "MOSCOW_BUILT_IN_X2": [
+          90,
+          "945-ПП прил. 6 прим. 1 с 06.11.2025",
+          "2579-ПП"
+        ],
+        "msk.guest_share": [
+          0.1,
+          "945-ПП п. 6.2.3.2",
+          "3074-ПП"
+        ],
+        "msk.household": [
+          2.1,
+          "945-ПП прил. 5 п. 1",
+          "2118-ПП"
+        ],
+        "msk.k1.0.limit": [
+          1200,
+          "945-ПП прил. 6 прим. 1, строго меньше, Вестник спец. № 51 т.1 с. 441",
+          "3074-ПП"
+        ],
+        "msk.k1.0.rate": [
+          0.75,
+          "945-ПП прил. 6 прим. 1, пеший путь",
+          "3074-ПП"
+        ],
+        "msk.k2.Можайский.0": [
+          0.7,
+          "945-ПП прил. 3 стр. 66",
+          "3074-ПП"
+        ],
+        "msk.kindergarten.1": [
+          44,
+          "2151-ПП табл. 1.4.1 стр. 1.1 с 28.04.2025",
+          "921-ПП"
+        ],
+        "msk.per_flat": [
+          0.8,
+          "945-ПП прил. 5 п. 1",
+          "2118-ПП"
+        ],
+        "msk.school.1": [
+          90,
+          "2151-ПП табл. 1.4.2 стр. 1.1 с 28.04.2025",
+          "921-ПП"
+        ],
+        "msk.sqm_per_person": [
+          33,
+          "2152-ПП п. 1.4.2 и табл. 1.4.1 п. 1, МКД 2.1.1/2.5/2.6 с 06.11.2025",
+          "2579-ПП"
+        ]
+      },
+      "unresolved": [
+        "Подтвердить район и ВРИ по выписке ЕГРН, экспликацию квартир и ННП по объектам и этажам",
+        "Пешеходный маршрут менее 1200 м, а не округлённое расстояние",
+        "П. 3 № 921-ПП и п. 7 № 2579-ПП, утверждённые материалы, решения КРТ и площади",
+        "Пп. 2.1–2.2 № 2118-ПП, сроки, экспертиза, РНС, 3D, АГР и выбор редакции"
+      ]
+    },
+    "solmanovo": {
+      "as_of": "2026-12-20",
+      "cad": "50:20:0070312:8320",
+      "club": {
+        "legal_status": "рекомендация",
+        "model": [
+          150,
+          350.25,
+          350.25,
+          6,
+          448,
+          719.5,
+          7195,
+          6722.25
+        ],
+        "model_status": "неподтверждённое допущение",
+        "outputs": [
+          "rate",
+          "exact_sqm",
+          "reported_sqm",
+          "club_jobs",
+          "object_jobs",
+          "deficit",
+          "office_sqm",
+          "public_sqm"
+        ],
+        "recommendation": [
+          15,
+          35.025,
+          35.02,
+          1,
+          443,
+          724.5,
+          7245,
+          6407.02
+        ],
+        "since": "2025-01-29",
+        "type": "Учреждение клубного типа"
+      },
+      "school": {
+        "delta": 20,
+        "minimum": 255,
+        "project": 275,
+        "raw": 254.515,
+        "step": 25
+      },
+      "unresolved": [
+        "Демография и обязательства по п. 3 № 1420-ПП, разрешения",
+        "Поселение, высотность, КРТ, транспортные условия и классификация помещений"
+      ]
+    }
+  }
+}

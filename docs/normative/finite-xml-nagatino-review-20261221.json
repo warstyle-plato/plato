@@ -1,0 +1,660 @@
+{
+  "schema": 2,
+  "ast_serializer": "py-ast-functiondef-empty-type-params-v1",
+  "reviewed_on": "2026-12-21",
+  "base_head": "8b9b1a0343c04cf4ebe4c70851302669c6c02b07",
+  "scope": "Конечные 189 ID:136 OOXML-инфраструктуры и53 фиксированного CSS; отдельная техническая классификация без изменения расчётов, прав, источников, сканера или gates.",
+  "classification": "technical",
+  "legal_readiness_accepted": false,
+  "previous_bindings_canonical_sha256": "e554b34a1cc1b9df47c352a531d6b133e75a8d78799c05fbf81da12ac5022b31",
+  "xml": {
+    "path": "engine/xlsx_book_v4_xml.py",
+    "source_sha256": "3dc22b7f81df5c5e01a64425a4196b791ef68d6eb0358f255eccd179a27d6546",
+    "git_blob": "ea1c9deb747892a5ca4cc57ff2b7251ef82aa7ed",
+    "scope": "Только 136 точных ID в перечисленных 20 AST-owners; docstrings всех функций и модуля исключены.",
+    "owners": [
+      {
+        "name": "_v4_column_letter",
+        "kind": "FunctionDef",
+        "lines": [
+          13,
+          18
+        ],
+        "ast_sha256": "b23af0615e16e6c2f45dc510326aa87f4cf10ef0072b161e28ae847f20215b9d",
+        "docstring_lines": null,
+        "reason": "Преобразование целого номера OOXML-колонки в буквенную координату; основание 26 и ASCII-коды описывают адрес ячейки.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:3c73d6ac921a1a82849b:1",
+          "engine/xlsx_book_v4_xml.py:b8c0e45d746a0c75138e:1",
+          "engine/xlsx_book_v4_xml.py:6fdbaea326769c8305ad:1",
+          "engine/xlsx_book_v4_xml.py:6b40ff90cdb56627e617:1"
+        ],
+        "candidates": 4
+      },
+      {
+        "name": "_v4_column_number",
+        "kind": "FunctionDef",
+        "lines": [
+          21,
+          25
+        ],
+        "ast_sha256": "281633bcbc5efe3d932152149dc64fe1abeefb84bd61e7132c5b71b295d608d0",
+        "docstring_lines": null,
+        "reason": "Преобразование буквенной координаты OOXML-колонки в номер.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:636904d6dd479e357404:1",
+          "engine/xlsx_book_v4_xml.py:73d83235ed4c9a80dbef:1",
+          "engine/xlsx_book_v4_xml.py:73bcdddea0c0783cc67e:1"
+        ],
+        "candidates": 3
+      },
+      {
+        "name": "_v4_row_xml",
+        "kind": "FunctionDef",
+        "lines": [
+          28,
+          45
+        ],
+        "ast_sha256": "fd53ac5a4ef728f39ff8793b741e0118c018c45b014dfa917fe460b57b5a604e",
+        "docstring_lines": [
+          29,
+          42
+        ],
+        "reason": "Построение XML-строки и сортировка переданных ячеек по координатам.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:cc0e0d944a34c75e031b:1",
+          "engine/xlsx_book_v4_xml.py:3731e58169e217d80787:1",
+          "engine/xlsx_book_v4_xml.py:56388c6756f0881660fe:1"
+        ],
+        "candidates": 3
+      },
+      {
+        "name": "_v4_cell_formula",
+        "kind": "FunctionDef",
+        "lines": [
+          66,
+          77
+        ],
+        "ast_sha256": "ea1b0b83da4be08f98860deb3f646f78f445ddc9e3c866cc9c44091fb34a0d96",
+        "docstring_lines": [
+          67,
+          71
+        ],
+        "reason": "Чтение переданного текста XML-формулы из указанной ячейки с сохранением самой формулы.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:62b4a6ed73f56d711029:1",
+          "engine/xlsx_book_v4_xml.py:91f438bce48c81dbd0ab:1",
+          "engine/xlsx_book_v4_xml.py:c8529888cad07c1f3466:1",
+          "engine/xlsx_book_v4_xml.py:41d844df88f59a45c181:1",
+          "engine/xlsx_book_v4_xml.py:6034355c4300fe5e27b5:1"
+        ],
+        "candidates": 5
+      },
+      {
+        "name": "_v4_col_number",
+        "kind": "FunctionDef",
+        "lines": [
+          80,
+          84
+        ],
+        "ast_sha256": "dc5a65543a1d3536039d7c7e7315e0bfbe48e17dccdc5c59854c6d94ddedf669",
+        "docstring_lines": null,
+        "reason": "Преобразование буквенной координаты при сортировке XML-ячеек.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:393e944a02c5979c6416:1",
+          "engine/xlsx_book_v4_xml.py:73d83235ed4c9a80dbef:2",
+          "engine/xlsx_book_v4_xml.py:48984127288ecb4f89c3:1"
+        ],
+        "candidates": 3
+      },
+      {
+        "name": "_v4_set_or_insert_cell",
+        "kind": "FunctionDef",
+        "lines": [
+          87,
+          124
+        ],
+        "ast_sha256": "1cce7258cb6aee54076ccc3b389e40ff58b3edc9f91898e73bec43901fa74069",
+        "docstring_lines": [
+          91,
+          97
+        ],
+        "reason": "XML-сериализация переданных числа, текста или формулы и вставка ячейки в правильное место строки.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:1b33cba298d165834995:1",
+          "engine/xlsx_book_v4_xml.py:325b46ba89a67a35f353:1",
+          "engine/xlsx_book_v4_xml.py:e4430b937531143e1d40:1",
+          "engine/xlsx_book_v4_xml.py:57088f193096a6805e16:1",
+          "engine/xlsx_book_v4_xml.py:61324062cded0e235f01:1",
+          "engine/xlsx_book_v4_xml.py:ee5c459cc1bf5cbc489a:1",
+          "engine/xlsx_book_v4_xml.py:c8529888cad07c1f3466:2",
+          "engine/xlsx_book_v4_xml.py:2b2d4310cebcd6e55be7:1",
+          "engine/xlsx_book_v4_xml.py:7d5401001df4ca72dc5b:1",
+          "engine/xlsx_book_v4_xml.py:0bdfe420df4c73a06394:1",
+          "engine/xlsx_book_v4_xml.py:8f69fd7f238b377d9e50:1",
+          "engine/xlsx_book_v4_xml.py:675c27cf4847cf5fe49a:1",
+          "engine/xlsx_book_v4_xml.py:5ac6fed7989dbea486fc:1",
+          "engine/xlsx_book_v4_xml.py:630b37c1555fbe4feaa6:1",
+          "engine/xlsx_book_v4_xml.py:19be6562353cabd95b29:1",
+          "engine/xlsx_book_v4_xml.py:fa010018474b541ebfd1:1",
+          "engine/xlsx_book_v4_xml.py:9579ce40acb3197bea32:1",
+          "engine/xlsx_book_v4_xml.py:3951831c25de18665c71:1",
+          "engine/xlsx_book_v4_xml.py:459e58738a04e05bc09b:1"
+        ],
+        "candidates": 19
+      },
+      {
+        "name": "_V4_ROW_CELL_RE",
+        "kind": "Assign",
+        "lines": [
+          127,
+          127
+        ],
+        "ast_sha256": "96ddad921080c9485368fc3a8c04eec05b1812caa4bed0178ce7ff7fdcf5e88e",
+        "docstring_lines": null,
+        "reason": "Синтаксис OOXML-адреса ячейки и границы XML-элемента.",
+        "value_kind": "Call",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:56f7f7fdce52e2b367b1:1"
+        ],
+        "candidates": 1
+      },
+      {
+        "name": "_v4_row_formulas",
+        "kind": "FunctionDef",
+        "lines": [
+          130,
+          148
+        ],
+        "ast_sha256": "4c3ae225024bec5bd8e5efc6728dbe6a54d64601715f3e68e6cf3e871f254c88",
+        "docstring_lines": [
+          131,
+          138
+        ],
+        "reason": "Извлечение переданных XML-формул одной строки по адресам ячеек.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:2ed272015f41ee668b44:1",
+          "engine/xlsx_book_v4_xml.py:711dd609bd3ebf7577f7:1",
+          "engine/xlsx_book_v4_xml.py:c8529888cad07c1f3466:3",
+          "engine/xlsx_book_v4_xml.py:715317a577e44e231436:1",
+          "engine/xlsx_book_v4_xml.py:6f3d4b5f6b9a5bc57091:1",
+          "engine/xlsx_book_v4_xml.py:ca975f8658746e33f03c:1"
+        ],
+        "candidates": 6
+      },
+      {
+        "name": "_v4_set_cells",
+        "kind": "FunctionDef",
+        "lines": [
+          151,
+          188
+        ],
+        "ast_sha256": "2cdd4606c578b0bf7a276ed48f7326f567ac9e23a6428471be74b1ec132b3ec7",
+        "docstring_lines": [
+          153,
+          160
+        ],
+        "reason": "Пакетная XML-сериализация переданных ячеек одной строки, сохранение стилей и порядка координат.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:b40d45d46227283a3591:1",
+          "engine/xlsx_book_v4_xml.py:f062c47258f2da6a356e:1",
+          "engine/xlsx_book_v4_xml.py:c8529888cad07c1f3466:4",
+          "engine/xlsx_book_v4_xml.py:21673d188d617f6ac655:1",
+          "engine/xlsx_book_v4_xml.py:e21fd9a14b92e145d64b:1",
+          "engine/xlsx_book_v4_xml.py:5ec9b28eedd25e3c376a:1",
+          "engine/xlsx_book_v4_xml.py:1efec147a339fbf4c4c4:1",
+          "engine/xlsx_book_v4_xml.py:3eee02ab5e059c566073:1",
+          "engine/xlsx_book_v4_xml.py:34f0c32ea82f70efed81:1",
+          "engine/xlsx_book_v4_xml.py:d24b833ebedd599bb543:1",
+          "engine/xlsx_book_v4_xml.py:aa316efe8a8c93ba1bcf:1",
+          "engine/xlsx_book_v4_xml.py:b2287de5da5e4a8b38e5:1",
+          "engine/xlsx_book_v4_xml.py:b3b5455e01cc5cc5e10c:1",
+          "engine/xlsx_book_v4_xml.py:32f4d2843812b9faffc4:1",
+          "engine/xlsx_book_v4_xml.py:01e8d4318767847d9cfa:1",
+          "engine/xlsx_book_v4_xml.py:675c27cf4847cf5fe49a:2",
+          "engine/xlsx_book_v4_xml.py:4bcd875c500205f35700:1",
+          "engine/xlsx_book_v4_xml.py:6c6b6df0f20630c57eaa:1",
+          "engine/xlsx_book_v4_xml.py:3ff5b38063d194b7b64d:1",
+          "engine/xlsx_book_v4_xml.py:ebf0301aadd97e255218:1",
+          "engine/xlsx_book_v4_xml.py:01987498cf982a9de427:1"
+        ],
+        "candidates": 21
+      },
+      {
+        "name": "_v4_ensure_row",
+        "kind": "FunctionDef",
+        "lines": [
+          191,
+          207
+        ],
+        "ast_sha256": "71bd13dfb304c8a251ab251e6a67e3115381098d1806b3be94a2abaf880ef2f9",
+        "docstring_lines": [
+          192,
+          199
+        ],
+        "reason": "Вставка отсутствующей XML-строки по возрастанию номера.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:7f1868b121bc0003a844:1",
+          "engine/xlsx_book_v4_xml.py:b0d48bf9a318d4e47cb4:1",
+          "engine/xlsx_book_v4_xml.py:8eac31ef962febb7f938:1",
+          "engine/xlsx_book_v4_xml.py:1b66c09822d5becdf728:1",
+          "engine/xlsx_book_v4_xml.py:0fbc35d4e105ece36752:1",
+          "engine/xlsx_book_v4_xml.py:364b6af42ed006ea64d6:1",
+          "engine/xlsx_book_v4_xml.py:6a1b892d3ec6ccb831b4:1"
+        ],
+        "candidates": 7
+      },
+      {
+        "name": "_v4_note_cell",
+        "kind": "FunctionDef",
+        "lines": [
+          210,
+          236
+        ],
+        "ast_sha256": "b0a07befe0875a649cb840e6e493cd05946636c3a6d9ef12369418ec45064a39",
+        "docstring_lines": [
+          211,
+          216
+        ],
+        "reason": "Размещение переданного примечания в колонке E с сохранением порядка XML-ячеек.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:c10adcc84d6433b03df7:1",
+          "engine/xlsx_book_v4_xml.py:e84d1df0c2fc16f6c9ce:1",
+          "engine/xlsx_book_v4_xml.py:325b46ba89a67a35f353:2",
+          "engine/xlsx_book_v4_xml.py:ee5c459cc1bf5cbc489a:2",
+          "engine/xlsx_book_v4_xml.py:c8529888cad07c1f3466:5",
+          "engine/xlsx_book_v4_xml.py:0bdfe420df4c73a06394:2",
+          "engine/xlsx_book_v4_xml.py:6e5c25e315ab04cda3e1:1",
+          "engine/xlsx_book_v4_xml.py:630b37c1555fbe4feaa6:2",
+          "engine/xlsx_book_v4_xml.py:19be6562353cabd95b29:2",
+          "engine/xlsx_book_v4_xml.py:42f9ae2c4388a3677e61:1",
+          "engine/xlsx_book_v4_xml.py:9579ce40acb3197bea32:2",
+          "engine/xlsx_book_v4_xml.py:3951831c25de18665c71:2",
+          "engine/xlsx_book_v4_xml.py:459e58738a04e05bc09b:2"
+        ],
+        "candidates": 13
+      },
+      {
+        "name": "_V4_ENTRY_SHEET_PATH",
+        "kind": "Assign",
+        "lines": [
+          242,
+          242
+        ],
+        "ast_sha256": "4f85a4625f2c1926f9ca09917eecdf39c62335c9b04e623c86ab14124d781215",
+        "docstring_lines": null,
+        "reason": "ZIP-путь технического листа ввода.",
+        "value_kind": "Constant",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:570fe2c0abf1df86c8d1:1"
+        ],
+        "candidates": 1
+      },
+      {
+        "name": "_V4_GUIDE_SHEET_PATH",
+        "kind": "Assign",
+        "lines": [
+          244,
+          244
+        ],
+        "ast_sha256": "445a4b8402508f91f8e6b2dfd870777245f693c7278d1a2174bae19b7e89a44f",
+        "docstring_lines": null,
+        "reason": "ZIP-путь листа инструкции.",
+        "value_kind": "Constant",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:e05c00b6b36a3aa8fbdc:1"
+        ],
+        "candidates": 1
+      },
+      {
+        "name": "_v4_workbook_with_entry",
+        "kind": "FunctionDef",
+        "lines": [
+          248,
+          271
+        ],
+        "ast_sha256": "fd8712305daf17095c1979bd9af347bd8915e6591a98cbfa8ed5f654e373f7bb",
+        "docstring_lines": [
+          249,
+          256
+        ],
+        "reason": "Порядок листов и фиксированные XML sheetId 900/901 для листа ввода и инструкции.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:6d6223b70f7722bec9b8:1",
+          "engine/xlsx_book_v4_xml.py:dfbd105404aa3490265d:1",
+          "engine/xlsx_book_v4_xml.py:5d2a4066dff75e1cb1af:1",
+          "engine/xlsx_book_v4_xml.py:fa9e37d57ae49a55f160:1",
+          "engine/xlsx_book_v4_xml.py:7eee58fcf32a6fd4e761:1",
+          "engine/xlsx_book_v4_xml.py:5e8f58230c98d0213650:1",
+          "engine/xlsx_book_v4_xml.py:18d3f97a7f3a41e64fe4:1",
+          "engine/xlsx_book_v4_xml.py:27f5d945d7d6e0ba604d:1",
+          "engine/xlsx_book_v4_xml.py:e617d82eb99ceefdf652:1",
+          "engine/xlsx_book_v4_xml.py:c56a5170168aff10fddc:1",
+          "engine/xlsx_book_v4_xml.py:b0df6a1de3abea9d29f8:1"
+        ],
+        "candidates": 11
+      },
+      {
+        "name": "_v4_sheet_moved_behind",
+        "kind": "FunctionDef",
+        "lines": [
+          274,
+          288
+        ],
+        "ast_sha256": "d20b42b34fe01002bf217fca08a559a36d92ed0b361f41c1be6ec81c5f21bc63",
+        "docstring_lines": [
+          275,
+          279
+        ],
+        "reason": "Перестановка существующего XML-описания листа по именованной привязке.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:c4024adc1d14ba788b13:1",
+          "engine/xlsx_book_v4_xml.py:2876cf7a46c76bfa851a:1",
+          "engine/xlsx_book_v4_xml.py:d823d75f52fc96aa8ba0:1",
+          "engine/xlsx_book_v4_xml.py:2ef1be0be71a469d2d95:1",
+          "engine/xlsx_book_v4_xml.py:c69277dc423d2eb33c82:1",
+          "engine/xlsx_book_v4_xml.py:b4098886340f7b4aa862:1",
+          "engine/xlsx_book_v4_xml.py:7b6a225ef65c8c83b1c5:1",
+          "engine/xlsx_book_v4_xml.py:ddba64c8e24398d8d9a1:1"
+        ],
+        "candidates": 8
+      },
+      {
+        "name": "_v4_rels_with_entry",
+        "kind": "FunctionDef",
+        "lines": [
+          291,
+          297
+        ],
+        "ast_sha256": "747ad69347bc727b7fdaba168ce67ac7a5a65603bf83eb0cadbb7657450df622",
+        "docstring_lines": null,
+        "reason": "OOXML-отношения worksheet и пути технических листов внутри ZIP.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:38846d6f1c28976dbd59:1",
+          "engine/xlsx_book_v4_xml.py:aa6ce0c3d4ab274f01fc:1",
+          "engine/xlsx_book_v4_xml.py:84dec70240e6c0f83214:1",
+          "engine/xlsx_book_v4_xml.py:db21eaefecbe23d4f92b:1"
+        ],
+        "candidates": 4
+      },
+      {
+        "name": "_v4_types_with_entry",
+        "kind": "FunctionDef",
+        "lines": [
+          300,
+          305
+        ],
+        "ast_sha256": "2fbe9dcebabcb830ba4f5a47c6c893bc00377d51387fba4df1c91909aa6f30b0",
+        "docstring_lines": null,
+        "reason": "OOXML ContentType для технических листов внутри ZIP.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:73ba11d083ff69836588:1",
+          "engine/xlsx_book_v4_xml.py:01748db52df07983d63e:1",
+          "engine/xlsx_book_v4_xml.py:50ffbdaad0ef13c64a5d:1",
+          "engine/xlsx_book_v4_xml.py:c4468c7b5b2f4d0eab30:1"
+        ],
+        "candidates": 4
+      },
+      {
+        "name": "_v4_sheet_path",
+        "kind": "FunctionDef",
+        "lines": [
+          308,
+          319
+        ],
+        "ast_sha256": "e1998135f998239c04f4182a1e9ddee7e4187bb90199453f9e8dad6fa7c3398e",
+        "docstring_lines": null,
+        "reason": "Разрешение имени листа через OOXML relationship в путь внутри ZIP.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:8c82867ef40098b4e36f:1",
+          "engine/xlsx_book_v4_xml.py:38c4c2639861961381a1:1",
+          "engine/xlsx_book_v4_xml.py:5be773ad62e7d84c715e:1",
+          "engine/xlsx_book_v4_xml.py:e80a7ae60e352e6d5ccd:1",
+          "engine/xlsx_book_v4_xml.py:815f4f0acca3e3af97bc:1",
+          "engine/xlsx_book_v4_xml.py:7c931adb7bdbeabcedd2:1",
+          "engine/xlsx_book_v4_xml.py:193e971851d7a0a3d3c0:1",
+          "engine/xlsx_book_v4_xml.py:f565e92e5e6cdb647f4f:1",
+          "engine/xlsx_book_v4_xml.py:a4183ee2bd02f7697307:1",
+          "engine/xlsx_book_v4_xml.py:8377f563f77fc73f2ce1:1"
+        ],
+        "candidates": 10
+      },
+      {
+        "name": "_v4_sheet_names_by_path",
+        "kind": "FunctionDef",
+        "lines": [
+          322,
+          340
+        ],
+        "ast_sha256": "7c8522968c8ddb944f462ef314f2900226e7426b3c7c70a4877cd708a5adceaf",
+        "docstring_lines": [
+          323,
+          328
+        ],
+        "reason": "Связь XML-имён листов и относительных ZIP-путей через relationship.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:6e5ba2371b7e097031e4:1",
+          "engine/xlsx_book_v4_xml.py:38c4c2639861961381a1:2",
+          "engine/xlsx_book_v4_xml.py:815f4f0acca3e3af97bc:2",
+          "engine/xlsx_book_v4_xml.py:0b32c8bf9727d42cda88:1",
+          "engine/xlsx_book_v4_xml.py:1d1daaf062cd916daf2a:1",
+          "engine/xlsx_book_v4_xml.py:fd43ff1db173db4ecd15:1",
+          "engine/xlsx_book_v4_xml.py:31a84699e25586580223:1",
+          "engine/xlsx_book_v4_xml.py:e618415d437c69076047:1",
+          "engine/xlsx_book_v4_xml.py:65a2a2f3d7251768d866:1",
+          "engine/xlsx_book_v4_xml.py:4cb8ea2e303cb4495154:1",
+          "engine/xlsx_book_v4_xml.py:e6416bc4a744c10398c8:1"
+        ],
+        "candidates": 11
+      },
+      {
+        "name": "_v4_inputs_sheet_path",
+        "kind": "FunctionDef",
+        "lines": [
+          343,
+          344
+        ],
+        "ast_sha256": "0d482879ad9fc02d3e3734d027ed0ca4ba18f613b665f6d71291ba85d14e39c6",
+        "docstring_lines": null,
+        "reason": "Именованное обращение к листу ввода в ZIP.",
+        "ids": [
+          "engine/xlsx_book_v4_xml.py:37679fa15bb491a06f70:1"
+        ],
+        "candidates": 1
+      }
+    ],
+    "excluded_owners": [
+      {
+        "name": "_V4_CF_FIRST_COL",
+        "kind": "Assign",
+        "lines": [
+          54,
+          54
+        ],
+        "ast_sha256": "e1cf2cfdf02671215e8a121525eaa6a1712291962e006fdc90078053a1930047",
+        "docstring_lines": null,
+        "reason": "Граница этой ревизии: горизонт денежных потоков, построение его диапазона или распределение финансовых весов очередей остаются неразобранными.",
+        "value_kind": "Constant"
+      },
+      {
+        "name": "_V4_CF_LAST_COL",
+        "kind": "Assign",
+        "lines": [
+          55,
+          55
+        ],
+        "ast_sha256": "f93c1b421cf9ffd63e4a56e144bd9b78dbbc23c5bdbdef90158149ac43ab122f",
+        "docstring_lines": null,
+        "reason": "Граница этой ревизии: горизонт денежных потоков, построение его диапазона или распределение финансовых весов очередей остаются неразобранными.",
+        "value_kind": "Constant"
+      },
+      {
+        "name": "_V4_LAST_COLUMN",
+        "kind": "Assign",
+        "lines": [
+          56,
+          56
+        ],
+        "ast_sha256": "d02853b1e1782967a751bc387143718cf7525cd306cc600c36f3c64189ff4e4e",
+        "docstring_lines": null,
+        "reason": "Граница этой ревизии: горизонт денежных потоков, построение его диапазона или распределение финансовых весов очередей остаются неразобранными.",
+        "value_kind": "Call"
+      },
+      {
+        "name": "_V4_MONTH_COLUMNS",
+        "kind": "Assign",
+        "lines": [
+          57,
+          57
+        ],
+        "ast_sha256": "8bed102272d68835bae50a21dedc1d357e5db52b9538ab610f763b2344bd24aa",
+        "docstring_lines": null,
+        "reason": "Граница этой ревизии: горизонт денежных потоков, построение его диапазона или распределение финансовых весов очередей остаются неразобранными.",
+        "value_kind": "BinOp"
+      },
+      {
+        "name": "_v4_month_span",
+        "kind": "FunctionDef",
+        "lines": [
+          60,
+          63
+        ],
+        "ast_sha256": "35183f7cc073f96bc0ee9ff97a9ec910a547dc9996bb58996bfba4eaa2ddc991",
+        "docstring_lines": [
+          61,
+          61
+        ],
+        "reason": "Граница этой ревизии: горизонт денежных потоков, построение его диапазона или распределение финансовых весов очередей остаются неразобранными."
+      },
+      {
+        "name": "_v4_normalized",
+        "kind": "FunctionDef",
+        "lines": [
+          347,
+          352
+        ],
+        "ast_sha256": "c2b877f82a3290924f32a88a64cf0edb277403e00e5fef8f3809dffc1a5f1673",
+        "docstring_lines": [
+          348,
+          350
+        ],
+        "reason": "Граница этой ревизии: горизонт денежных потоков, построение его диапазона или распределение финансовых весов очередей остаются неразобранными."
+      },
+      {
+        "name": "_v4_fold_tail",
+        "kind": "FunctionDef",
+        "lines": [
+          355,
+          362
+        ],
+        "ast_sha256": "0a875df2acc8ab3b7c94fa30e42d34bcb17fdc96a548a40bee3e2b1462d4c720",
+        "docstring_lines": [
+          356,
+          358
+        ],
+        "reason": "Граница этой ревизии: горизонт денежных потоков, построение его диапазона или распределение финансовых весов очередей остаются неразобранными."
+      }
+    ],
+    "candidates": 136
+  },
+  "css": {
+    "path": "auction_search/nagatino_ui.py",
+    "source_sha256": "f32b14f028bdab921cbb835dac0f19dc97e3e79e0a135c58c1a6f1ad6914a6d3",
+    "git_blob": "89e92bb6ecc5e6f3549dcf9bf69b9d1eddc9f945",
+    "owner": {
+      "name": "NAGATINO_PAGE",
+      "kind": "Assign",
+      "lines": [
+        44,
+        1482
+      ],
+      "ast_sha256": "78121113729a07d6bbdc1c466009645fe047ee87218682ab57974741c194f5ca",
+      "docstring_lines": null,
+      "reason": "Фиксированная CSS-часть страницы, внутри точного AST-литерала.",
+      "value_kind": "Constant"
+    },
+    "literal_lines": [
+      44,
+      1482
+    ],
+    "literal_sha256": "76e4d662f61a0d57386e7bd2139431ea43b3984ba08ce1a33c5e171c755e29a3",
+    "style_lines": [
+      50,
+      116
+    ],
+    "css_sha256": "b6d7a78310daaab69d97248a6e3ac921041b49dfc1d9974542f6d75c7fab8496",
+    "ids": [
+      "auction_search/nagatino_ui.py:7681f551e91f891fa898:1",
+      "auction_search/nagatino_ui.py:f0a0e4dc888f0f4bcd71:1",
+      "auction_search/nagatino_ui.py:7b17c2b6d5991c8896cb:1",
+      "auction_search/nagatino_ui.py:a46f11486e2503fec6c3:1",
+      "auction_search/nagatino_ui.py:1a74b261b10589eee177:1",
+      "auction_search/nagatino_ui.py:17dc93fffcfff5e2c47a:1",
+      "auction_search/nagatino_ui.py:765c46cad39302f09a1f:1",
+      "auction_search/nagatino_ui.py:89eaff518918fe7dfd34:1",
+      "auction_search/nagatino_ui.py:4c8ea65dab945e253825:1",
+      "auction_search/nagatino_ui.py:883196dc6a4c5f722718:1",
+      "auction_search/nagatino_ui.py:cd3f81cf559dfe4b1af0:1",
+      "auction_search/nagatino_ui.py:46a4e4b68b357fef5ca0:1",
+      "auction_search/nagatino_ui.py:de16801e97590b5e880a:1",
+      "auction_search/nagatino_ui.py:3c9bc6c30b4676ccee72:1",
+      "auction_search/nagatino_ui.py:91f73ed43a19a14607de:1",
+      "auction_search/nagatino_ui.py:fc71d9be9122dc53ebbf:1",
+      "auction_search/nagatino_ui.py:3fe9333350412f42edf0:1",
+      "auction_search/nagatino_ui.py:1457e8dcb95b56172700:1",
+      "auction_search/nagatino_ui.py:2aec732c055784d4fa82:1",
+      "auction_search/nagatino_ui.py:fb86b589e63570c41b6c:1",
+      "auction_search/nagatino_ui.py:5f9d9dd26f7409bd7d7c:1",
+      "auction_search/nagatino_ui.py:e4db4842d742daff71be:1",
+      "auction_search/nagatino_ui.py:d2f362b5e59e7d2e280a:1",
+      "auction_search/nagatino_ui.py:0345da4dfe5efe1a0b33:1",
+      "auction_search/nagatino_ui.py:6b0bcccf216aaca33ffb:1",
+      "auction_search/nagatino_ui.py:506dbf2a32d406238cd6:1",
+      "auction_search/nagatino_ui.py:738cde3b6bd8eb63123f:1",
+      "auction_search/nagatino_ui.py:5098452dc96bcae1fa7f:1",
+      "auction_search/nagatino_ui.py:0a626b61f5873824fa7e:1",
+      "auction_search/nagatino_ui.py:64a3c16cfcb4babd7c7a:1",
+      "auction_search/nagatino_ui.py:14ffcb466c0d5727f459:1",
+      "auction_search/nagatino_ui.py:dc8d8060f74de140ef77:1",
+      "auction_search/nagatino_ui.py:c8fab96defe641e2415e:1",
+      "auction_search/nagatino_ui.py:fb3f8901b096de6ece7e:1",
+      "auction_search/nagatino_ui.py:0efabe4ccc9407551caf:1",
+      "auction_search/nagatino_ui.py:1b8101f454b5d366fb38:1",
+      "auction_search/nagatino_ui.py:484f66c5dd1b68bcfe6b:1",
+      "auction_search/nagatino_ui.py:2215579f7207e409b1bd:1",
+      "auction_search/nagatino_ui.py:d333bceaebe31c1ee981:1",
+      "auction_search/nagatino_ui.py:3dc510384bd10eed754e:1",
+      "auction_search/nagatino_ui.py:9ff64bcf06d4d252ac4e:1",
+      "auction_search/nagatino_ui.py:8e519bc791ccc4bf6dc8:1",
+      "auction_search/nagatino_ui.py:d8ebfd53d84c615117bd:1",
+      "auction_search/nagatino_ui.py:c0eadc3ff5c3ac83cc3a:1",
+      "auction_search/nagatino_ui.py:9002a7766f0148cc468e:1",
+      "auction_search/nagatino_ui.py:9a1aefad365396057e2c:1",
+      "auction_search/nagatino_ui.py:34ebb76f27a42e5e6943:1",
+      "auction_search/nagatino_ui.py:dd80c7cfa42ee12df112:1",
+      "auction_search/nagatino_ui.py:c355eff1a360c57f5c3a:1",
+      "auction_search/nagatino_ui.py:1dd0d931b94ee1b88549:1",
+      "auction_search/nagatino_ui.py:c30c266b915d77c02dd3:1",
+      "auction_search/nagatino_ui.py:706a56189c34dc11e717:1",
+      "auction_search/nagatino_ui.py:5e4117ea8905b4866062:1"
+    ],
+    "candidates": 53,
+    "reason": "Фиксированные размеры и сетка, отступы, шрифты, границы, фон и цвета оформления. Декларации используют только девять цветов темы; финансовые значения и права в остальных частях страницы не входят в этот список.",
+    "custom_properties": {
+      "--bg": "#f2f2ef",
+      "--panel": "#fff",
+      "--text": "#171717",
+      "--muted": "#6b6b6b",
+      "--line": "#dedede",
+      "--soft": "#f7f7f5",
+      "--ok": "#1f6b3b",
+      "--warn": "#8a5a00",
+      "--bad": "#a33"
+    },
+    "dynamic_custom_properties": [],
+    "generated_content": [],
+    "consumer_refs": [
+      "auction_search/nagatino_ui.py:nagatino_page"
+    ]
+  }
+}

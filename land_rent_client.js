@@ -177,8 +177,15 @@ function landRentAddYear(){
  rows.push({year:rows.length?Math.max(...rows.map(r=>Number(r.year)||0))+1:1,rate_pct:null});
  landRentSet('land_rent_rates',rows);
 }
+function landRentSelectedPreset(mode){
+ const preset=LAND_RENT_SPEC.presets[mode];
+ const rule=landRentResult()?.rent_rule;
+ const anchor=inputs.land_rent_regime_start||inputs.project_start;
+ if(!preset||!rule||rule.id!==preset.rule_id||rule.as_of!==anchor)return preset;
+ return {...preset,rates:rule.value.rates,tail_rate_pct:rule.value.tail_rate_pct};
+}
 function landRentCopyPreset(){
- const p=LAND_RENT_SPEC.presets[inputs.land_rent_mode];if(!p)return;
+ const p=landRentSelectedPreset(inputs.land_rent_mode);if(!p)return;
  inputs.land_rent_rates=p.rates.map((rate,i)=>({year:i+1,rate_pct:rate}));
  inputs.land_rent_tail_rule='unknown';
  inputs.land_rent_mode='manual';
@@ -366,7 +373,7 @@ function landRentFocusStartDate(){
  root.open=true;field.focus({preventScroll:true});field.scrollIntoView({block:'center'});
 }
 function landRentSummaryHtml(){
- const r=landRentShownResult(),mode=inputs.land_rent_mode||'unspecified',preset=LAND_RENT_SPEC.presets[mode];
+ const r=landRentShownResult(),mode=inputs.land_rent_mode||'unspecified',preset=landRentSelectedPreset(mode);
  const total=r?.construction_total;
  const preliminary=r&&r.status!=='not_applicable'&&r.financial_complete!==true;
  let html='<div class="kpis lr-hero"><div class="kpi"><span class="lr-eyebrow">Начислено по ставкам:</span><b class="lr-amount" title="'+escapeHtml(total==null?'Сумма ещё не определена':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(total)+' ₽')+'">'+escapeHtml(landRentMoney(total))+'</b>';
@@ -505,7 +512,7 @@ function renderLandRentEditor(){
   const control=landRentField(fields(root),field[0],field[1],field[3],field[4]);
   control.closest('.field').dataset.field='land_right';
  }
- const mode=inputs.land_rent_mode||'unspecified',preset=LAND_RENT_SPEC.presets[mode];
+ const mode=inputs.land_rent_mode||'unspecified',preset=landRentSelectedPreset(mode);
  if(String(inputs.land_right||'ownership')==='ownership'){
   note(root,'Выбрана собственность на землю: аренда не начисляется. Сохранённые условия договора остаются в проекте. Для арендованного участка выберите право «Аренда».');
   host.appendChild(root);return;

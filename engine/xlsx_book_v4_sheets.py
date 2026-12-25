@@ -611,11 +611,12 @@ def _v4_finance_hints(bundle: dict[str, Any]) -> dict[str, Any]:
     hints["irr_project"] = {"value": _summary.get("irr_project")}
     # Обеспеченность парковкой — места и вся нормативная потребность проекта
     # числами движка (`parking_provision`): норму книга не считает.
-    _provision = (((bundle.get("consolidated") or {}).get("parking") or {})
-                  .get("provision") or {})
-    if float(_provision.get("required") or 0.0) > 0:
-        hints["parking_provision"] = {"built": float(_provision.get("built") or 0.0),
-                                      "required": float(_provision["required"])}
+    _provision = parking_provision_view((bundle.get("consolidated") or {}).get("parking") or {})
+    if (_provision.get("built") is not None or _provision.get("required") is not None
+            or _provision.get("basis_note")):
+        hints["parking_provision"] = {"built": _provision.get("built"),
+                                      "required": _provision.get("required"),
+                                      "basis_note": str(_provision.get("basis_note") or "")}
     # ТЦ и офисы вне ДДУ: книга получает результат движка листом
     # «Нежильё — стратегия» (`v4_nonres_sheet`) — таблицу отчёта и месячные ряды.
     _consolidated = bundle.get("consolidated") or {}

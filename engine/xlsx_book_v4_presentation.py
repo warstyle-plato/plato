@@ -69,9 +69,11 @@ def presentation_numbers(consolidated: dict[str, Any]) -> dict[str, Any]:
     # наземные и гаражи объектов. Выражение, повторённое трижды внутри
     # словаря, читалось бы хуже и однажды разошлось бы само с собой.
     _parking_block = consolidated.get("parking") or {}
-    _parking_built = tep_parking_spaces((consolidated.get("tep") or {}).get("rows") or [])
-    _parking_provision = (_parking_block.get("provision")
-                          or parking_provision(_parking_built, _parking_block.get("project_required")))
+    _parking_rows = (consolidated.get("tep") or {}).get("rows")
+    _saved_provision = _parking_block.get("provision") or {}
+    _parking_built = (_saved_provision["built"] if "built" in _saved_provision
+                      else tep_parking_spaces(_parking_rows) if _parking_rows else None)
+    _parking_provision = parking_provision_view(_parking_block, _parking_built)
     apartment_sales = report.get("apartment_sales") or {}
     apartments = next((p for p in (report.get("products") or [])
                        if str(p.get("key")) == "apartments"), {})

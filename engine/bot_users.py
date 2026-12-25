@@ -1393,7 +1393,7 @@ def normatives_announcements(req: WebLoginConfirmRequest) -> dict[str, Any]:
     api.telegram.org достаёт только хост с ботом, поэтому ядро копит находки,
     а он их объявляет — тот же путь, что у знакомств и новинок каталога КРТ.
     """
-    expected = _web_login_sign("normatives-announcements", int(req.chat_id or 0))
+    expected = _web_login_sign("normatives-announcements" + ":" + req.name, int(req.chat_id or 0))
     if not hmac.compare_digest(str(req.sign or "").encode("utf-8"),
                                expected.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Подпись не сошлась.")
@@ -1403,7 +1403,10 @@ def normatives_announcements(req: WebLoginConfirmRequest) -> dict[str, Any]:
         # читался бы как «в нормативной базе ничего не менялось».
         raise HTTPException(status_code=503,
                             detail="Нормативный реестр на этом хосте не установлен.")
-    return {"announcements": take(), "notifications": chat_notification_overrides()}
+    command = json.loads(req.name)
+    if command["action"] == "inspect":
+        return {"pending": len(take()), "notifications": chat_notification_overrides()}
+    return app.state.normatives_delivery(command)
 
 
 # Скрыт из схемы, как и все маршруты монитора: это дорога хост-хост под общей

@@ -27,7 +27,11 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
+import normative_parameters
 from normative_sources import registry_path
+
+_ENGINE = None
+_PARAMETER_LOCK = threading.Lock()
 
 _ROOT = Path(__file__).resolve().parent
 _REGISTRY_PATH = registry_path(_ROOT)
@@ -69,6 +73,7 @@ def official_link(entry_id: str) -> dict[str, str]:
 
 
 def _load_state() -> dict[str, Any]:
+    _recover_if_needed()
     with _STATE_LOCK:
         try:
             raw = json.loads(_STATE_PATH.read_text(encoding="utf-8"))
@@ -79,10 +84,7 @@ def _load_state() -> dict[str, Any]:
 
 def _save_state(state: dict[str, Any]) -> None:
     with _STATE_LOCK:
-        _STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = _STATE_PATH.with_suffix(_STATE_PATH.suffix + ".tmp")
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(_STATE_PATH)
+        _atomic_text(_STATE_PATH, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def _is_admin(request: Request, core: Any) -> bool:
@@ -811,6 +813,8 @@ def _probe(entry: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
         "checked_at": checked_at,
         "result": result,
         "http_status": http_status,
+        "parameters": (normative_parameters.extract(entry.get("id"), _visible_text(decoded), entry)
+                       if result == "ok" and is_text and (terms or words) else {}),
         "content_type": content_type,
         "charset": charset,
         "last_modified": last_modified,
@@ -891,66 +895,148 @@ _ANNOUNCE_LOCK = threading.Lock()
 _ANNOUNCE_RESULTS = {"changed", "review_required", "unreachable"}
 
 
-def _queue_announcements(changes: list[dict[str, Any]]) -> None:
-    """Сложить находки в очередь для бота.
+def _announcement_parts(records):
+    """Заморозить состав и границы частей до первой попытки доставки."""
+    groups = {"urgent": [], "weekly": [], "ordinary": []}
+    for row in records:
+        kind = ("weekly" if row.get("id") == "parameter-week" else
+                "urgent" if row.get("result") == "parameter" else "ordinary")
+        groups[kind].append(row)
+    for kind, batch in groups.items():
+        if not batch:
+            continue
+        text = announcement_text(batch)
+        if len(text.encode("utf-16-le")) <= 8000:
+            yield kind, text
+            continue
+        # Сначала убрать только разметку самого форматтера. Не рвать HTML-сущности.
+        plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+        for offset in range(0, len(plain), 2000):
+            yield kind, html.escape(plain[offset:offset + 2000])
 
-    Отправляет не ядро: до api.telegram.org достаёт только хост с вебхуком.
-    Ядро копит, он забирает — тот же путь, что у знакомств и новинок каталога.
-    """
-    if not changes:
-        return
-    with _ANNOUNCE_LOCK:
+
+def _atomic_text(path, text):
+    import tempfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
         try:
-            _ANNOUNCE_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with _ANNOUNCE_PATH.open("a", encoding="utf-8") as handle:
-                for item in changes:
-                    handle.write(json.dumps(item, ensure_ascii=False) + "\n")
-        except Exception:
-            pass          # рассылка — удобство: молчание лучше падения проверки
+            tmp.write(text)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _queue_sidecar(suffix):
+    return _ANNOUNCE_PATH.with_suffix(_ANNOUNCE_PATH.suffix + suffix)
+
+
+def _recover_if_needed():
+    if _queue_sidecar(".txn").exists() or _queue_sidecar(".taken").exists():
+        _update_queue(None)
+
+
+def _finish_commit(journal, taken):
+    # Пока журнал существует, никакая выдача пакетов не может обогнать восстановление.
+    pending = json.loads(journal.read_text(encoding="utf-8"))
+    _atomic_text(_ANNOUNCE_PATH, pending["queue"])
+    if pending["state"] is not None:
+        _save_state(pending["state"])
+    if pending["legacy"]:
+        taken.unlink(missing_ok=True)
+    journal.unlink()
+
+
+def _update_queue(operation, *, state=None):
+    """Воркеры на одном POSIX-диске. Журнал содержит полный результат, повтор идемпотентен."""
+    import fcntl
+    path = _ANNOUNCE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    journal, taken = _queue_sidecar(".txn"), _queue_sidecar(".taken")
+    with _ANNOUNCE_LOCK, _queue_sidecar(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if journal.exists():
+            _finish_commit(journal, taken)
+        legacy = taken.exists()
+        if not legacy and operation is None:
+            return
+        rows = []
+        for source in (taken, path):
+            if source.exists():
+                rows.extend(json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()
+                            if line.strip())
+        result = operation(rows) if operation else None
+        content = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+        if state is None and not legacy:
+            _atomic_text(path, content)
+        else:
+            _atomic_text(journal, json.dumps(dict(queue=content, state=state, legacy=legacy), ensure_ascii=False))
+            _finish_commit(journal, taken)
+        return result
+
+
+def _queue_announcements(changes: list[dict[str, Any]]) -> None:
+    if changes:
+        _update_queue(lambda rows: rows.extend(changes))
 
 
 def take_announcements() -> list[dict[str, Any]]:
-    """Забрать очередь и очистить её. Забирает только один: файл переименовывается."""
-    with _ANNOUNCE_LOCK:
-        path = _ANNOUNCE_PATH
-        if not path.exists():
-            return []
-        taken = path.with_suffix(path.suffix + ".taken")
-        try:
-            path.replace(taken)
-        except Exception:
-            return []
-    records: list[dict[str, Any]] = []
-    try:
-        for line in taken.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-            except Exception:
-                continue
-            if isinstance(item, dict):
-                records.append(item)
-        taken.unlink()
-    except Exception:
-        pass
-    return records
+    """Снимок без изъятия. Удалять можно только подтверждённые части."""
+    _recover_if_needed()
+    if not _ANNOUNCE_PATH.exists():
+        return []
+    return [json.loads(line) for line in _ANNOUNCE_PATH.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
 
 
 def queued_count() -> int:
-    """Сколько находок ждёт бота. Очередь читается, а не изымается.
+    return len(take_announcements())
 
-    Забрать её может только один — файл переименовывается, — и второй
-    читатель унёс бы уведомление ради ответа на вопрос, дошло ли уведомление.
-    """
-    try:
-        if not _ANNOUNCE_PATH.exists():
-            return 0
-        return sum(1 for line in _ANNOUNCE_PATH.read_text(encoding="utf-8").splitlines()
-                   if line.strip())
-    except Exception:
-        return 0
+
+def announcement_delivery(command):
+    """Срок захвата защищает от второго воркера и допускает повтор после аварии."""
+    import uuid
+    def apply(rows):
+        action = command["action"]
+        if action == "claim":
+            targets = sorted(set(command["targets"]))
+            fresh = [r for r in rows if "_packet" not in r]
+            if fresh and targets:
+                rows[:] = [r for r in rows if "_packet" in r]
+                for kind, text in _announcement_parts(fresh):
+                    for chat in targets:
+                        rows.append(dict(_packet=uuid.uuid4().hex, chat=chat, kind=kind, text=text))
+            now = time.time()
+            picked = []
+            for row in rows:
+                if row.get("chat") in targets and row.get("until", 0) <= now:
+                    row.update(lease=uuid.uuid4().hex, until=now + 300)
+                    picked.append(row)
+                    if len(picked) == 8:
+                        break
+            return dict(packets=picked, pending=len(rows))
+        if action not in ("ack", "release"):
+            raise ValueError("unknown queue command")
+        for row in rows:
+            if (row.get("_packet") == command["packet"] and row.get("lease") == command["lease"]
+                    and row.get("chat") == command["chat"]):
+                if action == "ack":
+                    if type(command.get("message_id")) is not int or command["message_id"] <= 0:
+                        raise ValueError("missing Telegram receipt")
+                    rows.remove(row)
+                else:
+                    row.pop("until")
+                    row.pop("lease")
+                    rows.append(rows.pop(rows.index(row)))
+                return dict(saved=True, pending=len(rows))
+        return dict(saved=False, pending=len(rows))
+    return _update_queue(apply)
 
 
 def watch_state() -> dict[str, Any]:
@@ -993,6 +1079,7 @@ def watch_state() -> dict[str, Any]:
     return {
         "enabled": os.getenv("NORMATIVES_WATCH", "1").strip() not in {"0", "false", "no"},
         "entries": len(_load_registry()),
+        "parameters": state.get("parameters", {}),
         "checked": len(checks),
         "results": results,
         "last_run_at": state.get("last_run_at") or "",
@@ -1117,6 +1204,12 @@ def announcement_text(records: list[dict[str, Any]],
     что изменилось (акт и поправка), какой расчёт задет (`engine_usage`), что
     делать и кто решает. Нет изменений по существу — одна строка.
     """
+    parameters = [html.escape(item["message"]) for item in records if item.get("result") == "parameter"]
+    if parameters:
+        other = [item for item in records if item.get("result") != "parameter"]
+        if other:
+            parameters.append(announcement_text(other, entries))
+        return "\n\n".join(parameters)
     if entries is None:
         entries = {str(row.get("id") or ""): row for row in _load_registry()}
     # Очередь копит находки нескольких заходов: пункт об акте — ровно один,
@@ -1692,6 +1785,9 @@ def _run_check(search: bool = False) -> dict[str, Any]:
         entries[entry_id] = entry
         was = old.get(entry_id) or {}
         checks[entry_id] = _probe(entry, was)
+        if entry_id == "mo-713-30" and entry.get("amendment_chain"):
+            checks[entry_id]["parking_proof"] = normative_parameters.parking_proof(entry)
+            checks[entry_id]["verified_pdf"] = normative_parameters.mo_publications(entry)
         if search:
             # Два разных вопроса — два разных ответа рядом: «ссылка жива и не
             # переписана» и «что об акте пишут». Свести их в один результат
@@ -1712,9 +1808,14 @@ def _run_check(search: bool = False) -> dict[str, Any]:
         was = str(_load_state().get("last_search_at") or "")
         if was:
             state["last_search_at"] = was
-    _save_state(state)
     changes = _changes_between(old, checks, entries)
-    _queue_announcements(changes)
+    with _PARAMETER_LOCK:
+        if _ENGINE is not None and any(e.get("impact") in ("money", "tep") for e in entries.values()):
+            previous = _load_state().get("parameters", {})
+            state["parameters"], events = normative_parameters.run(
+                _ENGINE, previous, state["last_run_at"], entries.values(), checks)
+            changes.extend(events)
+        _update_queue(lambda rows: rows.extend(changes), state=state)
     state["changes"] = changes
     return state
 
@@ -2250,6 +2351,7 @@ details.history>summary{{cursor:pointer;color:var(--muted)}}
 <p class="lead">Рабочая карта нормативных зависимостей: какая редакция учтена,
 на какое правило или число она влияет и в каком модуле DevelopAid применяется.</p>
 {adminbar}
+{normative_parameters.render(_load_state().get("parameters", {}))}
 <div class="summary">{tiles}</div>
 <p class="coverline">{cover_line}</p>
 <div class="filters"><button class="active" data-filter="all">Все</button>
@@ -2300,12 +2402,14 @@ def install(app: Any, core: Any) -> None:
     def normatives_api() -> JSONResponse:
         state = _load_state()
         return JSONResponse(
-            {"items": _merged_registry(), "last_run_at": state.get("last_run_at")},
+            {"items": _merged_registry(), "last_run_at": state.get("last_run_at"),
+             "inputs": normative_parameters.inventory(), "parameters": state.get("parameters", {})},
             headers=_HEADERS,
         )
 
     # Платон дочитывает находки поиска тем же маршрутом модели, что и в окне.
-    global _ASK
+    global _ASK, _ENGINE
+    _ENGINE = core
     if callable(getattr(core, "_openai_responses_request", None)):
         def _ask(payload: dict[str, Any]) -> str:
             return core._extract_openai_text(core._openai_responses_request(payload, 180.0))
@@ -2314,6 +2418,7 @@ def install(app: Any, core: Any) -> None:
     # Очередь находок забирает движок (`/internal/normatives/announcements`):
     # у него общая с ботом подпись, а до api.telegram.org с ядра не дойти.
     app.state.normatives_announcements_take = take_announcements
+    app.state.normatives_delivery = announcement_delivery
 
     @app.get("/api/normatives/watch", include_in_schema=False)
     def normatives_watch() -> JSONResponse:
@@ -2384,8 +2489,12 @@ def _watch_loop() -> None:
             if _watch_due(hours):
                 _run_check(search=_watch_due(search_hours, key="last_search_at"))
         except Exception as exc:                         # noqa: BLE001
-            state = _load_state()
-            state["last_attempt_at"] = _now_iso()
-            state["last_error"] = f"{type(exc).__name__}: {exc}"[:500]
-            _save_state(state)
+            try:
+                state = _load_state()
+                state["last_attempt_at"] = _now_iso()
+                state["last_error"] = f"{type(exc).__name__}: {exc}"[:500]
+                _save_state(state)
+            except (OSError, ValueError, KeyError):
+                import logging
+                logging.exception("Не удалось записать состояние обхода, повтор через 30 минут")
         time.sleep(1800)

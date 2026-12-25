@@ -486,7 +486,16 @@ function projectParking(){
 // Обеспеченность парковкой — подпись движка «N мест / M по норме = K×»
 // (`parking_provision`, #656): весь гараж проекта на всю нормативную
 // потребность. Страница не делит сама — плашка и сводка в чат читают это.
-function parkingProvisionText(){return String((projectParking().provision||{}).label||'')}
+function parkingProvisionText(){
+ const parking=projectParking(),provision=parking.provision||{},label=String(provision.label||'');
+ const requirement=parking.project_required||{};
+ const unknownMethod=Boolean(requirement.residents_permanent||requirement.residents_guest)&&typeof requirement.estimate!=='boolean';
+ if(!label&&!Object.keys(provision).length)return '';
+ if(provision.basis_readiness&&provision.basis_readiness.status&&!unknownMethod)return label;
+ // Старый ответ не доказывает основание пустым missing. Числа не пересчитываем.
+ const note=unknownMethod?'Метод расчёта потребности жителей неизвестен; нужен пересчёт':__DEVELOPAID_PARKING_LEGACY_NOTE__;
+ return (label?label.replace(' по норме',' в расчётном сценарии')+'. ':'')+'Требует проверки: '+note;
+}
 
 // Чей норматив — говорит расчёт (`PARKING_NORM_OF` движка), а не подпись:
 // у области он свой, и московское имя под областным числом было бы неправдой.
@@ -802,7 +811,7 @@ function renderTep(){
      // молча, читаются как одно.
      const byHand=parkingByHand(PROJECT_PARKING_KEY);
      const factPer=spaces>0?area/spaces:per;
-     label+=` <span class="tep-note">${byHand?'Решение проекта':'По нормативу'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт норматив, очистить поле — вернуться к нему сейчас':''}.`
+     label+=` <span class="tep-note">${byHand?'Решение проекта':importedParking&&importedParking.estimate===true?'По оценке':importedParking&&importedParking.estimate===false?'По нормативу':'По расчёту (метод неизвестен)'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт автоматический расчёт, очистить поле — вернуться к нему сейчас':''}.`
       +(spaces>0&&Math.abs(factPer-per)>0.05
         ? ` Норматив класса — ${num(per)} м²/место: площадь задана и его не применяет.`
         : '')
@@ -810,7 +819,7 @@ function renderTep(){
      if(shortfall)label+=` <span class="tep-note bad">${shortfall}</span>`;
    }
    if(key==='underground_parking'&&importedParking){
-     label+=` <span class="tep-note">Потребность: ${num(importedParking.permanent)} постоянных + ${num(importedParking.guest)} гостевых${importedParking.mfc?` + ${num(importedParking.mfc)} МФК`:''} = ${num(importedParking.spaces)} м/м · ${escapeHtml(importedParking.basis||'')}</span>`;
+     label+=` <span class="tep-note">${importedParking.estimate===true?'Оценка потребности':importedParking.estimate===false?'Потребность':'Потребность (метод неизвестен)'}: ${num(importedParking.permanent)} постоянных + ${num(importedParking.guest)} гостевых${importedParking.mfc?` + ${num(importedParking.mfc)} МФК`:''} = ${num(importedParking.spaces)} м/м · ${escapeHtml(importedParking.basis||'')}</span>`;
    }
    // Прежде здесь стояла кнопка «⟳ по пропорциям»: она пересчитывала строку от
    // ГНС нашими долями. Доли теперь правятся под таблицей и пересчитывают строку

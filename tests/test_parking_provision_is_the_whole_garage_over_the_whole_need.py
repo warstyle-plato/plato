@@ -7,14 +7,16 @@
 знаменатель относились к разным потребителям.
 
 Одно число на всех поверхностях: делит `parking_provision`, а страница, отчёт,
-тизер, Платон, сводка в чат и книга читают его ответ с подписью
-«N мест / M по норме = K×».
+тизер, Платон, сводка в чат и книга читают его числа, подпись и основание.
+Подпись называет расчётный сценарий при оценочном или неизвестном методе;
+«по норме» не следует из одной лишь сохранённой строки без метаданных.
 """
 
 from __future__ import annotations
 
 import copy
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -32,6 +34,27 @@ core = _wrapper.core
 
 def _shape():
     return copy.deepcopy(core.DEFAULT_INPUTS), {k: dict(v) for k, v in core.TEP_DEFAULT.items()}
+
+
+def _normalized_text(value):
+    return " ".join(value.replace(" ", " ").split())
+
+
+def _page_parking_label(parking, phase_bundle=None):
+    prelude = ("let phaseBundle=" + json.dumps(phase_bundle, ensure_ascii=False) + ";"
+               "let lastResult=" + json.dumps({"parking": parking}, ensure_ascii=False) + ";")
+    out, _ = page_blocks.run(prelude, "console.log(parkingProvisionText())")
+    return out.strip()
+
+
+def _confirmed_parking():
+    # Явные синтетические метаданные проверяют ветку подписи, не правовую
+    # готовность какого-либо живого источника или нормативного справочника.
+    requirement = {"total": 20.0, "residents_permanent": 20.0, "residents_guest": 0.0,
+                   "missing": [], "estimate": False,
+                   "basis_readiness": {"status": "confirmed", "gaps": []}}
+    return {"project_required": requirement,
+            "provision": core.parking_provision(10.0, requirement)}
 
 
 @pytest.fixture(scope="module")
@@ -60,23 +83,40 @@ def test_the_denominator_is_the_whole_need_and_not_the_shops(bundle):
     assert parts["attached"] == attached
     assert parts["residents"] == need["residents_permanent"] + need["residents_guest"] > 0
     assert parts["social"] > 0, "ДОО стенда — соцобъект с нормативом 945-ПП"
-    assert provision["required"] == need["total"] == sum(parts.values())
+    assert provision["required"] == need["total"] == sum(parts.values()) == 1308.0
     assert provision["ratio"] == pytest.approx(built / need["total"])
 
 
 def test_the_label_names_both_quantities(bundle):
-    provision = bundle["consolidated"]["parking"]["provision"]
+    parking = bundle["consolidated"]["parking"]
+    provision, requirement = parking["provision"], parking["project_required"]
     built = f"{int(provision['built']):,}".replace(",", " ")
     need = f"{int(provision['required']):,}".replace(",", " ")
     ratio = f"{provision['ratio']:.2f}".replace(".", ",")
-    assert provision["label"] == f"{built} мест / {need} по норме = {ratio}×"
+    assert requirement["estimate"] is True
+    note = requirement["estimate_note"]
+    assert note and "средней квартире" in note and "оценка, состава квартир до АГР нет" in note
+    assert provision["estimate_note"] == note
+    assert provision["label"] == (
+        f"{built} мест / {need} в расчётном сценарии = {ratio}×. Основание метода: {note}")
+    assert "по норме" not in provision["label"]
 
 
-def test_a_missing_need_is_not_a_ratio():
-    """Нет потребности — нет и обеспеченности: ноль в знаменателе не ответ."""
-    got = core.parking_provision(120.0, {"total": 0})
+@pytest.mark.parametrize("requirement,required", [
+    ({"total": 0}, 0.0), ({"total": None}, None), ({}, None), (None, None),
+], ids=["known-zero", "none", "absent-total", "absent-requirement"])
+def test_a_missing_need_is_not_a_ratio(requirement, required):
+    """Известный ноль и неизвестная потребность не дают отношения, причины разные."""
+    got = core.parking_provision(120.0, requirement)
+    assert got["built"] == 120.0 and got["required"] == required
     assert got["ratio"] is None
-    assert "не посчитана" in got["label"]
+    if required is None:
+        assert got["label"] == "120 мест / расчётная потребность неизвестна"
+        assert "нулевая" not in got["label"]
+    else:
+        assert got["label"] == ("120 мест / расчётная потребность 0 мест; "
+                                "соотношение не определено: нулевая расчётная потребность")
+        assert "неизвестна" not in got["label"]
 
 
 def test_moscow_oblast_names_the_social_gap():
@@ -100,9 +140,13 @@ def test_presentation_and_teaser_read_the_engine(bundle):
     assert model["tep"]["parking_provision_label"] == provision["label"]
     from pypdf import PdfReader
     pdf = core.build_teaser_pdf(bundle, inputs, tep, None)
-    text = " ".join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
+    text = _normalized_text(" ".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(pdf)).pages))
     assert "Обеспеченность парковкой" in text
-    assert provision["label"].split(" = ")[-1] in text
+    # Длинное основание переносится в настоящем PDF. Нормализуем только
+    # пробелы, сохраняя всю подпись, отношение, слова оценки и полный метод.
+    assert _normalized_text(provision["label"]) in text
+    note = provision["estimate_note"]
+    assert note and _normalized_text(note) in text
 
 
 def test_the_report_pdf_prints_the_same_label(bundle):
@@ -123,16 +167,30 @@ def test_plato_sees_the_same_label(bundle):
     assert snapshot["parking_provision"] == bundle["consolidated"]["parking"]["provision"]["label"]
 
 
-def test_the_page_reads_the_engine_label():
+def test_the_page_reads_the_engine_label(bundle):
     """Страница не делит сама: плашка и сводка в чат берут подпись расчёта."""
-    prelude = ("let phaseBundle=null;"
-               "let lastResult={parking:{provision:{label:'1 199 мест / 1 308 по норме = 0,92×'}}};")
-    out, _ = page_blocks.run(prelude, "console.log(parkingProvisionText())")
-    assert out.strip() == "1 199 мест / 1 308 по норме = 0,92×"
-    prelude = ("let phaseBundle={mode:'phased',consolidated:{parking:{provision:{label:'свод'}}}};"
-               "let lastResult={parking:{provision:{label:'очередь'}}};")
-    out, _ = page_blocks.run(prelude, "console.log(parkingProvisionText())")
-    assert out.strip() == "свод", "обеспеченность — величина проекта, а не вкладки"
+    parking = bundle["consolidated"]["parking"]
+    assert _page_parking_label(parking) == parking["provision"]["label"]
+    current_phase = _confirmed_parking()
+    phase_bundle = {"mode": "phased", "consolidated": {"parking": parking}}
+    out = _page_parking_label(current_phase, phase_bundle)
+    assert out == parking["provision"]["label"], "обеспеченность — величина проекта, а не вкладки"
+    assert out != current_phase["provision"]["label"]
+
+
+def test_the_page_preserves_the_explicitly_confirmed_norm_caption():
+    parking = _confirmed_parking()
+    label = parking["provision"]["label"]
+    assert label == "10 мест / 20 по норме = 0,50×"
+    assert _page_parking_label(parking) == label
+
+
+def test_the_page_does_not_confirm_an_opaque_legacy_label():
+    parking = {"provision": {"label": "1 199 мест / 1 308 по норме = 0,92×"}}
+    out = _page_parking_label(parking)
+    assert out.startswith("1 199 мест / 1 308 в расчётном сценарии = 0,92×")
+    assert "Требует проверки" in out and core.PARKING_BASIS_LEGACY_NOTE in out
+    assert "по норме" not in out
 
 
 def test_the_telegram_card_prints_the_label(monkeypatch):

@@ -119,7 +119,8 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
     rent = max(0.0, float(rent_coeff or 0.0))
     right = str(land_right or "ownership").strip().lower()
     leased = right in ("lease", "аренда", "rent")
-    divisor = _VRI_RIGHT_DIVISOR["lease" if leased else "ownership"]
+    division = moscow_rule("msk.lease" if leased else "msk.own", "application_date", as_of)
+    divisor = division["value"]
     labels = {item[0]: item[1] for item in VRI_USE_TYPES}
     lines: list[dict[str, Any]] = []
     missing: list[str] = []
@@ -152,7 +153,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
         })
     notes: list[str] = []
     if leased:
-        notes.append("Общая формула аренды по приложению 8 к 273-ПП. Применимость к участку и условия межевания требуют проверки.")
+        notes.append("Делитель аренды взят из калькулятора ГлавАПУ. Прямое основание в акте не подтверждено.")
         notes.append(
             "Участок в аренде, поэтому плата за смену ВРИ немного меньше, чем для "
             "участка в собственности (примерно на 0,1%). Для участка в аренде эта "
@@ -173,7 +174,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
         "price_basis": (mode if replay or index is not None else edition["document"]),
         "published_at": edition["published_at"] if index is None and not replay else None,
         "land_right": "lease" if leased else "ownership",
-        "land_right_divisor": divisor,
+        "land_right_divisor": divisor, "division_rule": division,
         "notes": notes,
         "missing": missing,
         "basis": (f"{price:.8g}".replace(".", ",") + " × СПП × коэффициент аренды "
@@ -190,11 +191,7 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
 # плата зависит от даты возникновения обязательства и применимой редакции.
 #
 # Версии из поставляемого с кодом реестра. Данные обхода сюда не попадают.
-def _vri_registry_path():
-    root = Path(__file__).resolve().parent
-    shipped = root / "reference_data" / "normatives_registry.json"
-    return shipped if shipped.is_file() else root / "data" / "normatives" / "registry.json"
-
+from normative_sources import registry_path as _norm_registry_path, moscow_rule
 
 MOSCOW_VRI_PRICE_INDEX = [
     {"effective_from": row["effective_from"], "value": row["price_k1"],
@@ -203,7 +200,7 @@ MOSCOW_VRI_PRICE_INDEX = [
                    and row.get("legal_date") == "application_date" and bool(row.get("source_url"))),
      "until": row.get("superseded_from"),
      **({"legacy_index": row["legacy_index"], "legacy_base": row["legacy_base"]} if "legacy_index" in row else {})}
-    for row in json.loads(_vri_registry_path().read_text(encoding="utf-8"))
+    for row in json.loads(_norm_registry_path(Path(__file__).resolve().parent).read_text(encoding="utf-8"))
     if "price_k1" in row
 ]
 
@@ -384,9 +381,6 @@ def glavapu_social_compensation_mln(kind: str, places: float, upks: float,
 MOSCOW_ATTACHED_PARKING_X2: dict[str, float] = {
     "office": 63.0, "mall": 54.0, "shop": 63.0, "catering": 54.0,
 }
-
-
-_VRI_LEGACY_BASE, = [r["legacy_base"] for r in MOSCOW_VRI_PRICE_INDEX if "legacy_base" in r]
 
 
 def moscow_price_index(at: str = "") -> dict[str, Any]:
@@ -680,6 +674,7 @@ def underground_parking_requirement(inputs: dict[str, Any],
         if permanent <= 0:
             return None
         return {"permanent": permanent, "guest": 0.0, "mfc": 0.0, "spaces": permanent,
+                "estimate": False,
                 "basis": (f"РНГП Московской области: {program['population']} чел. от "
                           + f"{apartments:,.0f}".replace(",", " ")
                           + " м² квартир, только постоянное хранение"),
@@ -689,6 +684,7 @@ def underground_parking_requirement(inputs: dict[str, Any],
     imported_mfc = _underground_number(normalized, "mfc_parking_spaces")
     if imported_permanent + imported_guest + imported_mfc > 0:
         permanent, guest = imported_permanent, imported_guest
+        estimate = False
         basis = "норматив ГлавАПУ по нормативному ТЭП"
         if apartments > 0 and not glavapu_apartments_unchanged(normalized, apartment_row):
             # Квартиры правили после выгрузки — места пересчитываются нормой от
@@ -698,6 +694,7 @@ def underground_parking_requirement(inputs: dict[str, Any],
             # что без выгрузки: пункт 2 по средней квартире, второй формулы нет.
             places, basis = moscow_permanent_parking_by_average(
                 apartments, _underground_number(apartment_row, "units"))
+            estimate = _underground_number(apartment_row, "units") > 0
             permanent = float(places)
             guest = float(math.ceil(permanent * _PARKING_GUEST_SHARE))
         mfc = imported_mfc
@@ -715,7 +712,8 @@ def underground_parking_requirement(inputs: dict[str, Any],
         if imported_mfc > 0 and mfc == imported_mfc:
             mfc_area = _underground_number(normalized, "mfc_parking_area_sqm") or mfc * per
         return {"permanent": permanent, "guest": guest, "mfc": mfc, "spaces": spaces,
-                "basis": basis, "gns": (permanent + guest) * per + mfc_area}
+                "basis": basis, "gns": (permanent + guest) * per + mfc_area,
+                "estimate": estimate}
     if apartments <= 0:
         return None
     permanent_places, basis = moscow_permanent_parking_by_average(
@@ -727,7 +725,8 @@ def underground_parking_requirement(inputs: dict[str, Any],
         return None
     return {"permanent": permanent, "guest": guest, "mfc": 0.0, "spaces": spaces,
             "basis": basis + "; приобъектные места нежилья не учтены",
-            "gns": spaces * per}
+            "gns": spaces * per,
+            "estimate": _underground_number(apartment_row, "units") > 0}
 
 
 def underground_parking_by_hand(inputs: dict[str, Any]) -> bool:
@@ -983,7 +982,7 @@ if "underground_parking" in TEP_DEFAULT:
 # (класс Df): собственность 1,00001, аренда жилья 1,001. Разница 0,099%, но
 # платят при обоих правах, и отказ вместо расчёта показывал бы ноль там, где
 # деньги есть.
-_VRI_RIGHT_DIVISOR: dict[str, float] = {"ownership": 1.00001, "lease": 1.001}
+_VRI_LEGACY_BASE, = [r["legacy_base"] for r in MOSCOW_VRI_PRICE_INDEX if "legacy_base" in r]
 
 
 def _ceil_places(value: float) -> int:
@@ -1143,9 +1142,21 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
     land_right = str(areas.get("land_right") or "ownership").strip().lower()
     leased = land_right in ("lease", "аренда", "rent")
     # Ставка снята с расчёта калькулятора, а он считает для собственности.
-    right_factor = (_VRI_RIGHT_DIVISOR["ownership"] / _VRI_RIGHT_DIVISOR["lease"]
+    # Импорт сохраняет контекст исходного расчёта. Без даты применяется прежняя модель.
+    basis_date = baseline.get("application_date") or baseline.get("vri_basis_date")
+    if basis_date:
+        try:
+            basis_date = date.fromisoformat(str(basis_date)).isoformat()
+        except ValueError:
+            # Не подтверждаем редакцию делителя по повреждённой дате.
+            # Сам исходный штамп ниже остаётся в проверке ВРИ и даёт mismatch.
+            basis_date = None
+    own_rule = moscow_rule("msk.own", "application_date", basis_date)
+    lease_rule = moscow_rule("msk.lease", "application_date", basis_date)
+    right_factor = (own_rule["value"] / lease_rule["value"]
                     if leased else 1.0)
     if leased:
+        warnings.append("Делитель аренды взят из калькулятора ГлавАПУ. Прямое основание в акте не подтверждено.")
         warnings.append(
             "Участок в аренде, поэтому плата за смену ВРИ немного меньше, чем для "
             "участка в собственности (примерно на 0,1%). Для участка в аренде эта "
@@ -1258,7 +1269,7 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
     check_cost = base_mkd or num(baseline, "vri_base_cost_rub")
     checked_rate = vri_rate > 0 and base_rent > 0 and check_cost > 0
     if checked_rate:
-        formula_rate = expected * base_rent * check_cost / _VRI_RIGHT_DIVISOR["ownership"] / 1e6
+        formula_rate = expected * base_rent * check_cost / own_rule["value"] / 1e6
         drift = abs(vri_rate - formula_rate) / formula_rate
         self_check["checked"].append({
             "name": "ставка ВРИ против формулы города", "scope": "vri",
@@ -1342,7 +1353,7 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
                                              land_right="lease" if leased else "ownership"),
         "vri_available": vri_available,
         "land_right": land_right,
-        "land_right_factor": right_factor,
+        "land_right_factor": right_factor, "division_rules": [own_rule, lease_rule] if leased else [own_rule],
         "rates": rates,
         "baseline": {
             "vri_mln": round(vri_base, 3),
@@ -1984,14 +1995,14 @@ def project_parking_requirement(inputs: dict[str, Any], tep: dict[str, Any],
     guest = int(residents.get("guest") or 0)
     attached = int(demand.get("required_total") or 0)
     social = int(demand.get("social_required_total") or 0)
+    # Исключение из нормы жителей не относится к итогу: приобъектные места
+    # уже учтены соседней частью. Все подписи итога читают одно основание.
+    residents_basis = str(residents.get("basis") or "").replace(
+        "; приобъектные места нежилья не учтены", "")
     parts = [
         {"key": "residents", "label": "жители (постоянные и гостевые)",
-         # Оговорка «приобъектные не учтены» верна для самой нормы жителей,
-         # но здесь они учтены соседней частью — оставить её значило бы
-         # опровергнуть итог в его же расшифровке.
          "spaces": permanent + guest,
-         "basis": str(residents.get("basis") or "").replace(
-             "; приобъектные места нежилья не учтены", "")},
+         "basis": residents_basis},
         {"key": "attached", "label": "приобъектные коммерции и объектов",
          "spaces": attached, "basis": f"по нормативу {demand.get('norm_of') or ''}".strip()},
         {"key": "social", "label": "соцобъекты", "spaces": social,
@@ -2004,27 +2015,59 @@ def project_parking_requirement(inputs: dict[str, Any], tep: dict[str, Any],
         "attached": attached,
         "social": social,
         "parts": parts,
+        "estimate": (residents.get("estimate") if residents else False),
+        "estimate_note": residents_basis if residents.get("estimate") is True else "",
         "missing": list(demand.get("missing") or []) + list(demand.get("social_missing") or []),
+        "basis_readiness": parking_basis_readiness(demand),
     }
 
 
-def parking_provision(built: float, requirement: dict[str, Any] | None) -> dict[str, Any]:
+def parking_provision(built: float | None, requirement: dict[str, Any] | None) -> dict[str, Any]:
     """Обеспеченность парковкой: все места проекта / вся потребность.
 
     Одна функция на все поверхности — страница, отчёт, PDF, тизер, Платон и
     книга читают её ответ, а не делят сами. Подпись несёт обе величины: «во
     сколько раз» без «чего на что» не проверить глазами.
     """
-    required = float((requirement or {}).get("total") or 0.0)
-    built = float(built or 0.0)
-    ratio = built / required if required > 0 else None
+    required_value = (requirement or {}).get("total")
+    required = None if required_value is None else float(required_value)
+    missing = list(dict.fromkeys(str(line) for line in
+                   ((requirement or {}).get("missing") or []) if line))
+    readiness = (requirement or {}).get("basis_readiness") or {}
+    basis_gaps = list(readiness.get("gaps") or [])
+    reasons = list(dict.fromkeys(missing + [str(gap["message"]) for gap in basis_gaps
+                                           if gap.get("message")]))
+    method = (requirement or {}).get("estimate")
+    estimate_note = (str((requirement or {}).get("estimate_note") or
+                         "Оценка по средней квартире; состав квартир не задан") if method is True else "")
+    if method is not True and method is not False and (
+            (requirement or {}).get("residents_permanent")
+            or (requirement or {}).get("residents_guest")):
+        estimate_note = "Метод расчёта потребности жителей неизвестен; нужен пересчёт"
+    basis_note = "Требует проверки: " + "; ".join(reasons) if reasons else ""
+    if estimate_note:
+        basis_note = (basis_note + ". " if basis_note else "") + "Основание метода: " + estimate_note
+    built = None if built is None else float(built)
+    ratio = built / required if built is not None and required is not None and required > 0 else None
     if ratio is None:
-        label = (f"{_parking_count_text(built)} мест / нормативная потребность не посчитана"
-                 if built else "")
+        if required is None:
+            label = (f"{_parking_count_text(built)} мест / расчётная потребность неизвестна"
+                     if built is not None else "Число построенных мест и расчётная потребность неизвестны"
+                     if basis_note else "")
+        else:
+            numerator = f"{_parking_count_text(built)} мест" if built is not None else "Число построенных мест неизвестно"
+            label = f"{numerator} / расчётная потребность {_parking_count_text(required)} мест"
+            if required == 0:
+                label += "; соотношение не определено: нулевая расчётная потребность"
     else:
-        label = (f"{_parking_count_text(built)} мест / {_parking_count_text(required)} по норме = "
+        basis = "в расчётном сценарии" if reasons or estimate_note else "по норме"
+        label = (f"{_parking_count_text(built)} мест / {_parking_count_text(required)} {basis} = "
                  + f"{ratio:.2f}".replace(".", ",") + "×")
-    return {"built": built, "required": required, "ratio": ratio, "label": label}
+    if basis_note:
+        label = (label or "Потребность в парковке не посчитана") + ". " + basis_note
+    return {"built": built, "required": required, "ratio": ratio, "label": label,
+            "scenario": bool(reasons or estimate_note), "missing": missing, "basis_note": basis_note,
+            "basis_readiness": readiness, "estimate_note": estimate_note}
 
 
 def _parking_count_text(value: float) -> str:
@@ -2288,3 +2331,75 @@ def parking_demand(inputs: dict[str, Any], tep: dict[str, Any]) -> dict[str, Any
         "missing": missing,
         "assumptions": list(dict.fromkeys(assumptions)),
     }
+
+
+PARKING_BASIS_LEGACY_NOTE = (
+    "Состояние основания потребности в парковке неизвестно; нужен пересчёт.")
+
+
+def parking_basis_readiness(demand: dict[str, Any]) -> dict[str, Any]:
+    """Готовность основания отдельно от отсутствующих чисел.
+
+    False — известный пробел, None/отсутствие — неизвестное состояние, True —
+    явно подтверждённое. Допущение выбора края диапазона само по себе не пробел.
+    Эта передача статуса не подтверждает источник, редакцию или применимость.
+    """
+    gaps: list[dict[str, str]] = []
+    rows = list(demand.get("rows") or []) + list(demand.get("social_rows") or [])
+    for row in rows:
+        if row.get("required_spaces") is None:
+            continue
+        label = str(row.get("label") or row.get("function_label") or row.get("function") or "Объект")
+        jurisdiction = row.get("jurisdiction") or demand.get("jurisdiction")
+        checks = [("source", "source_confirmed", "сверка источника норматива")]
+        if jurisdiction == parking_norms.MOSCOW_OBLAST:
+            checks += [("current", "current_edition_confirmed", "действующая редакция норматива"),
+                       ("applicability", "applicability_confirmed", "применимость норматива к проекту")]
+        elif "applicability_confirmed" in row:
+            checks.append(("applicability", "applicability_confirmed", "применимость норматива к проекту"))
+        for kind, field, title in checks:
+            value = row.get(field)
+            if value is True:
+                continue
+            state = "unconfirmed" if value is False else "unknown"
+            message = f"{label}: {title} — " + ("не подтверждено" if value is False else "состояние неизвестно")
+            gaps.append({"kind": kind, "state": state, "tep_key": str(row.get("tep_key") or ""),
+                         "message": message})
+    # Пустые/потерянные строки не подтверждают сохранённый положительный итог.
+    # Подтверждённый пустой состав отличается явными нулевыми итогами объектов;
+    # положительное требование жителей само по себе к этим строкам не относится.
+    project_required = demand.get("project_required") or {}
+    known_empty = (isinstance(demand.get("rows"), list)
+                   and isinstance(demand.get("social_rows"), list) and not rows
+                   and all(type(value) in (int, float) and value == 0 for value in (
+                       demand.get("required_total"), demand.get("social_required_total")))
+                   and (("provision" not in demand and "project_required" not in demand)
+                        or all(type(value) in (int, float) and value == 0 for value in (
+                            project_required.get("attached"), project_required.get("social")))))
+    detail_missing = (not rows and not known_empty) or any(
+        row.get("required_spaces") is None for row in rows)
+    if detail_missing:
+        for kind, title in (("source", "Сверка источника норматива"),
+                            ("current", "Действующая редакция норматива"),
+                            ("applicability", "Применимость норматива к проекту")):
+            gaps.append({"kind": kind, "state": "unknown", "tep_key": "",
+                         "message": title + " — состояние неизвестно"})
+        gaps.append({"kind": "evidence", "state": "unknown", "tep_key": "",
+                     "message": PARKING_BASIS_LEGACY_NOTE})
+    return {"status": ("unconfirmed" if any(g["state"] == "unconfirmed" for g in gaps)
+                       else "unknown" if gaps else "confirmed"), "gaps": gaps}
+
+
+def parking_provision_view(parking: dict[str, Any], built: float | None = None) -> dict[str, Any]:
+    """Один читатель чисел/основания для свежего и прежнего результата.
+
+    Старое пустое missing не доказывает готовность основания. Читаем сохранённые
+    строки, а если они потеряны — оставляем unknown. Исходный результат не меняем.
+    """
+    if not parking:
+        return parking_provision(built, None)
+    previous = parking.get("provision") or {}
+    requirement = dict(parking.get("project_required") or {})
+    requirement.setdefault("total", previous.get("required"))
+    requirement["basis_readiness"] = parking_basis_readiness(parking)
+    return parking_provision(previous.get("built") if built is None else built, requirement)

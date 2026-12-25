@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import main_legacy as core
 import page_blocks  # noqa: E402 — стенд страницы, лежит рядом с тестами
 
@@ -50,6 +52,7 @@ def test_the_city_numbers_hold_while_the_flats_are_the_city_ones() -> None:
     assert (row["units"], row["guest_units"]) == (49, 5)
     assert core.underground_saleable_spaces(row) == 44
     assert need["basis"] == "норматив ГлавАПУ по нормативному ТЭП"
+    assert need["estimate"] is False
 
 
 def test_fewer_flats_on_the_same_area_recount_by_the_average_flat() -> None:
@@ -59,6 +62,7 @@ def test_fewer_flats_on_the_same_area_recount_by_the_average_flat() -> None:
     assert (row["units"], row["guest_units"]) == (permanent + 4, 4) == (43, 4)
     assert need["basis"] == basis
     assert "пункт 2 по средней квартире 141.7 м²" in basis
+    assert need["estimate"] is True
 
 
 def test_edited_area_recounts_by_the_same_rule_as_without_the_city() -> None:
@@ -68,6 +72,7 @@ def test_edited_area_recounts_by_the_same_rule_as_without_the_city() -> None:
     assert (need["permanent"], need["guest"]) == (alone["permanent"], alone["guest"])
     assert row["units"] == need["permanent"] + need["guest"] == 73
     assert "пункт 2 по средней квартире" in need["basis"]
+    assert need["estimate"] is True
 
 
 def test_without_the_city_area_the_flats_are_not_called_unchanged() -> None:
@@ -85,18 +90,48 @@ def test_hand_typed_spaces_beat_both() -> None:
     assert row["units"] == 60 and row["guest_units"] == 5
 
 
-def test_the_page_follows_the_same_rule() -> None:
+def _assert_average_page_result(record, permanent, guest, flats):
+    p, g, basis, estimate = record
+    assert (p, g) == (permanent, guest)
+    assert estimate is True
+    assert basis.startswith("Оценка по средней квартире")
+    assert "2118-ПП" in basis and "п. 2" in basis
+    assert f"{flats} квартир ×" in basis
+    assert "оценка, состава квартир до АГР нет" in basis
+
+
+@pytest.fixture(scope="module")
+def page_results():
     cases = [(_CITY_AREA, _CITY_FLATS), (_CITY_AREA, 24), (5000.0, _CITY_FLATS)]
-    out = page_blocks.run_json(
+    return page_blocks.run_json(
         "let inputs=" + json.dumps(_NORM, ensure_ascii=False) + ";"
         "let tep={};",
         "const r=[];for(const [a,f] of " + json.dumps(cases) + "){"
         "tep={apartments:{saleable:a,units:f},underground_parking:{}};"
-        "const g=getGlavapuUnderground();r.push([g.permanent,g.guest,g.basis])}"
+        "const g=getGlavapuUnderground();r.push([g.permanent,g.guest,g.basis,g.estimate])}"
         "console.log(JSON.stringify(r))")
-    (city_p, city_g, city_basis), *edited = out
+
+
+def test_the_page_follows_the_same_rule(page_results) -> None:
+    (city_p, city_g, city_basis, city_estimate), *edited = page_results
     assert (city_p, city_g) == (44, 5) and city_basis == "норматив ГлавАПУ по нормативному ТЭП"
-    for (area, flats), (p, g, basis) in zip(cases[1:], edited):
+    assert city_estimate is False
+    for (area, flats, permanent, guest), record in zip(
+            [(_CITY_AREA, 24, 39, 4), (5000.0, _CITY_FLATS, 66, 7)], edited):
         _row, need = _engine(_NORM, apartments=area, flats=flats)
-        assert (p, g) == (need["permanent"], need["guest"])
-        assert basis.startswith("2118-ПП, п. 2 по средней квартире")
+        assert (permanent, guest) == (need["permanent"], need["guest"])
+        assert need["estimate"] is True
+        _assert_average_page_result(record, permanent, guest, flats)
+
+
+@pytest.mark.parametrize("damage", ["lost-basis", "old-norm", "wrong-count"])
+def test_the_page_check_rejects_lost_method_or_wrong_norm(page_results, damage):
+    record = list(page_results[1])
+    if damage == "lost-basis":
+        record[2] = ""
+    elif damage == "old-norm":
+        record[2], record[3] = "2118-ПП, п. 2 по средней квартире", False
+    else:
+        record[0] = 44
+    with pytest.raises(AssertionError):
+        _assert_average_page_result(record, 39, 4, 24)

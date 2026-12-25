@@ -396,8 +396,7 @@ def _result_snapshot(result: dict[str, Any]) -> dict[str, Any]:
         "average_apartment_price_th_per_sqm": round(float(s.get("average_apartment_price_th", 0) or 0), 2),
         # Обеспеченность парковкой — ответ движка с подписью, Платон не делит
         # сам: весь гараж проекта на всю нормативную потребность (#656).
-        "parking_provision": str((((result.get("parking") or {}).get("provision") or {})
-                                  .get("label")) or ""),
+        "parking_provision": parking_provision_view(result.get("parking") or {})["label"],
     }
 
 

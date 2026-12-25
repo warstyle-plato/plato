@@ -13,6 +13,8 @@
 """
 # ruff: noqa
 import mo_vri_benefits
+import mo_rngp_reference as _mo_ref
+from normative_sources import district_edition as _mo_edition
 
 # ---------------------------------------------------------------------------
 # Калькулятор Подмосковья: ТЭП, социальная нагрузка по РНГП МО и плата за ВРИ
@@ -263,29 +265,29 @@ _mo_quarter_lock = threading.Lock()
 
 # Нормативы РНГП Московской области. Любой из них можно переопределить в запросе.
 MO_NORMS_DEFAULT: dict[str, float] = {
-    "living_space_per_person_sqm": 28.0,
+    "living_space_per_person_sqm": _mo_ref.LAND_POPULATION_PER_FLAT_AREA["value"],
     # Места в ДОО и школах — п. 5.18 в редакции 1420-ПП (в силе с 26.10.2026,
     # было 65 и 135); цитата и официальный пример — в mo_rngp_reference
     # (SOCIAL_KINDERGARTEN_PLACES, SOCIAL_SCHOOL_PLACES). Новые нормы касаются и
     # прежних обязательств по КРТ без разрешения на строительство, но такое
     # обязательство меняют стороны договора: записанное в договоре число мест
     # вписывают в норму руками.
-    "kindergarten_places_per_1000": 50.0,
+    "kindergarten_places_per_1000": _mo_ref.SOCIAL_KINDERGARTEN_PLACES["value"],
     "kindergarten_site_sqm_per_place": 38.0,
     "kindergarten_gba_sqm_per_place": 27.0,
     # 109 — показатель «при отсутствии сведений о демографическом составе»
     # (п. 5.18 абз. 2 РНГП МО в ред. 1420-ПП, прежде 135 в ред. 762/18);
     # основное правило — 100 % детей 6–15 лет + 50 % детей 15–17 лет, и его
     # здесь нет: состава населения у проекта на стадии оценки не бывает.
-    "school_places_per_1000": 109.0,
+    "school_places_per_1000": _mo_ref.SOCIAL_SCHOOL_PLACES["value"],
     "school_places_step": 25.0,
     "school_site_sqm_per_place": 31.0,
     "school_gba_sqm_per_place": 27.0,
     "clinic_visits_per_1000": 17.75,
     "clinic_site_ha": 0.3,
     "clinic_gba_sqm_per_visit": 15.0,
-    "parking_permanent_per_1000": 356.0,
-    "parking_permanent_share": 0.9,
+    "parking_permanent_per_1000": _mo_ref.PARKING_CARS_PER_1000,
+    "parking_permanent_share": _mo_ref.PARKING_PERMANENT_SHARE,
     # Временное хранение область задаёт ЧИСЛОМ на тысячу жителей, а не долей от
     # уровня автомобилизации, как считает московская методика: «не менее 30
     # автомобилей на 1000 человек расчётного населения» (п. 5.12 РНГП в
@@ -295,7 +297,7 @@ MO_NORMS_DEFAULT: dict[str, float] = {
     # быть у всех разное, а норматив один» — модель показывает норматив, а
     # конкретное требование вписывают, когда оно известно. Норма — это ПОЛ:
     # проект вправе дать больше, и число правится как любой другой норматив.
-    "parking_temporary_per_1000": 30.0,
+    "parking_temporary_per_1000": _mo_ref.PARKING_TEMPORARY_RATE["value"],
     "parking_underground_sqm_per_space": 35.0,
     "parking_surface_sqm_per_space": 22.5,
     "jobs_share_of_population": 0.5,
@@ -370,6 +372,11 @@ for _synonym, _canonical in _MO_DISTRICT_SYNONYMS.items():
     _MO_DISTRICT_INDEX.setdefault(_mo_normalize_name(_synonym), _canonical)
 
 
+def _mo_table_key(district: str, *, replay=False) -> str:
+    raw = _mo_normalize_name(district)
+    return raw if replay else _mo_normalize_name(_MO_DISTRICT_INDEX.get(raw, raw))
+
+
 def _mo_district_upks(district: str) -> dict[str, Any]:
     """Справочные УПКС по округу: земля под жильё и ОКС МКД."""
     canonical = _MO_DISTRICT_INDEX.get(_mo_normalize_name(district)) or (
@@ -413,6 +420,32 @@ def _mo_norms(overrides: dict[str, Any] | None = None) -> dict[str, float]:
 
 def _mo_ceil(value: float) -> int:
     return int(math.ceil(round(float(value), 6)))
+
+
+MO_CLUB_COMPONENT_ID = "club_premises"
+MO_PUBLIC_PREMISE_COMPONENT_IDS = {"Учреждения клубного типа": MO_CLUB_COMPONENT_ID}
+
+
+def _mo_public_component_area(social: dict[str, Any], component_id: str) -> float | None:
+    """Площадь одного явно названного компонента; неизвестное не становится нулём."""
+    values = []
+    for part in (social.get("public_premises") or []):
+        if isinstance(part, dict):
+            label = part.get("label")
+            identity = (part.get("component_id") if "component_id" in part
+                        else MO_PUBLIC_PREMISE_COMPONENT_IDS.get(label) if isinstance(label, str) else None)
+            value = part.get("gba_sqm")
+        elif isinstance(part, (tuple, list)) and len(part) == 2:
+            label, value = part
+            identity = MO_PUBLIC_PREMISE_COMPONENT_IDS.get(label) if isinstance(label, str) else None
+        else:
+            continue
+        if identity == component_id:
+            values.append(value)
+    if len(values) != 1:
+        return None
+    value, = values
+    return float(value) if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
 
 
 def mo_social_program(apartments_sqm: float, norms: dict[str, float] | None = None) -> dict[str, Any]:
@@ -526,7 +559,11 @@ def mo_social_program(apartments_sqm: float, norms: dict[str, float] | None = No
             "public_ha": round(population * n["green_public_sqm_per_person"] / 10000.0, 4),
         },
         "public_premises_sqm": round(public_premises_sqm, 2),
-        "public_premises": [{"label": label, "gba_sqm": round(value, 2)} for label, value in public_premises],
+        "public_premises": [
+            {"label": label, "gba_sqm": round(value, 2),
+             **({"component_id": MO_PUBLIC_PREMISE_COMPONENT_IDS[label]}
+                if label in MO_PUBLIC_PREMISE_COMPONENT_IDS else {})}
+            for label, value in public_premises],
         "office_sqm": round(office_sqm, 2),
         "jobs": {
             "required": round(jobs_required, 2),
@@ -812,6 +849,13 @@ _mo_market_price: dict[str, Any] | None = None
 _mo_market_price_lock = threading.Lock()
 
 
+def _mo_table_snapshot(path):
+    import hashlib
+    import io
+    data = path.read_bytes()
+    return io.StringIO(data.decode("utf-8"), newline=""), hashlib.sha256(data).hexdigest()
+
+
 def _mo_market_price_table() -> dict[str, Any]:
     """Справочник Кср: {ключ округа: цена} плюс сведения об источнике."""
     global _mo_market_price
@@ -824,20 +868,21 @@ def _mo_market_price_table() -> dict[str, Any]:
         period = ""
         document = ""
         try:
-            with open(_MO_MARKET_PRICE_PATH, "r", encoding="utf-8", newline="") as handle:
+            handle, digest = _mo_table_snapshot(_MO_MARKET_PRICE_PATH)
+            with handle:
                 for row in csv.DictReader(handle):
                     name = _land_text(row.get("municipality"))
                     price = _land_float(row.get("price_rub_per_sqm"))
                     if not name or price is None:
                         continue
-                    prices[_mo_normalize_name(name)] = price
+                    prices[_mo_table_key(name)] = price
                     period = period or _land_text(row.get("period"))
                     document = document or _land_text(row.get("document"))
         except FileNotFoundError:
             pass
         except Exception:
             prices = {}
-        _mo_market_price = {"prices": prices, "period": period, "document": document}
+        _mo_market_price = {"sha256": digest if prices else None, "prices": prices, "period": period, "document": document}
         return _mo_market_price
 
 
@@ -860,26 +905,27 @@ def _mo_vri_kd_table() -> dict[str, Any]:
         values: dict[str, float] = {}
         document = ""
         try:
-            with open(_MO_VRI_KD_PATH, "r", encoding="utf-8", newline="") as handle:
+            handle, digest = _mo_table_snapshot(_MO_VRI_KD_PATH)
+            with handle:
                 for row in csv.DictReader(handle):
                     name = _land_text(row.get("municipality"))
                     kd = _land_float(row.get("kd"))
                     if not name or kd is None:
                         continue
-                    values[_mo_normalize_name(name)] = kd
+                    values[_mo_table_key(name)] = kd
                     document = document or _land_text(row.get("document"))
         except FileNotFoundError:
             pass
         except Exception:
             values = {}
-        _mo_vri_kd = {"values": values, "document": document}
+        _mo_vri_kd = {"sha256": digest if values else None, "values": values, "document": document}
         return _mo_vri_kd
 
 
-def _mo_vri_kd_for(district: str) -> tuple[float | None, str, str]:
+def _mo_vri_kd_for(district: str, *, replay=False) -> tuple[float | None, str, str]:
     """Кд по округу: (значение, документ, основание)."""
     table = _mo_vri_kd_table()
-    kd = table["values"].get(_mo_normalize_name(district))
+    kd = table["values"].get(_mo_table_key(district, replay=replay))
     if kd is not None:
         return kd, table["document"], "округ"
     return None, table["document"], "округа нет в таблице 3"
@@ -888,12 +934,14 @@ def _mo_vri_kd_for(district: str) -> tuple[float | None, str, str]:
 _MO_MARKET_PRICE_REGION_KEY = "московская область среднее"
 
 
-def _mo_market_price_for(district: str) -> tuple[float | None, str, str, str]:
+def _mo_market_price_for(district: str, *, replay=False, legal=False) -> tuple[float | None, str, str, str]:
     """Кср по округу; если округа нет в распоряжении — среднее по области."""
     table = _mo_market_price_table()
-    price = table["prices"].get(_mo_normalize_name(district))
-    if price is not None:
+    price = table["prices"].get(_mo_table_key(district, replay=replay))
+    if price is not None and _mo_table_key(district, replay=replay) != _MO_MARKET_PRICE_REGION_KEY and (not legal or _mo_table_key(district) in _MO_DISTRICT_INDEX):
         return price, table.get("period", ""), table.get("document", ""), "округ"
+    if legal:
+        raise HTTPException(status_code=422, detail="Нет цены округа, среднее по области не применяется")
     region = table["prices"].get(_MO_MARKET_PRICE_REGION_KEY)
     if region is not None:
         return region, table.get("period", ""), table.get("document", ""), "среднее по области"
@@ -960,7 +1008,7 @@ def _mo_market_price_save(rows: list[dict[str, Any]], period: str, document: str
         stored = False
     with _mo_market_price_lock:
         _mo_market_price = {
-            "prices": {_mo_normalize_name(row["municipality"]): row["price_rub_per_sqm"] for row in rows},
+            "prices": {_mo_table_key(row["municipality"]): row["price_rub_per_sqm"] for row in rows},
             "period": period,
             "document": document,
         }
@@ -1236,6 +1284,9 @@ def _mo_territory_balance(social: dict[str, Any], site_area_ha: float, norms: di
 
 
 class MoCalculateRequest(BaseModel):
+    application_date: date | None = None
+    replay: bool = False
+    legal: bool = False
     query: str = ""
     scenario_contract: int = 0
     site_area_ha: float = 0.0
@@ -1685,7 +1736,7 @@ def mo_calculate_http(req: MoCalculateRequest, request: Request) -> dict[str, An
                    or request.headers.get("origin") or ua.startswith("mozilla/"))
     # Старый Render делает model_dump всех прежних полей и urllib POST.
     # Обычный API с query или частичным набором полей остаётся доступен.
-    legacy_fields = set(MoCalculateRequest.model_fields) - {"scenario_contract"}
+    legacy_fields = set(MoCalculateRequest.model_fields) - {"scenario_contract", "application_date", "replay", "legal"}
     old_proxy = ua.startswith("python-urllib/") and legacy_fields.issubset(req.model_fields_set)
     result = mo_calculate(req)
     if (req.query.strip() and req.scenario_contract != 2 and (browser or old_proxy)
@@ -1698,8 +1749,14 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     """ТЭП, социальная нагрузка и плата за смену ВРИ для участка в Подмосковье."""
     # Пересылаем целиком: кроме запроса пользователь мог задать площадь, округ,
     # плотность, Кср и Кд вручную — потерять их означало бы посчитать не то.
+    if req.legal and (req.replay or not req.application_date or req.market_price_rub_per_sqm or req.vri_kd):
+        raise HTTPException(status_code=422, detail="Требуется дата обращения без подмены Кд и Кср или replay")
     if _MO_CALC_API_URL:
+        if req.legal:
+            raise HTTPException(status_code=422, detail="Версия удалённого ядра для юридического начисления не подтверждена")
         payload = _core_forward_payload(req)
+        if req.application_date:
+            payload["application_date"] = req.application_date.isoformat()
         payload["scenario_contract"] = 2
         result = _core_post(_MO_CALC_API_URL, payload, _MO_CALC_TIMEOUT_SECONDS)
         if req.query.strip():
@@ -1768,6 +1825,15 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
 
     norms = _mo_norms(req.norms if isinstance(req.norms, dict) else None)
     social = mo_social_program(apartments_sqm, norms)
+    if social["population"]:
+        warnings.append(
+            f"Клубные помещения: в ТЭП учтён проектный сценарий "
+            f"{norms['club_sqm_per_1000']:g} м² на 1000 жителей. "
+            "Исходное допущение воспроизводит расчёт проектировщиков; выбранное "
+            "значение не подтверждает нормативное обязательство. В п. 5.22 РНГП МО "
+            "после 60-ПП рекомендация — 15 м² на 1000 жителей. Её применимость "
+            "и расчётное население по ППТ/заданию требуют отдельной проверки."
+        )
     # Дефицит рабочих мест доносится наравне с прочими обязательствами: он
     # означает будущий объект — офис или торговлю, — а объект стоит денег и
     # места на площадке. В таблицах он был строкой справки и читался как
@@ -1807,6 +1873,22 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
             quarter_upks = row[0] if row else None
             break
 
+    as_of = req.application_date or date.today()
+    versions = {
+        "kd": _mo_edition("mo.kd", as_of, _mo_vri_kd_table().get("sha256")),
+        "ksr": _mo_edition("mo.ksr", as_of, _mo_market_price_table().get("sha256")),
+    }
+    if req.legal or (req.application_date and not req.replay):
+        if not upks["district"] or not all(versions.values()):
+            raise HTTPException(status_code=422, detail="Неизвестный округ или нет редакций Кд и Кср на дату обращения")
+    if req.legal:
+        _mo_market_price_for(district, legal=True)
+        if _mo_vri_kd_for(district)[0] is None or not quarter_upks:
+            raise HTTPException(status_code=422, detail="Нет Кд или квартального УПКС ОКС. Подстановка округа запрещена")
+        # Земельный УПКС в текущем наборе только окружной. Нет акта об отсутствии квартального.
+        raise HTTPException(status_code=422, detail="Не подтверждено основание для окружного УПКС земли")
+    if not req.replay and not all(versions.values()):
+        warnings.append("Для даты сценария нет проверенной пары таблиц Кд и Кср.")
     market_price = _land_float(req.market_price_rub_per_sqm) or 0.0
     market_price_source = "запрос"
     market_price_period = ""
@@ -1850,7 +1932,7 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     kd_basis = "задан вручную"
     kd_missing_reason = ""
     if kd is None or kd <= 0:
-        kd, kd_document, kd_basis = _mo_vri_kd_for(district)
+        kd, kd_document, kd_basis = _mo_vri_kd_for(district, replay=req.replay)
         if kd is None:
             kd_missing_reason = (
                 (
@@ -1872,6 +1954,9 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
         kd_missing_reason=kd_missing_reason,
         compensation_rub=req.vri_compensation_rub,
     )
+    if not req.replay:
+        vri["table_versions"] = dict(versions, as_of=as_of.isoformat(),
+                                     scenario_date=not bool(req.application_date), official=False)
     vri["kd_basis"] = kd_basis
     vri["kd_document"] = kd_document
     vri["market_price_source"] = market_price_source
