@@ -14,6 +14,7 @@ import io
 import json
 import math
 from collections import Counter
+from datetime import datetime, timezone
 import os
 import re
 import tempfile
@@ -461,6 +462,169 @@ def _same_origin(request: Request) -> bool:
             and not parsed.username and parsed.netloc == request.headers.get('host'))
 
 
+# Shared, explicitly saved apartment drafts. Original ZIP never changes.
+VERSION_MAX_BODY = 512 * 1024
+VERSION_MAX_ADDED = 100
+VERSION_MAX_LABELS = 100
+VERSION_MAX_HISTORY = 1000
+ADDED_ID = re.compile(r'added_[0-9]{1,24}\Z')
+LABEL_ID = re.compile(r'label_[0-9]{1,24}\Z')
+
+
+class UnknownApartment(Exception):
+    pass
+
+
+def _version_context(expected: str | None, *, validation: bool = False):
+    path, active = _active()
+    dataset = active['sha256']
+    if not isinstance(expected,str) or not DIGEST.fullmatch(expected) or expected!=dataset:
+        raise DatasetChanged()
+    names=['catalog.json','furniture.json','label-glyphs.json'] if validation else ['catalog.json']
+    data={}
+    with zipfile.ZipFile(path) as z:
+        for name in names:
+            raw=z.read(name)
+            if not hmac.compare_digest(sha(raw),active['files'][name]):
+                raise ValueError('Пакет повреждён')
+            data[name]=json.loads(raw)
+    catalog=data['catalog.json']
+    apartments={a['id']:a for aa in catalog['floors'].values() for a in aa}
+    return dataset,catalog,apartments,data
+
+
+def _version_directory(dataset: str, apt_id: str) -> Path:
+    return storage_dir() / 'apartment-versions' / dataset / sha(apt_id.encode('utf-8'))
+
+
+def _original_version(dataset: str, apt_id: str) -> dict:
+    token=sha(('original:'+dataset+':'+apt_id).encode('utf-8'))
+    return {'apartment':apt_id,'dataset':dataset,'revision':token,'number':0,'savedAt':None,
+            'parentRevision':None,'restoredFrom':None,'changes':{},'labelChanges':{}}
+
+
+def _version_bytes(value: dict) -> bytes:
+    return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode('utf-8')
+
+
+def _read_version_record(dataset: str, apt_id: str, revision: str) -> dict:
+    base=_original_version(dataset,apt_id)
+    if revision==base['revision']:
+        return base
+    if not isinstance(revision,str) or not DIGEST.fullmatch(revision):
+        raise ValueError('Неверная ревизия')
+    file=_version_directory(dataset,apt_id)/(revision+'.json')
+    if not file.is_file() or file.is_symlink() or file.stat().st_size>VERSION_MAX_BODY*2:
+        raise ValueError('Повреждённая история')
+    record=json.loads(file.read_bytes())
+    if not isinstance(record,dict) or record.get('apartment')!=apt_id or record.get('dataset')!=dataset or record.get('revision')!=revision:
+        raise ValueError('Повреждённая история')
+    payload={k:v for k,v in record.items() if k!='revision'}
+    if not hmac.compare_digest(sha(_version_bytes(payload)),revision):
+        raise ValueError('Повреждённая история')
+    return record
+
+
+def _latest_version(dataset: str, apt_id: str) -> dict:
+    head=_version_directory(dataset,apt_id)/'head.json'
+    if not head.exists():
+        return _original_version(dataset,apt_id)
+    if head.is_symlink() or head.stat().st_size>1024:
+        raise ValueError('Повреждённая история')
+    pointer=json.loads(head.read_bytes())
+    return _read_version_record(dataset,apt_id,pointer['revision'])
+
+
+def _version_meta(record: dict) -> dict:
+    return {k:record[k] for k in ('revision','number','savedAt','parentRevision','restoredFrom')}
+
+
+def _history(dataset: str, apt_id: str, *, limit: int = 50):
+    current=_latest_version(dataset,apt_id)
+    records=[]
+    seen=set()
+    while len(records)<limit:
+        revision=current['revision']
+        if revision in seen:
+            raise ValueError('Повреждённая история')
+        seen.add(revision)
+        records.append(current)
+        if current['parentRevision'] is None:
+            break
+        current=_read_version_record(dataset,apt_id,current['parentRevision'])
+    return records
+
+
+def _bounded_number(v, limit=100000):
+    return _finite(v) and abs(v)<=limit
+
+
+def _version_state(apt: dict, data: dict, changes, labels) -> tuple[dict,dict]:
+    if not isinstance(changes,dict) or not isinstance(labels,dict) or len(changes)>len(apt['objects'])+VERSION_MAX_ADDED or len(labels)>VERSION_MAX_LABELS:
+        raise ValueError('Слишком много изменений')
+    templates={item['id'] for item in data['furniture.json']}
+    glyphs=set(data['label-glyphs.json'])
+    view=apt['viewBox']
+    def local_position(x,y):
+        return (_finite(x) and _finite(y) and view[0]-view[2]<=x<=view[0]+2*view[2]
+                and view[1]-view[3]<=y<=view[1]+2*view[3])
+    added=0
+    for id_,c in changes.items():
+        if not isinstance(c,dict) or any(not _bounded_number(c.get(k),36000 if k=='da' else 100000) for k in ('dx','dy','da')):
+            raise ValueError('Неверные координаты мебели')
+        is_added=c.get('added',False)
+        if type(is_added) is not bool or ('removed' in c and type(c['removed']) is not bool):
+            raise ValueError('Неверное состояние мебели')
+        allowed={'dx','dy','da','removed','template','added'}
+        if is_added:
+            added+=1
+            if (not ADDED_ID.fullmatch(id_) or id_ in apt['objects'] or not all(_bounded_number(c.get(k)) for k in ('x','y','cx','cy','rot'))
+                    or not local_position(c.get('cx'),c.get('cy')) or c['rot']!=0 or 'template' not in c
+                    or not math.isclose(c['x'],(c['cx']-view[0])*apt['scale'],abs_tol=1e-5,rel_tol=1e-8)
+                    or not math.isclose(c['y'],(view[1]+view[3]-c['cy'])*apt['scale'],abs_tol=1e-5,rel_tol=1e-8)):
+                raise ValueError('Неверный добавленный блок')
+            allowed|={'cx','cy','x','y','rot'}
+        elif id_ not in apt['objects']:
+            raise ValueError('Неизвестный блок мебели')
+        if set(c)-allowed or ('template' in c and (not isinstance(c['template'],str) or c['template'] not in templates)):
+            raise ValueError('Неизвестный шаблон мебели')
+    if added>VERSION_MAX_ADDED:
+        raise ValueError('Слишком много добавленной мебели')
+    original={l['id']:l for l in apt['labels']}
+    for id_,l in labels.items():
+        if (not isinstance(l,dict) or set(l)!={'existing','name','area','x','y'} or type(l['existing']) is not bool or
+                not isinstance(l['name'],str) or not 1<=len(l['name'].strip())<=80 or any(c not in glyphs or c in '<>&\r\n' for c in l['name']) or
+                not _area(l['area']) or float(l['area'].replace(',','.'))>1000 or not local_position(l['x'],l['y'])):
+            raise ValueError('Неверная подпись помещения')
+        if l['existing']:
+            source=original.get(id_)
+            if (not source or source['name'] or not math.isclose(float(source['area'].replace(',','.')),float(l['area'].replace(',','.')),abs_tol=.051) or
+                    not math.isclose(source['x'],l['x'],abs_tol=1e-6) or not math.isclose(source['y'],l['y'],abs_tol=1e-6)):
+                raise ValueError('Исходная площадь не соответствует плану')
+        elif not LABEL_ID.fullmatch(id_) or id_ in original:
+            raise ValueError('Неверный идентификатор новой подписи')
+    return changes,labels
+
+
+def _append_version(dataset: str, apt_id: str, previous: dict, changes: dict, labels: dict, restored_from=None) -> dict:
+    if previous['number']>=VERSION_MAX_HISTORY:
+        raise ValueError('Достигнут предел истории версий')
+    payload={'dataset':dataset,'apartment':apt_id,'number':previous['number']+1,
+             'savedAt':datetime.now(timezone.utc).isoformat(),'parentRevision':previous['revision'],
+             'restoredFrom':restored_from,'changes':changes,'labelChanges':labels}
+    revision=sha(_version_bytes(payload))
+    record={**payload,'revision':revision}
+    directory=_version_directory(dataset,apt_id)
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    file=directory/(revision+'.json')
+    # Never overwrite history. Crash before pointer switch leaves an unreachable, intact record.
+    if file.exists():
+        raise ValueError('Повторная ревизия')
+    _write_private(file,_version_bytes(record))
+    _write_private(directory/'head.json',_version_bytes({'revision':revision}))
+    return record
+
+
 def activate(raw: bytes) -> dict:
     """Validate before switching; an interrupted import leaves previous data intact."""
     info = _validate_zip(raw)
@@ -652,6 +816,111 @@ def install(app: FastAPI, core) -> None:
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile):
             return _letter(503, 'Не удалось сохранить палитру')
         return JSONResponse({'palette': palette, 'revision': revision}, headers=PRIVATE)
+
+    @app.get(BASE + '/versions', include_in_schema=False)
+    async def layouts_versions_floor(request: Request):
+        denied=_gate(request)
+        if denied:
+            return denied
+        try:
+            with _storage_lock():
+                dataset,catalog,_,_=_version_context(request.query_params.get('dataset'))
+                floor=request.query_params.get('floor')
+                if floor not in catalog['floors']:
+                    return _letter(404,'Этаж не найден')
+                versions={}
+                for apt in catalog['floors'][floor]:
+                    record=_latest_version(dataset,apt['id'])
+                    if record['number']:
+                        versions[apt['id']]=record
+            return JSONResponse({'dataset':dataset,'floor':floor,'versions':versions},headers=PRIVATE)
+        except DatasetChanged:
+            return _letter(409,'Пакет планировок изменён. Обновите страницу.')
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError,zipfile.BadZipFile):
+            return _letter(503,'Общие версии этажа недоступны')
+
+    @app.get(BASE + '/versions/{apt_id}', include_in_schema=False)
+    async def layouts_version_get(request: Request, apt_id: str):
+        denied=_gate(request)
+        if denied:
+            return denied
+        try:
+            with _storage_lock():
+                dataset,_,apartments,_=_version_context(request.query_params.get('dataset'))
+                if apt_id not in apartments:
+                    return _letter(404,'Квартира не найдена')
+                record=_latest_version(dataset,apt_id)
+            return JSONResponse(record,headers=PRIVATE)
+        except DatasetChanged:
+            return _letter(409,'Пакет планировок изменён. Обновите страницу.')
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError,zipfile.BadZipFile):
+            return _letter(503,'Общая версия квартиры недоступна')
+
+    @app.get(BASE + '/versions/{apt_id}/history', include_in_schema=False)
+    async def layouts_version_history(request: Request,apt_id: str):
+        denied=_gate(request)
+        if denied:
+            return denied
+        try:
+            with _storage_lock():
+                dataset,_,apartments,_=_version_context(request.query_params.get('dataset'))
+                if apt_id not in apartments:
+                    return _letter(404,'Квартира не найдена')
+                history=[_version_meta(r) for r in _history(dataset,apt_id)]
+            return JSONResponse({'history':history},headers=PRIVATE)
+        except DatasetChanged:
+            return _letter(409,'Пакет планировок изменён. Обновите страницу.')
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError,zipfile.BadZipFile):
+            return _letter(503,'История квартиры недоступна')
+
+    async def version_write(request: Request,apt_id: str,restore=False):
+        denied=_gate(request)
+        if denied:
+            return denied
+        if not _same_origin(request):
+            return _letter(403,'Запись только из закрытого кабинета')
+        if request.headers.get('content-type','').split(';',1)[0].strip().lower()!='application/json':
+            return _letter(415,'Требуется JSON')
+        try:
+            body=json.loads(await _limited_body(request,VERSION_MAX_BODY))
+            fields={'revision','restoreRevision'} if restore else {'revision','changes','labelChanges'}
+            if not isinstance(body,dict) or set(body)!=fields or not isinstance(body['revision'],str) or not DIGEST.fullmatch(body['revision']):
+                return _letter(400,'Для записи нужна актуальная ревизия')
+            with _storage_lock():
+                dataset,_,apartments,data=_version_context(request.query_params.get('dataset'),validation=True)
+                apt=apartments.get(apt_id)
+                if apt is None:
+                    return _letter(404,'Квартира не найдена')
+                current=_latest_version(dataset,apt_id)
+                if body['revision']!=current['revision']:
+                    return _letter(409,'Общая версия уже изменилась. Черновик не перезаписан.')
+                restored=None
+                if restore:
+                    restored=body['restoreRevision']
+                    if not isinstance(restored,str) or not DIGEST.fullmatch(restored):
+                        return _letter(400,'Неверная ревизия истории')
+                    source=next((v for v in _history(dataset,apt_id,limit=VERSION_MAX_HISTORY+1) if v['revision']==restored),None)
+                    if source is None:
+                        return _letter(404,'Версия истории не найдена')
+                    changes,labels=_version_state(apt,data,source['changes'],source['labelChanges'])
+                else:
+                    changes,labels=_version_state(apt,data,body['changes'],body['labelChanges'])
+                saved=_append_version(dataset,apt_id,current,changes,labels,restored)
+            return JSONResponse(saved,headers=PRIVATE)
+        except DatasetChanged:
+            return _letter(409,'Пакет планировок изменён. Обновите страницу.')
+        except (ValueError,UnicodeDecodeError,TypeError):
+            return _letter(400,'Версия планировки не прошла проверку')
+        except (OSError,KeyError,RuntimeError,zipfile.BadZipFile):
+            return _letter(503,'Не удалось сохранить общую версию')
+
+    @app.post(BASE + '/versions/{apt_id}', include_in_schema=False)
+    async def layouts_version_save(request: Request,apt_id: str):
+        return await version_write(request,apt_id)
+
+    @app.post(BASE + '/versions/{apt_id}/restore', include_in_schema=False)
+    async def layouts_version_restore(request: Request,apt_id: str):
+        return await version_write(request,apt_id,restore=True)
 
     @app.get(BASE + '/{ui_name}', include_in_schema=False)
     async def layouts_ui(request: Request, ui_name: str):

@@ -201,6 +201,65 @@ class PrivateLayoutsTests(unittest.TestCase):
         assert client.post(base+'/palette?dataset='+new,json={'palette':PALETTE,'revision':revision},headers=HEADERS).status_code==409
 
 
+    def test_shared_apartment_versions_two_clients_and_history(self):
+        a=self.client
+        b=TestClient(main_registry.app,base_url='https://testserver')
+        self.addCleanup(b.close)
+        base='/cabinet/layouts'
+        pkg=package()
+        d=a.post(base+'/import',content=pkg,headers=ADMIN_HEADERS).json()['sha256']
+        url=base+'/versions/example-1?dataset='+d
+        floor=base+'/versions?floor=01&dataset='+d
+        initial=a.get(url,headers=HEADERS).json()
+        stale=b.get(url,headers=HEADERS).json()
+        assert initial==stale and initial['number']==0
+        assert a.get(floor,headers=HEADERS).json()['versions']=={}
+        changes={'added_101':{'added':True,'template':'synthetic','cx':.5,'cy':.5,'x':.5,'y':.5,'rot':0,'dx':100,'dy':0,'da':90}}
+        labels={'label_101':{'existing':False,'name':'A','area':'1,0','x':.5,'y':.5}}
+        payload={'revision':initial['revision'],'changes':changes,'labelChanges':labels}
+        for path in (url,floor,base+'/versions/example-1/history?dataset='+d):
+            assert b.get(path).status_code==401
+            assert b.get(path+'&shared=untrusted').status_code==401
+            assert b.get(path+'&demo=untrusted').status_code==401
+        assert b.post(url,json=payload).status_code==401
+        assert b.post(url,json=payload,headers={**HEADERS,'origin':'https://evil.example'}).status_code==403
+        assert b.post(url,json={**payload,'revision':None},headers=HEADERS).status_code==400
+        assert b.get(base+'/versions/missing?dataset='+d,headers=HEADERS).status_code==404
+        for change in (
+            {'added_101':{**changes['added_101'],'template':'unknown'}},
+            {'added_101':{**changes['added_101'],'dx':10000001}},
+            {'added_101':{**changes['added_101'],'x':100}},
+            {'added_101':{**changes['added_101'],'dx':True}},
+            {'unknown':{'dx':0,'dy':0,'da':0}},
+        ):
+            assert a.post(url,json={**payload,'changes':change},headers=HEADERS).status_code==400
+        assert a.post(url,json={**payload,'labelChanges':{'label_101':{**labels['label_101'],'name':'<script>'}}},headers=HEADERS).status_code==400
+        saved=a.post(url,json=payload,headers=HEADERS)
+        assert saved.status_code==200,saved.text
+        v=saved.json()
+        assert v['number']==1 and v['parentRevision']==initial['revision'] and v['changes']==changes and v['labelChanges']==labels
+        assert b.get(url,headers=HEADERS).json()==v
+        assert b.get(floor,headers=HEADERS).json()['versions']['example-1']==v
+        assert b.post(url,json={'revision':stale['revision'],'changes':{},'labelChanges':{}},headers=HEADERS).status_code==409
+        assert a.get(url,headers=HEADERS).json()==v
+        restore=base+'/versions/example-1/restore?dataset='+d
+        assert b.post(restore,json={'revision':stale['revision'],'restoreRevision':initial['revision']},headers=HEADERS).status_code==409
+        restored=b.post(restore,json={'revision':v['revision'],'restoreRevision':initial['revision']},headers=HEADERS)
+        assert restored.status_code==200,restored.text
+        v2=restored.json()
+        assert v2['number']==2 and v2['changes']=={} and v2['restoredFrom']==initial['revision']
+        history=a.get(base+'/versions/example-1/history?dataset='+d,headers=HEADERS).json()['history']
+        assert [x['number'] for x in history]==[2,1,0]
+        assert [x['revision'] for x in history]==[v2['revision'],v['revision'],initial['revision']]
+        assert layouts._active()[0].read_bytes()==pkg
+        next_d=a.post(base+'/import',content=package(version='changed'),headers=ADMIN_HEADERS).json()['sha256']
+        assert next_d!=d
+        assert a.get(url,headers=HEADERS).status_code==409
+        assert a.post(url,json=payload,headers=HEADERS).status_code==409
+        new=a.get(base+'/versions/example-1?dataset='+next_d,headers=HEADERS).json()
+        assert new['number']==0 and new['revision']!=initial['revision']
+
+
     def test_missing_key_fails_closed(self):
         client=self.client
         import os
