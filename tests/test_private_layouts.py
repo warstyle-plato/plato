@@ -18,15 +18,36 @@ ADMIN_HEADERS={**HEADERS,'x-developaid-admin-key':ADMIN,'content-type':'applicat
 PALETTE={'mode':'types','mono':'#ffffff','colors':{k:'#aabbcc' for k in layouts.PALETTE_TYPES},'types':{'example-1':'two'}}
 
 
-def package(unsafe_svg=False, extras=None, apt_patch=None, floor_patch=None, omit=None, version='initial'):
-    svg=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><g id="Floor"><path d="M0 0H1V1H0Z"/></g><g id="Furniture"/><g id="Labels"/></svg>'
+def synthetic_dxf():
+    pairs=[(0,'SECTION'),(2,'HEADER'),(9,'$HANDSEED'),(5,'4'),(0,'ENDSEC'),
+           (0,'SECTION'),(2,'TABLES'),(0,'BLOCK_RECORD'),(5,'1'),(2,'*Model_Space'),(0,'ENDSEC'),
+           (0,'SECTION'),(2,'ENTITIES')]
+    start=2*len(pairs)
+    pairs.extend([(0,'INSERT'),(5,'2'),(330,'1'),(8,'FURN'),(2,'synthetic'),
+                  (10,'1.25'),(20,'2.5'),(30,'0'),(50,'15')])
+    end=2*len(pairs)
+    obj={'handle':'2','start':start,'end':end,'nameline':start+9,'xline':start+11,
+         'yline':start+13,'rline':start+17,'x':1.25,'y':2.5,'rot':15,'cx':0.5,'cy':0.5}
+    pairs.extend([(0,'LINE'),(5,'3'),(330,'1'),(8,'WALL'),(10,'0'),(20,'0'),(11,'1'),(21,'1')])
+    end_entities=2*len(pairs)
+    pairs.extend([(0,'ENDSEC'),(0,'EOF')])
+    raw=('\n'.join(str(v) for pair in pairs for v in pair)+'\n').encode()
+    return raw,obj,end_entities
+
+
+def package(unsafe_svg=False, extras=None, apt_patch=None, floor_patch=None, omit=None, version='initial',
+            object_patch=None, export_patch=None):
+    svg=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><g id="Floor"><path d="M0 0H1V1H0Z"/></g><g id="Furniture"><g id="test-furniture"/></g><g id="Labels"/></svg>'
+    dxf,obj,end_entities=synthetic_dxf()
+    if object_patch: obj.update(object_patch)
+    if export_patch: dxf=export_patch(dxf)
     catalog={'datasetId':'synthetic','version':version,'project':'Synthetic','source':'Synthetic source','building':1,'buildings':[1],
-             'floorFiles':{'01':'floor.svg'},'floors':{'01':[{'id':'example-1','svg':'apt.svg','dxf':'apt.dxf','exportDxf':'exp.dxf','labels':[],'objects':{},'floor':'01','num':'1','area':'1,0','scale':1,'viewBox':[0,0,1,1],'hitPaths':['M0 0H1V1H0Z'],'owner':'1','endEntities':2,'handseed':1,'nextHandle':3}]}}
+             'floorFiles':{'01':'floor.svg'},'floors':{'01':[{'id':'example-1','svg':'apt.svg','dxf':'apt.dxf','exportDxf':'exp.dxf','labels':[],'objects':{'test-furniture':obj},'floor':'01','num':'1','area':'1,0','scale':1,'viewBox':[0,0,1,1],'hitPaths':['M0 0H1V1H0Z'],'owner':'1','endEntities':end_entities,'handseed':7,'nextHandle':4}]}}
     apt=catalog['floors']['01'][0]
     if apt_patch: apt.update(apt_patch)
     if omit: apt.pop(omit,None)
     files={'catalog.json':json.dumps(catalog).encode(),'floor.svg':svg,'apt.svg':svg,
-           'apt.dxf':b'DUMMY-DXF','exp.dxf':b'0\n1\n0\nENDSEC\n','Montserrat-Regular.ttf':b'DUMMY-FONT','OFL.txt':b'LICENSE',
+           'apt.dxf':b'DUMMY-DXF','exp.dxf':dxf,'Montserrat-Regular.ttf':b'DUMMY-FONT','OFL.txt':b'LICENSE',
            'furniture.json':json.dumps([{'svg':svg.decode(),'id':'synthetic','title':'Synthetic block','source':'Synthetic source','w':1,'h':1,'cx':0,'cy':0}]).encode(),'label-glyphs.json':b'{"A":{"advance":1,"polys":[]}}'}
     if floor_patch: files['floor.svg']=floor_patch
     if unsafe_svg: files['apt.svg']=b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
@@ -96,6 +117,43 @@ class PrivateLayoutsTests(unittest.TestCase):
                     package(extras={'apt.svg':b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><g id="Floor"><path d="M0 0H1V1H0Z"/></g></svg>'})):
             assert client.post(base+'/import',content=bad,headers=ADMIN_HEADERS).status_code==400
         assert client.get(base+'/assets/apt.dxf',headers=HEADERS).content==b'DUMMY-DXF'
+
+
+    def test_dxf_records_and_group_offsets_cannot_corrupt_export(self):
+        client=self.client
+        base='/cabinet/layouts'
+        raw,obj,end_entities=synthetic_dxf()
+        first=client.post(base+'/import',content=package(),headers=ADMIN_HEADERS)
+        assert first.status_code==200,first.text
+        for bad in (
+            {'xline':obj['start']},            # original regression: value at group 0
+            {'xline':obj['yline']},            # wrong coordinate group
+            {'yline':obj['xline']},
+            {'nameline':obj['xline']},
+            {'rline':None},                    # hidden existing rotation group
+            {'rline':obj['nameline']},
+            {'start':obj['start']+2},
+            {'end':obj['end']+2},              # would delete neighbouring wall record
+            {'end':obj['end']-2},
+            {'handle':'3'},                    # points to non-furniture
+            {'x':99},
+            {'rot':0},
+        ):
+            r=client.post(base+'/import',content=package(object_patch=bad),headers=ADMIN_HEADERS)
+            assert r.status_code==400,(bad,r.text)
+        for bad in ({'handseed':obj['xline']},{'endEntities':obj['end']},{'nextHandle':3},{'owner':'9'}):
+            r=client.post(base+'/import',content=package(apt_patch=bad),headers=ADMIN_HEADERS)
+            assert r.status_code==400,(bad,r.text)
+        for old,new in ((b'0\nINSERT',b'0\nLINE'),(b'8\nFURN',b'8\nWALL'),
+                        (b'10\n1.25',b'11\n1.25'),(b'5\n2',b'5\n3'),
+                        (b'330\n1',b'330\n7')):
+            r=client.post(base+'/import',content=package(export_patch=lambda x:x.replace(old,new,1)),headers=ADMIN_HEADERS)
+            assert r.status_code==400,(old,new,r.text)
+        assert client.get(base+'/assets/exp.dxf',headers=HEADERS).content==raw
+        # Never disclose exception content (including attacker-provided markers).
+        r=client.post(base+'/import',content=package(export_patch=lambda x:x.replace(b'10\n1.25',b'PRIVATE_MARKER\n1.25',1)),headers=ADMIN_HEADERS)
+        assert r.status_code==400 and 'PRIVATE_MARKER' not in r.text and 'invalid literal' not in r.text
+        assert client.get(base+'/dataset',headers=HEADERS).json()['dataset']==first.json()['sha256']
 
 
     def test_palette_cabinet_csrf_and_type_validation(self):

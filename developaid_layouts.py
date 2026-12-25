@@ -141,6 +141,133 @@ def _drawing(raw: bytes) -> tuple[ET.Element, dict, list[float]]:
     return root, groups, vb
 
 
+HEX_HANDLE = re.compile(r'[0-9A-Fa-f]{1,16}\Z')
+
+
+def _dxf_handle(value):
+    if not isinstance(value, str) or not HEX_HANDLE.fullmatch(value):
+        raise ValueError('Неверный дескриптор DXF')
+    return int(value,16)
+
+
+def _validate_dxf(apt: dict, objects: dict, raw: bytes) -> None:
+    """Check exact editable ENTITIES records, not just integer offset bounds."""
+    keys=('endEntities','handseed','nextHandle')
+    if any(type(apt.get(k)) is not int or apt[k]<0 for k in keys):
+        raise ValueError('Нет служебных данных DXF')
+    owner = _dxf_handle(apt.get('owner'))
+    # Same LF-based position convention as patchDXF in app.js.
+    lines=raw.decode('utf-8').rstrip().split('\n')
+    if len(lines)%2 or len(lines)<4:
+        raise ValueError('Неполные пары DXF')
+    try:
+        pairs=[(int(lines[i].strip()),lines[i+1].strip()) for i in range(0,len(lines),2)]
+    except ValueError as exc:
+        raise ValueError('Неверный код группы DXF') from exc
+    if pairs[-1] != (0,'EOF'):
+        raise ValueError('Нет завершения DXF')
+    sections={}
+    i=0
+    while i<len(pairs)-1:
+        if pairs[i]!=(0,'SECTION') or i+1>=len(pairs) or pairs[i+1][0]!=2:
+            raise ValueError('Неверная структура секций DXF')
+        name=pairs[i+1][1]
+        if name in sections:
+            raise ValueError('Повторная секция DXF')
+        j=i+2
+        while j<len(pairs) and pairs[j]!=(0,'ENDSEC'):
+            if pairs[j] in ((0,'EOF'),(0,'SECTION')):
+                raise ValueError('Незакрытая секция DXF')
+            j+=1
+        if j==len(pairs):
+            raise ValueError('Незакрытая секция DXF')
+        sections[name]=(i+2,j)
+        i=j+1
+    if i!=len(pairs)-1 or not {'HEADER','ENTITIES'}<=sections.keys():
+        raise ValueError('Нет обязательных секций DXF')
+    hstart,hend=sections['HEADER']
+    starts=[i for i in range(hstart,hend) if pairs[i]==(9,'$HANDSEED')]
+    if len(starts)!=1:
+        raise ValueError('Нет однозначного $HANDSEED DXF')
+    h=starts[0]+1
+    if h>=hend or pairs[h][0]!=5 or apt['handseed']!=2*h+1 or _dxf_handle(pairs[h][1])!=apt['nextHandle']:
+        raise ValueError('Неверная позиция $HANDSEED DXF')
+    # Handles for new entities must not collide with any existing handle.
+    handles=[_dxf_handle(v) for j,(k,v) in enumerate(pairs) if k in (5,105) and j!=h]
+    if len(handles)!=len(set(handles)) or any(v>=apt['nextHandle'] for v in handles):
+        raise ValueError('Повторный или занятый дескриптор DXF')
+    if 'TABLES' not in sections:
+        raise ValueError('Нет таблиц DXF')
+    tstart,tend=sections['TABLES']
+    model_space=[]
+    for i in range(tstart,tend):
+        if pairs[i]!=(0,'BLOCK_RECORD'):
+            continue
+        j=i+1
+        while j<tend and pairs[j][0]!=0:
+            j+=1
+        record=pairs[i+1:j]
+        if (2,'*Model_Space') in record:
+            model_space.extend(_dxf_handle(v) for k,v in record if k==5)
+    if model_space!=[owner]:
+        raise ValueError('Владелец мебели не Model_Space DXF')
+    estart,eend=sections['ENTITIES']
+    if apt['endEntities']!=2*eend:
+        raise ValueError('Неверная позиция ENDSEC DXF')
+    furniture={}
+    i=estart
+    while i<eend:
+        if pairs[i][0]!=0:
+            raise ValueError('Неверная граница сущности DXF')
+        j=i+1
+        while j<eend and pairs[j][0]!=0:
+            j+=1
+        record=pairs[i:j]
+        # All editable furniture is a top-level INSERT on FURN.
+        if (8,'FURN') in record:
+            if record[0]!=(0,'INSERT'):
+                raise ValueError('Редактируемая мебель не INSERT DXF')
+            fields={}
+            for pos,(code,value) in enumerate(record[1:],i+1):
+                if code in (5,330,8,2,10,20,50):
+                    if code in fields:
+                        raise ValueError('Неоднозначная группа мебели DXF')
+                    fields[code]=(2*pos+1,value)
+            if not {5,330,8,2,10,20}<=fields.keys() or not fields[2][1]:
+                raise ValueError('Неполная запись мебели DXF')
+            handle=_dxf_handle(fields[5][1])
+            if handle in furniture or _dxf_handle(fields[330][1])!=owner:
+                raise ValueError('Неверный дескриптор или владелец мебели DXF')
+            furniture[handle]=(2*i,2*j,fields)
+        i=j
+    seen=set()
+    for o in objects.values():
+        if not isinstance(o,dict) or not all(_finite(o.get(k)) for k in ('x','y','rot','cx','cy')):
+            raise ValueError('Неверные координаты мебели')
+        handle=_dxf_handle(o.get('handle'))
+        if handle in seen or handle not in furniture:
+            raise ValueError('Неверный или повторный дескриптор мебели')
+        seen.add(handle)
+        start,end,fields=furniture[handle]
+        # Positions must be the value lines of the exact 10/20/2/50 group,
+        # not any line within the entity. Deletion covers the exact record.
+        expected={'start':start,'end':end,'xline':fields[10][0],
+                  'yline':fields[20][0],'nameline':fields[2][0],
+                  'rline':fields[50][0] if 50 in fields else None}
+        if any(k not in o or (v is not None and type(o[k]) is not int) or o[k]!=v
+               for k,v in expected.items()):
+            raise ValueError('Неверная позиция или диапазон мебели DXF')
+        try:
+            values={'x':float(fields[10][1]),'y':float(fields[20][1]),
+                    'rot':float(fields[50][1]) if 50 in fields else 0.0}
+        except ValueError as exc:
+            raise ValueError('Неверное значение координаты мебели DXF') from exc
+        if any(not _finite(v) or not math.isclose(o[k],v,rel_tol=1e-8,abs_tol=1e-6) for k,v in values.items()):
+            raise ValueError('Координаты каталога не соответствуют DXF')
+    if seen!=set(furniture):
+        raise ValueError('Каталог не охватывает все FURN INSERT DXF')
+
+
 def _apt_runtime(apt: dict, floor: str, z: zipfile.ZipFile, floor_groups: dict) -> None:
     if apt.get('floor') != floor or not _text(apt.get('num')) or not _area(apt.get('area')) or not _positive(apt.get('scale')):
         raise ValueError('Неверные сведения о квартире')
@@ -162,19 +289,7 @@ def _apt_runtime(apt: dict, floor: str, z: zipfile.ZipFile, floor_groups: dict) 
     furn_ids = [e.get('id') for e in groups['Furniture']]
     if None in furn_ids or len(furn_ids)!=len(set(furn_ids)) or set(furn_ids)!=set(objects):
         raise ValueError('Мебель каталога не соответствует SVG')
-    if any(not _text(apt.get(k)) for k in ('owner',)) or any(type(apt.get(k)) is not int or apt[k]<0 for k in ('endEntities','handseed','nextHandle')):
-        raise ValueError('Нет служебных данных DXF')
-    lines=z.read(apt['exportDxf']).decode('utf-8').splitlines()
-    if not (0 <= apt['handseed'] < len(lines) and 0 <= apt['endEntities'] < len(lines)) or apt['nextHandle']<1:
-        raise ValueError('Неверные позиции DXF')
-    for o in objects.values():
-        if not isinstance(o,dict) or not all(_finite(o.get(k)) for k in ('x','y','rot','cx','cy')) or not _text(o.get('handle')):
-            raise ValueError('Неверные координаты мебели')
-        keys=('start','end','xline','yline','nameline')
-        if any(type(o.get(k)) is not int for k in keys) or not (0<=o['start']<o['end']<=apt['endEntities']):
-            raise ValueError('Неверный диапазон мебели DXF')
-        if any(not o['start']<=o[k]<o['end'] for k in keys[2:]) or (o.get('rline') is not None and (type(o['rline']) is not int or not o['start']<=o['rline']<o['end'])):
-            raise ValueError('Неверная позиция мебели DXF')
+    _validate_dxf(apt, objects, z.read(apt['exportDxf']))
     label_ids=set()
     if len(labels)!=len(groups['Labels']):
         raise ValueError('Подписи каталога не соответствуют SVG')
@@ -472,8 +587,8 @@ def install(app: FastAPI, core) -> None:
             raw = await _limited_body(request, MAX_ZIP)
             from starlette.concurrency import run_in_threadpool
             result = await run_in_threadpool(activate, raw)
-        except ValueError as exc:
-            return _letter(400, str(exc))
+        except ValueError:
+            return _letter(400, 'Пакет планировок не прошёл проверку формата и целостности')
         except OSError:
             return _letter(503, 'Не удалось сохранить пакет на диске')
         return JSONResponse(result, headers=PRIVATE)
@@ -532,8 +647,8 @@ def install(app: FastAPI, core) -> None:
                 _, revision = _read_palette(path, catalog)
         except DatasetChanged:
             return _letter(409, 'Пакет планировок изменён. Обновите страницу.')
-        except (ValueError, UnicodeDecodeError) as exc:
-            return _letter(400, str(exc))
+        except (ValueError, UnicodeDecodeError):
+            return _letter(400, 'Неверные данные палитры')
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile):
             return _letter(503, 'Не удалось сохранить палитру')
         return JSONResponse({'palette': palette, 'revision': revision}, headers=PRIVATE)
