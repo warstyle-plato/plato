@@ -560,6 +560,7 @@ __DEVELOPAID_MANAGEMENT_NAVIGATION__
     <div class="muted">Выберите, с чем работаете</div>
   </div>
   <div class="rooms">__DEVELOPAID_ROOMS__</div>
+  __PRIVATE_LAYOUTS_ENTRY__
 <!--/HOME-->
 <!--WORK-->
 <!--SALESHOME-->
@@ -5316,7 +5317,7 @@ def _cut(page: str, keep: set[str]) -> str:
     return page
 
 
-def cabinet_page(view: str = "home", *, allow_pulse_import: bool = False) -> str:
+def cabinet_page(view: str = "home", *, allow_pulse_import: bool = False, allow_layouts: bool = False) -> str:
     # Контур объявлен один раз и подставляется, как подвал и версия: копии
     # негде обновлять, а поверхность без входа в контур не найти.
     import management_contour
@@ -5337,6 +5338,9 @@ def cabinet_page(view: str = "home", *, allow_pulse_import: bool = False) -> str
         .replace("__SECTIONS__", _sections_markup())
         .replace("__PULSE_IMPORT_FORM__", PULSE_IMPORT_FORM if allow_pulse_import else "")
         .replace("__DEVELOPAID_ROOMS__", management_contour.rooms())
+        .replace("__PRIVATE_LAYOUTS_ENTRY__",
+                 '<div class="card"><a href="/cabinet/layouts/">Планировки — редактор мебели и подписей помещений</a></div>'
+                 if view == "home" and allow_layouts else "")
         .replace(plato_question.PLACEHOLDER, plato_question.script())
         .replace(plato_question.DRAWER_CSS_PLACEHOLDER, _drawer_css)
         .replace(plato_question.DRAWER_PLACEHOLDER, _drawer_markup)
