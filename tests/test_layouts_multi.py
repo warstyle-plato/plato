@@ -41,3 +41,28 @@ def test_local_clipping_only():
     for target in (b'#crop2', b'https://example.org/#crop1', b'data:foo', b'javascript:x'):
         with pytest.raises(ValueError):
             api._svg_safe(raw.replace(b'#crop1', target))
+
+
+@pytest.mark.parametrize('extra', [
+    '<g id="crop1"/>', '<path id="crop1" d="M0 0Z"/>',
+    '<script/>', '<g onclick="invalid"/>', '<foreignObject/>',
+    '<g href="https://example.invalid/"/>', '<path fill="url(https://example.invalid/)"/>',
+    '<path stroke="url(#crop1)"/>', '<g style="fill:url(#crop1)"/>',
+    '<g clip-path="url(#crop1) none"/>', '<g fill="bad\\\\value"/>',
+    '<clipPath id="crop1"><path d="M1 1Z"/></clipPath>',
+    '<clipPath id="crop2"><g/></clipPath>',
+])
+def test_reject_ambiguous_or_active_svg(extra):
+    data = ('<svg xmlns="http://www.w3.org/2000/svg"><defs>'
+            '<clipPath id="crop1"><path d="M0 0Z"/></clipPath></defs>'
+            + extra + '<g clip-path="url(#crop1)"/></svg>')
+    with pytest.raises(ValueError):
+        api._svg_safe(data.encode())
+
+
+def test_svg_encoding_and_processing_instructions():
+    data = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    api._svg_safe(data.encode('utf-8-sig'))
+    for raw in (data.encode('utf-16'), ('<?xml-stylesheet href="example.css"?>'+data).encode()):
+        with pytest.raises(ValueError):
+            api._svg_safe(raw)

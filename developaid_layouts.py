@@ -68,10 +68,17 @@ def sha(raw: bytes) -> str:
 
 
 def _svg_safe(raw: bytes) -> None:
+    # The XML parser and the editor must see the same UTF-8 document.
+    try:
+        document = raw.decode('utf-8-sig')
+    except UnicodeDecodeError as exc:
+        raise ValueError('SVG должен быть в UTF-8') from exc
+    if '\x00' in document or re.search(r'<\?(?!xml(?:\s|\?>))', document, re.I):
+        raise ValueError('Недопустимая инструкция XML')
     if re.search(rb'<!\s*(?:DOCTYPE|ENTITY)', raw, re.I):
         raise ValueError('Недопустимое XML-объявление')
     try:
-        root = ET.fromstring(raw)
+        root = ET.fromstring(document)
     except ET.ParseError as exc:
         raise ValueError('Повреждённый SVG') from exc
     ns = '{' + SVG_NS + '}'
@@ -83,6 +90,8 @@ def _svg_safe(raw: bytes) -> None:
             raise ValueError('Неверный контур обрезки')
         crops.add(key)
     for element in root.iter():
+        if element.get('id') in crops and element.tag != ns + 'clipPath':
+            raise ValueError('Неоднозначный идентификатор обрезки')
         prefix = '{' + SVG_NS + '}'
         if not isinstance(element.tag, str) or not element.tag.startswith(prefix) or element.tag[len(prefix):] not in SVG_ELEMENTS:
             raise ValueError('Недопустимый элемент SVG')
@@ -91,6 +100,8 @@ def _svg_safe(raw: bytes) -> None:
                 match = re.fullmatch(r'url\(#(crop[0-9]{1,8})\)', value)
                 if match and match[1] in crops:
                     continue
+            if name in {'fill', 'stroke', 'font-family'} and ('\\' in value or '/*' in value):
+                raise ValueError('Недопустимое значение SVG')
             if name not in SVG_ATTRIBUTES or re.search(r'url\s*\(|javascript\s*:|data\s*:|@import', value, re.I):
                 raise ValueError('Недопустимый атрибут SVG')
             if name == 'style':
