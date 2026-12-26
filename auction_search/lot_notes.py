@@ -74,6 +74,20 @@ def lot_key(lot: dict[str, Any]) -> str:
     return str((source or {}).get("lot_url") or lot.get("url") or "").strip()
 
 
+def shared_message(lot: dict[str, Any]) -> bool:
+    from urllib.parse import urlparse
+    source = lot.get("source") if isinstance(lot.get("source"), dict) else {}
+    try:
+        host = (urlparse(lot_key(lot)).hostname or "").lower()
+    except ValueError:
+        host = ""
+    return (source.get("platform") == "efrsb" or lot.get("source_platform") == "efrsb"
+            or host == "fedresurs.ru" or host.endswith(".fedresurs.ru"))
+
+
+SHARED_MESSAGE_NOTE = "Комментарий недоступен: ссылка ЕФРСБ может относиться к нескольким лотам; отдельный комментарий по номеру не подтверждён"
+
+
 def lot_numbers(lot: dict[str, Any]) -> list[str]:
     """Кадастровые номера лота в порядке площадки, без пустых и повторов."""
     out: list[str] = []
@@ -193,7 +207,7 @@ class LotNotes:
             known = self.lots()
             added = 0
             for lot in lots or []:
-                if not isinstance(lot, dict):
+                if not isinstance(lot, dict) or shared_message(lot) or lot.get("verification_state") == "stale":
                     continue
                 key = lot_key(lot)
                 if not key:
@@ -220,7 +234,7 @@ class LotNotes:
             known = self.lots()
             added = 0
             for row in rows or []:
-                if not isinstance(row, dict):
+                if not isinstance(row, dict) or shared_message(row) or row.get("verification_state") == "stale":
                     continue
                 key = lot_key(row)
                 if not key:
@@ -262,7 +276,8 @@ class LotNotes:
         return dict(rows) if isinstance(rows, dict) else {}
 
     def note(self, key: str) -> dict[str, Any] | None:
-        return self.notes().get(str(key or "").strip())
+        clean = str(key or "").strip()
+        return None if shared_message({"url": clean}) else self.notes().get(clean)
 
     def save_note(self, key: str, note: dict[str, Any]) -> None:
         clean = str(key or "").strip()
@@ -293,7 +308,7 @@ class LotNotes:
         notes = self.notes()
         waiting: list[tuple[int, float, str, dict[str, Any]]] = []
         for key, lot in self.lots().items():
-            if not lot.get("requested_at"):
+            if shared_message({**lot, "url": key}) or not lot.get("requested_at"):
                 continue
             deadline = _deadline_ts(lot)
             if deadline is not None and deadline < moment:
@@ -348,6 +363,8 @@ class LotNotes:
         waiting: list[tuple[int, float, str]] = []
         seen: set[str] = set()
         for lot in self.lots().values():
+            if shared_message(lot):
+                continue
             deadline = _deadline_ts(lot)
             if deadline is not None and deadline < moment:
                 continue

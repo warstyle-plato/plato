@@ -214,11 +214,17 @@ class AuctionLot:
     def canonical_key(self) -> str:
         """Stable deduplication key inside DevelopAid.
 
-        Prefer cadastral identity; fall back to platform + external lot id.
+        Prefer cadastral identity *and the right*, not the parcel alone.
+        A sale and a lease or the right to a МаИП agreement are not the
+        same opportunity even when they refer to one parcel.
         """
-        if self.cadastral_numbers:
-            return "cad:" + ",".join(sorted(set(self.cadastral_numbers)))
-        return f"src:{self.source.platform.value}:{self.source.external_lot_id}"
+        from auction_search.classifier import maip_right
+        right = "maip" if maip_right(self.title) else self.lot_kind.value
+        from auction_search.krt_reconciliation import lot_url_key
+        # Parcel and right alone do not prove identity of two procedures.
+        ident = (lot_url_key(self.source.lot_url) if self.source.platform is SourceKind.ROSELTORG
+                 else self.source.external_lot_id or self.source.lot_url)
+        return f"src:{self.source.platform.value}:{ident}:{right}"
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)

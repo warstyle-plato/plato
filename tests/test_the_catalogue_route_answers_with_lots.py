@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -32,7 +34,7 @@ def _lot() -> AuctionLot:
             platform=SourceKind.LOT_ONLINE,
             lot_url="https://catalog.lot-online.ru/example",
             external_lot_id="RAD-TEST",
-            fetched_at="2026-08-21T18:00:00Z",
+            fetched_at=datetime.now(timezone.utc).isoformat(),
         ),
         lot_kind=LotKind.LAND_SALE,
         title="Участок под застройку",
@@ -40,7 +42,7 @@ def _lot() -> AuctionLot:
         address="Москва, Коммунарка",
         cadastral_numbers=["77:01:0004023:1"],
         start_price_rub=250_000_000,
-        application_deadline="2026-12-01T00:00:00Z",
+        application_deadline=(datetime.now(timezone.utc)+timedelta(days=10)).isoformat(),
     )
 
 
@@ -69,9 +71,10 @@ class _Broken:
 
 
 @pytest.fixture()
-def client(monkeypatch, offline_krt_catalogue):
+def client(monkeypatch, tmp_path, offline_krt_catalogue):
     import main_registry
 
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     return TestClient(main_registry.app, raise_server_exceptions=False)
 
 
@@ -81,7 +84,7 @@ def test_a_catalogue_with_a_lot_answers_two_hundred(client, monkeypatch):
     got = client.get("/auctions/discover?source=all")
     assert got.status_code == 200, got.text
     body = got.json()
-    assert body["count"] == 1
+    assert body["count"] == 1 and body["stale_count"] == 0
     # Сверяются счётчики воронки, а не состав словаря: у отчёта с 03.09.2026
     # своя строка про КРТ, и равенство целиком упало бы при верном поведении.
     # Это уже второй экземпляр той же хрупкой проверки — утверждение здесь про
@@ -96,6 +99,7 @@ def test_a_catalogue_with_a_lot_answers_two_hundred(client, monkeypatch):
         "noise": 0,
     }
     row = body["lots"][0]
+    assert row["verification_state"] == "verified" and row["last_verified_at"] > 0
     for key in ("fit", "quality", "screening", "analysis"):
         assert key in row, key
     assert isinstance(row["fit"], dict) and "fit" in row["fit"], row["fit"]
@@ -143,3 +147,15 @@ def test_the_screen_prints_all_the_rows_not_the_first():
         "читается первый отчёт, остальные источники молчат"
     assert "forEach" in body, "строка на каждый источник"
     assert "x.why" in body, "причина отказа доезжает до экрана"
+
+def test_an_actually_expired_lot_is_not_a_fresh_catalogue_row(client, monkeypatch):
+    class Expired(_One):
+        def discover_moscow(self, *, deadline=None):
+            lot = _lot()
+            lot.application_deadline = (datetime.now(timezone.utc)-timedelta(days=1)).isoformat()
+            return [lot]
+    monkeypatch.setattr(auction_api, "_discovery_adapters", lambda source="all": [_One()])
+    assert client.get("/auctions/discover?source=all").json()["count"] == 1
+    monkeypatch.setattr(auction_api, "_discovery_adapters", lambda source="all": [Expired()])
+    body = client.get("/auctions/discover?source=all").json()
+    assert body["count"] == 0 and body["stale_count"] == 0 and body["lots"] == []

@@ -153,6 +153,9 @@ class KrtRankingRequest(BaseModel):
 
 class AuctionIngestRequest(BaseModel):
     url: str = Field(min_length=12, max_length=2000)
+    source_platform: str | None = Field(default=None, max_length=80)
+    external_lot_id: str | None = Field(default=None, max_length=240)
+    lot_kind: str | None = Field(default=None, max_length=80)
     enrich_krt_documents: bool = True
     include_raw: bool = False
 
@@ -390,15 +393,19 @@ def _export_row(source_row: dict[str, Any], keys: tuple[str, ...],
     # Снимки, сохранённые до перевода, несут код ГИС Торгов как есть.
     row["status"] = lot_status_ru(row.get("status"))
     if row.get("section") == "Торги":
+        row["price_basis"] = row.get("price_basis") or "Основание не указано"
         # Просроченный лот не выдаётся за идущие торги, хоть площадка и не
         # сменила статус: приём заявок закончился.
-        row["status"] = export_columns.status_for(row["status"], row.get("days_to_deadline"))
+        row["status"] = ("Актуальность не подтверждена" if row.get("verification_state") == "stale"
+                         else export_columns.status_for(row["status"], row.get("days_to_deadline")))
     nspd_href = ""
     if context is not None:
         if "plato_comment" in keys:
             key = str(row.get("url") or "").strip()
             days = row.get("days_to_deadline")
-            if not context.notes.get(key) and isinstance(days, int) and days < 0:
+            if lot_notes_rules.shared_message(row):
+                row["plato_comment"] = lot_notes_rules.SHARED_MESSAGE_NOTE
+            elif not context.notes.get(key) and isinstance(days, int) and days < 0:
                 # Очередь разбора берёт только живые лоты (`LotNotes.queue`):
                 # «не поставлен в очередь» здесь было бы неправдой о причине.
                 row["plato_comment"] = ("Не разбирался: приём заявок закончился, "
@@ -446,7 +453,8 @@ def _web_table(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 cell["href"] = href
             if column.kind == "comment":
                 key = str(row.get("url") or "").strip()
-                cell["ready"] = bool((context.notes.get(key) or {}).get("text"))
+                cell["ready"] = not lot_notes_rules.shared_message(row) and bool((context.notes.get(key) or {}).get("text"))
+                cell["request_available"] = not lot_notes_rules.shared_message(row) and row.get("verification_state") != "stale"
             cells[column.key] = cell
         out.append({"url": str(row.get("url") or ""), "cells": cells})
     return {"columns": export_columns.public_columns(columns), "rows": out}
@@ -716,7 +724,7 @@ def _adapter_for(url: str):
         f"ЭТП ГПБ, ЭТП РФ, Сбербанк-АСТ и ГИС Торгов; «{host or url}» ни на один из них не похож")
 
 
-def _analysis_support(url: str) -> dict[str, Any]:
+def _analysis_support(url: str, external_lot_id: str | None = None) -> dict[str, Any]:
     """Можно ли разобрать этот лот целиком — и если нет, то почему.
 
     Отвечает тот же `_adapter_for`, который потом и разбирает. Второе правило о
@@ -734,6 +742,8 @@ def _analysis_support(url: str) -> dict[str, Any]:
     except ValueError as exc:
         return {"available": False, "reason": str(exc)}
     note = getattr(adapter, "deep_parse_unavailable", "")
+    if isinstance(adapter, EfrsbAdapter) and external_lot_id:
+        return {"available": True, "partial": True, "reason": "Только сверка выбранного номера по сообщению ЕФРСБ; полный разбор документов недоступен"}
     if note:
         return {"available": False, "reason": str(note)}
     return {"available": True, "reason": ""}
@@ -902,6 +912,15 @@ def _nspd_land_area(data: dict[str, Any], points: dict[str, dict[str, Any]]) -> 
 def _public_lot_dict(lot) -> dict[str, Any]:
     data = lot.to_dict()
     data.pop("raw", None)
+    from .krt_tenders import lot_price
+    _, data["price_basis"] = lot_price(data)
+    from .krt_reconciliation import lot_store_key
+    data["egrn_store_key"] = lot_store_key(data)
+    observation = lot.raw.get("discovery_observation") or {}
+    if observation:
+        data.update(verification_state=observation.get("verification_state"),
+                    last_verified_at=observation.get("last_verified_at"),
+                    last_observed_at=observation.get("last_observed_at"))
     _resolved_areas(data)
     # Момент срока считает сервер и отдаёт его ISO рядом со строкой площадки.
     # Строка остаётся такой, какой её написала площадка, — её и печатают; а
@@ -1219,7 +1238,7 @@ def install(app: FastAPI) -> None:
 
     app.state.krt_announcements_take = _take_krt_announcements
 
-    def _remember_tender_links(lots: list[dict[str, Any]]) -> dict[str, Any]:
+    def _remember_tender_links(lots: list[dict[str, Any]], scan: dict[str, Any] | None = None) -> dict[str, Any]:
         """Связать собранные лоты с площадками и запомнить связку.
 
         Один код на два входа: маршрут сбора каталога и сторож каталога. Два
@@ -1232,11 +1251,16 @@ def install(app: FastAPI) -> None:
         # кандидатом не была вовсе, и «идут торги» по ней не могло появиться
         # никогда — при живом лоте в соседней вкладке (Рубцовская наб., влд. 3,
         # владелец 07.09.2026).
-        matched = krt_tenders.match(list(lots or []), _krt_all_sites())
+        matched = krt_tenders.match([lot for lot in lots or [] if lot.get("verification_state") != "stale"], _krt_all_sites())
         by_site = matched.get("by_site") or {}
+        if isinstance(scan, dict):
+            from .krt_reconciliation import lot_identity
+            scan = {**scan, "identity_checks": {**(scan.get("identity_checks") or {}), **{
+                lot_identity(lot): {"state": "unread", "reason": "Сохранённая карточка не проверена"}
+                for lot in lots or [] if lot.get("verification_state") == "stale"}}}
         keeper = getattr(krt_registry, "remember_tender_lots", None)
         if callable(keeper):
-            keeper(by_site)
+            keeper(by_site, scan)
         return by_site
 
     def _collect_tender_links() -> dict[str, Any]:
@@ -1246,9 +1270,25 @@ def install(app: FastAPI) -> None:
         появлялась ТОЛЬКО когда человек эту вкладку открывал, и «выставлена на
         торги» не было новостью вовсе.
         """
-        service = AuctionSearchService(_discovery_adapters("all"))
+        started = time.time()
+        adapters = _discovery_adapters("all")
+        from .krt_reconciliation import expected_lots
+        reader = getattr(krt_registry, "tender_lots_known", None)
+        if callable(reader):
+            for adapter in adapters:
+                if isinstance(adapter, RoseltorgAdapter):
+                    adapter.known_krt_lots = expected_lots(reader() or {})
+        service = AuctionSearchService(adapters)
         lots = service.discover_moscow(budget_seconds=WATCH_DISCOVERY_BUDGET_SECONDS)
-        by_site = _remember_tender_links([_public_lot_dict(lot) for lot in lots])
+        checks = {}
+        for adapter in adapters:
+            checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_checks") or {})
+        checks.update(service.last_selection_checks)
+        identity_checks = dict(service.last_selection_checks_by_identity)
+        for adapter in adapters:
+            identity_checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_identity_checks") or {})
+        by_site = _remember_tender_links([_public_lot_dict(lot) for lot in lots],
+                                         {"at": started, "checks": checks, "identity_checks": identity_checks, "all_sources": True})
         _read_krt_notices(by_site)
         return by_site
 
@@ -2604,19 +2644,16 @@ def install(app: FastAPI) -> None:
             площадки-решения, — то есть у половины строк её не бывало по
             построению.
             """
-            if not remembered:
-                return rows
             out = []
             for row in rows:
                 known = remembered.get(str(row.get("slug") or ""))
-                out.append({**row,
-                            # Момент срока считает сервер и для запомненных
-                            # лотов тоже: связка старше правила, и без него
-                            # прошедший срок читается как идущие торги.
-                            "tender_lots": _krt_tenders.with_moment(
-                                (known or {}).get("lots") or []),
-                            "tender_lots_seen_at": (known or {}).get("seen_at") or 0}
-                           if known else row)
+                if known or "tender_lots" in row:
+                    lots = (known or {}).get("lots") if known else row.get("tender_lots")
+                    seen = (known or {}).get("seen_at") if known else row.get("tender_lots_seen_at")
+                    out.append({**row, "tender_lots": _krt_tenders.public_tender_lots(lots or []),
+                                "tender_lots_seen_at": _krt_tenders.public_tender_timestamp(seen) or 0})
+                else:
+                    out.append(row)
             return out
 
         status = krt_registry.status()
@@ -3099,7 +3136,7 @@ def install(app: FastAPI) -> None:
         except Exception:  # noqa: BLE001
             logger.exception("KRT tender lots read failed")
             return None
-        return krt_tenders.asking_price_mln((known.get(slug) or {}).get("lots") or [])
+        return krt_tenders.saved_current_price(known, slug)
 
     def _krt_market_subject(
         project: dict[str, Any], *, allow_remote_geocode: bool = True,
@@ -3624,6 +3661,24 @@ def install(app: FastAPI) -> None:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"slug": slug, "link": entry}
 
+    @app.get("/auctions/krt/{slug}/tender-lots")
+    async def auction_krt_saved_tender_lots(slug: str) -> dict[str, Any]:
+        """Короткое чтение сохранённой связи открытой карточки, без обхода ЭТП."""
+        from . import krt_tenders
+        if not re.fullmatch(r"[a-zA-Z0-9_:-]{2,180}", slug):
+            raise HTTPException(status_code=422, detail="Некорректный слаг КРТ")
+        reader = getattr(krt_registry, "tender_lots_known", None)
+        if not callable(reader):
+            raise HTTPException(status_code=503, detail="Связка лотов недоступна")
+        try:
+            known = await run_in_threadpool(reader)
+            if not isinstance(known, dict):
+                raise ValueError("Связка лотов не разобрана")
+            lots = krt_tenders.public_tender_lots((known.get(slug) or {}).get("lots") or [])
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Связка лотов недоступна") from exc
+        return {"slug": slug, "links_authoritative": True, "lots": lots}
+
     @app.get("/auctions/krt/tender-links")
     async def auction_krt_tender_links() -> dict[str, Any]:
         """Все проставленные вручную привязки распоряжений к площадкам."""
@@ -3902,8 +3957,7 @@ def install(app: FastAPI) -> None:
             except Exception:  # noqa: BLE001
                 logger.exception("КРТ: связка с лотами не прочитана slug=%s", slug)
                 lots = []
-            key = next((str(lot.get("store_key") or "") for lot in lots
-                        if lot.get("store_key")), "")
+            key = next((value for lot in lots if (value := krt_pipeline.store_key(lot))), "")
         site = krt_territory.site_for(
             slug, str(project.get("name") or slug), key=key,
             decision_numbers=numbers, root=_market_dir())
@@ -3932,8 +3986,7 @@ def install(app: FastAPI) -> None:
             except Exception:  # noqa: BLE001
                 logger.exception("КРТ: связка с лотами не прочитана slug=%s", slug)
                 lots = []
-            key = next((str(lot.get("store_key") or "") for lot in lots
-                        if lot.get("store_key")), "")
+            key = next((value for lot in lots if (value := krt_pipeline.store_key(lot))), "")
         if not key:
             raise nagatino_parcels.OutlinePictureProblem(
                 "рисунок города берётся из документации лота, а лота у этой "
@@ -4020,7 +4073,7 @@ def install(app: FastAPI) -> None:
             return []
         out: list[dict[str, Any]] = []
         for slug, record in known.items():
-            lots = rules.with_moment((record or {}).get("lots") or [])
+            lots = rules.public_tender_lots((record or {}).get("lots") or [])
             if not lots:
                 continue
             out.append({
@@ -4224,7 +4277,8 @@ def install(app: FastAPI) -> None:
         # Тот же список, что у сторожа и у экрана: половина площадок приходит
         # из проектов решений, и по каталогу их не найти.
         sites = await run_in_threadpool(_krt_all_sites)
-        matched = await run_in_threadpool(krt_tenders.match, lots, sites)
+        matched = await run_in_threadpool(krt_tenders.match,
+                                           [lot for lot in lots if isinstance(lot, dict) and lot.get("verification_state") != "stale"], sites)
         # Посчитанное сервером сервер и хранит: связка жила в памяти вкладки,
         # и без соседней вкладки «Торги» её не существовало вовсе — плашки
         # нет, а правило «живой лот сильнее публикации» не срабатывает.
@@ -4271,14 +4325,19 @@ def install(app: FastAPI) -> None:
         # «Живым» здесь никто не объявляется: правило живости живёт у каталога
         # (`krtLiveLot`), и второе такое правило ответило бы про один лот иначе.
         known = 0
+        known_links = None
         known_reader = getattr(krt_registry, "tender_lots_known", None)
         if callable(known_reader):
             try:
-                known = sum(len((row or {}).get("lots") or [])
-                            for row in (known_reader() or {}).values())
+                saved = await run_in_threadpool(known_reader)
+                known_links = {slug: krt_tenders.public_tender_lots((entry or {}).get("lots"))
+                               for slug, entry in (saved or {}).items()}
+                known = sum(len(rows) for rows in known_links.values())
             except Exception:  # noqa: BLE001 — связка необязательна для свода
                 logger.exception("КРТ: связка с лотами не прочитана")
         return {**matched, "orders": rows,
+                "by_site": known_links if known_links is not None else {},
+                "links_authoritative": known_links is not None,
                 "known_links": known,
                 "orders_by_site": order_by_site,
                 "orders_unbound": unbound[:40],
@@ -4923,6 +4982,18 @@ def install(app: FastAPI) -> None:
             logger.exception("KRT ranking: catalogue for rating marks failed")
             catalogue = None
         rows = [_row_without_stale_facts(row) for row in krt_ranking.rows()]
+        # A saved scenario priced at yesterday's observed quote must not
+        # appear as current economics after an incomplete auction refresh.
+        from . import krt_tenders
+        reader = getattr(krt_registry, "tender_lots_known", None)
+        try:
+            known = await run_in_threadpool(reader) if callable(reader) else {}
+            known = known if isinstance(known, dict) else {}
+        except Exception:  # noqa: BLE001
+            known = {}
+        rows = [krt_tenders.current_priced_view(
+            row, krt_tenders.saved_current_price(known, str(row.get("slug") or "")))
+            for row in rows]
         rows = [
             krt_ranking_rules.rating_by_current_methodology(
                 row, rating_version, catalogue_slugs=catalogue)
@@ -5356,6 +5427,11 @@ def install(app: FastAPI) -> None:
                 detail="Эта площадка ещё не считалась. Запустите прогон — или дождитесь "
                        "еженедельного: он идёт в ночь с субботы на воскресенье.",
             )
+        from . import krt_tenders
+        screening = stored.get("screening")
+        if isinstance(screening, dict) and screening.get("at_asking_price"):
+            stored = {**stored, "screening": krt_tenders.current_priced_view(
+                screening, _asking_price_mln(slug))}
         cached_plato = stored.get("plato")
         validate_reply = getattr(core, "_agent_public_reply_valid", None)
         if cached_plato and (not callable(validate_reply) or not validate_reply(slug, cached_plato)):
@@ -6095,7 +6171,7 @@ def install(app: FastAPI) -> None:
         _nspd_land_area(data, lot_notes.points() if points is None else points)
         return {
                 **data,
-                "analysis": _analysis_support(lot.source.lot_url),
+                "analysis": _analysis_support(lot.source.lot_url, lot.source.external_lot_id),
                 # Соответствие профилю считает сервер по измеренному
                 # эталону сделок: балл, собранный в браузере, был бы
                 # вторым счётом той же величины.
@@ -6126,7 +6202,7 @@ def install(app: FastAPI) -> None:
         This endpoint does not download/parse every attachment. Full KRT document
         extraction happens only through `/auctions/ingest` for a selected lot.
         """
-        from . import krt_reconciliation
+        from . import krt_reconciliation, catalogue_memory
 
         known_reader = getattr(krt_registry, "tender_lots_known", None)
         reconciliation_error = ""
@@ -6137,6 +6213,7 @@ def install(app: FastAPI) -> None:
             logger.exception("КРТ: сохранённые лоты не прочитаны для сверки")
             expected = []
             reconciliation_error = "Сохранённый список лотов КРТ не удалось прочитать; сверка не выполнена"
+        started = time.time()
         try:
             adapters = _discovery_adapters(source)
             for adapter in adapters:
@@ -6150,6 +6227,22 @@ def install(app: FastAPI) -> None:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception as exc:
+            try:
+                if source == "all" and callable(getattr(krt_registry, "remember_tender_lots", None)):
+                    await run_in_threadpool(krt_registry.remember_tender_lots, {},
+                                            {"at": started, "checks": {}, "all_sources": True})
+            except Exception:
+                logger.exception("КРТ: не удалось отметить неполный сбор")
+            try:
+                stale = await run_in_threadpool(lambda: catalogue_memory.merge(
+                    _market_dir() / "auctions", source, include_noise, None, {}, at=started))
+            except Exception:
+                stale = []
+            if stale:
+                return {"source_policy": "official_etp_only", "source": source, "count": 0,
+                        "stale_count": len(stale), "lots": stale, "quality": {},
+                        "coverage": [{"source": source, "reason": "Сбор не выполнен; показан сохранённый список"}],
+                        "krt_reconciliation": {"error": "Сбор не выполнен; актуальность сохранённых лотов не подтверждена"}}
             raise HTTPException(status_code=502, detail=f"Не удалось получить публичный каталог ЭТП: {exc}") from exc
 
         # Связку «площадка ↔ лот» пишет тот, кто лоты СОБРАЛ. Прежде она
@@ -6160,15 +6253,24 @@ def install(app: FastAPI) -> None:
         # (0)» — ноль, который читается как ответ о рынке (владелец,
         # 05.09.2026: «торги 0????»). Сервер видел эти лоты сам, и запомнить
         # их — его работа, а не побочный эффект чужого нажатия.
+        checks = {}
+        for adapter in adapters:
+            checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_checks") or {})
+        checks.update(service.last_selection_checks)
+        identity_checks = dict(service.last_selection_checks_by_identity)
+        for adapter in adapters:
+            identity_checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_identity_checks") or {})
         try:
             await run_in_threadpool(_remember_tender_links,
-                                    [_public_lot_dict(lot) for lot in lots])
+                                    [_public_lot_dict(lot) for lot in lots],
+                                    {"at": started, "checks": checks, "identity_checks": identity_checks, "all_sources": source == "all"})
         except Exception:  # noqa: BLE001 — каталог лотов не роняем связкой
             logger.exception("KRT: связка лотов с площадками при сборе не записалась")
         # Лоты сбора — очередь фонового комментария Платона (`lot_notes`).
         try:
             await run_in_threadpool(lot_notes.remember_lots,
-                                    [_public_lot_dict(lot) for lot in lots])
+                                    [_public_lot_dict(lot) for lot in lots
+                                     if (lot.raw.get("discovery_observation") or {}).get("verification_state") != "stale"])
         except Exception:  # noqa: BLE001 — каталог лотов не роняем очередью
             logger.exception("Торги: лоты сбора не записаны в очередь комментариев")
 
@@ -6178,19 +6280,27 @@ def install(app: FastAPI) -> None:
             logger.exception("Торги: точки НСПД не прочитаны")
             nspd_points = {}
         public_rows = [_discover_row(lot, nspd_points) for lot in lots]
-        checks = {}
-        for adapter in adapters:
-            checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_checks") or {})
-        checks.update(service.last_selection_checks)
+        try:
+            memory_checks = {**checks, **{url: {**check, "selection_check": True}
+                                        for url, check in service.last_selection_checks.items()}}
+            catalogue = await run_in_threadpool(lambda: catalogue_memory.merge(
+                _market_dir() / "auctions", source, include_noise, public_rows, memory_checks, at=started,
+                identity_checks=identity_checks))
+        except Exception:
+            logger.exception("Торги: сохранённый каталог недоступен")
+            catalogue = [catalogue_memory.stale(row) if row.get("verification_state") == "stale" else
+                         {**row, "verification_state": "verified", "last_verified_at": row.get("last_verified_at") or started}
+                         for row in public_rows]
         return {
             "krt_reconciliation": {**krt_reconciliation.reconcile(
-                expected, public_rows, checks, source=source), "error": reconciliation_error},
+                expected, public_rows, checks, source=source, identity_checks=identity_checks), "error": reconciliation_error},
             "source_policy": "official_etp_only",
             "source": source,
-            "count": len(lots),
+            "count": sum(row.get("verification_state") == "verified" for row in catalogue),
+            "stale_count": sum(row.get("verification_state") != "verified" for row in catalogue),
             "quality": service.last_quality_report,
             "coverage": [_coverage_row(adapter) for adapter in adapters],
-            "lots": public_rows,
+            "lots": catalogue,
         }
 
     # История завершённых торгов. Тяжёлая выборка — до сорока страниц ГИС
@@ -6295,7 +6405,7 @@ def install(app: FastAPI) -> None:
         # просмотр» платный разбор не заказывает: он читает готовое.
         if req.kind != "krt" and not _view_only(request):
             try:
-                await run_in_threadpool(lot_notes.request, list(req.rows or []))
+                await run_in_threadpool(lot_notes.request, [row for row in req.rows or [] if row.get("verification_state") != "stale"])
             except Exception:  # noqa: BLE001 — выгрузку не роняем очередью
                 logger.exception("Торги: лоты выгрузки не поставлены в очередь комментариев")
         data = await run_in_threadpool(_xlsx, req.rows, req.kind)
@@ -6320,7 +6430,7 @@ def install(app: FastAPI) -> None:
         """Поставить лоты в очередь фонового комментария Платона — как выгрузка."""
         if _view_only(request):
             raise HTTPException(status_code=403, detail="Ключ «только просмотр» разбор не заказывает")
-        added = await run_in_threadpool(lot_notes.request, list(req.rows or []))
+        added = await run_in_threadpool(lot_notes.request, [row for row in req.rows or [] if row.get("verification_state") != "stale"])
         return {"queued": added}
 
     @app.post("/auctions/lot-point")
@@ -6451,8 +6561,19 @@ def install(app: FastAPI) -> None:
     async def auction_ingest(req: AuctionIngestRequest) -> dict[str, Any]:
         try:
             adapter = _adapter_for(req.url)
-            lot = await run_in_threadpool(adapter.fetch_lot, req.url)
-            if lot.lot_kind == LotKind.KRT and req.enrich_krt_documents:
+            if isinstance(adapter, EfrsbAdapter):
+                if req.source_platform and req.source_platform != "efrsb":
+                    raise ValueError("Площадка не соответствует ссылке")
+                lot = await run_in_threadpool(lambda: adapter.fetch_lot(req.url, external_lot_id=req.external_lot_id))
+            else:
+                lot = await run_in_threadpool(adapter.fetch_lot, req.url)
+            if req.source_platform and req.source_platform != lot.source.platform.value:
+                raise ValueError("Получена карточка другой площадки")
+            if req.external_lot_id and req.external_lot_id != lot.source.external_lot_id:
+                raise ValueError("Получен другой лот; обновите каталог")
+            if req.lot_kind and req.lot_kind != lot.lot_kind.value:
+                raise ValueError("Юридическая конструкция лота изменилась; обновите каталог")
+            if not isinstance(adapter, EfrsbAdapter) and lot.lot_kind == LotKind.KRT and req.enrich_krt_documents:
                 # Склад скачанного — тот же каталог данных, что у разобранных
                 # выписок: спрашивается при обращении, а не замораживается на
                 # импорте (замороженный означает, что проверка пишет в рабочее
@@ -6460,7 +6581,7 @@ def install(app: FastAPI) -> None:
                 lot = await run_in_threadpool(
                     lambda: enrich_krt_from_official_documents(
                         lot, store_dir=_market_dir()))
-            elif lot.lot_kind == LotKind.EQUITY_STAKE and req.enrich_krt_documents:
+            elif not isinstance(adapter, EfrsbAdapter) and lot.lot_kind == LotKind.EQUITY_STAKE and req.enrich_krt_documents:
                 # Продажа доли общества-«обёртки»: участок общества назван
                 # только в документах лота (выписка ЕГРН, документация), а не в
                 # карточке и не адресом общества. Кадастр оттуда едет дальше

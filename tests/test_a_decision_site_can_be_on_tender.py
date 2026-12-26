@@ -98,7 +98,9 @@ def test_the_store_keeps_a_decision_slug(tmp_path):
     registry = KrtRegistry(tmp_path)
     registry.remember_tender_lots({SLUG: [LOT]})
     known = registry.tender_lots_known()
-    assert known.get(SLUG, {}).get("lots") == [LOT], "связка не сохранилась"
+    stored, = known[SLUG]["lots"]
+    assert {k: stored[k] for k in LOT} == LOT
+    assert stored["verification_state"] == "unverified"
     assert known[SLUG]["seen_at"] > 0
 
 

@@ -1216,6 +1216,8 @@ def build_krt_model_screening(
             # «цены нет», а цена есть и стоит рядом на экране.
             at_asking = {"price_mln": round(asking, 1),
                          "reason": f"{type(exc).__name__}: {exc}"}
+    if at_asking is not None:
+        at_asking["exact_price_mln"] = asking
     capped_at_five = (
         phasing["phase_count"] == MAX_PHASES
         and saleable > TARGET_PHASE_SALEABLE_SQM * MAX_PHASES

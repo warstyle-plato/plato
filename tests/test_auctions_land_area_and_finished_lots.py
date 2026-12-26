@@ -18,7 +18,7 @@ import copy
 import json
 import sys
 import urllib.parse
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -491,12 +491,17 @@ def test_the_land_area_in_the_title_reaches_the_filter_not_only_the_table(tmp_pa
     title = ("Продажа единым лотом имущества, находящегося в собственности города Москвы: "
              "нежилое здание площадью 634,4 кв. м и земельный участок площадью 396 кв. м")
     card = _card()
-    card.update(id="ROW1", lotName=title, lotDescription=title, subjectRFCode="77")
+    card.update(id="ROW1", lotName=title, lotDescription=title, subjectRFCode="77",
+                biddEndTime=(datetime.now(timezone.utc)+timedelta(days=10)).isoformat())
     card["characteristics"] = [{**item, "characteristicValue": "634.4"} if item["code"] == "totalAreaRealty"
                                else item for item in card["characteristics"]]
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr(api, "_discovery_adapters", lambda source: [_Pages([[card]])])
+    from market_search.krt_registry import KrtRegistry
+    monkeypatch.setattr(KrtRegistry, "catalogue", lambda *a, **k: [])
+    monkeypatch.setattr(KrtRegistry, "decisions", lambda *a, **k: {"decisions": []})
+
     app = FastAPI()
     api.install(app)
     lot = TestClient(app).get("/auctions/discover", params={"include_noise": "true"}).json()["lots"][0]

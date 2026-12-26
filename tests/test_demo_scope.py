@@ -523,3 +523,121 @@ def test_the_admin_issues_a_link_with_chosen_sections_in_a_browser():
     newest = client.post("/access/admin/demo/list", json={"key": "kluch"}).json()["invites"][0]
     assert newest["blocks"] == ["monitor", "report"]
     assert abs(newest["expires"] - newest["created"] - 30 * 86400) < 1
+
+
+def test_auctions_only_guest_gets_only_public_saved_lot_projection(monkeypatch, offline_krt_catalogue):
+    from market_search.krt_registry import KrtRegistry
+    monkeypatch.setenv("AUCTIONS_VIEW_KEY", "shared-view-key-for-test")
+    sentinel = "PRIVATE-LEGACY-ATTRIBUTE-NOT-PUBLIC"
+    stamp = time.time()
+    valid = {
+        "title": "Городской лот", "address": "Москва", "source": "Росэлторг",
+        "url": "https://www.roseltorg.ru/procedure/123/1", "external_lot_id": "123-1",
+        "source_platform": "roseltorg", "lot_kind": "krt", "status": "Приём заявок",
+        "deadline": "2099-01-02", "auction_date": "2099-01-03", "price_rub": 1000000,
+        "verification_state": "verified", "last_verified_at": stamp, "last_checked_at": stamp,
+        "private_note": sentinel, "raw": {"contract": sentinel}, "store_key": sentinel,
+        "deadline_iso": sentinel, "auction_date_label": sentinel,
+    }
+    bad = {
+        "title": {"note": sentinel}, "price_rub": {"tokens": sentinel},
+        "deadline": [sentinel], "last_verified_at": {"value": sentinel},
+        "last_checked_at": 10**500, "verification_state": "verified",
+        "source": {"source_name": "ЕФРСБ", "platform": "efrsb", "external_lot_id": "#2", "internal": sentinel},
+        "url": "https://user:" + sentinel + "@fedresurs.ru/abc", "auction_date_origin": [sentinel],
+    }
+    known = {"demo-site": {"seen_at": stamp, "lots": [valid, bad]}}
+    monkeypatch.setattr(KrtRegistry, "tender_lots_known", lambda self: known)
+    monkeypatch.setattr(KrtRegistry, "catalogue", lambda self, **kw: [{"slug":"demo-site", "name":"Проверка", "status":"Планируемый"}])
+    monkeypatch.setattr(KrtRegistry, "decisions", lambda self, **kw: {"decisions": []})
+    monkeypatch.setattr(KrtRegistry, "fill_card_facts_in_background", lambda *a,**kw: None)
+    session,browser = claim(invite(["auctions"]))
+    path = "/auctions/krt/demo-site/tender-lots"
+    ans = browser.get(path)
+    assert ans.status_code == 200, ans.text
+    assert sentinel not in ans.text
+    good, malformed = ans.json()["lots"]
+    assert good["external_lot_id"] == "123-1" and good["source_platform"] == "roseltorg"
+    assert good["verification_state"] == "verified" and good["last_verified_at"] == stamp
+    assert good["price_rub"] == 1000000 and good["status"] == "Приём заявок"
+    assert good["url"] == valid["url"] and good["deadline_iso"].startswith("2099-01-02")
+    assert good["auction_date_label"] and "store_key" not in good and "raw" not in good
+    assert malformed["price_rub"] is None and malformed["last_verified_at"] is None
+    assert malformed["last_checked_at"] is None and malformed["verification_state"] == "unverified"
+    assert malformed["source"] == "ЕФРСБ" and malformed["external_lot_id"] == "#2"
+    assert malformed["url"] == "" and malformed["title"] == ""
+    # The existing catalogue is another guest-readable path to the same links.
+    catalogue = browser.get("/auctions/krt")
+    assert catalogue.status_code == 200, catalogue.text[:1000]
+    row = next(r for r in catalogue.json()["projects"] if r["slug"] == "demo-site")
+    assert row["tender_lots"] == ans.json()["lots"] and sentinel not in catalogue.text
+    # No newly granted privilege outside auctions; no guest writes or refresh.
+    assert browser.get("/monitor/snapshots", params={"project":"проверка","session":session}).status_code == 403
+    assert browser.post("/monitor/report/projects",json={"session":session}).status_code == 403
+    assert browser.post("/projects/list",json={"session":session}).status_code == 403
+    assert browser.get(path+"?refresh=1").status_code == 403
+    assert browser.post("/auctions/krt/tenders",json={"lots":[]}).status_code == 403
+    assert TestClient(core.app,raise_server_exceptions=False).get(path).status_code == 401
+    from auction_search.krt_reconciliation import expected_lots, reconcile
+    projected = expected_lots(known)
+    assert len(projected) == 1 and sentinel not in json.dumps(reconcile(projected, [], {}))
+    assert known["demo-site"]["lots"][0]["private_note"] == sentinel  # source left untouched
+
+
+def test_authorized_tender_writer_never_stringifies_private_nested_metadata(monkeypatch, tmp_path, offline_krt_catalogue):
+    from market_search.krt_registry import KrtRegistry
+    monkeypatch.setenv("AUCTIONS_VIEW_KEY", "shared-view-key-for-test")
+    sentinel = "PRIVATE-NESTED-WRITER-METADATA"
+    registry = core.app.state.market_discovery_service.krt
+    monkeypatch.setattr(registry, "tender_lots_path", tmp_path / "links.json")
+    monkeypatch.setattr(KrtRegistry, "catalogue", lambda self, **kw: [
+        {"slug": "demo-site", "name": "Проверка", "area_ha": 1.23, "status": "Планируемый"}])
+    monkeypatch.setattr(KrtRegistry, "decisions", lambda self, **kw: {"decisions": []})
+    monkeypatch.setattr(KrtRegistry, "tender_orders", lambda self, **kw: {"orders": []})
+    monkeypatch.setattr(KrtRegistry, "fill_card_facts_in_background", lambda *a, **kw: None)
+    root = "https://example.com/krt/"
+    good = {"title": "КРТ Проверка", "address": "Москва", "lot_kind": "krt", "procedure_type": "КРТ",
+            "source": {"lot_url": root + "1", "platform": "roseltorg",
+                       "external_lot_id": "1", "catalogue": "Росэлторг"},
+            "provenance": {"auction_date": {"source_section": "Этапы"}},
+            "auction_date": "2099-01-03", "application_deadline": "2099-01-02",
+            "start_price_rub": 1000000, "land_area_sqm": 12300}
+    malformed = {**good, "title": {"note": sentinel}, "address": [sentinel],
+                 "source": {"lot_url": {"note": sentinel}, "platform": "roseltorg",
+                            "external_lot_id": "2", "catalogue": {"note": sentinel}},
+                 "url": root + "2", "provenance": {"auction_date": {"source_section": {"note": sentinel}}},
+                 "auction_date": [sentinel], "application_deadline": {"note": sentinel},
+                 "current_price_rub": {"note": sentinel}, "last_verified_at": {"note": sentinel}}
+    bad_source = {**good, "title": "КРТ Проверка 3", "source": [sentinel],
+                  "url": root + "3", "provenance": [sentinel]}
+    bad_url = {**good, "title": "КРТ Проверка 4",
+               "source": {"lot_url": "https://user:" + sentinel + "@example.com/4"},
+               "provenance": {"auction_date": [sentinel]}}
+    bad_start = {**good, "source": {"lot_url": root + "5"}, "start_price_rub": {"note": sentinel}}
+    bad_numeric = {**good, "source": {"lot_url": root + "6"}, "current_price_rub": True}
+    response = client.post("/auctions/krt/tenders", headers={"X-Market-Key": "team-market-key"},
+                           json={"lots": [good, malformed, bad_source, bad_url, bad_start, bad_numeric]})
+    assert response.status_code == 200, response.text
+    assert sentinel not in response.text
+    session, browser = claim(invite(["auctions"]))
+    path = "/auctions/krt/demo-site/tender-lots"
+    guest = browser.get(path)
+    assert guest.status_code == 200, guest.text
+    assert sentinel not in guest.text
+    rows = {lot["url"]: lot for lot in guest.json()["lots"]}
+    assert set(rows) == {root + "1", root + "2", root + "3", root + "5", root + "6"}
+    assert rows[root + "1"]["title"] == good["title"]
+    assert rows[root + "1"]["auction_date_origin"] == "Этапы"
+    assert rows[root + "1"]["source_platform"] == "roseltorg"
+    assert rows[root + "1"]["external_lot_id"] == "1"
+    assert rows[root + "2"]["title"] == rows[root + "2"]["address"] == rows[root + "2"]["auction_date_origin"] == ""
+    assert rows[root + "2"]["auction_date"] is None and rows[root + "2"]["deadline"] is None
+    assert rows[root + "2"]["price_rub"] is None and rows[root + "2"]["last_verified_at"] is None
+    assert rows[root + "1"]["price_rub"] == 1000000
+    assert rows[root + "5"]["price_rub"] is None and rows[root + "6"]["price_rub"] is None
+    assert rows[root + "3"]["source"] == "" and rows[root + "3"]["auction_date_origin"] == ""
+    assert all(lot["verification_state"] == "unverified" for lot in rows.values())
+    assert sentinel not in registry.tender_lots_path.read_text(encoding="utf-8")
+    assert browser.post("/auctions/krt/tenders", json={"lots": [good]}).status_code == 403
+    assert browser.get("/monitor/snapshots", params={"project":"проверка","session":session}).status_code == 403
+    assert TestClient(core.app,raise_server_exceptions=False).get(path).status_code == 401

@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import re
 import time
@@ -49,6 +50,8 @@ _RANK = {"xml": 2, "print_form": 1}
 
 def slug(key: str) -> str:
     """Имя файла склада. Пустой ключ — тоже ключ: у ручной загрузки его нет."""
+    if isinstance(key, str) and key.startswith("lot-v2:"):
+        return "lot-v2-" + hashlib.sha256(key.encode("utf-8")).hexdigest()
     out = _SLUG.sub("-", str(key or "").strip().lower()).strip("-")
     return out or "без-имени"
 
