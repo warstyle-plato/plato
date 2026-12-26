@@ -102,7 +102,9 @@ def test_tab_expires_quote_at_boundary_and_after_five_minutes(monkeypatch):
     import subprocess
 
     source = (ROOT.parents[2] / "auction_search/ui.py").read_text()
-    js = page_blocks.function("expireOffer", source) + page_blocks.function("lotPriceBasis", source)
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    js = "\n".join(page_blocks.function(name, source) for name in (
+        "moscowFormat", "expireOffer", "lotPriceBasis"))
     for observed, delay in [(WHEN, 300000), (datetime.fromisoformat("2026-12-29T11:59:59+03:00"), 1000)]:
         monkeypatch.setattr(v, "_fetch", lambda _: (PAGE, observed))
         row = _public_lot_dict(v.enrich(lot(), now=observed))
@@ -114,6 +116,7 @@ def test_tab_expires_quote_at_boundary_and_after_five_minutes(monkeypatch):
         """
         before, after, price, following = json.loads(subprocess.check_output(["node","-"], input=program, text=True))
         assert "период №10" in before and "При продолжении" in before
+        assert "29.12.2026, 12:00:00 МСК" in before and "14.01.2027, 12:00:00 МСК" in before
         assert "не подтверждена" in after and price is None and following is None
 
 
@@ -125,7 +128,7 @@ def test_successful_refresh_invalidates_open_detail(monkeypatch):
     row = _public_lot_dict(v.enrich(lot(), now=WHEN))
     source = (ROOT.parents[2] / "auction_search/ui.py").read_text()
     js = "\n".join(page_blocks.function(name, source) for name in (
-        "discover", "checkOfferTimes", "expireOffer", "lotPriceBasis"))
+        "discover", "checkOfferTimes", "moscowFormat", "expireOffer", "lotPriceBasis"))
     program = js + "\nconst selected=" + json.dumps(row) + """
     Date.now=()=>Date.parse(selected.current_period.provenance.fetched_at);
     const state={selected,lots:[selected],finished:{on:false}},dom={};

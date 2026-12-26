@@ -780,7 +780,8 @@ function checkOfferTimes(refreshed=false){
 function lotPriceBasis(l){
  if(l.current_period&&l.verification_state!=='stale'){
   const money=n=>Number(n).toLocaleString('ru-RU')+' ₽';
-  const date=t=>new Date(t).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+  const formatter=moscowFormat({dateStyle:'short',timeStyle:'medium'});
+  const date=t=>formatter.format(new Date(t))+' МСК';
   const current=l.current_period,next=l.next_period;
   return ['Цена пакета · период №'+l.offer_period+' до '+date(current.ends_at),
    'Задаток '+money(current.deposit_rub),'Начальная '+money(l.start_price_rub),
