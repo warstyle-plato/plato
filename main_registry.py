@@ -9,6 +9,7 @@ from pathlib import Path
 import main as _base
 from auction_search import install as install_auction_search
 from developaid_statistics_page import install as install_statistics
+from developaid_layouts import install as install_layouts
 from developaid_v2 import install as install_v2
 from developaid_v2_account_projects import install as install_v2_account_projects
 from developaid_v2_upgrade import install as install_v2_upgrade
@@ -35,6 +36,8 @@ install_mpt(_base)
 install_mpt_bot_menu(_base)
 registry = install(_base)
 market_search = install_market_search(app)
+# Private plans are an independent cabinet module; no engine calculations.
+install_layouts(app, core)
 install_auction_search(app)
 # Свод источников себестоимости — страница `/statistics` и её API. Модуль
 # перенесён из ветки «Сводного чата» один в один: у числа не бывает двух жизней.
