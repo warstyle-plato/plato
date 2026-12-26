@@ -483,6 +483,38 @@ def areas(card: dict[str, Any]) -> dict[str, tuple[float, str, str]]:
 
 
 _CADASTRE_PATTERN = re.compile(r"\b\d{2}:\d{2}:\d{6,7}:\d+\b")
+# /land/lot-context принимает не более 30 номеров за один запрос.
+_MAX_RANGE = 30
+_RANGE_END = re.compile(
+    r"\s*[-–—]\s*(?P<prefix>[0-9]{2}:[0-9]{2}:[0-9]{6,7}:|:)?"
+    r"(?P<last>[1-9][0-9]{0,9})(?![\w:/]|[.,]\d|\s*[-–—]\s*:?\d)"
+)
+_PARCEL_COUNT = re.compile(r"\b([1-9][0-9]*)\s+(?:земельн\w+\s+)?участ(?:ка|ков)\b", re.I)
+
+
+def _range_tail(text: str, match: re.Match) -> list[str]:
+    """Только явный интервал одного квартала. Границы читаем и без раскрытия."""
+    end = _RANGE_END.match(text, match.end())
+    if not end or re.search(r"\d\s*[-–—]\s*$", text[:match.start()]):
+        return []
+    if re.search(r"\b(?:кроме|за исключением|исключая)\b", text, re.I):
+        return []
+    prefix, first = match.group().rsplit(":", 1)
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", first):
+        return []
+    if end["prefix"] not in (None, ":", prefix + ":"):
+        return []
+    start, stop = int(first), int(end["last"])
+    size = stop - start + 1
+    if not 2 <= size <= _MAX_RANGE:
+        return []
+    counts = _PARCEL_COUNT.findall(text)
+    if counts and counts != [str(size)]:
+        return []
+    # «:401 – 413 м²» может называть площадь, а не конец диапазона.
+    if not end["prefix"] and (not counts or not re.match(r"\s*(?:$|[,;.)])", text[end.end():])):
+        return []
+    return [f"{prefix}:{number}" for number in range(start + 1, stop + 1)]
 
 
 def cadastral_numbers(card: dict[str, Any]) -> list[str]:
@@ -494,17 +526,19 @@ def cadastral_numbers(card: dict[str, Any]) -> list[str]:
     номера жёсткая и ни с чем не совпадает, а потерять участок — значит
     потерять то, ради чего лот вообще смотрят.
     """
-    found: list[str] = []
     structured = characteristic(card, CHAR_CADASTRE)
-    if structured:
-        found.extend(_CADASTRE_PATTERN.findall(structured) or [structured])
-    for key in ("lotName", "lotDescription"):
-        found.extend(_CADASTRE_PATTERN.findall(_text(card.get(key))))
-    seen: list[str] = []
-    for item in found:
-        if item not in seen:
-            seen.append(item)
-    return seen
+    fields = [structured or "", _text(card.get("lotName")), _text(card.get("lotDescription"))]
+    explicit: dict[str, None] = {}
+    expanded: dict[str, None] = {}
+    for index, text in enumerate(fields):
+        matches = list(_CADASTRE_PATTERN.finditer(text))
+        if index == 0 and text and not matches:
+            explicit[text] = expanded[text] = None
+        for match in matches:
+            explicit[match.group()] = expanded[match.group()] = None
+            if len(expanded) <= _MAX_RANGE:
+                expanded.update(dict.fromkeys(_range_tail(text, match)))
+    return list(expanded if len(expanded) <= _MAX_RANGE else explicit)
 
 
 _LOT_ID_CHARS = re.compile(r"^[0-9a-zA-Z_-]{6,}$")
