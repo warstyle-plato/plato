@@ -115,3 +115,26 @@ def test_tab_expires_quote_at_boundary_and_after_five_minutes(monkeypatch):
         before, after, price, following = json.loads(subprocess.check_output(["node","-"], input=program, text=True))
         assert "период №10" in before and "При продолжении" in before
         assert "не подтверждена" in after and price is None and following is None
+
+
+def test_successful_refresh_invalidates_open_detail(monkeypatch):
+    import page_blocks
+    import subprocess
+
+    monkeypatch.setattr(v, "_fetch", lambda _: (PAGE, WHEN))
+    row = _public_lot_dict(v.enrich(lot(), now=WHEN))
+    source = (ROOT.parents[2] / "auction_search/ui.py").read_text()
+    js = "\n".join(page_blocks.function(name, source) for name in (
+        "discover", "checkOfferTimes", "expireOffer", "lotPriceBasis"))
+    program = js + "\nconst selected=" + json.dumps(row) + """
+    Date.now=()=>Date.parse(selected.current_period.provenance.fetched_at);
+    const state={selected,lots:[selected],finished:{on:false}},dom={};
+    const $=id=>dom[id]??={style:{}},fmtMoney=String;
+    const renderKrtReconciliation=()=>{},renderCoverage=()=>{},filter=()=>{},loadKrtTenders=()=>{};
+    const askJson=async()=>({lots:[{source:selected.source,verification_state:'stale'}]});
+    discover().then(()=>console.log(JSON.stringify([state.lots.length,selected.current_price_rub,
+       $('offerBasis').textContent,$('offerMoney').textContent])));
+    """
+    count, price, basis, money = json.loads(subprocess.check_output(
+        ["node", "-"], input=program, text=True, timeout=5))
+    assert count == 1 and price is None and "не подтверждена" in basis and money == "3600000000"

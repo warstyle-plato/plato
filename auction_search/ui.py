@@ -755,7 +755,12 @@ function expireOffer(l,now){
   price_schedule:[],offer_period:null,price_basis:'start_price_rub'});
  return 0;
 }
-function checkOfferTimes(){
+function checkOfferTimes(refreshed=false){
+ // The open detail belongs to the previous response. Never transfer its
+ // confirmation to another observation or reopen it over unsaved edits.
+ if(refreshed&&state.selected?.current_period&&!state.lots.includes(state.selected)){
+  state.selected.verification_state='stale';
+ }
  clearTimeout(state.offerTimer);
  let next=Infinity,changed=false;
  const now=Date.now();
@@ -1394,7 +1399,7 @@ async function askJson(url, init){
  }
  return d;
 }
-async function discover(){if(state.finished.on)loadFinished();const btn=$('refresh');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Читаю ЭТП';$('tableEmpty').style.display='grid';$('tableEmpty').textContent='Получаю публичный каталог официальной площадки…';try{const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});const d=await askJson('/auctions/discover?'+qs);state.catalogueRequest=String(qs);state.lots=d.lots||[];checkOfferTimes();state.coverage=d.coverage||[];state.quality=d.quality||{};state.krtReconciliation=d.krt_reconciliation||null;renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').textContent='Подтверждённых текущих лотов не найдено. Воронка источников показана выше.'}}catch(e){const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});state.lots=state.catalogueRequest===String(qs)?state.lots.map(r=>({...r,verification_state:'stale',main_selection:false,status:'Актуальность не подтверждена'})):[];if(state.selected?.current_period)state.selected.verification_state='stale';checkOfferTimes();state.coverage=[{source:$('source').value,reason:'Сбор не выполнен; сохранённые лоты не подтверждены'}];state.quality={};state.krtReconciliation={error:'Сбор не выполнен: '+String(e.message||e)};renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').style.display='grid';$('tableEmpty').textContent=String(e.message||e)}}finally{btn.disabled=false;btn.textContent='Обновить'}}
+async function discover(){if(state.finished.on)loadFinished();const btn=$('refresh');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Читаю ЭТП';$('tableEmpty').style.display='grid';$('tableEmpty').textContent='Получаю публичный каталог официальной площадки…';try{const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});const d=await askJson('/auctions/discover?'+qs);state.catalogueRequest=String(qs);state.lots=d.lots||[];checkOfferTimes(true);state.coverage=d.coverage||[];state.quality=d.quality||{};state.krtReconciliation=d.krt_reconciliation||null;renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').textContent='Подтверждённых текущих лотов не найдено. Воронка источников показана выше.'}}catch(e){const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});state.lots=state.catalogueRequest===String(qs)?state.lots.map(r=>({...r,verification_state:'stale',main_selection:false,status:'Актуальность не подтверждена'})):[];checkOfferTimes(true);state.coverage=[{source:$('source').value,reason:'Сбор не выполнен; сохранённые лоты не подтверждены'}];state.quality={};state.krtReconciliation={error:'Сбор не выполнен: '+String(e.message||e)};renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').style.display='grid';$('tableEmpty').textContent=String(e.message||e)}}finally{btn.disabled=false;btn.textContent='Обновить'}}
 async function ingest(){const l=state.selected;if(!l)return;const b=$('ingestBtn'),status=$('detailStatus');b.disabled=true;b.innerHTML='<span class="spinner"></span>Разбираю';status.textContent=l.lot_kind==='krt'?'Читаю карточку и официальные документы КРТ…':'Повторно сверяю официальную карточку…';try{const d=await askJson('/auctions/ingest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:l.source.lot_url,source_platform:l.source.platform,external_lot_id:l.source.external_lot_id,lot_kind:l.lot_kind,enrich_krt_documents:true,include_raw:false})});
  if(state.selected!==l)return;
  // Перед handoff в ГлавАПУ оставляем только земельные КН. КН здания —
