@@ -141,3 +141,29 @@ def test_successful_refresh_invalidates_open_detail(monkeypatch):
     count, price, basis, money = json.loads(subprocess.check_output(
         ["node", "-"], input=program, text=True, timeout=5))
     assert count == 1 and price is None and "не подтверждена" in basis and money == "3600000000"
+
+
+def test_offer_link_in_rendered_detail(monkeypatch):
+    from browser import chromium_or_skip
+    from playwright.sync_api import sync_playwright, expect
+    from auction_search.ui import auctions_page
+
+    monkeypatch.setattr(v, "_fetch", lambda _: (PAGE, WHEN))
+    row = _public_lot_dict(v.enrich(lot(), now=WHEN))
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(chromium_or_skip()))
+        try:
+            page = browser.new_page()
+            html = auctions_page()
+            page.route("**/*", lambda route: route.fulfill(body=html, content_type="text/html")
+                       if route.request.resource_type == "document" else route.fulfill(json={}))
+            page.goto("http://auction.test/auctions")
+            page.evaluate("row => selectLot(row)", row)
+            link = page.locator("#side a", has_text="Вердиктъ")
+            expect(link).to_have_attribute("href", v.URL)
+            expect(link).to_have_attribute("target", "_blank")
+            expect(link).to_have_attribute("rel", "noopener noreferrer")
+            page.evaluate("row => selectLot(row)", catalogue_memory.stale(row))
+            expect(link).to_have_count(0)
+        finally:
+            browser.close()
