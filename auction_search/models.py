@@ -210,6 +210,9 @@ class AuctionLot:
     provenance: dict[str, Provenance] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
+    offer_period: Optional[int] = None
+    package_note: Optional[str] = None
+
     @property
     def canonical_key(self) -> str:
         """Stable deduplication key inside DevelopAid.
@@ -228,6 +231,10 @@ class AuctionLot:
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
+        if self.offer_period:
+            value["current_period"] = value["price_schedule"][self.offer_period - 1]
+            value["next_period"] = (value["price_schedule"][self.offer_period]
+                                    if self.offer_period < len(self.price_schedule) else None)
         value["lot_kind"] = self.lot_kind.value
         value["origin"] = self.origin.value if isinstance(self.origin, LotOrigin) else str(self.origin)
         value["subject"] = lot_subject(self.lot_kind)
