@@ -67,7 +67,7 @@ def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _svg_safe(raw: bytes) -> None:
+def _svg_safe(raw: bytes, *, template: bool = False) -> None:
     # The XML parser and the editor must see the same UTF-8 document.
     try:
         document = raw.decode('utf-8-sig')
@@ -83,7 +83,12 @@ def _svg_safe(raw: bytes) -> None:
         raise ValueError('Повреждённый SVG') from exc
     ns = '{' + SVG_NS + '}'
     crops = set()
+    # Floor edits replace furniture subtrees and strip IDs from cloned templates.
+    # A shared clip must outlive any individual object, including its deletion.
+    stable_clips = set(root.findall(ns + 'defs/' + ns + 'clipPath'))
     for clip in root.iter(ns + 'clipPath'):
+        if template or clip not in stable_clips:
+            raise ValueError('Контур обрезки должен быть в корневом defs плана')
         key = clip.get('id', '')
         if (not re.fullmatch(r'crop[0-9]{1,8}', key) or key in crops or len(clip) != 1
                 or clip[0].tag != ns + 'path' or set(clip[0].attrib) != {'d'}):
@@ -404,7 +409,7 @@ def _validate_zip(raw: bytes) -> dict:
                 if not isinstance(item, dict) or not all(_text(item.get(k)) for k in ('id','title','svg','source')) or item['id'] in furniture_ids or not all(_positive(item.get(k)) for k in ('w','h')) or not all(_finite(item.get(k)) for k in ('cx','cy')):
                     raise ValueError('Неверный элемент библиотеки')
                 furniture_ids.add(item['id'])
-                _svg_safe(item['svg'].encode('utf-8'))
+                _svg_safe(item['svg'].encode('utf-8'), template=True)
             glyphs = json.loads(z.read('label-glyphs.json'))
             if not isinstance(glyphs, dict) or not glyphs:
                 raise ValueError('Нет глифов подписей')

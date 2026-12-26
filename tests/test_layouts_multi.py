@@ -66,3 +66,24 @@ def test_svg_encoding_and_processing_instructions():
     for raw in (data.encode('utf-16'), ('<?xml-stylesheet href="example.css"?>'+data).encode()):
         with pytest.raises(ValueError):
             api._svg_safe(raw)
+
+
+def test_clip_definitions_survive_object_replacement(tmp_path, monkeypatch):
+    monkeypatch.setenv('DEVELOPAID_LAYOUTS_DATA_DIR', str(tmp_path))
+    with zipfile.ZipFile(io.BytesIO(package())) as z:
+        base = z.read('apt.svg')
+        library = json.loads(z.read('furniture.json'))
+    defs = b'<defs><clipPath id="crop1"><path d="M0 0H1V1Z"/></clipPath></defs>'
+    block = b'<g id="test-furniture"><g clip-path="url(#crop1)"><rect width="1" height="1"/></g></g>'
+    svg = base.replace(b'<g id="test-furniture"/>', block)
+    safe = svg.replace(b'<g id="Floor">', defs + b'<g id="Floor">')
+    nested = svg.replace(block, block.replace(b'<g clip-path', defs + b'<g clip-path'))
+    api.activate(package(extras={'floor.svg': safe, 'apt.svg': safe}))
+    pointer = tmp_path / 'active.json'
+    active = pointer.read_bytes()
+    library[0]['svg'] = safe.decode()
+    for extra in ({'floor.svg': nested, 'apt.svg': nested},
+                  {'furniture.json': json.dumps(library).encode()}):
+        with pytest.raises(ValueError):
+            api.activate(package(extras=extra))
+        assert pointer.read_bytes() == active
