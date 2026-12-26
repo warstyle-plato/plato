@@ -490,6 +490,10 @@ _RANGE_END = re.compile(
     r"(?P<last>[1-9][0-9]{0,9})(?![\w:/]|[.,]\d|\s*[-–—]\s*:?\d)"
 )
 _PARCEL_COUNT = re.compile(r"\b([1-9][0-9]*)\s+(?:земельн\w+\s+)?участ(?:ок|ка|ков)\b", re.I)
+_EXCLUSION = re.compile(
+    r"\b(?:кроме|за исключением|исключая|исключ[её]н[аыо]?|не (?:вход\w*|включ\w*|прода[её]тся)|"
+    r"без (?:земельн\w+ )?(?:участ\w*|кн|номера))\b|\bбез\s+(?:№|:?\d)", re.I,
+)
 
 
 def _range_tail(text: str, match: re.Match) -> list[str]:
@@ -538,7 +542,7 @@ def cadastral_numbers(card: dict[str, Any]) -> list[str]:
     if len(expanded) > _MAX_RANGE or len(expanded) == len(explicit):
         return list(explicit)
     for text in fields:
-        if re.search(r"\b(?:кроме|за исключением|исключая|исключен[аыо]?|исключён)\b", text, re.I):
+        if _EXCLUSION.search(text):
             return list(explicit)
         if any(count != str(len(expanded)) for count in _PARCEL_COUNT.findall(text)):
             return list(explicit)
