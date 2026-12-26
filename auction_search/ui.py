@@ -746,7 +746,50 @@ function lotRange(min,max,fmt){
  if(min===null||min===undefined)return '—';
  return min===max?fmt(min):fmt(min)+' … '+fmt(max);
 }
-function lotPriceBasis(l){const b=l.price_basis||(l.current_price_rub!=null?'current_price_rub':l.start_price_rub!=null?'start_price_rub':'unspecified');return (l.verification_state==='stale'?'Ранее: ':'')+(b==='current_price_rub'?'текущая по источнику':b==='start_price_rub'?'начальная (текущая не подтверждена)':l.current_price_rub!=null||l.start_price_rub!=null?'вид цены не подтверждён':'не указана')}
+function expireOffer(l,now){
+ const period=l.current_period;
+ if(!period)return Infinity;
+ const until=Math.min(Date.parse(period.ends_at),Date.parse(period.provenance?.fetched_at)+300000);
+ if(l.verification_state!=='stale'&&now<until)return until;
+ Object.assign(l,{current_price_rub:null,deposit_rub:null,current_period:null,next_period:null,
+  price_schedule:[],offer_period:null,price_basis:'start_price_rub'});
+ return 0;
+}
+function checkOfferTimes(refreshed=false){
+ // The open detail belongs to the previous response. Never transfer its
+ // confirmation to another observation or reopen it over unsaved edits.
+ if(refreshed&&state.selected?.current_period&&!state.lots.includes(state.selected)){
+  state.selected.verification_state='stale';
+ }
+ clearTimeout(state.offerTimer);
+ let next=Infinity,changed=false;
+ const now=Date.now();
+ for(const l of new Set([...state.lots,state.selected].filter(Boolean))){
+  const until=expireOffer(l,now);
+  if(until===0){
+   changed=true;
+   if(l===state.selected&&$('offerBasis')){
+    $('offerBasis').textContent=lotPriceBasis(l);
+    $('offerMoney').textContent=fmtMoney(l.start_price_rub);
+   }
+  }else next=Math.min(next,until);
+ }
+ if(Number.isFinite(next))state.offerTimer=setTimeout(()=>{if(checkOfferTimes())filter()},next-now);
+ return changed;
+}
+function lotPriceBasis(l){
+ if(l.current_period&&l.verification_state!=='stale'){
+  const money=n=>Number(n).toLocaleString('ru-RU')+' ₽';
+  const formatter=moscowFormat({dateStyle:'short',timeStyle:'medium'});
+  const date=t=>formatter.format(new Date(t))+' МСК';
+  const current=l.current_period,next=l.next_period;
+  return ['Цена пакета · период №'+l.offer_period+' до '+date(current.ends_at),
+   'Задаток '+money(current.deposit_rub),'Начальная '+money(l.start_price_rub),
+   next?'При продолжении торгов с '+date(next.starts_at)+' до '+date(next.ends_at)+
+    ' — '+money(next.price_rub)+', задаток '+money(next.deposit_rub):'',
+   'Проверено '+date(current.provenance.fetched_at),l.package_note].filter(Boolean).join(' · ');
+ }
+ const b=l.price_basis||(l.current_price_rub!=null?'current_price_rub':l.start_price_rub!=null?'start_price_rub':'unspecified');return (l.verification_state==='stale'?'Ранее: ':'')+(b==='current_price_rub'?'текущая по источнику':b==='start_price_rub'?'начальная (текущая не подтверждена)':l.current_price_rub!=null||l.start_price_rub!=null?'вид цены не подтверждён':'не указана')}
 function lotRowHtml(l){
  const sc=lotScore(l);
  const parse=lotAnalysis(l);
@@ -900,7 +943,7 @@ function closeLotModal(fromHistory){const modal=$('lotModal');if(!modal||modal.c
 async function requestSheetNote(r,btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Ставлю в очередь';
  try{await askJson('/auctions/lot-notes/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:exportPayload([r.lot],'auctions'),kind:'auctions'})});await loadSheet();renderLotModalNote()}
  catch(e){btn.disabled=false;btn.textContent='Не поставлено: '+String(e.message||e)}}
-async function exportRows(rows,kind){if(!rows.length){alert('В текущей выборке нет строк для выгрузки.');return}const payload=exportPayload(rows,kind);const res=await fetch('/auctions/export.xlsx',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:payload,kind})});if(!res.ok){let why='';try{why=(await res.json()).detail||''}catch(_){}throw new Error('Не удалось подготовить Excel ('+res.status+(why?': '+why:'')+')')}const blob=await res.blob(),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=kind==='krt'?'developaid-krt.xlsx':'developaid-auctions.xlsx';a.click();URL.revokeObjectURL(a.href)}
+async function exportRows(rows,kind){if(kind!=='krt'&&checkOfferTimes())filter();if(!rows.length){alert('В текущей выборке нет строк для выгрузки.');return}const payload=exportPayload(rows,kind);const res=await fetch('/auctions/export.xlsx',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:payload,kind})});if(!res.ok){let why='';try{why=(await res.json()).detail||''}catch(_){}throw new Error('Не удалось подготовить Excel ('+res.status+(why?': '+why:'')+')')}const blob=await res.blob(),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=kind==='krt'?'developaid-krt.xlsx':'developaid-auctions.xlsx';a.click();URL.revokeObjectURL(a.href)}
 function coverageLine(r){
  // Каждый источник говорит за себя. Числа у читателей разной формы: у
  // ИнвестМосквы карточки города и подтверждённые лоты, у остальных страницы,
@@ -1178,7 +1221,7 @@ function renderLotLiveMap(l){
 function selectLot(l){
  state.selected=l;state.ingested=null;state.egrnStore=null;state.egrnGeneration=(state.egrnGeneration||0)+1;
  const sc=lotScore(l),side=$('side');
- side.innerHTML=`<h2>${esc(l.title||'Лот')}</h2><div class="sub">${esc(l.source?.source_name||l.source?.platform||'ЭТП')} · ${esc(l.source?.external_lot_id||'')}</div><div class="notice"><div class="fit ${sc.tone}"><span class="light"></span>Балл лота: ${sc.score}/100 · ${esc(sc.label)}</div><div class="source">Потенциал лота — ${sc.base}. ${sc.cut?`Снято ${sc.cut}%: `+esc(sc.cuts.map(c=>c.label+' −'+c.points+'%').join(', ')):'Снижать нечего.'}</div></div>${sc.cuts.length?`<div class="items">${sc.cuts.map(c=>`<div class="item"><b>Балл снижен на ${c.points}%</b>${esc(c.label)}</div>`).join('')}</div>`:''}<div class="kv"><div>Юр. конструкция</div><div>${esc(kindLabel(l.lot_kind))} · ${esc(ORIGIN_LABEL[l.origin||'other']||'—')}</div><div>Кадастр</div><div class="cad">${esc((l.cadastral_numbers||[]).join(', ')||'—')}</div><div>Площадь по ЭТП</div><div>${areaLine(l)}</div><div>${esc(lotPriceBasis(l))}</div><div class="money">${fmtMoney(l.current_price_rub??l.start_price_rub)}</div><div>Минимальная цена</div><div>${fmtMoney(l.min_price_rub)}</div><div>Заявка до</div><div>${esc(lotDeadline(l))}</div><div>ВРИ площадки</div><div>${esc(l.permitted_use||'—')}</div></div>${lotCaveats(l)}<div id="lotLiveMap"></div><div id="lotCadastre"></div><div id="egrnBox"></div><div class="actions"><button class="primary" id="ingestBtn"${lotAnalysis(l).available?'':' disabled'}>${lotAnalysis(l).partial?'Сверить выбранный лот':'Разобрать лот'}</button><button id="sourceBtn">Открыть ЭТП</button></div><div id="detailStatus" class="notice${lotAnalysis(l).available?'':' warn'}">${esc(lotAnalysis(l).partial?lotAnalysis(l).reason:lotAnalysis(l).available?'Документы пока только перечислены. Полный разбор запускается по выбранному лоту, чтобы не нагружать ЭТП массовыми скачиваниями.':'Разобрать этот лот нечем: '+lotAnalysis(l).reason+' Карточку можно открыть на самой площадке — кнопка «Открыть ЭТП».')}</div><div id="analysis"></div>`;
+ side.innerHTML=`<h2>${esc(l.title||'Лот')}</h2><div class="sub">${esc(l.source?.source_name||l.source?.platform||'ЭТП')} · ${esc(l.source?.external_lot_id||'')}</div><div class="notice"><div class="fit ${sc.tone}"><span class="light"></span>Балл лота: ${sc.score}/100 · ${esc(sc.label)}</div><div class="source">Потенциал лота — ${sc.base}. ${sc.cut?`Снято ${sc.cut}%: `+esc(sc.cuts.map(c=>c.label+' −'+c.points+'%').join(', ')):'Снижать нечего.'}</div></div>${sc.cuts.length?`<div class="items">${sc.cuts.map(c=>`<div class="item"><b>Балл снижен на ${c.points}%</b>${esc(c.label)}</div>`).join('')}</div>`:''}<div class="kv"><div>Юр. конструкция</div><div>${esc(kindLabel(l.lot_kind))} · ${esc(ORIGIN_LABEL[l.origin||'other']||'—')}</div><div>Кадастр</div><div class="cad">${esc((l.cadastral_numbers||[]).join(', ')||'—')}</div><div>Площадь по ЭТП</div><div>${areaLine(l)}</div><div id="offerBasis">${esc(lotPriceBasis(l))}</div><div id="offerMoney" class="money">${fmtMoney(l.current_price_rub??l.start_price_rub)}</div>${l.current_period?'<div>Источник цены</div><div><a href="https://bankrot.vertrades.ru/showTrades?id=700876722" target="_blank" rel="noopener noreferrer">Вердиктъ · график торгов</a></div>':''}<div>Минимальная цена</div><div>${fmtMoney(l.min_price_rub)}</div><div>Заявка до</div><div>${esc(lotDeadline(l))}</div><div>ВРИ площадки</div><div>${esc(l.permitted_use||'—')}</div></div>${lotCaveats(l)}<div id="lotLiveMap"></div><div id="lotCadastre"></div><div id="egrnBox"></div><div class="actions"><button class="primary" id="ingestBtn"${lotAnalysis(l).available?'':' disabled'}>${lotAnalysis(l).partial?'Сверить выбранный лот':'Разобрать лот'}</button><button id="sourceBtn">Открыть ЭТП</button></div><div id="detailStatus" class="notice${lotAnalysis(l).available?'':' warn'}">${esc(lotAnalysis(l).partial?lotAnalysis(l).reason:lotAnalysis(l).available?'Документы пока только перечислены. Полный разбор запускается по выбранному лоту, чтобы не нагружать ЭТП массовыми скачиваниями.':'Разобрать этот лот нечем: '+lotAnalysis(l).reason+' Карточку можно открыть на самой площадке — кнопка «Открыть ЭТП».')}</div><div id="analysis"></div>`;
  $('ingestBtn').onclick=ingest;
  renderEgrn();loadEgrnStore();
  $('sourceBtn').onclick=()=>window.open(l.source?.lot_url,'_blank','noopener');
@@ -1357,7 +1400,7 @@ async function askJson(url, init){
  }
  return d;
 }
-async function discover(){if(state.finished.on)loadFinished();const btn=$('refresh');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Читаю ЭТП';$('tableEmpty').style.display='grid';$('tableEmpty').textContent='Получаю публичный каталог официальной площадки…';try{const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});const d=await askJson('/auctions/discover?'+qs);state.catalogueRequest=String(qs);state.lots=d.lots||[];state.coverage=d.coverage||[];state.quality=d.quality||{};state.krtReconciliation=d.krt_reconciliation||null;renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').textContent='Подтверждённых текущих лотов не найдено. Воронка источников показана выше.'}}catch(e){const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});state.lots=state.catalogueRequest===String(qs)?state.lots.map(r=>({...r,verification_state:'stale',main_selection:false,status:'Актуальность не подтверждена'})):[];state.coverage=[{source:$('source').value,reason:'Сбор не выполнен; сохранённые лоты не подтверждены'}];state.quality={};state.krtReconciliation={error:'Сбор не выполнен: '+String(e.message||e)};renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').style.display='grid';$('tableEmpty').textContent=String(e.message||e)}}finally{btn.disabled=false;btn.textContent='Обновить'}}
+async function discover(){if(state.finished.on)loadFinished();const btn=$('refresh');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Читаю ЭТП';$('tableEmpty').style.display='grid';$('tableEmpty').textContent='Получаю публичный каталог официальной площадки…';try{const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});const d=await askJson('/auctions/discover?'+qs);state.catalogueRequest=String(qs);state.lots=d.lots||[];checkOfferTimes(true);state.coverage=d.coverage||[];state.quality=d.quality||{};state.krtReconciliation=d.krt_reconciliation||null;renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').textContent='Подтверждённых текущих лотов не найдено. Воронка источников показана выше.'}}catch(e){const qs=new URLSearchParams({source:$('source').value,include_noise:$('noise').value==='1'?'true':'false'});state.lots=state.catalogueRequest===String(qs)?state.lots.map(r=>({...r,verification_state:'stale',main_selection:false,status:'Актуальность не подтверждена'})):[];checkOfferTimes(true);state.coverage=[{source:$('source').value,reason:'Сбор не выполнен; сохранённые лоты не подтверждены'}];state.quality={};state.krtReconciliation={error:'Сбор не выполнен: '+String(e.message||e)};renderKrtReconciliation();renderCoverage();filter();loadKrtTenders();if(!state.lots.length){$('tableEmpty').style.display='grid';$('tableEmpty').textContent=String(e.message||e)}}finally{btn.disabled=false;btn.textContent='Обновить'}}
 async function ingest(){const l=state.selected;if(!l)return;const b=$('ingestBtn'),status=$('detailStatus');b.disabled=true;b.innerHTML='<span class="spinner"></span>Разбираю';status.textContent=l.lot_kind==='krt'?'Читаю карточку и официальные документы КРТ…':'Повторно сверяю официальную карточку…';try{const d=await askJson('/auctions/ingest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:l.source.lot_url,source_platform:l.source.platform,external_lot_id:l.source.external_lot_id,lot_kind:l.lot_kind,enrich_krt_documents:true,include_raw:false})});
  if(state.selected!==l)return;
  // Перед handoff в ГлавАПУ оставляем только земельные КН. КН здания —

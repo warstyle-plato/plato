@@ -28,11 +28,17 @@ def _key(row):
 
 
 def stale(row):
+    if row.get("offer_period"):
+        row = {**row, "offer_period": None, "current_period": None, "next_period": None,
+               "price_schedule": [], "current_price_rub": None, "deposit_rub": None,
+               "price_basis": "start_price_rub",
+               "provenance": {k: v for k, v in (row.get("provenance") or {}).items()
+                              if k not in ("current_price_rub", "deposit_rub")}}
     return {**row, "verification_state": "stale", "last_known_status": row.get("last_known_status") or row.get("status"),
             "status": "Актуальность не подтверждена", "main_selection": False}
 
 
-def merge(root, source, noise, fresh, checks, *, at, now=None, identity_checks=None):
+def merge(root, source, noise, fresh, checks, *, at, now=None, identity_checks=None, background=False):
     # No network access. Caller validates source before selecting this key.
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -51,8 +57,19 @@ def merge(root, source, noise, fresh, checks, *, at, now=None, identity_checks=N
             saved = {}
         old = {_key(row): row for row in saved.get("lots", []) if _key(row)}
         exclusions = saved.get("exclusions") or {}
+        # Remember terminal checks even for never-seen lots during overlapping scans.
+        latest = float(saved.get("at") or 0)
+        blocked = {k: t for k, t in (saved.get("blocked") or {}).items() if t >= now - 600}
         # An error/older response cannot turn existing stored rows into fresh ones.
-        if at < float(saved.get("at") or 0):
+        if at < latest:
+            if background and at >= now - 600:
+                for row in fresh or []:
+                    ident = _key(row)
+                    if (not ident or ident in old or ident in exclusions or _expired(row, now)
+                            or ident in blocked or _url(row) in blocked):
+                        continue
+                    old[ident] = stale({**row, "last_verified_at": row.get("last_verified_at") or at})
+                _write(path, list(old.values()), latest, exclusions, blocked)
             return [stale(row) for row in old.values() if not _expired(row, now)]
         # Record failed/empty scans too so a late earlier response cannot
         # supersede the failed newer check.
@@ -62,6 +79,10 @@ def merge(root, source, noise, fresh, checks, *, at, now=None, identity_checks=N
                for row in (fresh or []) if _key(row)}
         by_url = {lot_url_key(url): check for url, check in checks.items()}
         identity_checks = identity_checks or {}
+        for key, check in {**by_url, **identity_checks}.items():
+            if check.get("confirmed_exclusion") is True or (
+                    not noise and check.get("state") == "excluded" and check.get("selection_check") is True):
+                blocked[key] = now
         siblings = {}
         for ident, row in {**old, **new}.items():
             siblings.setdefault(_url(row), set()).add(ident)
@@ -93,17 +114,22 @@ def merge(root, source, noise, fresh, checks, *, at, now=None, identity_checks=N
                 merged[ident] = row
         # Preserve deterministic fresh-first order, age and exact source scope.
         rows = [r for r in merged.values() if r["verification_state"] == "verified"] + [r for r in merged.values() if r["verification_state"] != "verified"]
-        fd, temp = tempfile.mkstemp(dir=root, suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump({"schema": 1, "at": at, "lots": rows, "exclusions": exclusions}, handle, ensure_ascii=False)
-            os.replace(temp, path)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
+        _write(path, rows, at, exclusions, blocked)
         return rows
 
 
 def _expired(row, now):
     due = deadline_moment(row.get("application_deadline"))
     return due is not None and due.timestamp() < now
+
+
+def _write(path, rows, at, exclusions, blocked):
+    fd, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"schema": 1, "at": at, "lots": rows, "exclusions": exclusions,
+                   "blocked": blocked}, handle, ensure_ascii=False)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)

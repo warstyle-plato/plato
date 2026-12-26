@@ -1289,6 +1289,19 @@ def install(app: FastAPI) -> None:
             identity_checks.update((getattr(adapter, "last_report", {}) or {}).get("lot_identity_checks") or {})
         by_site = _remember_tender_links([_public_lot_dict(lot) for lot in lots],
                                          {"at": started, "checks": checks, "identity_checks": identity_checks, "all_sources": True})
+        # Сторож собирает именно основную подборку всех источников.
+        # Экран пометит непрочитанные при обновлении строки как stale.
+        try:
+            from . import catalogue_memory
+            points = lot_notes.points()
+            memory_checks = {**checks, **{url: {**check, "selection_check": True}
+                                        for url, check in service.last_selection_checks.items()}}
+            catalogue_memory.merge(
+                _market_dir() / "auctions", "all", False,
+                [_discover_row(lot, points) for lot in lots], memory_checks,
+                at=started, identity_checks=identity_checks, background=True)
+        except Exception:
+            logger.exception("Торги: не удалось сохранить фоновый каталог")
         _read_krt_notices(by_site)
         return by_site
 
