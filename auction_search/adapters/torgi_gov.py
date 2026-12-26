@@ -489,15 +489,13 @@ _RANGE_END = re.compile(
     r"\s*[-–—]\s*(?P<prefix>[0-9]{2}:[0-9]{2}:[0-9]{6,7}:|:)?"
     r"(?P<last>[1-9][0-9]{0,9})(?![\w:/]|[.,]\d|\s*[-–—]\s*:?\d)"
 )
-_PARCEL_COUNT = re.compile(r"\b([1-9][0-9]*)\s+(?:земельн\w+\s+)?участ(?:ка|ков)\b", re.I)
+_PARCEL_COUNT = re.compile(r"\b([1-9][0-9]*)\s+(?:земельн\w+\s+)?участ(?:ок|ка|ков)\b", re.I)
 
 
 def _range_tail(text: str, match: re.Match) -> list[str]:
     """Только явный интервал одного квартала. Границы читаем и без раскрытия."""
     end = _RANGE_END.match(text, match.end())
     if not end or re.search(r"\d\s*[-–—]\s*$", text[:match.start()]):
-        return []
-    if re.search(r"\b(?:кроме|за исключением|исключая)\b", text, re.I):
         return []
     prefix, first = match.group().rsplit(":", 1)
     if not re.fullmatch(r"[1-9][0-9]{0,9}", first):
@@ -508,12 +506,10 @@ def _range_tail(text: str, match: re.Match) -> list[str]:
     size = stop - start + 1
     if not 2 <= size <= _MAX_RANGE:
         return []
-    counts = _PARCEL_COUNT.findall(text)
-    if counts and counts != [str(size)]:
-        return []
     # «:401 – 413 м²» может называть площадь, а не конец диапазона.
-    if not end["prefix"] and (not counts or not re.match(r"\s*(?:$|[,;.)])", text[end.end():])):
-        return []
+    if not end["prefix"]:
+        if _PARCEL_COUNT.findall(text) != [str(size)] or not re.match(r"\s*(?:$|[,;.)])", text[end.end():]):
+            return []
     return [f"{prefix}:{number}" for number in range(start + 1, stop + 1)]
 
 
@@ -538,7 +534,15 @@ def cadastral_numbers(card: dict[str, Any]) -> list[str]:
             explicit[match.group()] = expanded[match.group()] = None
             if len(expanded) <= _MAX_RANGE:
                 expanded.update(dict.fromkeys(_range_tail(text, match)))
-    return list(expanded if len(expanded) <= _MAX_RANGE else explicit)
+    # Исключения и количество могут быть указаны в другом поле карточки.
+    if len(expanded) > _MAX_RANGE or len(expanded) == len(explicit):
+        return list(explicit)
+    for text in fields:
+        if re.search(r"\b(?:кроме|за исключением|исключая|исключен[аыо]?|исключён)\b", text, re.I):
+            return list(explicit)
+        if any(count != str(len(expanded)) for count in _PARCEL_COUNT.findall(text)):
+            return list(explicit)
+    return list(expanded)
 
 
 _LOT_ID_CHARS = re.compile(r"^[0-9a-zA-Z_-]{6,}$")

@@ -39,6 +39,19 @@ def test_preserve_explicit_numbers_without_guessing():
     assert cadastral_numbers({"lotName": TITLE, "lotDescription": ", ".join(extra)}) == [NUMBERS[0], *extra]
 
 
+@pytest.mark.parametrize("description", [
+    "За исключением участка :408", "12 земельных участков", "1 земельный участок",
+])
+def test_conflicting_description_blocks_expansion(description):
+    assert cadastral_numbers({"lotName": TITLE, "lotDescription": description}) == [NUMBERS[0]]
+    assert cadastral_numbers({"lotName": description + " " + PREFIX + "401–:413"}) == [NUMBERS[0]]
+
+
+def test_extra_explicit_parcel_conflicts_with_count():
+    extra = PREFIX + "420"
+    assert cadastral_numbers({"lotName": TITLE, "lotDescription": extra}) == [NUMBERS[0], extra]
+
+
 def test_refresh_and_open_gis_parcels(tmp_path, monkeypatch, offline_krt_catalogue):
     from browser import chromium_or_skip
     from fastapi.testclient import TestClient
