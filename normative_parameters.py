@@ -415,16 +415,17 @@ def parking_proof(entry):
 
 def regional(core, checks=None, at=None):
     import mo_rngp_reference as ref
-    at = at or core._mo_today().isoformat()
-    table = core._mo_dated_prices(date.fromisoformat(at))
-    pay, social = solmanovo(core, at)
+    # Дата сценария Кср не подтверждает применимость социальных нормативов.
+    price_day = at or core._mo_today().isoformat()
+    table = core._mo_dated_prices(date.fromisoformat(price_day))
+    pay, social = solmanovo(core, price_day)
     rows = [dict(id=key, label=label, actual=value, expected=None, document=basis,
                  site=MO, status=UNKNOWN, confirmed=False, detail=detail)
             for key, label, value, basis, detail in [
         ("mo26", "2.6 → 2.6, млн ₽", pay["payment_used_mln"], "1745-ПП п. 4.8",
          "Применимость требует решения владельца. Логика не менялась."),
         ("mo_kd", "Кд", pay["kd"], "1745-ПП табл. 3", "Одинцовский, нет живой сверки"),
-        ("mo_price", "Кср ₽/м²", pay["market_price_rub_per_sqm"], table["document"] or "Кср на дату не подтверждён", table["period"] or at),
+        ("mo_price", "Кср ₽/м²", pay["market_price_rub_per_sqm"], table["document"] or "Кср на дату не подтверждён", table["period"] or price_day),
         ("mo_upks", "УПКС земли / ОКС / квартала, ₽/м²",
          [pay[k] for k in ("upks_target", "upks_average_oks", "upks_p")], "ГКО", "нет свежей выгрузки"),
         ("mo_social", "ДОО / школа, мест", [social[k]["places"] for k in ("kindergarten", "school")],
@@ -440,7 +441,7 @@ def regional(core, checks=None, at=None):
     gross = pay["payment_before_compensation_rub"]
     remaining = core.mo_vri_compensation(gross, gross)["payment_used_rub"] if gross is not None else None
     rows.append(dict(id="mo_ksu", label="Остаток после предельного Ксу*, ₽",
-                     actual=remaining, expected=1 if gross is not None and at >= "2026-10-16" else None,
+                     actual=remaining, expected=1 if gross is not None and at and at >= "2026-10-16" else None,
                      document="1310-ПП пп. 5–5.2", site=MO, status=UNKNOWN, confirmed=False,
                      detail="Сценарий на всю сумму. Не установлены право, гарантия и условия соглашения."))
 
@@ -524,7 +525,11 @@ def regional(core, checks=None, at=None):
                          actual=actual, expected=expected if covered else None,
                          status=UNKNOWN, confirmed=False,
                          detail=detail))
-    rows.extend(mo48_controls(core, at, pay, social))
+    rows.extend(mo48_controls(core, price_day, pay, social))
+    if not at:
+        for row in rows:
+            if row["id"] in {"mo_price", "mo48_sol", "mo48_myt"}:
+                row["detail"] = f'Сценарий на {price_day}. {row["detail"]}'
     return rows
 
 

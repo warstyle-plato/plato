@@ -13,7 +13,7 @@
   "engine/mo_calc.py:_mo_norms": "a6091127be36ae8fb7895ef92eb0077bd618dce43e0bc59fc63db46e872da096",
   "engine/mo_calc.py:_mo_public_component_area": "03ef1beb3f910061bff3a1021013eddab7a588b109b9572a28d710a9f0aa2349",
   "engine/mo_calc.py:_mo_tep_and_inputs": "09ea85d2a12aa69ead8bfbdaa8d1daf0dbbb903f590025f788b518eb741ae584",
-  "engine/mo_calc.py:mo_calculate": "4b1f9e5c7552115be391106de91720e0ce4e664679cd6d8757abfc93666753f8",
+  "engine/mo_calc.py:mo_calculate": "bf6968682531a95215c181798392b13d04cb68878a3b488381031c0d570e7010",
   "engine/mo_calc.py:mo_social_program": "7f85514c4b6aed18492ced26788bf6f629597ee8b304e49d6d9af46466db03db",
   "engine/norms.py:PARKING_2118_PARAMS": "3159924f553256e08287b8023fad0c1938a8aa4d1df4e45f4f21ea2bf464dc45",
   "engine/norms.py:PARKING_BASIS_LEGACY_NOTE": "780e4516b485ab93a12b22659fa1d2fa66360d4bff8c9e0c0fe7b1d4253aa35f",
@@ -39,8 +39,8 @@
   "engine/page_js_calc.py:undergroundFieldNote": "0a69b3e82def7ece8150728ae53827763b532ca71a42cbca61f3ce36cd54fa37",
   "engine/page_js_calc.py:undergroundMethodQualifier": "84a7a532b8f591b4e72dea0dc1c4e9d3f3f6cf141490f09f3275f27390a113f1",
   "engine/page_js_inputs.py": "91080c5a54014ea79300963fa84767e1691ae3ea5949d77c5ccac0d0a9b5dbad",
-  "engine/page_js_mo_glavapu.py": "7591f3e9a4ed0f41db6bdf4c18598cb0abcf5c166c7dbc26cb45666ea7bec809",
-  "engine/page_js_tep.py": "0ffa22038c39f1b5ce938e2521f06fc53d8faf5029ee9da3e297f9660a4c0462",
+  "engine/page_js_mo_glavapu.py": "fb39da2dc69dde651a3e3bca401cfbffa0240d3022ccb7e945405e9fee51bb5f",
+  "engine/page_js_tep.py": "3e073c63f9ff8aca9ad65c8503ad8365c2dc82f5081f6f40e7d565c741d2be6c",
   "engine/tep_import.py:district_zone_two": "a4ca68070980df11683b39bfa0061be302326fb5e249b4e8ecedd2b190df2a9c",
   "engine/tep_import.py:moscow_social_area_per_place": "4f13060c7ac2de24b5c95d1e8ef49030dc12b3e10934e09e9d374bc22ca7c73b",
   "engine/tep_import.py:moscow_social_places": "407d12bbb747cac6d1883dd578d230212ae59d9584e0e6f8af9c987d93f357ee",
@@ -48,7 +48,7 @@
   "engine/tep_import_routes.py:analyze_cadastral_territory": "533bf2a7bae42f25f1e1fd05c66b93322d749ded28d4121451293258fe29089a",
   "engine/vri_tep.py:_build_glavapu_xlsx_from_rows": "32db6bca06d685bbdc32217c2f0072925efb02898902b9347991834afeb71e29",
   "engine/vri_tep.py:glavapu_recommended_density": "5d21c43f1a620add70fa7d894b3498ee7356e12ea8df8cf1b8e532d47bb26dab",
-  "engine/vri_tep.py:vri_tep_quick": "d084a53336bcdd13f0b8c8fc9df94a5c9a590c0470bfba9aed03493464115414",
+  "engine/vri_tep.py:vri_tep_quick": "2f52f2eb6025d26c898340116d5e98a6902609a9fd1a21681aeef7ca84c14b57",
   "engine/xlsx_book_v4_sheets.py:_v4_finance_hints": "109ddf07c01e50dd0865ca2f31b870025521b9b5db6deae81c11c9b1d8b80d5e",
   "engine/xlsx_book_v4_social.py:_v4_apply_landscaping_base": "9b510cacd98c7171ddcdf62216fae053b2af8168271c0863a515eac0b8bf5eb8",
   "engine/xlsx_book_v4_social.py:_v4_landscaping_rows_xml": "0782e7dd9442201f80d61a605900fe2ad0ee63190eb4628929e09741b3261173",
@@ -3050,7 +3050,7 @@
    "mo_social_program:477"
   ],
   "clinic_gba_sqm_per_visit": [
-   "_mo_tep_and_inputs:1252",
+   "_mo_tep_and_inputs:1288",
    "mo_social_program:542"
   ],
   "clinic_site_ha": [
@@ -3060,7 +3060,7 @@
    "mo_social_program:463"
   ],
   "club_sqm_per_1000": [
-   "mo_calculate:1831",
+   "mo_calculate:1896",
    "mo_social_program:481"
   ],
   "fire_cars_per_1000": [
@@ -3070,7 +3070,7 @@
    "mo_social_program:586"
   ],
   "gns_commercial_factor": [
-   "_mo_tep_and_inputs:1188"
+   "_mo_tep_and_inputs:1224"
   ],
   "green_public_sqm_per_person": [
    "mo_social_program:558",
@@ -3086,7 +3086,7 @@
    "mo_social_program:518"
   ],
   "kindergarten_gba_sqm_per_place": [
-   "_mo_tep_and_inputs:1250",
+   "_mo_tep_and_inputs:1286",
    "mo_social_program:530"
   ],
   "kindergarten_places_per_1000": [
@@ -3139,7 +3139,7 @@
    "mo_social_program:472"
   ],
   "school_gba_sqm_per_place": [
-   "_mo_tep_and_inputs:1251",
+   "_mo_tep_and_inputs:1287",
    "mo_social_program:536"
   ],
   "school_places_per_1000": [
@@ -3683,91 +3683,97 @@
   ],
   [
    "engine/mo_calc.py:_mo_tep_and_inputs",
-   1201,
+   1237,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:_mo_tep_and_inputs",
-   1204,
+   1240,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:_mo_tep_and_inputs",
-   1258,
+   1294,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1873,
-   "index",
-   0
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1886,
-   "index",
-   0
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1970,
-   "index",
-   0
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1981,
-   "precision-review",
-   6
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   1992,
-   "precision-review",
-   6
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2010,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2011,
+   1824,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   2013,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2014,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2015,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2021,
+   1938,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   2023,
+   1958,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2022,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2035,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2046,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2064,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2065,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2067,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2068,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2069,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2075,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2077,
    "precision-review",
    2
   ],
@@ -4163,49 +4169,49 @@
   ],
   [
    "engine/vri_tep.py:glavapu_recommended_density",
-   190,
+   192,
    "index",
    0
   ],
   [
    "engine/vri_tep.py:glavapu_recommended_density",
-   190,
+   192,
    "index",
    0
   ],
   [
    "engine/vri_tep.py:glavapu_recommended_density",
-   191,
+   193,
    "index",
    0
   ],
   [
    "engine/vri_tep.py:glavapu_recommended_density",
-   191,
+   193,
    "index",
    1
   ],
   [
    "engine/vri_tep.py:glavapu_recommended_density",
-   194,
+   196,
    "precision-review",
    1
   ],
   [
    "engine/vri_tep.py:glavapu_recommended_density",
-   195,
+   197,
    "index",
    1
   ],
   [
    "engine/vri_tep.py:vri_tep_quick",
-   293,
+   299,
    "precision-review",
    3
   ],
   [
    "engine/vri_tep.py:vri_tep_quick",
-   293,
+   299,
    "precision-review",
    6
   ],
