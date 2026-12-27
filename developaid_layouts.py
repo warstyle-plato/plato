@@ -49,7 +49,7 @@ PRIVATE = {
                                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
 }
 SVG_NS = 'http://www.w3.org/2000/svg'
-SVG_ELEMENTS = {'svg', 'g', 'path', 'line', 'polyline', 'rect', 'text', 'polygon', 'circle'}
+SVG_ELEMENTS = {'defs', 'clipPath', 'svg', 'g', 'path', 'line', 'polyline', 'rect', 'text', 'polygon', 'circle'}
 SVG_ATTRIBUTES = {'d', 'style', 'x1', 'y1', 'x2', 'y2', 'fill', 'transform', 'id', 'y', 'points',
                   'width', 'height', 'x', 'rx', 'font-size', 'stroke-width', 'stroke', 'data-area',
                   'stroke-linejoin', 'stroke-linecap', 'cx', 'cy', 'r', 'viewBox', 'font-family',
@@ -67,18 +67,46 @@ def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _svg_safe(raw: bytes) -> None:
+def _svg_safe(raw: bytes, *, template: bool = False) -> None:
+    # The XML parser and the editor must see the same UTF-8 document.
+    try:
+        document = raw.decode('utf-8-sig')
+    except UnicodeDecodeError as exc:
+        raise ValueError('SVG должен быть в UTF-8') from exc
+    if '\x00' in document or re.search(r'<\?(?!xml(?:\s|\?>))', document, re.I):
+        raise ValueError('Недопустимая инструкция XML')
     if re.search(rb'<!\s*(?:DOCTYPE|ENTITY)', raw, re.I):
         raise ValueError('Недопустимое XML-объявление')
     try:
-        root = ET.fromstring(raw)
+        root = ET.fromstring(document)
     except ET.ParseError as exc:
         raise ValueError('Повреждённый SVG') from exc
+    ns = '{' + SVG_NS + '}'
+    crops = set()
+    # Floor edits replace furniture subtrees and strip IDs from cloned templates.
+    # A shared clip must outlive any individual object, including its deletion.
+    stable_clips = set(root.findall(ns + 'defs/' + ns + 'clipPath'))
+    for clip in root.iter(ns + 'clipPath'):
+        if template or clip not in stable_clips:
+            raise ValueError('Контур обрезки должен быть в корневом defs плана')
+        key = clip.get('id', '')
+        if (not re.fullmatch(r'crop[0-9]{1,8}', key) or key in crops or len(clip) != 1
+                or clip[0].tag != ns + 'path' or set(clip[0].attrib) != {'d'}):
+            raise ValueError('Неверный контур обрезки')
+        crops.add(key)
     for element in root.iter():
+        if element.get('id') in crops and element.tag != ns + 'clipPath':
+            raise ValueError('Неоднозначный идентификатор обрезки')
         prefix = '{' + SVG_NS + '}'
         if not isinstance(element.tag, str) or not element.tag.startswith(prefix) or element.tag[len(prefix):] not in SVG_ELEMENTS:
             raise ValueError('Недопустимый элемент SVG')
         for name, value in element.attrib.items():
+            if name == 'clip-path' and element.tag == ns + 'g':
+                match = re.fullmatch(r'url\(#(crop[0-9]{1,8})\)', value)
+                if match and match[1] in crops:
+                    continue
+            if name in {'fill', 'stroke', 'font-family'} and ('\\' in value or '/*' in value):
+                raise ValueError('Недопустимое значение SVG')
             if name not in SVG_ATTRIBUTES or re.search(r'url\s*\(|javascript\s*:|data\s*:|@import', value, re.I):
                 raise ValueError('Недопустимый атрибут SVG')
             if name == 'style':
@@ -338,8 +366,21 @@ def _validate_zip(raw: bytes) -> dict:
                 raise ValueError('Неверный список корпусов')
             refs = set(REQUIRED)
             apt_ids = set()
+            multi = 'floorBuildings' in catalog
+            if multi:
+                mapping = catalog['floorBuildings']
+                buildings = catalog['buildings']
+                if (not isinstance(mapping, dict) or set(mapping) != set(catalog['floors'])
+                        or any(type(b) is not int or not 1 <= b <= 999 for b in buildings)
+                        or len(set(buildings)) != len(buildings)
+                        or any(type(b) is not int for b in mapping.values())
+                        or set(mapping.values()) != set(buildings)):
+                    raise ValueError('Неверное соответствие корпусов и этажей')
             for floor, apartments in catalog['floors'].items():
-                if not isinstance(floor,str) or not re.fullmatch(r'[0-9]{1,3}',floor):
+                if multi:
+                    if not re.fullmatch(str(mapping[floor]) + r'-[0-9]{2,3}', floor):
+                        raise ValueError('Этаж не соответствует корпусу')
+                elif not isinstance(floor,str) or not re.fullmatch(r'[0-9]{1,3}',floor):
                     raise ValueError('Неверный номер этажа')
                 floor_file = catalog['floorFiles'][floor]
                 if not isinstance(floor_file, str) or not floor_file.endswith('.svg'):
@@ -368,7 +409,7 @@ def _validate_zip(raw: bytes) -> dict:
                 if not isinstance(item, dict) or not all(_text(item.get(k)) for k in ('id','title','svg','source')) or item['id'] in furniture_ids or not all(_positive(item.get(k)) for k in ('w','h')) or not all(_finite(item.get(k)) for k in ('cx','cy')):
                     raise ValueError('Неверный элемент библиотеки')
                 furniture_ids.add(item['id'])
-                _svg_safe(item['svg'].encode('utf-8'))
+                _svg_safe(item['svg'].encode('utf-8'), template=True)
             glyphs = json.loads(z.read('label-glyphs.json'))
             if not isinstance(glyphs, dict) or not glyphs:
                 raise ValueError('Нет глифов подписей')
@@ -391,7 +432,7 @@ class DatasetChanged(Exception):
     pass
 
 
-def _palette_context(expected: str | None = None) -> tuple[Path, dict]:
+def _palette_context(expected: str | None = None, building: str | None = None) -> tuple[Path, dict]:
     path, active = _active()
     if expected is not None and expected != active['sha256']:
         raise DatasetChanged()
@@ -399,7 +440,15 @@ def _palette_context(expected: str | None = None) -> tuple[Path, dict]:
         raw = z.read('catalog.json')
     if not hmac.compare_digest(sha(raw), active['files']['catalog.json']):
         raise ValueError('Каталог повреждён')
-    return storage_dir() / ('palette-' + active['sha256'] + '.json'), json.loads(raw)
+    catalog = json.loads(raw)
+    suffix = ''
+    if 'floorBuildings' in catalog:
+        if building not in {str(b) for b in catalog['buildings']}:
+            raise ValueError('Не указан корпус')
+        suffix = '-' + building
+        catalog['floors'] = {k: v for k, v in catalog['floors'].items()
+                             if str(catalog['floorBuildings'][k]) == building}
+    return storage_dir() / ('palette-' + active['sha256'] + suffix + '.json'), catalog
 
 
 def _check_palette(palette: dict, catalog: dict) -> dict:
@@ -777,7 +826,7 @@ def install(app: FastAPI, core) -> None:
         if denied:
             return denied
         try:
-            path, catalog = _palette_context(request.query_params.get('dataset'))
+            path, catalog = _palette_context(request.query_params.get('dataset'), request.query_params.get('building'))
             palette, revision = _read_palette(path, catalog)
         except DatasetChanged:
             return _letter(409, 'Пакет планировок изменён. Обновите страницу.')
@@ -799,7 +848,7 @@ def install(app: FastAPI, core) -> None:
             if not isinstance(payload, dict) or 'palette' not in payload or set(payload) - {'palette','revision'}:
                 return _letter(400, 'Неверный формат палитры')
             with _storage_lock():
-                path, catalog = _palette_context(request.query_params.get('dataset'))
+                path, catalog = _palette_context(request.query_params.get('dataset'), request.query_params.get('building'))
                 palette = _check_palette(payload['palette'], catalog)
                 _, old_revision = _read_palette(path, catalog)
                 supplied_revision = payload.get('revision')
