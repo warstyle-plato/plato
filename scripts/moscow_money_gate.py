@@ -138,6 +138,54 @@ def kd_scope_review(doc, rule, as_of):
     )
 
 
+def ksr_379_evidence(doc, rule, as_of):
+    """Техническая проверка публикации. Не подтверждает отсутствие поправок."""
+    if not date(2027, 1, 1) <= as_of <= date(2027, 6, 30):
+        return False
+    table = doc.get("district_table", {})
+    proof = doc.get("verification", {}).get("municipal_price_review", {})
+    try:
+        digest = hashlib.sha256((ROOT / "data/mo_market_price_379r.csv").read_bytes()).hexdigest()
+        pdf = hashlib.sha256((ROOT / "docs/normative/mo_379r.pdf").read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return (doc.get("id") == "mo-379r-market-price"
+            and doc.get("scope") == "Московская область"
+            and doc.get("adopted_at") == "2026-10-27"
+            and doc.get("published_at") == proof.get("published") == "2026-10-29"
+            and doc.get("effective_from") == proof.get("since") == "2027-01-01"
+            and table.get("through") == proof.get("through") == "2027-06-30"
+            and table.get("id") == proof.get("id") == rule.get("id") == "mo.ksr"
+            and rule.get("kind") == "норма" and rule.get("unit") == "₽/м²"
+            and rule.get("clause") == "приложение по округу"
+            and "test_379r_evidence" in rule.get("checks","").split()
+            and "data/mo_market_price_379r.csv" in rule.get("consumers","").split()
+            and proof.get("checked") == "2026-12-28"
+            and proof.get("clause") == "пп. 1, 2, 4 и приложение, с. 3–4"
+            and proof.get("rows_verified") == 56 and proof.get("runtime_rows_verified_including_region") == 57
+            and proof.get("region_average") == 205147
+            and doc.get("source_url") == proof.get("primary_alternative") == "https://mosreg.ru/download/document/1375299"
+            and pdf == proof.get("archive_sha256") == "c5980263cc786d7323f34f8b4c0d4ab1188c886a5eb85d7e632079ff2b4c07d8"
+            and digest == proof.get("table_sha256") == table.get("sha256")
+            == "2b425bfe6cb310bb6543c35b36a27951ceddd1093913cef4bb1b112c8e6e71b0"
+            and district_edition("mo.ksr", as_of, digest) == doc["id"])
+
+
+def ksr_blocker(acts, rule, as_of):
+    if as_of < date(2027, 1, 1):
+        if not ksr_scope_review(acts.get(rule["act"], {}), rule, as_of):
+            return "не подтверждена датированная таблица 114-Р"
+    elif as_of <= date(2027, 6, 30):
+        if not ksr_379_evidence(acts.get("mo-379r-market-price", {}), rule, as_of):
+            return "не пройдена сверка приложения, PDF или срока 379-Р"
+        # Снять только отдельной проверкой закреплённого документа о действующей
+        # редакции. Одной смены статуса реестра или успешного HTTP недостаточно.
+        return "379-Р: таблица сверена, последующие акты на дату применения не подтверждены"
+    else:
+        return "Кср на дату не подтверждён"
+    return None
+
+
 def ksr_scope_review(doc, rule, as_of):
     """Только Кср 114-Р и точная таблица; совпадение с runtime по дате и SHA."""
     if (rule.get("id"), rule.get("act"), rule.get("kind"), rule.get("unit"),
@@ -174,7 +222,8 @@ def ksr_scope_review(doc, rule, as_of):
 
 
 def mo_acceptance(acts, rows, as_of=None):
-    as_of = as_of or date.today()
+    from datetime import datetime, timedelta, timezone
+    as_of = as_of or datetime.now(timezone(timedelta(hours=3))).date()
     by_id = {r["id"]:r for r in rows}
     for key in sorted(MO_SCOPE):
         rule = by_id.get(key)
@@ -184,8 +233,9 @@ def mo_acceptance(acts, rows, as_of=None):
             if not kd_scope_review(acts.get(rule["act"], {}), rule, as_of):
                 yield key + " — не подтверждена датированная таблица 3"
         elif key == "mo.ksr":
-            if not ksr_scope_review(acts.get(rule["act"], {}), rule, as_of):
-                yield key + " — не подтверждена датированная таблица 114-Р"
+            issue = ksr_blocker(acts, rule, as_of)
+            if issue:
+                yield key + " — " + issue
         elif acts.get(rule["act"], {}).get("status") != "verified":
             yield key + " — не подтверждена редакция"
         elif rule["kind"] in {"ввод", "решение владельца"}:

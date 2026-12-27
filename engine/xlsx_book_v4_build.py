@@ -1282,8 +1282,16 @@ def _build_project_workbook(
         text=f"собрано {date.today().isoformat()} · расчёт {calculation_id}")
     # Нормативные основания — строками ниже проектных источников: книга
     # владельца отвечает «чем посчитано», а нормативы это половина ответа.
+    price_basis = ((inputs.get("_mo_calc") or {}).get("vri") or inputs.get("_mo_price_basis") or {})
+    price_version = price_basis.get("table_versions") or {}
+    if project_region(x) == "mo" and price_basis:
+        label = "Сценарий" if price_version.get("scenario_date") else "Дата заявления"
+        source_label = price_basis.get("market_price_document") or price_basis.get("market_price_source") or "нет документа"
+        sources_xml, _ = _v4_set_cell(sources_xml, "G7", text=(
+            f"1745-ПП, таблица 3 · Кд. Кср {price_basis.get('market_price_rub_per_sqm') or '—'} ₽/м². "
+            f"{label} {price_version.get('as_of') or '—'}. {source_label}. Применимость не подтверждена."))
     sources_xml = _v4_normative_sources_rows(
-        sources_xml, project_region(x), missing)
+        sources_xml, project_region(x), missing, ksr=price_version.get("ksr") if price_basis.get("market_price_rub_per_sqm") else None)
 
     # Parity-блок ПРОВЕРОК: контрольные числа движка — значениями в C, допуск
     # в E; формулы книги в B посчитает Excel, и вердикт листа скажет FAIL,

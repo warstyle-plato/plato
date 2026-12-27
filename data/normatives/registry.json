@@ -2880,6 +2880,62 @@
     }
   },
   {
+    "verification": {
+      "municipal_price_review": {
+        "id": "mo.ksr",
+        "since": "2027-01-01",
+        "through": "2027-06-30",
+        "published": "2026-10-29",
+        "checked": "2026-12-28",
+        "rows_verified": 56,
+        "runtime_rows_verified_including_region": 57,
+        "region_average": 205147,
+        "archive_sha256": "c5980263cc786d7323f34f8b4c0d4ab1188c886a5eb85d7e632079ff2b4c07d8",
+        "table_sha256": "2b425bfe6cb310bb6543c35b36a27951ceddd1093913cef4bb1b112c8e6e71b0",
+        "primary_alternative": "https://mosreg.ru/download/document/1375299",
+        "clause": "пп. 1, 2, 4 и приложение, с. 3–4",
+        "subsequent_review": {
+          "status": "incomplete",
+          "checked": "2026-12-28",
+          "evidence": "docs/normative/mo-379r-followup.md"
+        }
+      }
+    },
+    "id": "mo-379r-market-price",
+    "level": "mo",
+    "impact": "money",
+    "cited_as": ["379-Р"],
+    "district_table": {
+      "id": "mo.ksr",
+      "sha256": "2b425bfe6cb310bb6543c35b36a27951ceddd1093913cef4bb1b112c8e6e71b0",
+      "through": "2027-06-30"
+    },
+    "scope": "Московская область",
+    "title": "Распоряжение Комитета по ценам и тарифам Московской области от 27.10.2026 № 379-Р",
+    "short_name": "379-Р — рыночная стоимость 1 м² жилья МО",
+    "adopted_at": "2026-10-27",
+    "published_at": "2026-10-29",
+    "effective_from": "2027-01-01",
+    "current_as_of": "2026-12-27",
+    "latest_amendment": "Пункты 1, 2, 4 и приложение, с. 3–4. До выпуска проверить последующие акты.",
+    "status": "review_required",
+    "source_url": "https://mosreg.ru/download/document/1375299",
+    "source_label": "КЦТ МО, docs/normative/mo_379r.pdf",
+    "watch_terms": [
+      "379-Р",
+      "средняя рыночная стоимость 1 квадратного метра"
+    ],
+    "affects": [
+      "Кср МО"
+    ],
+    "engine_usage": [
+      {
+        "module": "data/mo_market_price_379r.csv",
+        "usage": "Кср по округу на I и II кварталы 2027"
+      }
+    ]
+  },
+  {
     "id": "mo-114r-market-price",
     "district_table": {"id": "mo.ksr", "sha256": "49dcd09f29d167b6e6e0f1f6510bab40ee5520801c425038d5540b9d02c2e6cd", "through": "2026-12-31"},
     "scope": "Московская область",

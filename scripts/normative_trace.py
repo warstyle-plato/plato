@@ -167,6 +167,7 @@ def write_report(root, files, rows, report, details):
 
 TABLES = {
     "data/mo_vri_kd.csv": ("mo.kd", "municipality", ["kd"]),
+    "data/mo_market_price_379r.csv": ("mo.ksr", "municipality", ["price_rub_per_sqm"]),
     "data/mo_market_price.csv": ("mo.ksr", "municipality", ["price_rub_per_sqm"]),
     "data/moscow_parking_k2.csv": ("msk.attached", "district", ["k2_inside_ttk", "k2_outside_ttk", "k2"]),
     "data/upks_oks_quarters.csv.gz": ("mo.upks", "quarter", ["mkd", "parking", "commercial"]),
@@ -215,6 +216,11 @@ def table_report(root, report, known, acts):
             cell.update(consumers=row["consumers"], unit=row["unit"], scope=row["mode"],
                         clause=row["clause"], source=act["source_url"], since=row["since"],
                         checked=row["checked"])
+            if cell["file"] == "data/mo_market_price_379r.csv":
+                edition = acts["mo-379r-market-price"]
+                cell.update(id=cell["id"] + "/379-Р", source=edition["source_url"],
+                            since=edition["effective_from"], through=edition["district_table"]["through"],
+                            checked=edition["verification"]["municipal_price_review"]["checked"])
             if cell["group"] == "mo.upks":
                 cell.update(since="2024-01-01", reference="ГКО ОКС 01/2023, первичная таблица не подтверждена",
                             source=None)

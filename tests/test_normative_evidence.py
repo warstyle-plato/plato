@@ -70,7 +70,7 @@ def test_real_sites_separate_scenario_from_certification():
     assert payment["upks_p_basis"].startswith("округ")
     assert payment["delta_rub"] == 264160463.52
     assert social["population"] == 7839 and social["school"]["places"] == 875
-    assert all(r["expected"] is None for r in audit.regional(core, {}, "2027-01-01")
+    assert all(r["expected"] is None for r in audit.regional(core, {}, "2027-07-01")
                if r["id"].startswith("mo48_"))
 
 

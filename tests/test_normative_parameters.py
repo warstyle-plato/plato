@@ -337,7 +337,7 @@ def test_mo_observation_needs_amending_text_and_live_output(monkeypatch):
     monkeypatch.setattr(params, "snapshot", snapshot)
     pay, social = params.solmanovo(core)
     social["school"]["required_places"] += 1
-    monkeypatch.setattr(params, "solmanovo", lambda _: (pay, social))
+    monkeypatch.setattr(params, "solmanovo", lambda _, at: (pay, social))
     first, queue = params.run(core, {}, NOW, checks=proof)
     assert queue[0]["id"] == "parameter-mo_school"
     assert params.MO in queue[0]["message"]

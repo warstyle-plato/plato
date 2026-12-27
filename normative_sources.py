@@ -48,8 +48,13 @@ def moscow_rule(key, field, at):
 @lru_cache(maxsize=1)
 def _district_versions():
     acts = json.loads(registry_path(Path(__file__).resolve().parent).read_text(encoding="utf-8"))
-    return tuple(dict(a["district_table"], start=a["effective_from"], act=a["id"])
+    return tuple(dict(a["district_table"], start=a["effective_from"], act=a["id"], status=a.get("status"))
                  for a in acts if "district_table" in a)
+
+
+def district_metadata(act):
+    row, = [r for r in _district_versions() if r["act"] == act]
+    return {"through": row["through"], "status": row["status"]}
 
 
 def district_edition(key, at, sha):

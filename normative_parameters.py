@@ -54,7 +54,7 @@ def grodno(core, at, *, replay=False):
     return core.parse_glavapu_xlsx(book["file"], book["filename"])["normalized"]
 
 
-def solmanovo(core):
+def solmanovo(core, at="2026-12-20"):
     district = "Одинцовский городской округ"
     upks = core._mo_district_upks(district)
     payment = core.mo_vri_payment(
@@ -62,7 +62,7 @@ def solmanovo(core):
         apartments_sqm=65361, upks_target=upks["upks_land_residential"],
         upks_average_oks=upks["upks_oks_mkd"],
         upks_quarter_oks=core._mo_quarter_upks_table().get("50:20:0070312", (None,))[0],
-        market_price_rub_per_sqm=core._mo_market_price_for(district)[0],
+        market_price_rub_per_sqm=core._mo_market_price_for(district, snapshot=core._mo_dated_prices(date.fromisoformat(at)))[0],
         kd=core._mo_vri_kd_for(district)[0])
     return payment, core.mo_social_program(65361)
 
@@ -323,7 +323,7 @@ def mo48_review(at, *, gross, requested, evidence, approved_cost, guaranteed,
     return max(Decimal("1"), fee - amount)
 
 
-def mytishchi(core):
+def mytishchi(core, at="2026-12-20"):
     district = "Городской округ Мытищи"
     upks = core._mo_district_upks(district)
     parcel = dict(cadastral_number="50:12:0100131:497", area_sqm=73156,
@@ -333,27 +333,31 @@ def mytishchi(core):
         [parcel], apartments_sqm=area, upks_target=upks["upks_land_residential"],
         upks_average_oks=upks["upks_oks_mkd"],
         upks_quarter_oks=core._mo_quarter_upks_table().get("50:12:0100131", (None,))[0],
-        market_price_rub_per_sqm=core._mo_market_price_for(district)[0],
+        market_price_rub_per_sqm=core._mo_market_price_for(district, snapshot=core._mo_dated_prices(date.fromisoformat(at)))[0],
         kd=core._mo_vri_kd_for(district)[0])
     return pay, core.mo_social_program(area)
 
 
 def mo48_controls(core, at, pay, social):
     from decimal import Decimal
-    second, other = mytishchi(core)
+    second, other = mytishchi(core, at)
+    # Independent readings of appendix rows 35 and 33. Never extrapolate 114-Р.
+    prices = ((223135, 238052) if "2026-07-01" <= at <= "2026-12-31" else
+              (232573, 254672) if "2027-01-01" <= at <= "2027-06-30" else (None, None))
+    source = core._mo_dated_prices(date.fromisoformat(at))["document"] or "Кср на дату не подтверждён"
     for key, cad, fee, program, price, district, quarter, area, note in [
-            ("sol", MO, pay, social, 223135, "116541.94", "98419.80", 65361,
+            ("sol", MO, pay, social, prices[0], "116541.94", "98419.80", 65361,
              "2.6 → 2.6 по решению владельца. Нужны ПЗЗ и основание изменения."),
-            ("myt", "50:12:0100131:497", second, other, 238052, "114047.68", "114047.68", 219468,
+            ("myt", "50:12:0100131:497", second, other, prices[1], "114047.68", "114047.68", 219468,
              "ЛПХ. ООПТ 100%. Сценарий игнорирует запрет строительства. Р окружной вместо квартального.")]:
         # Контрольные входы зафиксированы 20.12.2026 отдельно от таблиц движка.
-        valid = at and "2026-07-01" <= at <= "2026-12-31"
+        valid = price is not None
         expected = Decimal(price * area) * Decimal(".1") * Decimal(quarter) / (
-            Decimal(district) * Decimal("1.00001"))
+            Decimal(district) * Decimal("1.00001")) if valid else None
         yield dict(id="mo48_" + key, site=cad, label="П. 4.8, до вычета, ₽",
                    actual=fee["payment_before_compensation_rub"],
                    expected=float(round(expected, 2)) if valid else None,
-                   document="1745-ПП п. 4.8, табл. 3, 114-Р III–IV кв. 2026",
+                   document="1745-ПП п. 4.8, табл. 3, " + source,
                    detail=f'{note} Кд {fee["kd"]}, Кср {fee["market_price_rub_per_sqm"]}, '
                           f'квартиры {program["apartments_sqm"]} м² по допущению. ГКО не подтверждена.',
                    status=UNKNOWN, confirmed=False)
@@ -411,14 +415,16 @@ def parking_proof(entry):
 
 def regional(core, checks=None, at=None):
     import mo_rngp_reference as ref
-    pay, social = solmanovo(core)
+    at = at or core._mo_today().isoformat()
+    table = core._mo_dated_prices(date.fromisoformat(at))
+    pay, social = solmanovo(core, at)
     rows = [dict(id=key, label=label, actual=value, expected=None, document=basis,
                  site=MO, status=UNKNOWN, confirmed=False, detail=detail)
             for key, label, value, basis, detail in [
         ("mo26", "2.6 → 2.6, млн ₽", pay["payment_used_mln"], "1745-ПП п. 4.8",
          "Применимость требует решения владельца. Логика не менялась."),
         ("mo_kd", "Кд", pay["kd"], "1745-ПП табл. 3", "Одинцовский, нет живой сверки"),
-        ("mo_price", "Кср ₽/м²", pay["market_price_rub_per_sqm"], "114-Р", "III–IV кв. 2026"),
+        ("mo_price", "Кср ₽/м²", pay["market_price_rub_per_sqm"], table["document"] or "Кср на дату не подтверждён", table["period"] or at),
         ("mo_upks", "УПКС земли / ОКС / квартала, ₽/м²",
          [pay[k] for k in ("upks_target", "upks_average_oks", "upks_p")], "ГКО", "нет свежей выгрузки"),
         ("mo_social", "ДОО / школа, мест", [social[k]["places"] for k in ("kindergarten", "school")],
@@ -432,9 +438,9 @@ def regional(core, checks=None, at=None):
                      actual=request.density_sqm_per_ha, expected=None, status=UNKNOWN, confirmed=False,
                      document="Проектное допущение", site=MO, detail="Проверить площадь квартир по ПЗЗ или ППТ и ПМТ"))
     gross = pay["payment_before_compensation_rub"]
-    remaining = core.mo_vri_compensation(gross, gross)["payment_used_rub"]
+    remaining = core.mo_vri_compensation(gross, gross)["payment_used_rub"] if gross is not None else None
     rows.append(dict(id="mo_ksu", label="Остаток после предельного Ксу*, ₽",
-                     actual=remaining, expected=1 if at and at >= "2026-10-16" else None,
+                     actual=remaining, expected=1 if gross is not None and at >= "2026-10-16" else None,
                      document="1310-ПП пп. 5–5.2", site=MO, status=UNKNOWN, confirmed=False,
                      detail="Сценарий на всю сумму. Не установлены право, гарантия и условия соглашения."))
 
@@ -544,7 +550,10 @@ def run(core, previous, now, entries=(), checks=None):
         if checks.get(e["id"], {}).get("result") != "ok"]
     report["without_numeric_probe"] = [e["id"] for e in entries
         if not e.get("price_k1") and e.get("impact") in ("money", "tep")]
-    for name, probe in [("Москва", lambda: compare(core, data, now[:10], checks)), ("МО", lambda: regional(core, checks, now[:10])),
+    from datetime import timezone
+    moment = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    mo_day = moment.astimezone(timezone(timedelta(hours=3))).date().isoformat() if moment.tzinfo else now[:10]
+    for name, probe in [("Москва", lambda: compare(core, data, now[:10], checks)), ("МО", lambda: regional(core, checks, mo_day)),
                         ("Москва, договор", lambda: moscow_contract(core, now[:10]))]:
         try:
             rows.extend(probe())

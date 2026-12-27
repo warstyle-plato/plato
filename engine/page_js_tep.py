@@ -2303,12 +2303,13 @@ async function applyNormativeTep(densityOverride,keepRows){
   const projectNumbers=(analysis.recognized||analysis.requested||[]).filter(Boolean).join(', ');
   const body={
    query:stored.query||projectNumbers||'',
+   application_date:stored.vri?.table_versions?.scenario_date?null:(stored.vri?.table_versions?.as_of||null),
    scenario_contract:2,
    limit:30,
    site_area_ha:area,
    density_sqm_per_ha:density,
    district:district,
-   market_price_rub_per_sqm:0,
+   market_price_rub_per_sqm:stored.vri?.market_price_source==='Ручной сценарий'?stored.vri.market_price_rub_per_sqm:0,
    vri_kd:0,
    vri_compensation_rub:Math.max(0,Number(inputs.mo_vri_compensation_mln||0))*1e6,
    average_flat_sqm:Number((document.getElementById('moFlat')||{}).value||0)||AVERAGE_FLAT.mo.sqm

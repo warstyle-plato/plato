@@ -155,7 +155,7 @@ def reference_freshness(today: date | None = None) -> list[dict[str, Any]]:
     сравнивает объявленный срок с календарём, а обновление всё равно делает
     человек, который принесёт документ.
     """
-    now = today or date.today()
+    now = today or _mo_today()
     quarter = _quarter_of(now)
     rows: list[dict[str, Any]] = []
 
@@ -167,16 +167,14 @@ def reference_freshness(today: date | None = None) -> list[dict[str, Any]]:
 
     # Рыночные цены Подмосковья — распоряжение Комитета по ценам и тарифам,
     # выходит на полугодие или квартал; период записан в самом справочнике.
-    market = _mo_market_price_table()
-    period = str(market.get("period") or "")
-    year_match = re.search(r"(20\d\d)", period)
-    market_year = int(year_match.group(1)) if year_match else now.year
-    market_stale = market_year < now.year or (
-        market_year == now.year and "IV" in period and now.month == 12)
+    market = _mo_dated_prices(now)
+    until = market.get("through")
+    review = market.get("status") != "verified"
     row("mo_market_price", "Рыночные цены Подмосковья (расчёт платы за ВРИ)",
-        period or "не указан", f"{market_year} год", str(market.get("document") or ""),
-        market_stale,
-        "Распоряжение Комитета по ценам и тарифам МО — обновляется на новый период")
+        market["period"] or "Кср на дату не подтверждён", until or "—", market["document"],
+        review or not until or (date.fromisoformat(until) - now).days <= 30,
+        "Проверить последующие акты КЦТ до применения" if review else "Проверить следующий период КЦТ")
+    rows[-1].update(edition=market["edition"], review_required=review)
 
     # УПКС Подмосковья — государственная кадастровая оценка, раз в четыре года.
     for kind, label in (("land", "УПКС земли"), ("oks", "УПКС ОКС")):
@@ -247,14 +245,16 @@ def stale_references(today: date | None = None) -> list[dict[str, Any]]:
 
 @app.get("/reference/freshness")
 def reference_freshness_endpoint() -> dict[str, Any]:
-    rows = reference_freshness()
-    return {"checked_at": date.today().isoformat(),
+    day = _mo_today()
+    rows = reference_freshness(day)
+    return {"checked_at": day.isoformat(),
             "stale": [item["key"] for item in rows if item["stale"]],
             "references": rows}
 
 
 # Названия одного и того же округа в разных документах.
 _MO_DISTRICT_SYNONYMS = {
+    "одинцово": "Одинцовский городской округ",
     "павлово-посадский": "Городской округ Павловский Посад",
     "павловский посад": "Городской округ Павловский Посад",
 }
@@ -934,14 +934,44 @@ def _mo_vri_kd_for(district: str, *, replay=False) -> tuple[float | None, str, s
 _MO_MARKET_PRICE_REGION_KEY = "московская область среднее"
 
 
-def _mo_market_price_for(district: str, *, replay=False, legal=False) -> tuple[float | None, str, str, str]:
+def _mo_today():
+    from datetime import datetime, timezone, timedelta
+    return datetime.now(timezone(timedelta(hours=3))).date()
+
+
+def _mo_dated_prices(day):
+    """Only checked-in snapshots. Operator uploads never change a dated result."""
+    from normative_sources import registry_path, district_metadata
+    root = Path(__file__).resolve().parent
+    folder = root / "reference_data/ksr" if registry_path(root).parent == root / "reference_data" else root / "data"
+    for filename in ("mo_market_price.csv", "mo_market_price_379r.csv"):
+        try:
+            handle, digest = _mo_table_snapshot(folder / filename)
+        except (OSError, UnicodeError):
+            continue
+        with handle:
+            edition = _mo_edition("mo.ksr", day, digest)
+            if not edition:
+                continue
+            rows = list(csv.DictReader(handle))
+            prices = {_mo_table_key(r["municipality"]): float(r["price_rub_per_sqm"]) for r in rows}
+            if len(prices) != 57 or len(rows) != len(prices):
+                break
+            return dict(prices=prices, period=rows[0]["period"], document=rows[0]["document"],
+                        edition=edition, sha256=digest, **district_metadata(edition))
+    return dict(prices={}, period="", document="", edition=None, sha256=None)
+
+
+def _mo_market_price_for(district: str, *, replay=False, legal=False, snapshot=None) -> tuple[float | None, str, str, str]:
     """Кср по округу; если округа нет в распоряжении — среднее по области."""
-    table = _mo_market_price_table()
+    table = snapshot if snapshot is not None else _mo_market_price_table()
     price = table["prices"].get(_mo_table_key(district, replay=replay))
     if price is not None and _mo_table_key(district, replay=replay) != _MO_MARKET_PRICE_REGION_KEY and (not legal or _mo_table_key(district) in _MO_DISTRICT_INDEX):
         return price, table.get("period", ""), table.get("document", ""), "округ"
     if legal:
         raise HTTPException(status_code=422, detail="Нет цены округа, среднее по области не применяется")
+    if snapshot is not None:
+        return None, "", "", ""
     region = table["prices"].get(_MO_MARKET_PRICE_REGION_KEY)
     if region is not None:
         return region, table.get("period", ""), table.get("document", ""), "среднее по области"
@@ -1001,13 +1031,18 @@ def _mo_market_price_save(rows: list[dict[str, Any]], period: str, document: str
     content = buffer.getvalue()
     stored = False
     try:
-        _MO_MARKET_PRICE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _MO_MARKET_PRICE_PATH.write_text(content, encoding="utf-8")
+        target = _MO_MARKET_PRICE_PATH.resolve()
+        if target.parent in (Path(__file__).resolve().parent / "data", Path(__file__).resolve().parent / "reference_data/ksr") and target.name in (
+                "mo_market_price.csv", "mo_market_price_379r.csv"):
+            target = target.with_name("mo_market_price_candidate.csv")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
         stored = True
     except Exception:
         stored = False
     with _mo_market_price_lock:
         _mo_market_price = {
+            "candidate": True, "path": str(target) if stored else "",
             "prices": {_mo_table_key(row["municipality"]): row["price_rub_per_sqm"] for row in rows},
             "period": period,
             "document": document,
@@ -1054,7 +1089,8 @@ def mo_market_price() -> dict[str, Any]:
         "region_average": table["prices"].get(_MO_MARKET_PRICE_REGION_KEY),
         "period": table.get("period", ""),
         "document": table.get("document", ""),
-        "path": str(_MO_MARKET_PRICE_PATH),
+        "path": table.get("path", str(_MO_MARKET_PRICE_PATH)),
+        "candidate": bool(table.get("candidate")),
         "source": (
             "Распоряжения Комитета по ценам и тарифам Московской области об установлении "
             "средней рыночной стоимости 1 м² общей площади жилья по муниципальным образованиям."
@@ -1317,9 +1353,16 @@ def mo_vri_benefit_estimate(config: dict, inputs: dict, tep: dict) -> dict:
     prices = {}
     for row in config.get("rows", []):
         district = str(row.get("district") or "")
-        if district and district not in prices:
-            price, period, document, basis = _mo_market_price_for(district)
-            prices[district] = {"price": price, "basis": basis, "document": document + " · " + period}
+        # 1310-ПП: самостоятельная дата оценки. Не наследовать дату заявления ВРИ.
+        try:
+            valuation = date.fromisoformat(str(row.get("valuation_date") or ""))
+        except ValueError:
+            continue
+        if district:
+            price, period, document, basis = _mo_market_price_for(
+                district.strip(), snapshot=_mo_dated_prices(valuation))
+            prices[(district.strip(), valuation.isoformat())] = {
+                "price": price, "basis": basis, "document": document + " · " + period}
     return mo_vri_benefits.estimate(config, inputs=inputs, tep=tep, social_needs=needs, market_prices=prices)
 
 
@@ -1542,14 +1585,15 @@ def mo_vri_compensation_preview(req: MoVriCompensationRequest) -> dict[str, Any]
 
 
 @app.get("/mo/reference")
-def mo_reference() -> dict[str, Any]:
+def mo_reference(application_date: date | None = None) -> dict[str, Any]:
     """Справочные данные калькулятора Подмосковья для интерфейса."""
+    snapshot = _mo_dated_prices(application_date or _mo_today())
     districts = []
     for name in sorted(_MO_UPKS_BY_DISTRICT):
         land, mkd, parking, commercial = _MO_UPKS_BY_DISTRICT[name]
         # Кср по округу отдаём вместе со справочником: интерфейс должен
         # показать цену сразу при выборе округа, не дожидаясь расчёта.
-        price, _period, _document, basis = _mo_market_price_for(name)
+        price, _period, _document, basis = _mo_market_price_for(name, snapshot=snapshot)
         kd, kd_document, kd_basis = _mo_vri_kd_for(name)
         districts.append({
             "name": name,
@@ -1575,10 +1619,10 @@ def mo_reference() -> dict[str, Any]:
         "quarter_upks_loaded": len(_mo_quarter_upks_table()),
         "upks_source": _MO_UPKS_SOURCE,
         "market_price": {
-            "count": len([key for key in _mo_market_price_table()["prices"] if key != _MO_MARKET_PRICE_REGION_KEY]),
-            "region_average": _mo_market_price_table()["prices"].get(_MO_MARKET_PRICE_REGION_KEY),
-            "period": _mo_market_price_table().get("period", ""),
-            "document": _mo_market_price_table().get("document", ""),
+            "count": len([key for key in snapshot["prices"] if key != _MO_MARKET_PRICE_REGION_KEY]),
+            "region_average": snapshot["prices"].get(_MO_MARKET_PRICE_REGION_KEY),
+            "period": snapshot.get("period", ""),
+            "document": snapshot.get("document", ""),
         },
     }
 
@@ -1751,7 +1795,10 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
     # плотность, Кср и Кд вручную — потерять их означало бы посчитать не то.
     if req.legal and (req.replay or not req.application_date or req.market_price_rub_per_sqm or req.vri_kd):
         raise HTTPException(status_code=422, detail="Требуется дата обращения без подмены Кд и Кср или replay")
-    if _MO_CALC_API_URL:
+    as_of = req.application_date or _mo_today()
+    if not math.isfinite(req.market_price_rub_per_sqm) or req.market_price_rub_per_sqm < 0:
+        raise HTTPException(status_code=422, detail="Недопустимая ручная цена")
+    if _MO_CALC_API_URL and not req.replay:
         if req.legal:
             raise HTTPException(status_code=422, detail="Версия удалённого ядра для юридического начисления не подтверждена")
         payload = _core_forward_payload(req)
@@ -1759,6 +1806,24 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
             payload["application_date"] = req.application_date.isoformat()
         payload["scenario_contract"] = 2
         result = _core_post(_MO_CALC_API_URL, payload, _MO_CALC_TIMEOUT_SECONDS)
+        if not req.replay:
+            remote = result.get("vri") or {}
+            meta = remote.get("table_versions") or {}
+            local = _mo_dated_prices(as_of)
+            manual = req.market_price_rub_per_sqm
+            district_key = _mo_table_key(req.district or (result.get("territory") or {}).get("district") or "")
+            expected = manual or (local["prices"].get(district_key) if district_key in _MO_DISTRICT_INDEX else None)
+            if req.application_date and district_key not in _MO_DISTRICT_INDEX:
+                raise HTTPException(status_code=422, detail="Неизвестный округ на дату заявления")
+            if req.application_date and not expected:
+                raise HTTPException(status_code=422, detail=f"Кср на дату не подтверждён · {as_of}")
+            if (meta.get("as_of") != as_of.isoformat()
+                    or meta.get("scenario_date") != (req.application_date is None)
+                    or meta.get("ksr") != (None if manual else local["edition"])
+                    or meta.get("ksr_sha256") != (None if manual else local["sha256"])
+                    or remote.get("market_price_rub_per_sqm") != (round(expected, 2) if expected else None)
+                    or remote.get("market_price_document") != (local["document"] if expected and not manual else "")):
+                raise HTTPException(status_code=503, detail="Ядро не подтвердило дату или редакцию Кср.")
         if req.query.strip():
             event = (result.get("vri") or {}).get("event") or {}
             model = (result.get("inputs") or {})
@@ -1873,55 +1938,42 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
             quarter_upks = row[0] if row else None
             break
 
-    as_of = req.application_date or date.today()
+    snapshot = _mo_dated_prices(date(2026, 12, 31) if req.replay else as_of)
     versions = {
         "kd": _mo_edition("mo.kd", as_of, _mo_vri_kd_table().get("sha256")),
-        "ksr": _mo_edition("mo.ksr", as_of, _mo_market_price_table().get("sha256")),
+        "ksr": None if req.market_price_rub_per_sqm else snapshot["edition"],
+        "ksr_sha256": None if req.market_price_rub_per_sqm else snapshot["sha256"],
     }
     if req.legal or (req.application_date and not req.replay):
-        if not upks["district"] or not all(versions.values()):
-            raise HTTPException(status_code=422, detail="Неизвестный округ или нет редакций Кд и Кср на дату обращения")
+        if not upks["district"]:
+            raise HTTPException(status_code=422, detail="Неизвестный округ на дату заявления")
+        if not versions["ksr"] and not req.market_price_rub_per_sqm:
+            raise HTTPException(status_code=422, detail=f"Кср на дату не подтверждён · {as_of}")
+        if not versions["kd"]:
+            raise HTTPException(status_code=422, detail=f"Кд на дату не подтверждён · {as_of}")
     if req.legal:
-        _mo_market_price_for(district, legal=True)
+        if snapshot.get("status") != "verified":
+            raise HTTPException(status_code=422, detail=f"Кср на дату не подтверждён · {as_of}")
+        _mo_market_price_for(district, legal=True, snapshot=snapshot)
         if _mo_vri_kd_for(district)[0] is None or not quarter_upks:
             raise HTTPException(status_code=422, detail="Нет Кд или квартального УПКС ОКС. Подстановка округа запрещена")
         # Земельный УПКС в текущем наборе только окружной. Нет акта об отсутствии квартального.
         raise HTTPException(status_code=422, detail="Не подтверждено основание для окружного УПКС земли")
-    if not req.replay and not all(versions.values()):
+    if not req.replay and not req.market_price_rub_per_sqm and not all(versions.values()):
         warnings.append("Для даты сценария нет проверенной пары таблиц Кд и Кср.")
     market_price = _land_float(req.market_price_rub_per_sqm) or 0.0
-    market_price_source = "запрос"
-    market_price_period = ""
-    market_price_document = ""
-    if market_price <= 0:
-        # Официальный ориентир: распоряжение Комитета по ценам и тарифам МО.
-        official, market_price_period, market_price_document, level = _mo_market_price_for(
-            upks["district"] or district
-        )
-        if official:
-            market_price = official
-            market_price_source = "распоряжение Комитета по ценам и тарифам МО"
-            if level == "среднее по области":
-                market_price_source += " · среднее по области"
-                warnings.append(
-                    "Для этого округа в распоряжении нет отдельной строки — взято среднее значение "
-                    "по Московской области. Если знаете цену по округу, укажите её вручную."
-                )
-            else:
-                warnings.append(
-                    "Кср взят из распоряжения о средней рыночной стоимости 1 м² жилья"
-                    + (f" ({market_price_period})" if market_price_period else "")
-                    + ". Это официальный ориентир, а не цена конкретной сделки."
-                )
-    if market_price <= 0:
-        market_price = upks["upks_oks_mkd"] or 0.0
-        market_price_source = "УПКС ОКС округа"
-        if market_price:
-            warnings.append(
-                "Средняя цена м² (Кср) не задана и не найдена в справочнике — взят УПКС ОКС "
-                "многоквартирных домов округа, то есть К1 = 1,00. Загрузите таблицу распоряжения "
-                "Комитета по ценам и тарифам МО или укажите цену вручную."
-            )
+    market_price_source = "Ручной сценарий"
+    market_price_period = market_price_document = ""
+    if not market_price:
+        market_price, market_price_period, market_price_document, level = _mo_market_price_for(
+            upks["district"] or district, snapshot=snapshot)
+        market_price_source = "распоряжение Комитета по ценам и тарифам МО" if market_price else "Нет данных Кср"
+        if not market_price:
+            warnings.append("Для округа и даты нет Кср. Подстановка средней цены и УПКС отключена.")
+        elif req.replay:
+            market_price_source = "Историческая модель 114-Р"
+        else:
+            warnings.append("Кср взят из распоряжения о средней рыночной стоимости 1 м² жилья · " + market_price_period)
     # Кд берём из таблицы 3 постановления № 1745 по округу. Явно заданное
     # значение важнее справочного; если округа в таблице нет — не подставляем
     # чужую группу и плату не считаем: у запаса 0,1 источника не было, а Кд
@@ -1977,6 +2029,8 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
         inputs_patch["land_rights_cost_mln"] = vri["payment_used_mln"]
     # Сумма компенсации — вводная проекта: она едет с расчётом в проект, и
     # пересчёт ТЭП шлёт её снова, иначе плата молча вернулась бы к полной.
+    inputs_patch["_mo_price_basis"] = {key: vri.get(key) for key in (
+        "table_versions", "market_price_rub_per_sqm", "market_price_document", "market_price_source")}
     inputs_patch["mo_vri_compensation_mln"] = (
         round(vri["compensation_rub"] / 1_000_000.0, 6) if vri.get("compensation_rub") is not None else 0
     )

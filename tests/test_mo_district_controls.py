@@ -55,6 +55,7 @@ def test_real_district_and_replay(alekseevo, tmp_path):
         assert after["event"]["payable_rub"] is None
         assert after["event"]["model_amount_mln"] is None
         assert after["table_versions"] == dict(kd="mo-1745-vri-kd", ksr="mo-114r-market-price",
+            ksr_sha256=hashlib.sha256((ROOT / "data/mo_market_price.csv").read_bytes()).hexdigest(),
             as_of="2026-12-20", scenario_date=False, official=False)
     assert saved.read_bytes() == snapshot
     assert alekseevo(application_date="2026-05-18", replay=True)["vri"] == before["vri"]
@@ -66,7 +67,7 @@ def test_real_district_and_replay(alekseevo, tmp_path):
 @pytest.mark.parametrize("params", [
     dict(legal=True), dict(legal=True, district="Неведомый"), dict(legal=True, application_date=None),
     dict(legal=True, vri_kd=.1), dict(legal=True, replay=True),
-    dict(application_date="2026-06-30"), dict(application_date="2027-01-01")])
+    dict(application_date="2026-06-30"), dict(application_date="2027-01-01", legal=True), dict(application_date="2027-07-01")])
 def test_no_unverified_charge(alekseevo, params):
     with pytest.raises(HTTPException) as error:
         alekseevo(**params)

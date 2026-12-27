@@ -90,6 +90,7 @@ ENV DEVELOPAID_CONTRACTS_BODY_TESSDATA_DIR=/opt/developaid/ocr/contracts-body/68
 # Единственный исходный реестр упаковывается вне /app/data: этот каталог
 # штатный deploy закрывает постоянным томом с прежним состоянием.
 COPY data/normatives/registry.json reference_data/normatives_registry.json
+COPY data/mo_market_price.csv data/mo_market_price_379r.csv reference_data/ksr/
 
 # Коммит запекается в образ: по версии не отличить выкаченный образ от
 # собранного часом раньше, а выкатка обязана убедиться, что подняла именно то,

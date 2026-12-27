@@ -133,7 +133,7 @@ def _glavapu_rows(values: dict[str, str]) -> list[list[str]]:
 
 def _manual_tep_filled_template(project_name: str, region_label: str,
                                 area_ha: float, vri_mln: float | None, comp_mln: float,
-                                products: dict[str, dict[str, float]], vri_event: dict | None = None) -> bytes:
+                                products: dict[str, dict[str, float]], vri_event: dict | None = None, price_note: str = "") -> bytes:
     """Шаблон DevelopAid, заполненный расчётом: тот же файл, что отдаёт
     /template, — его можно поправить руками и загрузить обратно боту."""
     from openpyxl import load_workbook
@@ -171,6 +171,8 @@ def _manual_tep_filled_template(project_name: str, region_label: str,
                 # выглядят ошибкой ввода.
                 sheet.cell(row=row, column=column,
                            value=round(value) if field == "units" else round(value, 2))
+    if price_note:
+        sheet.append(["Кср", price_note])
     if vri_event:
         sheet.append(["Применимость ВРИ", ("Сценарий · " if vri_event.get("model_mode") == "scenario" else "Не установлена · ") + str(vri_event.get("model_basis") or "")])
     out = io.BytesIO()
@@ -238,7 +240,7 @@ def vri_tep_quick(region: str, query: str,
     if region == "mo":
         request_kwargs: dict[str, Any] = dict(
             query=query, site_area_ha=float(site_area_ha or 0),
-            district=str(district or ""))
+            district=str(district or ""), application_date=application_date or None, replay=replay)
         if density_sqm_per_ha and density_sqm_per_ha > 0:
             request_kwargs["density_sqm_per_ha"] = float(density_sqm_per_ha)
         result = mo_calculate(MoCalculateRequest(**request_kwargs))
@@ -250,6 +252,10 @@ def vri_tep_quick(region: str, query: str,
         apartments = float((tep.get("apartments") or {}).get("saleable") or 0)
         density = float(result.get("density_sqm_per_ha") or 0)
         vri_event = vri.get("event") or {}
+        version = vri.get("table_versions") or {}
+        mode = "Сценарий" if version.get("scenario_date") else "Дата заявления"
+        price_note = (f"{mode} {version.get('as_of') or '—'} · {vri.get('market_price_rub_per_sqm') or '—'} ₽/м² · "
+                      + str(vri.get("market_price_document") or vri.get("market_price_source") or "нет данных"))
         vri_mln = (result.get("inputs") or {}).get("land_rights_cost_mln")
         fee_label = ("не установлена" if vri_mln is None else
                      ("условный сценарий " if vri_event.get("model_mode") == "scenario" else "")
@@ -369,12 +375,14 @@ def vri_tep_quick(region: str, query: str,
             ["Округ", str(parcel.get("district") or ""), "—"],
             ["Плотность застройки", fmt(density, 0), "м² квартир / га"],
             ["Стоимость смены ВРИ", "", ""],
+            ["Кср", price_note, ""],
             ["Применимость ВРИ", ("Сценарий · " if vri_event.get("model_mode") == "scenario" else "Не установлена · ") + (vri_event.get("reason") or "") + " " + (vri_event.get("model_basis") or ""), ""],
             ["Методика", "Нормативы РНГП МО, УПКС, Кд (Таблица 3)", "—"],
         ]
         card = (
             "<b>ВРИ и ТЭП · Московская область</b>\n"
             f"Участок: <code>{html.escape(str(query)[:80])}</code>\n"
+            f"• Кср — {html.escape(price_note)}\n"
             f"• площадь — {fmt(area, 4)} га"
             f" · округ — {html.escape(str(parcel.get('district') or '—'))}\n"
             f"• квартиры — {fmt(apartments, 0)} м² продаваемой"
@@ -763,7 +771,7 @@ def vri_tep_quick(region: str, query: str,
         result_payload["template_file"] = _manual_tep_filled_template(
             str(query or district or "Участок").strip()[:80] or "Участок",
             template_region, area, template_vri, template_comp,
-            template_products, vri_event if region == "mo" else None)
+            template_products, vri_event if region == "mo" else None, price_note if region == "mo" else "")
         result_payload["template_filename"] = f"ТЭП_DevelopAid_{safe}_{today}.xlsx"
     except Exception as exc:
         _TELEGRAM_RUNTIME["last_error"] = "Шаблон ВРИ/ТЭП: " + _error_location(exc)

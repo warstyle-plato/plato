@@ -164,7 +164,7 @@ def _v4_restyle_row(xml: str, row: int, styles: dict[str, str], *,
     return xml[:found.start()] + found.group(1) + body + found.group(3) + xml[found.end():]
 
 
-def _v4_normative_sources_rows(xml: str, region: str, missing: list[str]) -> str:
+def _v4_normative_sources_rows(xml: str, region: str, missing: list[str], *, ksr=None) -> str:
     """Нормативные основания расчёта — строками того же листа «Источники».
 
     Второго листа под них не заводим: лист «Источники» у шаблона уже есть и
@@ -201,6 +201,9 @@ def _v4_normative_sources_rows(xml: str, region: str, missing: list[str]) -> str
     scope_here = project_regions.LABELS[region]
     foreign = {"Москва", "Московская область"} - {scope_here}
     kept = [row for row in rows if str(row.get("scope") or "").strip() not in foreign]
+    if region == "mo":
+        kept = [r for r in kept if (r.get("district_table") or {}).get("id") != "mo.ksr"
+                or r.get("id") == ksr]
     if not kept:
         missing.append(f"Источники: в реестре нет актов юрисдикции «{scope_here}»")
         return xml
