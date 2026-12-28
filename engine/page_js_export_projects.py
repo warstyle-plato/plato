@@ -832,7 +832,9 @@ function forgetTerritoryState(){
  if(resultError&&typeof resultError.remove==='function')resultError.remove();
  cadastralAnalysis=null;landLookup=null;otherRegionPending=null;landScreeningLast=null;LAND_MAP=null;
  calcWentWithoutContour=false;
- glavapuImport=null;moResult=null;
+ glavapuImport=null;moResult=null;moPreviewOnly=false;
+ const moDate=document.getElementById('moApplicationDate');
+ if(moDate&&moDate.value){moDate.value='';moDistrictPrices={};syncMoPrice();loadMoReference()}
  // Участок, к которому привязаны условия аренды, и участок последнего
  // расчёта аренды — тоже про прошлый проект. Доживи они, и открытый проект
  // со своим договором читался бы как «участок сменился»: подтверждение
