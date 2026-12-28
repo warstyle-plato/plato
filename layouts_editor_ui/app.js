@@ -108,7 +108,7 @@ function bindGroup(g,id,a){g.addEventListener('pointerdown',e=>{if(savePending||
  }let p=point(e);const r=snapMotion(svg,drag.guide,p.x-drag.p.x,p.y-drag.p.y,guidePrefs,e);changes[id]={...drag.c,dx:(drag.c.dx||0)+r.dx*a.scale,dy:(drag.c.dy||0)-r.dy*a.scale,da:drag.c.da||0};applyChanges()});
  const end=e=>{if(drag?.pointer===e.pointerId)drag=null;clearGuides(svg);};g.addEventListener('pointerup',end);g.addEventListener('pointercancel',end);g.addEventListener('lostpointercapture',end);}
 function libraryGroup(id,t,o){const g=make('g',{id});const inner=make('g',{transform:`translate(${-t.cx} ${-t.cy})`});const src=document.importNode(new DOMParser().parseFromString(t.svg,'image/svg+xml').documentElement,true); src.removeAttribute('id');inner.append(src);g.append(inner);g.setAttribute('transform',`translate(${o.cx} ${o.cy})`);return g;}
-function rebuildFurniture(){const f=svg.querySelector('#Furniture');f.replaceChildren();initial={};$('objectList').replaceChildren(new Option('Выберите предмет',''));const ids=[...Object.keys(baseGroups),...Object.keys(changes).filter(id=>changes[id].added)];for(const id of ids){const c=changes[id]??{},o=objectFor(id);if(c.removed||!o)continue;let g=c.template&&templates[c.template]?libraryGroup(id,templates[c.template],o):baseGroups[id]?.cloneNode(true);if(!g)continue;initial[id]=g.getAttribute('transform')??'';f.append(g);$('objectList').append(new Option(c.template?templates[c.template].title+' · '+id:label(id),id));bindGroup(g,id,apartment)}if(!Object.hasOwn(initial,selected))selected=null;$('objectList').value=selected??'';applyChanges();}
+function rebuildFurniture(){updateRemovedList();$('pickLayer').hidden=true;const f=svg.querySelector('#Furniture');f.replaceChildren();initial={};$('objectList').replaceChildren(new Option('Выберите предмет',''));const ids=[...Object.keys(baseGroups),...Object.keys(changes).filter(id=>changes[id].added)];for(const id of ids){const c=changes[id]??{},o=objectFor(id);if(c.removed||!o)continue;let g=c.template&&templates[c.template]?libraryGroup(id,templates[c.template],o):baseGroups[id]?.cloneNode(true);if(!g)continue;initial[id]=g.getAttribute('transform')??'';f.append(g);$('objectList').append(new Option(c.template?templates[c.template].title+' · '+id:label(id),id));bindGroup(g,id,apartment)}if(!Object.hasOwn(initial,selected))selected=null;$('objectList').value=selected??'';applyChanges();}
 async function openApartment(a){
  const token=++navSequence;let loaded,record=null;
  try{loaded=await loadSVG(a.svg)}catch(e){if(token===navSequence)msg(e.message);return;}
@@ -236,6 +236,7 @@ function bindRoomDrag(g,id){
 }
 function previewPlaceRoom(e){if(savePending||!placing)return;const selectedLabel=placing.mode==='move'?svg.querySelector('[data-label-id="'+CSS.escape(placing.id)+'"]'):null;if(!placingGuide)placingGuide=captureGesture(svg,selectedLabel,{point:{x:0,y:0},scale:apartment.scale,pointerType:e.pointerType});snapPoint(svg,placingGuide,point(e),guidePrefs,e);}
 function rebuildLabels(active=$('roomList').value){
+  $('pickLayer').hidden=true;
   const parent=svg.querySelector('#Labels');
   if(!labelSources.has(parent))labelSources.set(parent,Array.from(parent.children));
   const originals=labelSources.get(parent),list=$('roomList');
@@ -386,6 +387,8 @@ function updateQuick(){
   $('quickName').value=l?.name||'';
   $('quickRotate').hidden=$('quickReplace').hidden=!selected;
   $('quickDelete').hidden=!l&&!selected;
+  $('copyBlock').hidden=!selected||!changes[selected]?.template;
+  $('resetBlock').hidden=!selected||!changes[selected]||!!changes[selected].added;
   $('quickDelete').textContent=l?.hidden?'Вернуть':'Удалить';
   $('quickUndo').disabled=!undoStack.length;
 }
@@ -429,3 +432,83 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();$('quickDelete').click();
   }
 });
+
+function updateRemovedList(){
+  const list=$('bringBack');
+  list.replaceChildren(new Option('Вернуть удалённое…',''));
+  for(const [id,c] of Object.entries(changes)){
+    if(c.removed)list.append(new Option(c.template?templates[c.template].title+' · '+id:label(id),id));
+  }
+  list.hidden=list.options.length===1;
+}
+function chooseBlock(id){
+  selectRoom('');
+  selected=id;
+  rebuildFurniture();
+}
+function busyPlan(){return savePending||!!placing||!!drag||!svg||!apartment}
+$('bringBack').onchange=()=>{
+  const id=$('bringBack').value;
+  if(busyPlan()||!changes[id]?.removed)return;
+  snapshot();
+  const c={...changes[id]};
+  delete c.removed;
+  if(!c.added&&!c.template&&!c.dx&&!c.dy&&!c.da)delete changes[id];
+  else changes[id]=c;
+  chooseBlock(id);
+  msg('Предмет возвращён на прежнее место.');
+};
+$('resetBlock').onclick=()=>{
+  if(busyPlan()||!selected||!changes[selected]||changes[selected].added)return;
+  snapshot();
+  delete changes[selected];
+  rebuildFurniture();
+  msg('Восстановлен только выбранный предмет.');
+};
+$('copyBlock').onclick=()=>{
+  if(busyPlan()||!selected)return;
+  const c=changes[selected],o=objectFor(selected);
+  if(!c?.template||!o)return;
+  const [left,top,w,h]=apartment.viewBox,sc=apartment.scale;
+  const ox=o.cx+c.dx/sc,cy=o.cy-c.dy/sc;
+  const cx=ox+(ox>left+w/2?-500:500)/sc;
+  if(cx<left||cx>left+w||cy<top||cy>top+h)return msg('Переместите предмет ближе к центру плана.');
+  let key=Date.now();
+  while(Object.hasOwn(changes,'added_'+key))key++;
+  const id='added_'+key;
+  const copy={added:true,template:c.template,cx,cy,x:(cx-left)*sc,y:(top+h-cy)*sc,rot:0,dx:0,dy:0,da:c.da};
+  try{validateDraft(apartment,{changes:{...changes,[id]:copy},labelChanges})}
+  catch(e){return msg(e.message)}
+  snapshot();
+  changes[id]=copy;
+  chooseBlock(id);
+  msg('Копия выделена. Перетащите её на свободное место.');
+};
+$('drawing').addEventListener('pointerdown',e=>{
+  const picker=$('pickLayer');
+  picker.hidden=true;
+  if(busyPlan()||!e.isPrimary||e.button!==0)return;
+  const hits=new Map();
+  for(const el of document.elementsFromPoint(e.clientX,e.clientY)){
+    if(!svg.contains(el))continue;
+    const g=el.closest('[data-label-id], #Furniture > g');
+    if(!g)continue;
+    const room=g.dataset.labelId;
+    if(room){
+      const l=roomState(room);
+      if(l&&!l.hidden)hits.set('r'+room,(l.name||'Без названия')+' · '+l.area.replace('.',',')+' м²');
+    }else if(Object.hasOwn(initial,g.id)){
+      hits.set('f'+g.id,changes[g.id]?.template?templates[changes[g.id].template].title+' · '+g.id:label(g.id));
+    }
+  }
+  if(hits.size<2)return;
+  picker.replaceChildren(new Option('Под указателем ('+hits.size+')',''));
+  for(const [id,title] of hits)picker.append(new Option(title,id));
+  picker.hidden=false;
+},true);
+$('pickLayer').onchange=()=>{
+  const value=$('pickLayer').value,id=value.slice(1);
+  if(!value||busyPlan())return;
+  if(value.startsWith('r')&&roomState(id))selectRoom(id);
+  if(value.startsWith('f')&&Object.hasOwn(initial,id))select(id);
+};
