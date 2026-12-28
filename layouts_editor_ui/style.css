@@ -14,3 +14,23 @@
 .drawing [data-label-id]:active{cursor:grabbing}
 @media screen{.drawing .room-active>[data-transient-label-hitbox]{fill:#0075a120;stroke:#0075a1;stroke-width:1.5;vector-effect:non-scaling-stroke}}
 #roomArea:read-only{background:#edf1f4;color:#405468}
+
+#quick{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#f3f5f7;border:1px solid #d5dfe6;padding:8px;margin-bottom:8px;border-radius:10px;position:sticky;top:0;z-index:5}
+#quick [hidden]{display:none!important}
+#quickHint{font-size:14px;flex:1 1 98px;overflow-wrap:anywhere}
+#quickName{flex:2 1 136px;min-width:0;width:150px;font-size:16px}
+#quick button{min-height:40px;padding:7px 10px;width:auto}
+#quickDelete{color:#982323}
+#quickApply{background:#1f3247;color:white}
+@media print{#quick{display:none}}
+
+.planTools{align-self:start;min-width:0}
+#quickHint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#quick{min-height:64px}
+@media(max-width:850px){
+  #quick{min-height:110px}
+  #quickHint{flex:1 1 80px}
+  #quick button{padding:6px;font-size:14px}
+  #quickName{flex-basis:50%}
+  #quickHint{white-space:normal;max-height:48px}
+}

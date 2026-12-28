@@ -140,6 +140,8 @@ assert.equal(baseline,raw.replace('FURN\n10\n10\n','FURN\n10\n110\n'));
 for(const edit of [roomState(),{...roomState(),dx:0,dy:0}]){
  assert.equal(patchDXF(raw,apartment,changes,{a:edit}),baseline);
 }
+const hidden={a:{...roomState(),hidden:true}};
+assert.equal(patchDXF(raw,apartment,changes,hidden),baseline.replace(/0\nTEXT[\s\S]*0\nENDSEC/,'0\nENDSEC'));
 const edited=patchDXF(raw,apartment,changes,{a:{...roomState(),name:'Office',dx:2,dy:3}});
 assert.equal(edited,baseline.replace('Hall','Office').replaceAll('10\n100\n','10\n120\n').replace('925','895').replace('770','740'));
 assert.throws(()=>patchDXF(raw.replace('Hall','Other'),apartment,changes,{a:{...roomState(),name:'Office'}}));
@@ -158,6 +160,7 @@ for(const p of labelGeometry({...room,existing:false},cad,glyphs)){
 cad.endEntities=base.length;
 const outlines=base.concat(['0','ENDSEC','0','EOF']).join('\n');
 const renamed={a:{...roomState(),name:'B'}};
+assert.ok(!patchDXF(outlines,cad,{},hidden,glyphs).includes('LWPOLYLINE'));
 const result=patchDXF(outlines,cad,{},renamed,glyphs);
 assert.equal(result.match(/LWPOLYLINE/g).length,5);
 assert.ok(result.includes(base.slice(areaStart).join('\n')));
