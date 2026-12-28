@@ -47,7 +47,7 @@ def money_namespace():
           "HTTPException": HTTPException, "project_regions": project_regions, "app": Routes(),
           "copy": copy, "math": math}
     put(ns, "engine/nspd.py", ["_land_float"])
-    put(ns, "engine/inputs.py", ["project_region"])
+    put(ns, "engine/inputs.py", ["project_region", "_reject_mo_physical_preview"])
     put(ns, "engine/norms.py", ["n"])
     put(ns, "engine/vri_payment.py", ["vri_relief_basis", "vri_relief"])
     put(ns, "engine/mo_calc.py", ["mo_vri_compensation", "mo_vri_applied_details", "mo_vri_payment", "normalize_mo_vri_region",
