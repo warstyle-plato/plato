@@ -303,6 +303,7 @@ def project_save(owner: int, name: str, payload: dict[str, Any],
         raise HTTPException(status_code=413, detail="Проект слишком велик для хранилища")
     payload = json.loads(body)
     if isinstance(payload.get("inputs"), dict):
+        _reject_mo_physical_preview(payload["inputs"])
         normalize_mo_vri_region(payload["inputs"])
     directory = _project_dir(owner)
     directory.mkdir(parents=True, exist_ok=True)
@@ -514,6 +515,8 @@ def projects_status() -> dict[str, Any]:
 
 @app.post("/projects/save")
 def projects_save(req: ProjectRequest) -> dict[str, Any]:
+    if isinstance(req.payload, dict) and isinstance(req.payload.get("inputs"), dict):
+        _reject_mo_physical_preview(req.payload["inputs"])
     forwarded = _projects_forward("/projects/save", req)
     if forwarded is not None:
         return forwarded

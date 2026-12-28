@@ -457,6 +457,7 @@ def build_project_workbook(
     Второй объект пишется в книгу, только когда он включён: проект без него
     получает ту же книгу, что и до его появления в реестре (`_V4_BOOK_OBJECTS`).
     """
+    _mo_check_saved_day(inputs)
     _partial_tep_preflight(inputs, tep)
     inputs = dict(inputs or {})
     migrate_growth_post(inputs)
@@ -2723,6 +2724,7 @@ def _build_project_workbook(
 
 
 class WorkbookExportRequest(BaseModel):
+    application_date: str | None = None
     inputs: dict[str, Any]
     tep: dict[str, dict[str, Any]]
     rates: list[dict[str, Any]] = []
@@ -2741,6 +2743,7 @@ _XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.
 @app.post("/report/workbook")
 def report_workbook(req: WorkbookExportRequest) -> Response:
     _partial_tep_preflight(req.inputs, req.tep)
+    _mo_check_saved_day(req.inputs, req.application_date)
     access_inputs = req.inputs
     if req.project_name and not req.inputs.get("_manual_tep_import"):
         access_inputs = {**req.inputs, "_manual_tep_import": {"project_name": req.project_name}}
