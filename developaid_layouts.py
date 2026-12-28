@@ -641,16 +641,22 @@ def _version_state(apt: dict, data: dict, changes, labels) -> tuple[dict,dict]:
         raise ValueError('Слишком много добавленной мебели')
     original={l['id']:l for l in apt['labels']}
     for id_,l in labels.items():
-        if (not isinstance(l,dict) or set(l)!={'existing','name','area','x','y'} or type(l['existing']) is not bool or
-                not isinstance(l['name'],str) or not 1<=len(l['name'].strip())<=80 or any(c not in glyphs or c in '<>&\r\n' for c in l['name']) or
+        if (not isinstance(l,dict) or set(l) not in ({'existing','name','area','x','y'}, {'existing','name','area','x','y','dx','dy'}) or type(l['existing']) is not bool or
+                not isinstance(l['name'],str) or (not l['name'].strip() and l['name']!='') or len(l['name'].strip())>80 or any(c not in glyphs or c in '<>&\r\n' for c in l['name']) or
                 not _area(l['area']) or float(l['area'].replace(',','.'))>1000 or not local_position(l['x'],l['y'])):
             raise ValueError('Неверная подпись помещения')
         if l['existing']:
             source=original.get(id_)
-            if (not source or source['name'] or not math.isclose(float(source['area'].replace(',','.')),float(l['area'].replace(',','.')),abs_tol=.051) or
+            if (not source or (not l['name'] and (source['name'] or 'dx' not in l))
+                    or not _finite(l.get('dx',0)) or not _finite(l.get('dy',0))
+                    or float(source['area'].replace(',','.')) != float(l['area'].replace(',','.')) or
                     not math.isclose(source['x'],l['x'],abs_tol=1e-6) or not math.isclose(source['y'],l['y'],abs_tol=1e-6)):
                 raise ValueError('Исходная площадь не соответствует плану')
-        elif not LABEL_ID.fullmatch(id_) or id_ in original:
+            x,y=source['x']+l.get('dx',0),source['y']+l.get('dy',0)
+            left,top,width,height=apt['viewBox']
+            if 'dx' in l and not (left<=x<=left+width and top<=y<=top+height):
+                raise ValueError('Подпись за пределами плана')
+        elif not l['name'] or 'dx' in l or not LABEL_ID.fullmatch(id_) or id_ in original:
             raise ValueError('Неверный идентификатор новой подписи')
     return changes,labels
 

@@ -21,11 +21,15 @@ export function validateDraftState(apt,v,templates,glyphs){
  if(added>100)throw Error('Слишком много добавленной мебели');
  const original=Object.fromEntries(apt.labels.map(l=>[l.id,l]));
  for(const [id,l] of Object.entries(v.labelChanges)){
-  if(!plain(l)||Object.keys(l).sort().join(',')!=='area,existing,name,x,y'||typeof l.existing!=='boolean'||typeof l.name!=='string'||![...l.name.trim()].length||[...l.name.trim()].length>80||[...l.name].some(c=>!Object.hasOwn(glyphs,c)||'<>&\r\n'.includes(c))||!area(l.area)||Number(l.area.replace(',','.'))>1000||!position(l.x,l.y))throw Error('Неверная подпись помещения');
+  if(!plain(l)||!['area,existing,name,x,y','area,dx,dy,existing,name,x,y'].includes(Object.keys(l).sort().join(','))||typeof l.existing!=='boolean'||typeof l.name!=='string'||(l.name!==""&&!l.name.trim())||[...l.name.trim()].length>80||[...l.name].some(c=>!Object.hasOwn(glyphs,c)||'<>&\r\n'.includes(c))||!area(l.area)||Number(l.area.replace(',','.'))>1000||!position(l.x,l.y))throw Error('Неверная подпись помещения');
   if(l.existing){
    const source=Object.hasOwn(original,id)?original[id]:null;
-   if(!source||source.name||!close(Number(source.area.replace(',','.')),Number(l.area.replace(',','.')),.051,1e-9)||!close(source.x,l.x,1e-6,1e-9)||!close(source.y,l.y,1e-6,1e-9))throw Error('Исходные метраж и координаты подписи защищены');
-  }else if(!/^label_[0-9]{1,24}$/.test(id)||Object.hasOwn(original,id))throw Error('Неверный идентификатор новой подписи');
+   if(!source||(!l.name&&(source.name||!('dx' in l)))||Number(source.area.replace(',','.'))!==Number(l.area.replace(',','.'))||!close(source.x,l.x,1e-6,1e-9)||!close(source.y,l.y,1e-6,1e-9))throw Error('Исходные метраж и координаты подписи защищены');
+   if('dx' in l){
+    const x=source.x+l.dx,y=source.y+l.dy;
+    if(!finite(l.dx)||!finite(l.dy)||x<vb[0]||y<vb[1]||x>vb[0]+vb[2]||y>vb[1]+vb[3])throw Error('Подпись за пределами плана');
+   }
+  }else if(!l.name||'dx' in l||!/^label_[0-9]{1,24}$/.test(id)||Object.hasOwn(original,id))throw Error('Неверный идентификатор новой подписи');
  }
  return {changes:structuredClone(v.changes),labelChanges:structuredClone(v.labelChanges)};
 }
