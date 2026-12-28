@@ -260,6 +260,27 @@ class PrivateLayoutsTests(unittest.TestCase):
         assert new['number']==0 and new['revision']!=initial['revision']
 
 
+    def test_room_name_and_visual_offset_preserve_anchors(self):
+        rooms=[dict(id='first',name='A',area='4.1',x=10,y=20),
+               dict(id='second',name='',area='4.1',x=40,y=50)]
+        apt=dict(labels=rooms,objects={},viewBox=[0,0,100,100])
+        data={'label-glyphs.json':{'A':{},'B':{}},'furniture.json':[]}
+        edit=dict(existing=True,name='B',area='4,1',x=10,y=20,dx=3,dy=-5)
+        legacy=dict(existing=True,name='A',area='4,1',x=40,y=50)
+        def check(changes):
+            return layouts._version_state(apt,data,{},changes)[1]
+        self.assertEqual(check({'first':edit,'second':legacy}),{'first':edit,'second':legacy})
+        self.assertEqual(check({'second':legacy}),{'second':legacy})
+        self.assertEqual(rooms[0]['name'],'A')
+        for patch_ in (dict(area='4.11'),dict(x=11),dict(y=21),dict(dx=True),
+                       dict(dy=float('nan')),dict(dx=91),dict(existing=False),dict(name='')):
+            with self.subTest(patch=patch_),self.assertRaises(ValueError):
+                check({'first':{**edit,**patch_}})
+        with self.assertRaises(ValueError):
+            check({'second':edit})
+        with self.assertRaises(ValueError):
+            check({'unknown':edit})
+
     def test_missing_key_fails_closed(self):
         client=self.client
         import os

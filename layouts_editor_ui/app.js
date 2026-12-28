@@ -1,6 +1,6 @@
 import {captureGesture,snapMotion,snapPoint,clearGuides} from './smart-guides.js';
 import {validateDraftState} from './draft-validation.js';
-import {renderSavedFloor} from './floor-state.js';
+import {roomNode,renderSavedFloor} from './floor-state.js';
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 const ASSET='/cabinet/layouts/assets/'; let dataset=null,datasetStale=false,navSequence=0;const digestOK=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);function pinned(path){return dataset?path+(path.includes('?')?'&':'?')+'dataset='+encodeURIComponent(dataset):path}function staleDataset(){datasetStale=true;const note='Пакет планировок обновлён. Перезагрузите страницу перед продолжением.';$('status').textContent=note;$('paletteSync').textContent=note;$('datasetVersion').textContent=note;for(const id of ['floorSvg','floorPdf','svgExport','pdfExport','dxfExport'])$(id).disabled=true;}async function privateFetch(path,options={}){if(datasetStale)throw Error('Обновите страницу');const r=await fetch(pinned(path),{...options,cache:'no-store',credentials:'same-origin'});if(r.status===409&&path!==document.querySelector('meta[name="layout-palette-api"]')?.content){staleDataset();throw Error('Пакет изменён. Обновите страницу.');}if(!r.ok){if(r.status===401||r.status===403)location.replace('/cabinet/layouts/');throw Error('Закрытые данные недоступны: '+r.status);}if(path.startsWith(ASSET)&&dataset&&r.headers.get('X-Layouts-Dataset')!==dataset){staleDataset();throw Error('Пакет изменён. Обновите страницу.');}return r;} const catalogResponse=await privateFetch(ASSET+'catalog.json');dataset=catalogResponse.headers.get('X-Layouts-Dataset');if(!digestOK(dataset)){staleDataset();throw Error('Сервер не подтвердил версию пакета');}const fullCatalog=await catalogResponse.json();
 const multi=Boolean(fullCatalog.floorBuildings);
@@ -100,7 +100,7 @@ function snapshot(){undoStack.push(JSON.stringify({changes,labelChanges}));if(un
 function change(id,dx,dy,da,record=true){if(savePending||!id||!objectFor(id))return;if(record)snapshot();const c=changes[id]??{dx:0,dy:0,da:0};changes[id]={...c,dx:(c.dx||0)+dx,dy:(c.dy||0)+dy,da:(c.da||0)+da};applyChanges();}
 function applyChanges(){for(const [id,orig] of Object.entries(initial)){const node=svg.querySelector('#'+CSS.escape(id));const c=changes[id]??{dx:0,dy:0,da:0};const o=objectFor(id);node.setAttribute('transform',`translate(${c.dx/apartment.scale} ${-c.dy/apartment.scale}) rotate(${-c.da} ${o.cx} ${o.cy}) ${orig}`);node.classList.toggle('selected',id===selected)}const c=changes[selected]??{dx:0,dy:0,da:0};$('position').textContent=selected?`ΔX ${Math.round(c.dx)} мм · ΔY ${Math.round(c.dy)} мм · поворот ${Math.round(c.da)}°`:'Выберите мебель';$('undo').disabled=!undoStack.length;persistDraft();}
 function objectFor(id){return apartment?.objects[id]??(changes[id]?.added?changes[id]:null)}
-function select(id){if(savePending)return;selected=id;$('objectList').value=id;applyChanges()}
+function select(id){if(savePending)return;if(id)selectRoom('');selected=id;$('objectList').value=id;applyChanges()}
 function bindGroup(g,id,a){g.addEventListener('pointerdown',e=>{if(savePending||(e.button!==0&&e.pointerType==='mouse'))return;e.stopPropagation();e.preventDefault();select(id);snapshot();let p=point(e),c=changes[id]??{dx:0,dy:0,da:0};drag={id,p,c:{...c},pointer:e.pointerId,guide:captureGesture(svg,g,{scale:a.scale,pointerType:e.pointerType})};g.setPointerCapture(e.pointerId)});
  g.addEventListener('pointermove',e=>{if(savePending||!drag||drag.pointer!==e.pointerId||drag.id!==id)return;let p=point(e);const r=snapMotion(svg,drag.guide,p.x-drag.p.x,p.y-drag.p.y,guidePrefs,e);changes[id]={...drag.c,dx:(drag.c.dx||0)+r.dx*a.scale,dy:(drag.c.dy||0)-r.dy*a.scale,da:drag.c.da||0};applyChanges()});
  const end=e=>{if(drag?.pointer===e.pointerId)drag=null;clearGuides(svg);};g.addEventListener('pointerup',end);g.addEventListener('pointercancel',end);g.addEventListener('lostpointercapture',end);}
@@ -112,7 +112,7 @@ async function openApartment(a){
  try{record=await versionRequest(versionPath(a));if(record.dataset!==dataset||record.apartment!==a.id||!digestOK(record.revision))throw Error('Неверная общая версия');}catch{record=null;}
  if(token!==navSequence)return;
  apartment=a;svg=loaded;initializingDraft=true;preserveUnreadableDraft=false;sharedRecord=record;workingBase=record?.revision??null;
- initial={};baseGroups={};changes={};labelChanges={};placing=null;undoStack=[];selected=null;
+ $('roomList').value='';initial={};baseGroups={};changes={};labelChanges={};placing=null;undoStack=[];selected=null;
  $('catalog').hidden=true;$('editor').hidden=false;$('back').hidden=false;$('aptTitle').textContent=`Корпус ${catalog.building} · этаж ${floorNumber(a.floor)} · квартира №${a.num} · ${a.area} м²`;
  $('drawing').replaceChildren(svg);updateTypeEditor();const f=svg.querySelector('#Furniture');for(const g of f.children){if(a.objects[g.id])baseGroups[g.id]=g.cloneNode(true);}
  try{if(record){const v=validateDraft(a,record);changes=v.changes;labelChanges=v.labelChanges;}}catch{record=null;sharedRecord=null;workingBase=null;}
@@ -169,19 +169,106 @@ $('importVersion').onchange=async e=>{
 $('apply').onclick=()=>{if(!selected)return msg('Сначала выберите предмет.');const input=$('cmd').value.trim().toLowerCase().replace(',','.');const n=input.match(/-?\d+(?:\.\d+)?/);if(!n||!Number.isFinite(+n[0])||Math.abs(+n[0])>10000)return msg('Укажите числовое значение, например вправо 100 мм.');const v=+n[0];if(input.includes('вправо'))change(selected,v,0,0);else if(input.includes('влево'))change(selected,-v,0,0);else if(input.includes('вверх'))change(selected,0,v,0);else if(input.includes('вниз'))change(selected,0,-v,0);else if(input.includes('повер'))change(selected,0,0,v);else return msg('Поддерживаются вправо, влево, вверх, вниз, поверни.');msg('Команда выполнена.');};$('cmd').onkeydown=e=>{if(e.key==='Enter')$('apply').click()};
 function normalizedArea(x){const v=Number(String(x).replace(',','.'));return Number.isFinite(v)&&v>0&&v<=1000?v.toFixed(1).replace('.',','):null}
 function roomValue(){const name=$('roomName').value.trim();if(!name||[...name].some(c=>!glyphs[c])){msg('Укажите название кириллицей или латиницей.');return null;}return name;}
-function bindRoomDrag(g,id){let ld=null;g.addEventListener('pointerdown',e=>{const l=labelChanges[id];if(savePending||placing||!l||l.existing||(e.button!==0&&e.pointerType==='mouse'))return;e.preventDefault();e.stopPropagation();snapshot();const p=point(e);ld={pointer:e.pointerId,p,x:l.x,y:l.y,guide:captureGesture(svg,g,{point:{x:l.x,y:l.y},scale:apartment.scale,pointerType:e.pointerType})};g.setPointerCapture(e.pointerId);$('roomList').value=id;$('roomName').value=l.name;$('roomArea').value=String(l.area).replace(',','.');});
- g.addEventListener('pointermove',e=>{if(savePending||!ld||ld.pointer!==e.pointerId)return;const p=point(e),r=snapMotion(svg,ld.guide,p.x-ld.p.x,p.y-ld.p.y,guidePrefs,e);labelChanges[id]={...labelChanges[id],x:ld.x+r.dx,y:ld.y+r.dy};g.setAttribute('transform',`translate(${labelChanges[id].x} ${labelChanges[id].y})`);persistDraft();});
- const end=e=>{if(ld?.pointer!==e.pointerId)return;ld=null;clearGuides(svg);if(savePending)return;rebuildLabels();msg('Подпись перемещена.');};g.addEventListener('pointerup',end);g.addEventListener('pointercancel',end);g.addEventListener('lostpointercapture',end);}
+const labelSources=new WeakMap();
+const labelBounds=new Map();
+function sourceRoom(id){return apartment.labels.find(l=>l.id===id)}
+function roomState(id){
+  const source=sourceRoom(id);
+  return labelChanges[id]??(source&&{existing:true,name:source.name,area:source.area,x:source.x,y:source.y});
+}
+function selectRoom(id){
+  const l=roomState(id);
+  if(placing){placing=null;placingGuide=null;clearGuides(svg);$('drawing').classList.remove('placing')}
+  if(l&&selected){selected=null;$('objectList').value='';applyChanges()}
+  $('roomList').value=l?id:'';
+  $('roomName').value=l?.name||'';
+  $('roomArea').value=l?l.area.replace(',','.'):'';
+  $('roomArea').readOnly=!!l?.existing;
+  $('removeRoom').textContent=l?.existing?'Вернуть исходную подпись':'Удалить добавленную';
+  $('removeRoom').disabled=!labelChanges[id];
+  $('moveRoom').disabled=!l;
+  for(const g of svg.querySelectorAll('[data-label-id]'))g.classList.toggle('room-active',g.dataset.labelId===id);
+}
+function movedRoom(id,l,x,y){
+  const [left,top,w,h]=apartment.viewBox;
+  const b=labelBounds.get(id);
+  const clamp=(v,min,max)=>Math.max(min,Math.min(v,max));
+  x=clamp(x,left+(b?.left||0),left+w-(b?.right||0));
+  y=clamp(y,top+(b?.top||0),top+h-(b?.bottom||0));
+  return l.existing?{...l,dx:x-l.x,dy:y-l.y}:{...l,x,y};
+}
+function bindRoomDrag(g,id){
+  let drag=null;
+  g.addEventListener('click',()=>{if(!savePending&&!placing)selectRoom(id)});
+  g.addEventListener('pointerdown',e=>{
+    if(savePending||placing||!e.isPrimary||e.button!==0)return;
+    e.preventDefault();e.stopPropagation();selectRoom(id);
+    const l=roomState(id),x=l.x+(l.dx||0),y=l.y+(l.dy||0);
+    drag={pointer:e.pointerId,p:point(e),startX:e.clientX,startY:e.clientY,x,y,l,
+      guide:captureGesture(svg,g,{point:{x,y},scale:apartment.scale,pointerType:e.pointerType})};
+    g.setPointerCapture(e.pointerId);
+  });
+  g.addEventListener('pointermove',e=>{
+    if(!drag||drag.pointer!==e.pointerId||savePending)return;
+    if(!drag.next&&Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)<3)return;
+    const p=point(e),r=snapMotion(svg,drag.guide,p.x-drag.p.x,p.y-drag.p.y,guidePrefs,e);
+    const next=drag.next=movedRoom(id,drag.l,drag.x+r.dx,drag.y+r.dy);
+    g.setAttribute('transform',`translate(${next.x+(next.dx||0)-drag.x} ${next.y+(next.dy||0)-drag.y})`);
+  });
+  function finish(e){
+    if(drag?.pointer!==e.pointerId)return;
+    const {next}=drag;drag=null;clearGuides(svg);
+    if(!next)return;
+    g.removeAttribute('transform');
+    if(e.type!=='pointerup'||savePending)return;
+    snapshot();labelChanges[id]=next;rebuildLabels(id);msg('Подпись перемещена.');
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])g.addEventListener(type,finish);
+}
 function previewPlaceRoom(e){if(savePending||!placing)return;const selectedLabel=placing.mode==='move'?svg.querySelector('[data-label-id="'+CSS.escape(placing.id)+'"]'):null;if(!placingGuide)placingGuide=captureGesture(svg,selectedLabel,{point:{x:0,y:0},scale:apartment.scale,pointerType:e.pointerType});snapPoint(svg,placingGuide,point(e),guidePrefs,e);}
-function rebuildLabels(){const parent=svg.querySelector('#Labels');parent.querySelector('#AddedLabels')?.remove();const extra=make('g',{id:'AddedLabels'});parent.append(extra);const list=$('roomList'),prev=list.value;list.replaceChildren(new Option('Выберите существующую площадь',''));for(const l of apartment.labels??[]){if(!l.name){const c=labelChanges[l.id];list.append(new Option(`${l.area.replace('.',',')} м²${c?' · '+c.name:''}`,l.id));}}for(const [id,l] of Object.entries(labelChanges)){if(!l.existing)list.append(new Option(`${l.name} · ${l.area} м²`,id));const g=make('g',{transform:`translate(${l.x} ${l.y})`,'data-label-id':id});const t=make('text',{y:l.existing?-7.3:-2.7,'font-size':'7.6'});t.textContent=l.name;g.append(t);const hw=1.8*[...l.name].length;g.append(make('path',{d:`M${-hw} ${l.existing?-4.6:0}H${hw}`,stroke:'#1F3247','stroke-width':.32}));if(!l.existing){const a=make('text',{y:'7','font-size':'7.1'});a.textContent=l.area;g.append(a);}extra.append(g);g.style.cursor=l.existing?'pointer':'move';if(!l.existing){const b=g.getBBox(),hit=make('rect',{x:b.x-3,y:b.y-3,width:b.width+6,height:b.height+6,fill:'transparent','pointer-events':'all','data-transient-label-hitbox':'true'});g.prepend(hit);bindRoomDrag(g,id);}g.addEventListener('click',()=>{$('roomList').value=id;$('roomName').value=l.name;$('roomArea').value=String(l.area).replace(',','.');});}if([...list.options].some(o=>o.value===prev))list.value=prev;$('undo').disabled=!undoStack.length;persistDraft();}
-$('roomList').onchange=()=>{const id=$('roomList').value, l=labelChanges[id]??apartment.labels?.find(x=>x.id===id);if(l){$('roomName').value=l.name||'';$('roomArea').value=String(l.area).replace(',','.');}};
-$('nameRoom').onclick=()=>{const id=$('roomList').value,l=apartment.labels?.find(x=>x.id===id),name=roomValue();if(!name)return;if(!l||l.name){const existing=labelChanges[id];if(existing&&!existing.existing){const area=normalizedArea($('roomArea').value);if(!area)return msg('Укажите площадь новой подписи.');snapshot();labelChanges[id]={...existing,name,area};rebuildLabels();msg('Подпись изменена.');return;}msg('Выберите площадь без названия из списка.');return;}snapshot();labelChanges[id]={existing:true,name,area:normalizedArea(l.area),x:l.x,y:l.y};rebuildLabels();msg('Название добавлено; исходная площадь не изменена.');};
-$('newRoom').onclick=()=>{const name=roomValue(),area=normalizedArea($('roomArea').value);if(!name)return;if(!area){msg('Введите площадь новой подписи.');return;}placingGuide=null;placing={mode:'new',name,area};$('drawing').classList.add('placing');msg('Щёлкните на плане в месте новой подписи.');};
-$('moveRoom').onclick=()=>{const id=$('roomList').value,l=labelChanges[id];if(!l||l.existing){msg('Перемещать можно новую подпись. Название существующей площади привязано к ней.');return;}placingGuide=null;placing={mode:'move',id};$('drawing').classList.add('placing');msg('Щёлкните на новом месте подписи.');};
-$('removeRoom').onclick=()=>{const id=$('roomList').value;if(!labelChanges[id])return msg('Выберите добавленную подпись.');snapshot();delete labelChanges[id];rebuildLabels();msg('Добавленная подпись удалена. Исходный метраж сохранён.');};
-function placeRoom(e){if(savePending||!placing)return;e.preventDefault();e.stopImmediatePropagation();const selectedLabel=placing.mode==='move'?svg.querySelector('[data-label-id="'+CSS.escape(placing.id)+'"]'):null;if(!placingGuide)placingGuide=captureGesture(svg,selectedLabel,{point:{x:0,y:0},scale:apartment.scale,pointerType:e.pointerType});const p=snapPoint(svg,placingGuide,point(e),guidePrefs,e);clearGuides(svg);placingGuide=null;snapshot();if(placing.mode==='move'){labelChanges[placing.id]={...labelChanges[placing.id],x:p.x,y:p.y};}else{const id='label_'+Date.now();labelChanges[id]={existing:false,name:placing.name,area:placing.area,x:p.x,y:p.y};}placing=null;$('drawing').classList.remove('placing');rebuildLabels();msg('Подпись размещена.');}
+function rebuildLabels(active=$('roomList').value){
+  const parent=svg.querySelector('#Labels');
+  if(!labelSources.has(parent))labelSources.set(parent,Array.from(parent.children));
+  const originals=labelSources.get(parent),list=$('roomList');
+  labelBounds.clear();parent.replaceChildren();
+  list.replaceChildren(new Option('Выберите помещение',''));
+  function append(id,source,original){
+    const l=roomState(id);
+    list.append(new Option(`${l.name||'Без названия'} · ${l.area.replace('.',',')} м²`,id));
+    const g=make('g',{'data-label-id':id});
+    g.append(roomNode(l,source,original));parent.append(g);
+    const b=g.getBBox(),pad=Math.max(1,b.height*.2);
+    const x=l.x+(l.dx||0),y=l.y+(l.dy||0);
+    labelBounds.set(id,{left:x-b.x,right:b.x+b.width-x,top:y-b.y,bottom:b.y+b.height-y});
+    g.prepend(make('rect',{x:b.x-pad,y:b.y-pad,width:b.width+2*pad,height:b.height+2*pad,
+      fill:'transparent','pointer-events':'all','data-transient-label-hitbox':'true'}));
+    bindRoomDrag(g,id);
+  }
+  apartment.labels.forEach((l,i)=>append(l.id,l,originals[i]));
+  for(const [id,l] of Object.entries(labelChanges))if(!l.existing)append(id);
+  selectRoom(active);$('undo').disabled=!undoStack.length;persistDraft();
+}
+$('roomList').onchange=()=>selectRoom($('roomList').value);
+$('nameRoom').onclick=()=>{
+  const id=$('roomList').value,l=roomState(id);
+  if(!l)return msg('Выберите помещение на плане или в списке.');
+  const name=roomValue();if(!name)return;
+  const area=l.existing?sourceRoom(id).area:normalizedArea($('roomArea').value);
+  if(!area)return msg('Укажите площадь новой подписи.');
+  snapshot();labelChanges[id]={...l,name,area};rebuildLabels(id);msg('Подпись изменена.');
+};
+$('newRoom').onclick=()=>{if($('roomList').value){selectRoom('');msg('Введите название и площадь, затем нажмите «Поставить новую».');return;}const name=roomValue(),area=normalizedArea($('roomArea').value);if(!name)return;if(!area){msg('Введите площадь новой подписи.');return;}placingGuide=null;placing={mode:'new',name,area};$('drawing').classList.add('placing');msg('Щёлкните на плане в месте новой подписи.');};
+$('moveRoom').onclick=()=>{
+  const id=$('roomList').value;if(!roomState(id))return;
+  placingGuide=null;placing={mode:'move',id};$('drawing').classList.add('placing');msg('Выберите новое место на плане.');
+};
+$('removeRoom').onclick=()=>{
+  const id=$('roomList').value;if(!labelChanges[id])return;
+  snapshot();delete labelChanges[id];rebuildLabels(id);msg(sourceRoom(id)?'Исходная подпись восстановлена.':'Подпись удалена.');
+};
+function placeRoom(e){if(savePending||!placing)return;e.preventDefault();e.stopImmediatePropagation();const selectedLabel=placing.mode==='move'?svg.querySelector('[data-label-id="'+CSS.escape(placing.id)+'"]'):null;if(!placingGuide)placingGuide=captureGesture(svg,selectedLabel,{point:{x:0,y:0},scale:apartment.scale,pointerType:e.pointerType});const p=snapPoint(svg,placingGuide,point(e),guidePrefs,e);clearGuides(svg);placingGuide=null;snapshot();if(placing.mode==='move'){labelChanges[placing.id]=movedRoom(placing.id,roomState(placing.id),p.x,p.y);}else{const id='label_'+Date.now();placing.id=id;labelChanges[id]={existing:false,name:placing.name,area:placing.area,x:p.x,y:p.y};}const active=placing.id;placing=null;$('drawing').classList.remove('placing');rebuildLabels(active);msg('Подпись размещена.');}
 export function labelGeometry(l,apt,glyphs){const paths=[],sc=apt.scale,X=x=>(x-apt.viewBox[0])*sc,Y=y=>(apt.viewBox[1]+apt.viewBox[3]-y)*sc;function textPaths(str,size,baseline){const chars=[...str],adv=chars.reduce((v,c)=>v+(glyphs[c]?.advance||0),0)*size;let x=l.x-adv/2;for(const c of chars){let g=glyphs[c];if(!g)continue;for(const poly of g.polys){paths.push({points:poly.map(([px,py])=>[X(x+px*size),Y(baseline-py*size)]),closed:true});}x+=g.advance*size;}}textPaths(l.name,7.6,l.y+(l.existing?-7.3:-2.7));const hw=1.8*[...l.name].length;paths.push({points:[[X(l.x-hw),Y(l.y+(l.existing?-4.6:0))],[X(l.x+hw),Y(l.y+(l.existing?-4.6:0))]],closed:false});if(!l.existing)textPaths(l.area,7.1,l.y+7);return paths;}
-$('svgExport').onclick=async()=>{if(!exportGuard())return;const token=navSequence;if(!await checkDataset()||token!==navSequence||!svg||!exportGuard())return;clearGuides(svg);const cloned=svg.cloneNode(true);cloned.querySelector('#AlignmentGuides')?.remove();cloned.querySelectorAll('[data-transient-label-hitbox]').forEach(n=>n.remove());cloned.querySelectorAll('.selected').forEach(x=>x.classList.remove('selected'));download(apartment.id+'-edited.svg',new XMLSerializer().serializeToString(cloned),'image/svg+xml')};
+$('svgExport').onclick=async()=>{if(!exportGuard())return;const token=navSequence;if(!await checkDataset()||token!==navSequence||!svg||!exportGuard())return;clearGuides(svg);const cloned=svg.cloneNode(true);cloned.querySelector('#AlignmentGuides')?.remove();cloned.querySelectorAll('[data-transient-label-hitbox]').forEach(n=>n.remove());cloned.querySelectorAll('.selected,.room-active').forEach(x=>x.classList.remove('selected','room-active'));download(apartment.id+'-edited.svg',new XMLSerializer().serializeToString(cloned),'image/svg+xml')};
 export function patchDXF(raw,apt,changes,labels={},glyphData={}){const trailing=raw.endsWith('\n'),lines=raw.trimEnd().split('\n'),splices=[],added=[];let next=apt.nextHandle;for(const [id,c] of Object.entries(changes)){if(!['dx','dy','da'].every(k=>Number.isFinite(c[k])))continue;const o=apt.objects[id];if(c.added){if(c.removed)continue;const h=(next++).toString(16).toUpperCase(),a=((c.da%360)+360)%360;added.push('  0','INSERT','  5',h,'330',apt.owner,'100','AcDbEntity','  8','FURN','100','AcDbBlockReference','  2',c.template,' 10',String(c.x+c.dx),' 20',String(c.y+c.dy),' 30','0.0',' 50',String(a));continue;}if(!o)continue;if(c.removed){splices.push([o.start,o.end-o.start,[]]);continue;}if(c.template)lines[o.nameline]=c.template;if(c.dx!==0)lines[o.xline]=String(o.x+c.dx);if(c.dy!==0)lines[o.yline]=String(o.y+c.dy);if(c.da!==0){let a=((o.rot+c.da)%360+360)%360;if(o.rline!==null&&o.rline!==undefined)lines[o.rline]=String(a);else splices.push([o.end,0,[' 50',String(a)]]);}}for(const l of Object.values(labels)){for(const p of labelGeometry(l,apt,glyphData)){const h=(next++).toString(16).toUpperCase();added.push('  0','LWPOLYLINE','  5',h,'330',apt.owner,'100','AcDbEntity','  8','LABEL','100','AcDbPolyline',' 90',String(p.points.length),' 70',p.closed?'1':'0');for(const [x,y] of p.points)added.push(' 10',String(x),' 20',String(y));}}if(added.length){lines[apt.handseed]=next.toString(16).toUpperCase();splices.push([apt.endEntities,0,added]);}for(const [idx,d,v] of splices.sort((a,b)=>b[0]-a[0]||b[1]-a[1]))lines.splice(idx,d,...v);return lines.join('\n')+(trailing?'\n':'');}
-$('dxfExport').onclick=async()=>{if(!exportGuard())return;const a=apartment,c=structuredClone(changes),l=structuredClone(labelChanges),token=navSequence;try{const raw=await privateFetch(ASSET+a.exportDxf).then(r=>{if(!r.ok)throw Error('DXF недоступен');return r.text()});if(token!==navSequence||!await checkDataset()||token!==navSequence||!exportGuard())return;download(a.id+'-edited.dxf',patchDXF(raw,a,c,l,glyphs),'application/dxf');msg('DXF выгружен. Исходная геометрия сохранена.')}catch(err){msg(err.message)}};
+$('dxfExport').onclick=async()=>{if(!exportGuard())return;const a=apartment,c=structuredClone(changes),l=structuredClone(labelChanges),token=navSequence;try{if(Object.entries(l).some(([id,item])=>item.existing&&(item.dx||item.dy||a.labels.find(x=>x.id===id)?.name)))throw Error('Для изменённых исходных подписей используйте SVG или PDF. DXF содержит исходные контуры текста.');const raw=await privateFetch(ASSET+a.exportDxf).then(r=>{if(!r.ok)throw Error('DXF недоступен');return r.text()});if(token!==navSequence||!await checkDataset()||token!==navSequence||!exportGuard())return;download(a.id+'-edited.dxf',patchDXF(raw,a,c,l,glyphs),'application/dxf');msg('DXF выгружен. Исходная геометрия сохранена.')}catch(err){msg(err.message)}};
 $('jsonExport').onclick=()=>{if(!exportGuard())return;download(apartment.id+'-version.json',JSON.stringify({version:catalog.version,apartment:apartment.id,dataset,changes,labelChanges,palette:structuredClone(palette)},null,2),'application/json');};$('pdfExport').onclick=async()=>{if(!exportGuard())return;const token=navSequence;if(!await checkDataset()||token!==navSequence||!exportGuard())return;clearGuides(svg);document.body.classList.remove('print-floor');window.print();};renderPalette();await loadFloor(floor);

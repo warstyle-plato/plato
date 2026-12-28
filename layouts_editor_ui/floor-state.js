@@ -41,17 +41,47 @@ function validChanges(a,raw,templates){
   }
   return raw;
 }
-function labelNodes(a,raw){
+// Catalog order identifies a label within its apartment. Floor order can differ.
+export function roomNode(l,source,original){
+  const g=make('g',{'font-family':'Montserrat','text-anchor':'middle',fill:'#1F3247'});
+  if(source && l.name===source.name){
+    g.setAttribute('transform',`translate(${l.dx||0} ${l.dy||0})`);
+    g.append(original.cloneNode(true));
+    return g;
+  }
+  const scale=original?.cloneNode(false).transform.baseVal.consolidate()?.matrix.a || 1;
+  const size=Number(original?.querySelector('text')?.getAttribute('font-size'))||7.6;
+  const k=scale*size/7.6;
+  const x=source?source.x+(l.dx||0):l.x,y=source?source.y+(l.dy||0):l.y;
+  g.setAttribute('transform',`translate(${x} ${y}) scale(${k})`);
+  const t=make('text',{y:-2.7,'font-size':7.6});
+  t.textContent=l.name;
+  const hw=1.8*[...l.name].length;
+  const a=make('text',{y:7,'font-size':7.1});
+  a.textContent=(source||l).area.replace('.',',');
+  g.append(t,make('path',{d:`M${-hw} 0H${hw}`,stroke:'#1F3247','stroke-width':.32}),a);
+  return g;
+}
+async function labelNodes(a,raw,loadSVG,floorLabels,claimed){
   if(raw==null)return [];
   if(!object(raw))throw Error('Неверный формат подписей');
+  const originals=Object.values(raw).some(l=>l?.existing)
+    ?(await loadSVG(a.svg)).querySelector('#Labels').children:null;
   return Object.entries(raw).map(([id,l])=>{
-    if(!object(l)||typeof l.name!=='string'||!l.name.trim()||!finite(l.x)||!finite(l.y)||typeof l.existing!=='boolean'||(!l.existing&&typeof l.area!=='string'))throw Error('Неверная сохранённая подпись');
-    if(l.existing&&!a.labels.some(x=>x.id===id&&!x.name))throw Error('Исходная подпись не найдена');
-    const g=make('g',{transform:`translate(${l.x} ${l.y})`,'data-layout-apartment':a.id,'data-layout-label':id});
-    const t=make('text',{y:l.existing?-7.3:-2.7,'font-size':'7.6'});t.textContent=l.name;g.append(t);
-    const hw=1.8*[...l.name].length;g.append(make('path',{d:`M${-hw} ${l.existing?-4.6:0}H${hw}`,stroke:'#1F3247','stroke-width':.32}));
-    if(!l.existing){const ar=make('text',{y:'7','font-size':'7.1'});ar.textContent=l.area;g.append(ar);}
-    return [id,g];
+    if(!object(l)||typeof l.name!=='string'||!finite(l.x)||!finite(l.y)||typeof l.existing!=='boolean'||typeof l.area!=='string')throw Error('Неверная сохранённая подпись');
+    const i=a.labels.findIndex(x=>x.id===id),source=a.labels[i];
+    let old=null;
+    if(l.existing){
+      if(!source||!originals[i])throw Error('Исходная подпись не найдена');
+      const key=signature(originals[i]);
+      const matches=Array.from(floorLabels.children).filter(n=>signature(n)===key);
+      if(matches.length!==1||claimed.has(matches[0]))throw Error('Неоднозначная подпись');
+      old=matches[0];
+    }else if(source||!l.name.trim())throw Error('Неверная новая подпись');
+    const g=roomNode(l,source,originals?.[i]);
+    g.setAttribute('data-layout-apartment',a.id);
+    g.setAttribute('data-layout-label',id);
+    return [id,g,old];
   });
 }
 export async function renderSavedFloor(floorSvg,apartments,readSaved,loadSVG,templates){
@@ -64,7 +94,7 @@ export async function renderSavedFloor(floorSvg,apartments,readSaved,loadSVG,tem
     try{
       const saved=readSaved(apt);if(saved==null)continue;
       if(!object(saved)||saved.apartment!==apt.id)throw Error('Локальная версия другой квартиры');
-      const changes=validChanges(apt,saved.changes,templates),labels=labelNodes(apt,saved.labelChanges);
+      const changes=validChanges(apt,saved.changes,templates),labels=await labelNodes(apt,saved.labelChanges,loadSVG,floorLabels,claimed);
       if(!Object.keys(changes).length&&!labels.length)continue;
       const edits=[],found=new Set();
       if(Object.keys(changes).length){
@@ -89,6 +119,7 @@ export async function renderSavedFloor(floorSvg,apartments,readSaved,loadSVG,tem
         }
       }
       for(const n of found)claimed.add(n);
+      for(const [,,old] of labels)if(old)claimed.add(old);
       plans.push({apt,edits,labels});
     }catch{errors.push(apt.num);}
   }
@@ -100,7 +131,7 @@ export async function renderSavedFloor(floorSvg,apartments,readSaved,loadSVG,tem
       if(old){if(node)old.replaceWith(node);else old.remove();}
       else if(node)floorFurniture.append(node);
     }
-    for(const [id,node] of labels){safeSetId(node,floorSvg,uniquePrefix(apt,'label-'+id));labelsGroup.append(node);}
+    for(const [id,node,old] of labels){safeSetId(node,floorSvg,uniquePrefix(apt,'label-'+id));old?.remove();labelsGroup.append(node);}
     if(edits.length||labels.length)applied++;
   }
   if(labelsGroup.childElementCount)floorLabels.append(labelsGroup);
