@@ -189,6 +189,10 @@ function selectRoom(id){
   $('moveRoom').disabled=!l;
   for(const g of svg.querySelectorAll('[data-label-id]'))g.classList.toggle('room-active',g.dataset.labelId===id);
 }
+function setRoomEdit(id,l){
+  if(l.existing&&sameRoomLabel(sourceRoom(id),l))delete labelChanges[id];
+  else labelChanges[id]=l;
+}
 function movedRoom(id,l,x,y){
   const [left,top,w,h]=apartment.viewBox;
   const b=labelBounds.get(id);
@@ -221,7 +225,7 @@ function bindRoomDrag(g,id){
     if(!next)return;
     g.removeAttribute('transform');
     if(e.type!=='pointerup'||savePending)return;
-    snapshot();labelChanges[id]=next;rebuildLabels(id);msg('Подпись перемещена.');
+    snapshot();setRoomEdit(id,next);rebuildLabels(id);msg('Подпись перемещена.');
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])g.addEventListener(type,finish);
 }
@@ -253,12 +257,14 @@ $('nameRoom').onclick=()=>{
   const id=$('roomList').value,l=roomState(id);
   if(!l)return msg('Выберите помещение на плане или в списке.');
   const name=roomValue();if(!name)return;
+  if(l.existing&&name===l.name)return msg('Название не изменилось.');
   const area=l.existing?sourceRoom(id).area:normalizedArea($('roomArea').value);
   if(!area)return msg('Укажите площадь новой подписи.');
-  snapshot();labelChanges[id]={...l,name,area};rebuildLabels(id);msg('Подпись изменена.');
+  snapshot();setRoomEdit(id,{...l,name,area});rebuildLabels(id);msg('Подпись изменена.');
 };
 $('newRoom').onclick=()=>{if($('roomList').value){selectRoom('');msg('Введите название и площадь, затем нажмите «Поставить новую».');return;}const name=roomValue(),area=normalizedArea($('roomArea').value);if(!name)return;if(!area){msg('Введите площадь новой подписи.');return;}placingGuide=null;placing={mode:'new',name,area};$('drawing').classList.add('placing');msg('Щёлкните на плане в месте новой подписи.');};
 $('moveRoom').onclick=()=>{
+  if(savePending)return;
   const id=$('roomList').value;if(!roomState(id))return;
   placingGuide=null;placing={mode:'move',id};$('drawing').classList.add('placing');msg('Выберите новое место на плане.');
 };
@@ -266,9 +272,97 @@ $('removeRoom').onclick=()=>{
   const id=$('roomList').value;if(!labelChanges[id])return;
   snapshot();delete labelChanges[id];rebuildLabels(id);msg(sourceRoom(id)?'Исходная подпись восстановлена.':'Подпись удалена.');
 };
-function placeRoom(e){if(savePending||!placing)return;e.preventDefault();e.stopImmediatePropagation();const selectedLabel=placing.mode==='move'?svg.querySelector('[data-label-id="'+CSS.escape(placing.id)+'"]'):null;if(!placingGuide)placingGuide=captureGesture(svg,selectedLabel,{point:{x:0,y:0},scale:apartment.scale,pointerType:e.pointerType});const p=snapPoint(svg,placingGuide,point(e),guidePrefs,e);clearGuides(svg);placingGuide=null;snapshot();if(placing.mode==='move'){labelChanges[placing.id]=movedRoom(placing.id,roomState(placing.id),p.x,p.y);}else{const id='label_'+Date.now();placing.id=id;labelChanges[id]={existing:false,name:placing.name,area:placing.area,x:p.x,y:p.y};}const active=placing.id;placing=null;$('drawing').classList.remove('placing');rebuildLabels(active);msg('Подпись размещена.');}
-export function labelGeometry(l,apt,glyphs){const paths=[],sc=apt.scale,X=x=>(x-apt.viewBox[0])*sc,Y=y=>(apt.viewBox[1]+apt.viewBox[3]-y)*sc;function textPaths(str,size,baseline){const chars=[...str],adv=chars.reduce((v,c)=>v+(glyphs[c]?.advance||0),0)*size;let x=l.x-adv/2;for(const c of chars){let g=glyphs[c];if(!g)continue;for(const poly of g.polys){paths.push({points:poly.map(([px,py])=>[X(x+px*size),Y(baseline-py*size)]),closed:true});}x+=g.advance*size;}}textPaths(l.name,7.6,l.y+(l.existing?-7.3:-2.7));const hw=1.8*[...l.name].length;paths.push({points:[[X(l.x-hw),Y(l.y+(l.existing?-4.6:0))],[X(l.x+hw),Y(l.y+(l.existing?-4.6:0))]],closed:false});if(!l.existing)textPaths(l.area,7.1,l.y+7);return paths;}
+function placeRoom(e){if(savePending||!placing)return;e.preventDefault();e.stopImmediatePropagation();const selectedLabel=placing.mode==='move'?svg.querySelector('[data-label-id="'+CSS.escape(placing.id)+'"]'):null;if(!placingGuide)placingGuide=captureGesture(svg,selectedLabel,{point:{x:0,y:0},scale:apartment.scale,pointerType:e.pointerType});const p=snapPoint(svg,placingGuide,point(e),guidePrefs,e);clearGuides(svg);placingGuide=null;snapshot();if(placing.mode==='move'){setRoomEdit(placing.id,movedRoom(placing.id,roomState(placing.id),p.x,p.y));}else{const id='label_'+Date.now();placing.id=id;labelChanges[id]={existing:false,name:placing.name,area:placing.area,x:p.x,y:p.y};}const active=placing.id;placing=null;$('drawing').classList.remove('placing');rebuildLabels(active);msg('Подпись размещена.');}
+// A room's anchor is immutable. Ignore redundant edits from earlier drafts as well.
+function sameRoomLabel(source,l){
+  return l.name===source.name&&Math.abs(l.dx??0)<1e-6&&Math.abs(l.dy??0)<1e-6;
+}
+function prepareLabelDXF(lines,apt,labels,glyphs,splices){
+  const extra=[],edits=new Map();
+  const fail=()=>{throw Error('Не удалось однозначно сопоставить исходные подписи DXF. Проверьте пакет или выгрузите SVG/PDF.')};
+  for(const [id,l] of Object.entries(labels)){
+    if(!l.existing){extra.push(l);continue}
+    const source=apt.labels.find(r=>r.id===id);
+    if(!source)fail();
+    if(sameRoomLabel(source,l))continue;
+    if(!source.name&&!l.dx&&!l.dy){extra.push(l);continue}
+    edits.set(id,l);
+  }
+  if(!edits.size)return extra;
+  // Only collect LABEL entities in ENTITIES, never block definitions or furniture.
+  const entities=[];
+  const section=lines.findIndex((v,i)=>v.trim()==='ENTITIES'&&lines[i-1]?.trim()==='2');
+  if(section<0)fail();
+  for(let i=section+1;i<apt.endEntities;){
+    const start=i,kind=lines[i+1]?.trim(),fields=new Map();
+    if(lines[i].trim()!=='0')fail();
+    for(i+=2;i<apt.endEntities&&lines[i].trim()!=='0';i+=2){
+      const code=lines[i].trim();
+      if(!fields.has(code))fields.set(code,[]);
+      fields.get(code).push(i+1);
+    }
+    const value=code=>lines[fields.get(code)?.[0]]?.trim();
+    if(value('8')==='LABEL')entities.push({start,end:i,kind,fields,value});
+  }
+  const sc=apt.scale,[left,top,,height]=apt.viewBox;
+  let index=0;
+  const near=(a,b)=>Math.abs(a-b)<0.05*sc;
+  for(const source of apt.labels){
+    const edit=edits.get(source.id),first=index;
+    const text=entities[index]?.kind==='TEXT';
+    const area=source.area.replace('.',',');
+    if(!text&&[...(source.name+area)].some(c=>!Object.hasOwn(glyphs,c)))fail();
+    if(text){
+      // Imported centered TEXT rows use offsets in millimetres from the same anchor.
+      const rows=source.name?[[source.name,75],[area,-80]]:[[area,-80]];
+      for(const [token,offset] of rows){
+        const entity=entities[index++];
+        const str=entity?.value('1')?.replace(/\\U\+([0-9a-f]{4})/gi,(_,hex)=>String.fromCharCode(parseInt(hex,16)));
+        if(entity?.kind!=='TEXT'||str!==token||!near(+entity.value('10'),(source.x-left)*sc)
+          ||!near(+entity.value('20'),(top+height-source.y)*sc+offset))fail();
+      }
+    }else{
+      // Curves in archived DXFs are sampled more finely than in the font.
+      // Compare each contour's bounds, allowing for CAD kerning along X.
+      const paths=labelGeometry({...source,area,existing:false},apt,glyphs);
+      if(!source.name)paths.shift(); // no separator above a standalone area
+      for(const path of paths){
+        const entity=entities[index++];
+        if(entity?.kind!=='LWPOLYLINE'||!path.points.length)fail();
+        for(const [axis,code] of ['10','20'].entries()){
+          const rows=entity.fields.get(code);
+          if(!rows||rows.length!==+entity.value('90')||rows.length<2)fail();
+          const bounds=values=>values.reduce(([lo,hi],v)=>[Math.min(lo,v),Math.max(hi,v)],[Infinity,-Infinity]);
+          const actual=bounds(rows.map(i=>Number(lines[i])));
+          const expected=bounds(path.points.map(p=>p[axis]+(axis&&!source.name?4.6*sc:0)));
+          const tolerance=(axis?0.05:0.51)*sc;
+          if(!actual.every((v,k)=>Math.abs(v-expected[k])<=tolerance))fail();
+        }
+      }
+    }
+    if(!edit)continue;
+    const x=source.x+(edit.dx||0),y=source.y+(edit.dy||0);
+    const rename=source.name&&edit.name!==source.name;
+    if(rename&&text){
+      const field=entities[first].fields.get('1')[0];
+      lines[field]=edit.name.replace(/[^\x20-\x7e]|\\/g,c=>'\\U+'+c.charCodeAt(0).toString(16).toUpperCase().padStart(4,'0'));
+    }
+    const nameEnd=rename&&!text?first+labelGeometry({...source,existing:true},apt,glyphs).length:first;
+    for(let i=first;i<index;i++){
+      const e=entities[i];
+      if(i<nameEnd){splices.push([e.start,e.end-e.start,[]]);continue}
+      for(const [code,delta] of [['10',edit.dx],['11',edit.dx],['20',-edit.dy],['21',-edit.dy]]){
+        if(delta)for(const row of e.fields.get(code)||[])lines[row]=String(Number(lines[row])+delta*sc);
+      }
+    }
+    if(rename&&!text)extra.push({...edit,x,y,baseline:true});
+    if(!source.name&&edit.name)extra.push({...edit,x,y});
+  }
+  if(index!==entities.length)fail();
+  return extra;
+}
+export function labelGeometry(l,apt,glyphs){const paths=[],sc=apt.scale,X=x=>(x-apt.viewBox[0])*sc,Y=y=>(apt.viewBox[1]+apt.viewBox[3]-y)*sc;function textPaths(str,size,baseline){const chars=[...str],adv=chars.reduce((v,c)=>v+(glyphs[c]?.advance||0),0)*size;let x=l.x-adv/2;for(const c of chars){let g=glyphs[c];if(!g)continue;for(const poly of g.polys){paths.push({points:poly.map(([px,py])=>[X(x+px*size),Y(baseline-py*size)]),closed:true});}x+=g.advance*size;}}textPaths(l.name,7.6,l.y+(l.existing&&!l.baseline?-7.3:-2.7));const hw=1.8*[...l.name].length;paths.push({points:[[X(l.x-hw),Y(l.y+(l.existing&&!l.baseline?-4.6:0))],[X(l.x+hw),Y(l.y+(l.existing&&!l.baseline?-4.6:0))]],closed:false});if(!l.existing)textPaths(l.area,7.1,l.y+7);return paths;}
 $('svgExport').onclick=async()=>{if(!exportGuard())return;const token=navSequence;if(!await checkDataset()||token!==navSequence||!svg||!exportGuard())return;clearGuides(svg);const cloned=svg.cloneNode(true);cloned.querySelector('#AlignmentGuides')?.remove();cloned.querySelectorAll('[data-transient-label-hitbox]').forEach(n=>n.remove());cloned.querySelectorAll('.selected,.room-active').forEach(x=>x.classList.remove('selected','room-active'));download(apartment.id+'-edited.svg',new XMLSerializer().serializeToString(cloned),'image/svg+xml')};
-export function patchDXF(raw,apt,changes,labels={},glyphData={}){const trailing=raw.endsWith('\n'),lines=raw.trimEnd().split('\n'),splices=[],added=[];let next=apt.nextHandle;for(const [id,c] of Object.entries(changes)){if(!['dx','dy','da'].every(k=>Number.isFinite(c[k])))continue;const o=apt.objects[id];if(c.added){if(c.removed)continue;const h=(next++).toString(16).toUpperCase(),a=((c.da%360)+360)%360;added.push('  0','INSERT','  5',h,'330',apt.owner,'100','AcDbEntity','  8','FURN','100','AcDbBlockReference','  2',c.template,' 10',String(c.x+c.dx),' 20',String(c.y+c.dy),' 30','0.0',' 50',String(a));continue;}if(!o)continue;if(c.removed){splices.push([o.start,o.end-o.start,[]]);continue;}if(c.template)lines[o.nameline]=c.template;if(c.dx!==0)lines[o.xline]=String(o.x+c.dx);if(c.dy!==0)lines[o.yline]=String(o.y+c.dy);if(c.da!==0){let a=((o.rot+c.da)%360+360)%360;if(o.rline!==null&&o.rline!==undefined)lines[o.rline]=String(a);else splices.push([o.end,0,[' 50',String(a)]]);}}for(const l of Object.values(labels)){for(const p of labelGeometry(l,apt,glyphData)){const h=(next++).toString(16).toUpperCase();added.push('  0','LWPOLYLINE','  5',h,'330',apt.owner,'100','AcDbEntity','  8','LABEL','100','AcDbPolyline',' 90',String(p.points.length),' 70',p.closed?'1':'0');for(const [x,y] of p.points)added.push(' 10',String(x),' 20',String(y));}}if(added.length){lines[apt.handseed]=next.toString(16).toUpperCase();splices.push([apt.endEntities,0,added]);}for(const [idx,d,v] of splices.sort((a,b)=>b[0]-a[0]||b[1]-a[1]))lines.splice(idx,d,...v);return lines.join('\n')+(trailing?'\n':'');}
-$('dxfExport').onclick=async()=>{if(!exportGuard())return;const a=apartment,c=structuredClone(changes),l=structuredClone(labelChanges),token=navSequence;try{if(Object.entries(l).some(([id,item])=>item.existing&&(item.dx||item.dy||a.labels.find(x=>x.id===id)?.name)))throw Error('Для изменённых исходных подписей используйте SVG или PDF. DXF содержит исходные контуры текста.');const raw=await privateFetch(ASSET+a.exportDxf).then(r=>{if(!r.ok)throw Error('DXF недоступен');return r.text()});if(token!==navSequence||!await checkDataset()||token!==navSequence||!exportGuard())return;download(a.id+'-edited.dxf',patchDXF(raw,a,c,l,glyphs),'application/dxf');msg('DXF выгружен. Исходная геометрия сохранена.')}catch(err){msg(err.message)}};
+export function patchDXF(raw,apt,changes,labels={},glyphData={}){const trailing=raw.endsWith('\n'),lines=raw.trimEnd().split('\n'),splices=[],added=[];let next=apt.nextHandle;for(const [id,c] of Object.entries(changes)){if(!['dx','dy','da'].every(k=>Number.isFinite(c[k])))continue;const o=apt.objects[id];if(c.added){if(c.removed)continue;const h=(next++).toString(16).toUpperCase(),a=((c.da%360)+360)%360;added.push('  0','INSERT','  5',h,'330',apt.owner,'100','AcDbEntity','  8','FURN','100','AcDbBlockReference','  2',c.template,' 10',String(c.x+c.dx),' 20',String(c.y+c.dy),' 30','0.0',' 50',String(a));continue;}if(!o)continue;if(c.removed){splices.push([o.start,o.end-o.start,[]]);continue;}if(c.template)lines[o.nameline]=c.template;if(c.dx!==0)lines[o.xline]=String(o.x+c.dx);if(c.dy!==0)lines[o.yline]=String(o.y+c.dy);if(c.da!==0){let a=((o.rot+c.da)%360+360)%360;if(o.rline!==null&&o.rline!==undefined)lines[o.rline]=String(a);else splices.push([o.end,0,[' 50',String(a)]]);}}for(const l of prepareLabelDXF(lines,apt,labels,glyphData,splices)){for(const p of labelGeometry(l,apt,glyphData)){const h=(next++).toString(16).toUpperCase();added.push('  0','LWPOLYLINE','  5',h,'330',apt.owner,'100','AcDbEntity','  8','LABEL','100','AcDbPolyline',' 90',String(p.points.length),' 70',p.closed?'1':'0');for(const [x,y] of p.points)added.push(' 10',String(x),' 20',String(y));}}if(added.length){lines[apt.handseed]=next.toString(16).toUpperCase();splices.push([apt.endEntities,0,added]);}for(const [idx,d,v] of splices.sort((a,b)=>b[0]-a[0]||b[1]-a[1]))lines.splice(idx,d,...v);return lines.join('\n')+(trailing?'\n':'');}
+$('dxfExport').onclick=async()=>{if(!exportGuard())return;const a=apartment,c=structuredClone(changes),l=structuredClone(labelChanges),token=navSequence;try{const raw=await privateFetch(ASSET+a.exportDxf).then(r=>{if(!r.ok)throw Error('DXF недоступен');return r.text()});if(token!==navSequence||!await checkDataset()||token!==navSequence||!exportGuard())return;download(a.id+'-edited.dxf',patchDXF(raw,a,c,l,glyphs),'application/dxf');msg('DXF выгружен. Исходная геометрия сохранена.')}catch(err){msg(err.message)}};
 $('jsonExport').onclick=()=>{if(!exportGuard())return;download(apartment.id+'-version.json',JSON.stringify({version:catalog.version,apartment:apartment.id,dataset,changes,labelChanges,palette:structuredClone(palette)},null,2),'application/json');};$('pdfExport').onclick=async()=>{if(!exportGuard())return;const token=navSequence;if(!await checkDataset()||token!==navSequence||!exportGuard())return;clearGuides(svg);document.body.classList.remove('print-floor');window.print();};renderPalette();await loadFloor(floor);
