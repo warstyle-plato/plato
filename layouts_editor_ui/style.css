@@ -36,3 +36,4 @@
 }
 
 #quick select{max-width:100%;width:auto;min-width:0;min-height:40px;flex:1 1 152px}
+@media print{.drawing #Furniture>g{filter:none!important}body{background:white!important}}
