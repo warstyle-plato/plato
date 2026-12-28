@@ -1279,8 +1279,13 @@ def _mo_source_day(value):
             and datetime.strptime(land["applied_from"], "%d.%m.%Y").date() <= day
             < datetime.strptime(land["next_applied_from"], "%d.%m.%Y").date()):
         raise HTTPException(422, f"Кср и земельный УПКС на {day.isoformat()} — применение не подтверждено. Расчёт ВРИ остановлен.")
-    if value is not None:
-        table = _mo_market_price_table()
+    table = _mo_market_price_table()
+    if value is None:
+        # Не применять будущую редакцию из изменяемого тома до начала её срока.
+        years = re.findall(r"20[0-9]{2}", str(table.get("period") or ""))
+        if any(int(year) > day.year for year in years) or "379-Р" in str(table.get("document") or ""):
+            raise HTTPException(422, "Кср на текущую дату не подтверждён.")
+    else:
         if (table.get("period") != "III, IV кварталы 2026 года"
                 or "28.04.2026 № 114-Р" not in table.get("document", "")):
             raise HTTPException(422, "Кср на дату заявления не подтверждён.")
@@ -1786,6 +1791,25 @@ def mo_calculate_http(req: MoCalculateRequest, request: Request) -> dict[str, An
     return result
 
 
+def _mo_preview_district(requested, addresses):
+    """Не выдавать ставку другого округа при устаревшем выборе в форме."""
+    def canonical(name):
+        if _mo_normalize_name(name) == "одинцово":
+            return "Одинцовский городской округ"
+        return _MO_DISTRICT_INDEX.get(_mo_normalize_name(name), name)
+
+    found = set()
+    for address in addresses:
+        name = _mo_district_from_address(address)
+        if not name and re.search(r"(?:^|,)\s*(?:г\.?|город)\s+Одинцово(?:,|$)", address, re.I):
+            name = "Одинцовский городской округ"
+        if name:
+            found.add(canonical(name))
+    if requested:
+        found.add(canonical(requested))
+    return (next(iter(found), ""), False) if len(found) <= 1 else ("", True)
+
+
 def _mo_unconfirmed_vri(day, district, manual):
     vri = dict(application_date=day, status="не подтверждено",
                 payment_used_mln=None, payment_used_rub=None, payment_before_compensation_rub=None,
@@ -1822,6 +1846,18 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
         result = _core_post(_MO_CALC_API_URL, payload, _MO_CALC_TIMEOUT_SECONDS)
         if preview:
             model = result.get("inputs")
+            territory = result.get("territory") or {}
+            query = _land_text(req.query)
+            asked = set(_CADASTRAL_NUMBER_RE.findall(query.replace("：", ":")))
+            if (not isinstance(territory, dict) or result.get("query") != query
+                    or (asked and asked != set(territory.get("cadastral_numbers") or []))
+                    or (not query and territory.get("cadastral_numbers"))):
+                raise HTTPException(503, "Ядро не подтвердило участок для просмотра ТЭП.")
+            remote_district = territory.get("district", "")
+            selected, conflict = _mo_preview_district(
+                _land_text(req.district), [str(territory.get("address") or "")])
+            if (conflict and remote_district) or (selected and remote_district and selected != remote_district):
+                raise HTTPException(503, "Ядро не подтвердило округ участка.")
             if (result.get("physical_preview") is not True or result.get("scenario_contract") != 2
                     or not isinstance(model, dict) or model.get("_mo_physical_preview") != day
                     or result.get("financial_status") != "не подтверждено"
@@ -1830,7 +1866,7 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
                     or any(model.get(key, False) is not None for key in (
                         "land_rights_cost_mln", "mo_vri_compensation_mln", "vri_required"))
                     or result.get("vri") != _mo_unconfirmed_vri(
-                        day, _land_text(req.district) or (result.get("territory") or {}).get("district", ""),
+                        day, remote_district,
                         req.market_price_rub_per_sqm)
                     or result.get("upks", False) is not None):
                 raise HTTPException(503, "Ядро не подтвердило режим просмотра ТЭП.")
@@ -1928,6 +1964,12 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
                 district_source = "адрес ЕГРН"
                 break
     if preview:
+        district, conflict = _mo_preview_district(
+            _land_text(req.district), [str(p.get("address") or "") for p in parcels])
+        if conflict:
+            district_source = "расхождение округов"
+        elif district and not _land_text(req.district):
+            district_source = "адрес ЕГРН"
         average_flat = _land_float(req.average_flat_sqm) or average_flat_sqm("mo")[0]
         vri = _mo_unconfirmed_vri(day, district, req.market_price_rub_per_sqm)
         tep, physical = _mo_tep_and_inputs(social, vri, site_area_ha=site_area_ha,
@@ -1936,6 +1978,8 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
                         mo_vri_compensation_mln=None, vri_required=None)
         message = (f"{day} · ВРИ, земельный УПКС и финансовые итоги — не подтверждено. "
                    "Только предварительный ТЭП. Проект не изменён.")
+        if conflict:
+            message = "Кср не подтверждён: округа не совпадают. " + message
         return dict(
             physical_preview=True, scenario_contract=2, region="Московская область",
             query=query, density_sqm_per_ha=round(density, 2),

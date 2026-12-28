@@ -193,3 +193,39 @@ def test_january_unknown_manual_expired(monkeypatch):
         if manual:
             assert vri['scenario_price_rub_per_sqm'] == manual
             assert vri['market_price_basis'] == 'ручной сценарий'
+
+
+def test_preview_district_and_remote_identity(monkeypatch):
+    client = TestClient(core.app)
+    monkeypatch.setattr(core, '_MO_CALC_API_URL', '')
+    cad = '50:17:0010901:426'
+    parcel = dict(cadastral_number=cad, area_sqm=10000, address='Московская область, г. Одинцово')
+    monkeypatch.setattr(core, '_mo_parcels_from_query', lambda *_: ([parcel.copy()], []))
+    monkeypatch.setattr(core, 'land_restrictions', lambda *_: None)
+    body = dict(query=cad, application_date='2027-01-01', scenario_contract=2,
+                allow_physical_preview=True)
+    def calc(**extra):
+        return client.post('/mo/calculate', json={**body, **extra})
+    assert calc().json()['vri']['market_price_rub_per_sqm'] == 232573
+    parcel['address'] = 'Московская область, Павлово-Посадский городской округ'
+    stale = calc(district='Мытищи').json()
+    assert stale['vri']['market_price_rub_per_sqm'] is None
+    assert 'округа не совпадают' in stale['warnings'][0]
+    assert stale['social']['apartments_sqm'] == 30000
+    result = calc().json()
+    assert result['vri']['market_price_rub_per_sqm'] == 127819
+    monkeypatch.setattr(core, '_MO_CALC_API_URL', 'https://example.invalid')
+    monkeypatch.setattr(core, '_core_post', lambda *_: result)
+    assert calc().status_code == 200
+    assert calc(query='50:12:0100131:497').status_code == 503
+    result['territory']['cadastral_numbers'] = ['50:12:0100131:497']
+    assert calc().status_code == 503
+
+
+def test_future_volume_cannot_replace_undated_december(monkeypatch):
+    monkeypatch.setattr(core, '_MO_CALC_API_URL', '')
+    monkeypatch.setattr(core, '_mo_calendar_day', lambda: date(2026, 12, 31))
+    monkeypatch.setattr(core, '_mo_market_price_table', lambda: core._mo_379_table('2027-01-01'))
+    client = TestClient(core.app)
+    assert client.get('/mo/reference').status_code == 422
+    assert client.post('/mo/calculate', json=dict(site_area_ha=1, district='Мытищи')).status_code == 422
