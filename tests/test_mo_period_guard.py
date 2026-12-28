@@ -25,6 +25,9 @@ def test_boundary(served, monkeypatch):
             if day == "2027-01-01":
                 assert r.status_code == 422 and resp.value.status == 200
                 partial = resp.value.json()
+                assert partial["vri"]["market_price_rub_per_sqm"] == 254672
+                assert "379-Р" in page.locator("#moTables").text_content()
+                assert page.locator("#moPrice").input_value() == "254672"
                 for key in ('social', 'balance', 'tep', 'density_sqm_per_ha'):
                     assert partial[key] == data[key]
                 assert partial['physical_preview'] and partial['financial_summary'] is None
@@ -61,7 +64,12 @@ def test_expiry_and_replay(monkeypatch):
     req = dict(site_area_ha=1, district='Городской округ Мытищи')
     for day in [None, '2027-01-01', '2027-02-29', '2026-06-30', '2027-06-30']:
         params = {} if day is None else {'application_date': day}
-        assert client.get('/mo/reference', params=params).status_code == 422
+        ref = client.get('/mo/reference', params=params)
+        if day in (None, '2027-01-01', '2027-06-30'):
+            assert ref.status_code == 200 and ref.json()["market_price"]["count"] == 56
+            assert all(d["upks_land_residential"] is None for d in ref.json()["districts"])
+        else:
+            assert ref.status_code == 422
         for price in (0, 123456):
             assert client.post('/mo/calculate', json=dict(**req, **params, market_price_rub_per_sqm=price)).status_code == 422
     for day in ['2026-07-01', '2026-12-31']:
@@ -146,3 +154,42 @@ def test_preview_cannot_be_saved_as_project(monkeypatch):
     assert response.status_code == 422 and 'не подтверждено' in response.text
     with pytest.raises(core.HTTPException, match='не подтверждено'):
         core.project_save(1, 'preview', payload)
+
+
+@pytest.mark.parametrize('district,old,new', [
+    ('Одинцовский городской округ', 223135, 232573),
+    ('Городской округ Мытищи', 238052, 254672),
+    ('Городской округ Красногорск', 251426, 262651),
+    ('Городской округ Павловский Посад', 117028, 127819),
+])
+def test_price_edition_is_independent_of_land(monkeypatch, district, old, new):
+    monkeypatch.setattr(core, '_MO_CALC_API_URL', '')
+    client = TestClient(core.app)
+    for day, expected, act in [('2026-12-31', old, '114-Р'), ('2027-01-01', new, '379-Р'),
+                               ('2026-12-31', old, '114-Р')]:
+        ref = client.get('/mo/reference', params={'application_date': day}).json()
+        row = next(d for d in ref['districts'] if d['name'] == district)
+        assert row['market_price_rub_per_sqm'] == expected
+        result = client.post('/mo/calculate', json=dict(
+            site_area_ha=1, application_date=day, district=district,
+            allow_physical_preview=True, scenario_contract=2)).json()
+        assert result['vri']['market_price_rub_per_sqm'] == expected
+        assert act in result['vri']['market_price_document']
+        if day == '2027-01-01':
+            assert result['vri']['payment_used_rub'] is None
+            assert result['financial_summary'] is None and result['upks'] is None
+
+
+def test_january_unknown_manual_expired(monkeypatch):
+    monkeypatch.setattr(core, '_MO_CALC_API_URL', '')
+    client = TestClient(core.app)
+    for district, day, manual in [('Неизвестный', '2027-01-01', 0),
+                                  ('Одинцово', '2027-01-01', 555555),
+                                  ('Мытищи', '2027-07-01', 0)]:
+        vri = client.post('/mo/calculate', json=dict(
+            site_area_ha=1, application_date=day, district=district,
+            market_price_rub_per_sqm=manual, allow_physical_preview=True, scenario_contract=2)).json()['vri']
+        assert vri['market_price_rub_per_sqm'] is None and not vri.get('market_price_document')
+        if manual:
+            assert vri['scenario_price_rub_per_sqm'] == manual
+            assert vri['market_price_basis'] == 'ручной сценарий'

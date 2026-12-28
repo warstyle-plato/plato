@@ -73,7 +73,7 @@ async function loadMoReference(){
   select.value=current||(inputs._mo_calc&&inputs._mo_calc.territory&&inputs._mo_calc.territory.district)||'';
   moDistrictPrices={};
   (data.districts||[]).forEach(d=>{moDistrictPrices[d.name]={
-    price:d.market_price_rub_per_sqm,basis:d.market_price_basis,
+    price:d.market_price_rub_per_sqm,basis:d.market_price_basis,document:data.market_price?.document,
     kd:d.vri_kd,kdBasis:d.vri_kd_basis}});
   moKdDocument=(data.vri_kd||{}).document||'';
   select.onchange=()=>{syncMoPrice();syncMoKd();recalcMo()};
@@ -94,7 +94,7 @@ function syncMoPrice(){
  if(found&&found.price){
   field.value=Math.round(found.price);
   if(unit)unit.textContent=found.basis==='округ'
-   ? '₽/м². Цена по округу участка из распоряжения 114-Р'
+   ? '₽/м². Цена по округу участка · '+(found.document||'')
    : '₽/м². Округа нет в распоряжении 114-Р, поэтому взято среднее по области';
  }else{
   field.value='';
@@ -669,6 +669,12 @@ function moTable(title,rows){
 }
 
 function showMoPhysicalPreview(data){
+ const field=document.getElementById('moPrice');
+ if(field&&!document.getElementById('moPriceManual')?.checked){
+  field.value=data.vri?.market_price_rub_per_sqm??'';
+  document.getElementById('moPriceUnit').textContent=data.vri?.market_price_document
+   ? '₽/м² · '+data.vri.market_price_document:'Кср на дату не подтверждён';
+ }
  moResult=null;
  renderMo(data);
  document.getElementById('cadastralStatus').textContent=data.warnings[0];
@@ -712,7 +718,10 @@ function renderMo(data){
  const landSource=upksSource.land||{},oksSource=upksSource.oks||{};
  if(moPreviewOnly){
   tables.push(moTable('Предварительный ТЭП · '+v.application_date,
-   ['Кср','УПКС земли','Плата за смену ВРИ','Компенсация','Финансовые итоги'].map(k=>[k,'не подтверждено'])));
+   [['Кср',v.market_price_rub_per_sqm!=null
+       ?landNum(v.market_price_rub_per_sqm,0)+' ₽/м² · '+v.market_price_document
+       :v.scenario_price_rub_per_sqm!=null?landNum(v.scenario_price_rub_per_sqm,0)+' ₽/м² · ручной сценарий':'не подтверждено'],
+    ...['УПКС земли','Плата за смену ВРИ','Компенсация','Финансовые итоги'].map(k=>[k,'не подтверждено'])]));
  }else tables.push(moTable('Смена ВРИ',[
   ...(v.scenario?[[v.scenario.included_in_model?'Условная плата ВРИ в модели':'Условный сценарий, вне модели',moFeeText(v.scenario)+' · '+v.scenario.basis]]:[]),
   ['УПКС земли под жильё',(v.upks_target!=null?landNum(v.upks_target,2)+' ₽/м²':'—')+

@@ -165,14 +165,15 @@ def reference_freshness(today: date | None = None) -> list[dict[str, Any]]:
 
     # Рыночные цены Подмосковья — распоряжение Комитета по ценам и тарифам,
     # выходит на полугодие или квартал; период записан в самом справочнике.
-    market = _mo_market_price_table()
+    edition = _mo_379_table(now.isoformat())
+    market = edition or _mo_market_price_table()
     period = str(market.get("period") or "")
     year_match = re.search(r"(20\d\d)", period)
     market_year = int(year_match.group(1)) if year_match else now.year
     market_stale = market_year < now.year or (
         market_year == now.year and "IV" in period and now.month == 12)
     row("mo_market_price", "Рыночные цены Подмосковья (расчёт платы за ВРИ)",
-        period or "не указан", f"{market_year} год", str(market.get("document") or ""),
+        period or "не указан", "30.06.2027" if edition else f"{market_year} год", str(market.get("document") or ""),
         market_stale,
         "Распоряжение Комитета по ценам и тарифам МО — обновляется на новый период")
 
@@ -1240,6 +1241,33 @@ def _mo_calendar_day():
     return datetime.now(timezone(timedelta(hours=3))).date()
 
 
+def _mo_379_table(day):
+    """Отдельная редакция Кср, вне изменяемого тома и импорта 114-Р."""
+    import hashlib
+    if not "2027-01-01" <= day <= "2027-06-30":
+        return None
+    path = Path(__file__).resolve().parent / "reference_data/ksr/mo_market_price_379r.csv"
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(raw).hexdigest() != "2b425bfe6cb310bb6543c35b36a27951ceddd1093913cef4bb1b112c8e6e71b0":
+        return None
+    rows = list(csv.DictReader(raw.decode("utf-8").splitlines()))
+    return dict(period=rows[0]["period"], document=rows[0]["document"],
+                prices={_mo_normalize_name(r["municipality"]): int(r["price_rub_per_sqm"])
+                        for r in rows[1:]}, region_average=int(rows[0]["price_rub_per_sqm"]))
+
+
+def _mo_379_price(table, district):
+    key = _mo_normalize_name(district)
+    if key == "павловский посад":
+        key = "павлово-посадский"
+    if key == "одинцово":
+        key = "одинцовский"
+    return table["prices"].get(key)
+
+
 def _mo_source_day(value):
     """Окно совместной применимости справочников этой сборки."""
     try:
@@ -1537,13 +1565,25 @@ def mo_vri_compensation_preview(req: MoVriCompensationRequest) -> dict[str, Any]
 @app.get("/mo/reference")
 def mo_reference(application_date: str | None = None) -> dict[str, Any]:
     """Справочные данные калькулятора Подмосковья для интерфейса."""
-    _mo_source_day(application_date)
+    try:
+        day = (date.fromisoformat(application_date) if application_date is not None
+               else _mo_calendar_day()).isoformat()
+    except ValueError:
+        raise HTTPException(422, "Некорректная дата заявления МО") from None
+    table = _mo_379_table(day)
+    if not table:
+        _mo_source_day(application_date)
     districts = []
     for name in sorted(_MO_UPKS_BY_DISTRICT):
         land, mkd, parking, commercial = _MO_UPKS_BY_DISTRICT[name]
         # Кср по округу отдаём вместе со справочником: интерфейс должен
         # показать цену сразу при выборе округа, не дожидаясь расчёта.
-        price, _period, _document, basis = _mo_market_price_for(name)
+        if table:
+            price = _mo_379_price(table, name)
+            basis = "округ" if price else "не подтверждено"
+            land = mkd = parking = commercial = None
+        else:
+            price, _period, _document, basis = _mo_market_price_for(name)
         kd, kd_document, kd_basis = _mo_vri_kd_for(name)
         districts.append({
             "name": name,
@@ -1556,6 +1596,13 @@ def mo_reference(application_date: str | None = None) -> dict[str, Any]:
             "market_price_rub_per_sqm": price,
             "market_price_basis": basis,
         })
+    if table:
+        return dict(region="Московская область", districts=districts, application_date=day,
+                    density_default_sqm_per_ha=_MO_DENSITY_DEFAULT_SQM_PER_HA,
+                    norms=MO_NORMS_DEFAULT, upks_source=None, financial_status="не подтверждено",
+                    market_price=dict(count=len(table["prices"]), period=table["period"],
+                                      document=table["document"], region_average=table["region_average"],
+                                      price_only=True))
     kd_table = _mo_vri_kd_table()
     return {
         "region": "Московская область",
@@ -1739,10 +1786,17 @@ def mo_calculate_http(req: MoCalculateRequest, request: Request) -> dict[str, An
     return result
 
 
-def _mo_unconfirmed_vri(day):
-    return dict(application_date=day, status="не подтверждено",
+def _mo_unconfirmed_vri(day, district, manual):
+    vri = dict(application_date=day, status="не подтверждено",
                 payment_used_mln=None, payment_used_rub=None, payment_before_compensation_rub=None,
                 market_price_rub_per_sqm=None, upks_target=None, compensation_rub=None)
+    table = _mo_379_table(day)
+    if manual > 0:
+        vri.update(market_price_basis="ручной сценарий", scenario_price_rub_per_sqm=manual)
+    elif table and (price := _mo_379_price(table, district)):
+        vri.update(market_price_rub_per_sqm=price, market_price_period=table["period"],
+                   market_price_document=table["document"], market_price_basis="округ")
+    return vri
 
 
 def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
@@ -1775,7 +1829,9 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
                     or {"_mo_vri_event", "_mo_vri_relief", "_mo_calc", "mo_vri_benefits"} & model.keys()
                     or any(model.get(key, False) is not None for key in (
                         "land_rights_cost_mln", "mo_vri_compensation_mln", "vri_required"))
-                    or result.get("vri") != _mo_unconfirmed_vri(day)
+                    or result.get("vri") != _mo_unconfirmed_vri(
+                        day, _land_text(req.district) or (result.get("territory") or {}).get("district", ""),
+                        req.market_price_rub_per_sqm)
                     or result.get("upks", False) is not None):
                 raise HTTPException(503, "Ядро не подтвердило режим просмотра ТЭП.")
             return result
@@ -1873,12 +1929,12 @@ def mo_calculate(req: MoCalculateRequest) -> dict[str, Any]:
                 break
     if preview:
         average_flat = _land_float(req.average_flat_sqm) or average_flat_sqm("mo")[0]
-        vri = _mo_unconfirmed_vri(day)
+        vri = _mo_unconfirmed_vri(day, district, req.market_price_rub_per_sqm)
         tep, physical = _mo_tep_and_inputs(social, vri, site_area_ha=site_area_ha,
                                          norms=norms, average_flat_sqm=average_flat)
         physical.update(_mo_physical_preview=day, land_rights_cost_mln=None,
                         mo_vri_compensation_mln=None, vri_required=None)
-        message = (f"{day} · ВРИ, Кср, УПКС и финансовые итоги — не подтверждено. "
+        message = (f"{day} · ВРИ, земельный УПКС и финансовые итоги — не подтверждено. "
                    "Только предварительный ТЭП. Проект не изменён.")
         return dict(
             physical_preview=True, scenario_contract=2, region="Московская область",
