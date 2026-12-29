@@ -41,7 +41,7 @@ def client():
 
 
 def calc(**kwargs):
-    base = dict(category="office", district="Ясенево", area_sqm=10_000.0,
+    base = dict(category="office", district="Ясенево", area_sqm=10_000.0, kzatr=166.23078, kzatr_manual=True,
                 ttk_position="outside")
     return calculate_mpt_benefit(MptInput(**{**base, **kwargs}))
 

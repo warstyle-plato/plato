@@ -61,7 +61,7 @@ def _nagatino_as_saved(core):
     """
     import golden_snapshot
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True, vri_region="msk",
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True, vri_region="msk",
                   social_area_source="manual", vri_relief_mode="none", vri_relief_pct=100,
                   land_rights_cost_mln=FEE_MLN, parking_district="", parking_inside_ttk="",
                   _cadastral_query=", ".join(NUMBERS))

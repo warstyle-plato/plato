@@ -64,7 +64,7 @@ function vriBenefitsHtml(b,basis){
  const rows=b.rows||[];
  if(!rows.length&&!(b.transfer_mln>0)&&!b.override&&!b.mpt_reason)return '';
  const n0=v=>Number(v||0).toLocaleString('ru-RU',{maximumFractionDigits:0});
- const n3=v=>Number(v||0).toLocaleString('ru-RU',{maximumFractionDigits:1});
+ const n3=v=>v===null?"—":Number(v||0).toLocaleString('ru-RU',{maximumFractionDigits:1});
  const body=rows.map(r=>{
   const why=(r.blockers||[]).length?'<span style="color:#8a4b08">'+escapeHtml(r.blockers.join('; '))+'</span>'
    :escapeHtml(r.kmest_source||'');
@@ -86,7 +86,7 @@ function vriBenefitsHtml(b,basis){
   (b.transfer_mln>0?' + передача квартир '+n3(b.transfer_mln):'')+' млн ₽</td></tr>';
  const act=b.act||{};
  const actLink=act.url?'<a href="'+escapeHtml(act.url)+'" target="_blank" rel="noopener">'+escapeHtml(act.title||act.short||'')+'</a>':escapeHtml(act.title||'');
- const kz=b.kzatr?'<div style="font-size:11px;color:#777;margin:4px 0">Льгота за МПТ = 1000 ₽/м² × площадь × Кзатр × Кмест — '+actLink+
+ const kz=b.override?'':b.kzatr&&b.kzatr.available===false?'<div>'+escapeHtml(b.mpt_reason||'Кзатр не подтверждён')+'</div>':b.kzatr?'<div style="font-size:11px;color:#777;margin:4px 0">Льгота за МПТ = 1000 ₽/м² × площадь × Кзатр × Кмест — '+actLink+
   '. Кмест берётся из приложения 3 к постановлению (таблица 1: графа — вид объекта, строка — группа районов; таблица 2 — приоритетные кадастровые кварталы). Кзатр '+
   String(b.kzatr.value).replace('.',',')+' ('+escapeHtml(b.kzatr.quarter)+'). Рабочие места — по нормам калькулятора ГлавАПУ.</div>':'';
  let action='';
@@ -94,9 +94,12 @@ function vriBenefitsHtml(b,basis){
  const ov=b.override||null;
  // Льгота за МПТ из калькулятора по другому участку заменяет автоматическую
  // (решение владельца, 14.10.2026): видно, откуда она, и её можно снять.
- const override=ov?'<div class="note vri-mpt-override" style="margin-top:8px">Льгота за МПТ — '+escapeHtml(((b.mpt_source||{}).text)||'')+': <b>'+
+ const override=ov&&ov.benefit_mln==null?
+  '<div class="note vri-mpt-override">'+escapeHtml((b.mpt_source||{}).text||'Льгота МПТ недоступна')+
+  (ov.scenario_mln!=null?' Оценка без зачёта '+n3(ov.scenario_mln)+' млн ₽.':'')+
+  ' <button class="btn" onclick="clearMptOverride()">Снять сохранённый ввод</button></div>':ov?'<div class="note vri-mpt-override" style="margin-top:8px">Льгота за МПТ — '+escapeHtml(((b.mpt_source||{}).text)||'')+': <b>'+
   n3(ov.benefit_mln)+' млн ₽</b>'+(ov.district?' · '+escapeHtml(ov.district):'')+(ov.category_label?' · '+escapeHtml(ov.category_label):'')+
-  '. Заменяет посчитанную по участку проекта ('+n3(auto)+' млн ₽), а не складывается с ней.'+
+   (b.auto_mpt_mln===null?'':'. Заменяет посчитанную по участку проекта ('+n3(auto)+' млн ₽), а не складывается с ней.')+
   (ov.error?'<br><span style="color:#b3261e">'+escapeHtml(ov.error)+'</span>':'')+
   ((ov.blockers||[]).length?'<br><span style="color:#8a4b08">'+escapeHtml(ov.blockers.join('; '))+'</span>':'')+
   ' <button class="btn" onclick="clearMptOverride()">Снять применённую</button></div>':'';
@@ -3265,7 +3268,8 @@ function krtVriFooterHtml(vri){
  const basis=String(t.relief_basis||'none');
  const rows=(b.rows||[]);
  const lines=[];
- if(b.override)lines.push(`Льгота за МПТ ${escapeHtml((b.mpt_source||{}).text||'')}: ${num(b.override.benefit_mln)} млн ₽ — заменяет посчитанную по участку проекта`);
+ if(b.mpt_mln===null)lines.push(escapeHtml((b.mpt_source||{}).text||'Льгота МПТ недоступна'));
+ else if(b.override)lines.push(`Льгота за МПТ ${escapeHtml((b.mpt_source||{}).text||'')}: ${num(b.override.benefit_mln)} млн ₽ — заменяет посчитанную по участку проекта`);
  else rows.filter(r=>Number(r.benefit_mln||0)>0).forEach(r=>lines.push(
   `${escapeHtml(r.label)} — ${num(r.area_sqm)} м²: льгота за МПТ ${num(r.benefit_mln)} млн ₽`));
  if(Number(b.transfer_mln||0)>0)lines.push(
@@ -3287,7 +3291,7 @@ function krtVriFooterHtml(vri){
   return wrap('Льгота посчитана по проекту и уже вычтена из платы:'+list+total
    +(Number(b.total_mln||0)*1e6>gross+1?' Льготы больше платы — к оплате ноль, остаток не переносится.':'')+why);
  }
- if(b.mpt_reason&&!b.override)return wrap(escapeHtml(b.mpt_reason)
+ if(b.mpt_reason)return wrap(escapeHtml(b.mpt_reason)
   +' Пока льготы нет — <b>плата за ВРИ начисляется: '+mln(pay)+' млн ₽</b>.'+why);
  return wrap('Льготы нет: в проекте нет нежилых объектов с льготой за МПТ и передачи квартир городу. '
   +'Ручной ввод соцобъектов плату не отменяет, поэтому <b>плата за ВРИ начисляется: '+mln(pay)+' млн ₽</b>.'+why);
