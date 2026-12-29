@@ -270,7 +270,7 @@ _MPT_FRAGMENT = r'''
         <div><label for="mpt-kzatr">Кзатр <span style="opacity:.6">приказ ДИиПП</span></label><input id="mpt-kzatr" type="number" min="0" step="0.00001" readonly></div>
         <div><label for="mpt-kzatr-quarter">Квартал, к которому относится Кзатр</label><input id="mpt-kzatr-quarter" type="text" readonly placeholder="напр. 2026-Q1"></div>
         <div class="mpt-wide"><label><input id="mpt-kzatr-manual" type="checkbox" style="width:auto"> Ручной сценарий Кзатр (оценка без подтверждения)</label></div>
-        <div class="mpt-wide"><label><input id="mpt-kzatr-fixed" type="checkbox" style="width:auto"> Соглашение заключено до вступления приказа от 10.03.2026 в силу. Введите закреплённый Кзатр только для прежней площади. Прирост рассчитывается отдельно</label>
+        <div class="mpt-wide"><label><input id="mpt-kzatr-fixed" type="checkbox" style="width:auto"> Заявление об изменении соглашения, заключённого до 10.03.2026 (п. 3 приказа ДИПП-ПР-33/26). Введите закреплённый Кзатр только для прежней площади. Прирост рассчитывается отдельно</label>
           <label><input id="mpt-kzatr-increase" type="checkbox" style="width:auto"> Расчёт только для прироста площади по соглашению</label>
           <p id="mpt-kzatr-note" class="mpt-note" style="margin:4px 0 0"></p></div>
         <div id="mpt-split-wrap" class="mpt-wide">
@@ -547,16 +547,21 @@ _MPT_FRAGMENT = r'''
     if(!saved){box.classList.add('mpt-hidden');box.textContent='';return;}
     const b=(((typeof lastResult==='object'&&lastResult)||{}).vri||{}).benefits||{};
     const ov=b.override||{};
-    const where=saved.cadastral||saved.address||'другому участку';
+    const active=lastResult?.vri?.totals?.relief_basis==='project_benefits';
     box.innerHTML='';
     const text=document.createElement('div');
-    text.textContent='Применено к плате за ВРИ проекта: льгота за МПТ из калькулятора по участку '+where
+    const pending=ov.benefit_mln==null;
+    text.textContent=pending?
+      (ov.status?(b.mpt_source||{}).text:'Сохранённый расчёт МПТ ожидает проверки.')+
+      (ov.scenario_mln!=null?' Оценка без зачёта '+rub(ov.scenario_mln*1e6)+'.':'')+
+      (saved.payload?.kzatr!=null?' Сохранённый Кзатр '+saved.payload.kzatr+'.':''):
+      (active?'Применено к плате за ВРИ проекта':'Сохранено без зачёта в плату')+' · льгота за МПТ '+b.mpt_source.text
       +(ov.benefit_mln!==undefined?' — '+rub(Number(ov.benefit_mln)*1e6):'')
-      +'. Заменяет посчитанную по участку проекта'
-      +(b.auto_mpt_mln!==undefined?' ('+rub(Number(b.auto_mpt_mln)*1e6)+')':'')+'.'
+      +(active&&b.auto_mpt_mln!=null?'. Заменяет посчитанную по участку проекта':'')
+      +(active&&b.auto_mpt_mln!=null?' ('+rub(Number(b.auto_mpt_mln)*1e6)+')':'')+'.'
       +(ov.error?' '+ov.error:'');
     const clear=document.createElement('button');
-    clear.type='button'; clear.id='mpt-clear'; clear.textContent='Снять применённую';
+    clear.type='button'; clear.id='mpt-clear'; clear.textContent=pending?'Снять сохранённый ввод':'Снять применённую';
     clear.addEventListener('click',()=>{ if(typeof clearMptOverride==='function') clearMptOverride(); showApplied(); });
     box.append(text,clear);
     box.classList.remove('mpt-hidden');

@@ -42,7 +42,7 @@ for _key in ("AUCTION_KRT_WEEKLY", "AUCTION_KRT_WATCH", "DEVELOPAID_WORKBOOK_CAC
 FEE_MLN = 10170.0
 OTHER_PARCEL = {"category": "office", "district": "Хорошево-Мневники", "area_sqm": 20000.0,
                 "mode": "new", "ttk_position": "outside", "cadastral_number": "",
-                "kzatr": 166.23078, "kterm": 1.0}
+                "kzatr": 172.78027, "kzatr_quarter": "2026-Q4", "kterm": 1.0}
 
 
 @pytest.fixture(scope="module")
@@ -127,7 +127,8 @@ def test_the_kzatr_quarter_follows_the_vri_obligation_date(core) -> None:
     benefits = _calc(core, later, tep)["vri"]["benefits"]
     assert benefits["kzatr"]["obligation_quarter"] == "2028-Q1"
     assert benefits["kzatr"]["value"] is None and not benefits["kzatr"]["available"]
-    assert benefits["auto_mpt_mln"] == 0
+    assert benefits["auto_mpt_mln"] is None
+    assert benefits["mpt_credit_mln"] == 0
     assert any("2028-Q1" in note and "не подтверждён" in note for note in benefits["notes"])
 
 
@@ -264,6 +265,28 @@ def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_cle
             "() => [!!inputs.vri_mpt_override, (lastResult.vri.benefits.mpt_source||{}).kind]")
         page.evaluate("() => {openTab('vri');"
                       " document.getElementById('mpt-benefit-panel').open=true;}")
+        # Сохранённый ввод без нового флага. После смены даты и перезагрузки
+        # оценка не должна попадать в деньги даже при известной ставке проекта.
+        page.evaluate("""() => {
+            const p=inputs.vri_mpt_override.payload;
+            delete p.kzatr_manual;
+            p.kzatr=180;
+            calculate();
+        }""")
+        page.wait_for_function("() => lastResult.vri.benefits.override?.status==='manual'")
+        wait_for_result(page)
+        assert "без зачёта" in page.locator("#mpt-applied").text_content()
+        page.evaluate("() => { inputs.vri_obligation_date='2027-01-01'; renderInputs(); calculate(); }")
+        page.wait_for_function("() => lastResult.vri.benefits.override?.status==='unavailable'")
+        wait_for_result(page)
+        page.reload(wait_until="networkidle")
+        page.wait_for_function("() => window.__developaidBooted && lastResult?.vri?.benefits?.override?.status==='unavailable'")
+        page.evaluate("() => {openTab('vri'); document.getElementById('mpt-benefit-panel').open=true;}")
+        assert page.evaluate("() => inputs.vri_mpt_override.payload.kzatr") == 180
+        box = page.locator("#mpt-applied").text_content()
+        assert "недоступна" in box and "Применено" not in box and "180" in box
+        page.evaluate("() => { inputs.vri_obligation_date='2026-12-31'; renderInputs(); calculate(); }")
+        page.wait_for_function("() => lastResult.vri.benefits.override?.status==='manual'")
         page.click("#mpt-clear")
         page.wait_for_function(
             "() => (lastResult.vri.benefits.mpt_source||{}).kind==='auto'", timeout=60000)
@@ -313,3 +336,62 @@ def test_the_book_takes_the_same_relief_and_names_where_the_mpt_came_from(core) 
         texts = {cell.value for sheet in book.worksheets for row in sheet.iter_rows()
                  for cell in row if isinstance(cell.value, str)}
         assert words in texts, words
+
+
+@pytest.mark.parametrize("flags,dec_status,jan_status", [
+    ({}, "manual", "unavailable"),
+    ({"kzatr_manual": True}, "manual", "manual"),
+    ({"kzatr_fixed_by_agreement": True}, "calculated", "calculated"),
+    ({"kzatr_fixed_by_agreement": True, "kzatr_agreement_increase": True},
+     "unavailable", "unavailable"),
+    ({"kzatr_fixed_by_agreement": "false"}, "unavailable", "unavailable"),
+])
+def test_saved_estimate_credit_on_reopen(core, flags, dec_status, jan_status):
+    import json
+
+    base, tep = _moscow_offices(core, parking_district="Нагатино-Садовники",
+                                parking_inside_ttk="outside")
+    tep["apartments"]["transfer"] = 1000
+    payload = dict(category="office", district="Ясенево", ttk_position="outside",
+                   mode="new", area_sqm=10000, kzatr=180, **flags)
+    saved = json.dumps({"payload": payload, "applied_at": "2026-12-30T11:00:00Z"})
+    for day, status in [("2026-12-31", dec_status), ("2027-01-01", jan_status),
+                        ("2026-12-31", dec_status)]:
+        x = dict(base, vri_mpt_override=json.loads(saved), vri_obligation_date=day)
+        vri = _calc(core, x, tep)["vri"]
+        b = vri["benefits"]
+        assert x["vri_mpt_override"] == json.loads(saved)
+        assert b["override"]["payload"] == payload
+        assert b["override"]["status"] == status
+        assert b["transfer_mln"] > 0
+        if status == "calculated":
+            assert b["mpt_mln"] == b["mpt_credit_mln"] == 1260
+            assert "соглашению" in vri["totals"]["relief_source"]
+        else:
+            assert b["mpt_mln"] is b["override"]["benefit_mln"] is None
+            assert b["mpt_credit_mln"] == 0
+            assert b["mpt_source"]["kind"] == status
+            assert "из калькулятора" not in vri["totals"]["relief_source"]
+            assert b["mpt_reason"] in vri["warnings"]
+            if status == "manual":
+                assert b["override"]["scenario_mln"] == 1260
+        assert vri["totals"]["relief"] == pytest.approx(
+            (b["transfer_mln"] + (1260 if status == "calculated" else 0)) * 1e6)
+
+
+@pytest.mark.parametrize("day,label", [("2026-12-31", "Ручная оценка"),
+                                       ("2027-01-01", "Льгота МПТ недоступна")])
+def test_saved_estimate_workbook(core, day, label):
+    import io
+    import openpyxl
+    import v4_inputs
+
+    x, tep = _moscow_offices(core, vri_obligation_date=day,
+                             vri_mpt_override={"payload": dict(OTHER_PARCEL, kzatr=180)})
+    tep["apartments"]["transfer"] = 1000
+    vri = _calc(core, x, tep)["vri"]
+    data, _, _ = core.build_project_workbook(x, tep, [], {}, project_name="проба")
+    book = openpyxl.load_workbook(io.BytesIO(data), data_only=False)
+    assert float(v4_inputs.value(book, "B82")) == pytest.approx(vri["benefits"]["transfer_mln"])
+    assert any(label in str(c.value) and "передача квартир" in str(c.value)
+               for sheet in book for row in sheet for c in row)

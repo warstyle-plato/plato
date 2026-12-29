@@ -125,17 +125,19 @@ MISSING_TTK = ("положение участка относительно ТТ�
 def _override(inputs: dict[str, Any], today: date) -> dict[str, Any] | None:
     """Льгота за МПТ из калькулятора по другому участку — пересчитанная из его вводных."""
     raw = inputs.get(OVERRIDE_KEY)
-    if not isinstance(raw, dict) or not isinstance(raw.get("payload"), dict):
+    if raw is None:
         return None
-    payload = dict(raw["payload"])
+    raw = raw if isinstance(raw, dict) else {}
+    payload = dict(raw["payload"]) if isinstance(raw.get("payload"), dict) else {}
     place = str(raw.get("cadastral") or raw.get("address") or "").strip()
     out: dict[str, Any] = {"place": place, "address": str(raw.get("address") or ""),
                            "cadastral": str(raw.get("cadastral") or ""),
                            "applied_at": raw.get("applied_at"), "payload": payload,
-                           "benefit_mln": 0.0, "blockers": [], "warnings": []}
+                           "benefit_mln": None, "status": "unavailable", "blockers": [], "warnings": []}
     try:
-        if payload.get("kzatr_manual"):
-            raise ValueError("Ручной сценарий не применяется автоматически.")
+        for flag in ("kzatr_fixed_by_agreement", "kzatr_manual", "kzatr_agreement_increase"):
+            if flag in payload and not isinstance(payload[flag], bool):
+                raise ValueError("Проверьте режим Кзатр сохранённого расчёта.")
         fields = set(mpt_calculator.MptInput.__dataclass_fields__)
         got = mpt_calculator.calculate_mpt_benefit(
             mpt_calculator.MptInput(**{k: v for k, v in payload.items()
@@ -143,10 +145,22 @@ def _override(inputs: dict[str, Any], today: date) -> dict[str, Any] | None:
     except (mpt_calculator.MptCalculationError, TypeError, ValueError) as exc:
         out["error"] = str(exc)
         return out
-    out.update(benefit_mln=round(got.benefit_rub / 1e6, 3), kmest=got.kmest,
+    # Старый ввод мог не содержать kzatr_manual. Решает результат движка.
+    out.update(kzatr_mode=got.kzatr_mode, kmest=got.kmest,
                formula=got.formula, blockers=list(got.blockers), warnings=list(got.warnings),
                district=payload.get("district") or "",
                category_label=mpt_calculator.CATEGORY_LABELS.get(str(payload.get("category")), ""))
+    # Простое совпадение числа после смены даты не подтверждает источник.
+    if (got.kzatr_mode == "automatic" and payload.get("kzatr") is not None
+            and not str(payload.get("kzatr_quarter") or "").strip()):
+        out.update(kzatr_mode="manual", formula="Ручной сценарий · " + got.formula)
+    if out["kzatr_mode"] == "manual":
+        out.update(status="manual", scenario_mln=round(got.benefit_rub / 1e6, 3))
+    elif got.kzatr_mode == "automatic" and payload.get("kzatr_quarter") not in (
+            None, "", mpt_calculator.quarter_of(today)):
+        out["error"] = "Квартал сохранённого Кзатр не совпадает с датой обязательства."
+    else:
+        out.update(status="calculated", benefit_mln=round(got.benefit_rub / 1e6, 3))
     return out
 
 
@@ -284,16 +298,31 @@ def compute(inputs: dict[str, Any], tep: dict[str, Any],
     if kzatr is None:
         result["mpt_reason"] = (result.get("mpt_reason", "") + " " + mpt_calculator.missing_index(wanted)).strip()
         result["mpt_source"] = {"kind": "unavailable", "text": result["mpt_reason"]}
+        result["mpt_mln"] = result["auto_mpt_mln"] = None
+        for row in result["rows"]:
+            if row.get("category"):
+                row["benefit_mln"] = None
     override = _override(inputs, obligation_day or today)
     if override is not None:
         result["override"] = override
         where = override["place"] or "другому участку"
-        result["mpt_source"] = {"kind": "calculator",
-                                "text": f"из калькулятора по участку {where}"}
+        status = override["status"]
         result["mpt_mln"] = override["benefit_mln"]
-        if override.get("error"):
-            result["notes"].append("Льгота из калькулятора МПТ не пересчитана: "
-                                   + override["error"])
+        if status == "calculated":
+            text = ("по ранее заключённому соглашению" if override["kzatr_mode"] == "agreement"
+                    else f"из калькулятора по участку {where}")
+            result["mpt_source"] = {"kind": "calculator", "text": text}
+            result.pop("mpt_reason", None)
+        else:
+            if status == "manual":
+                reason = "Ручная оценка Кзатр не подтверждена. Льгота МПТ не вычтена."
+            else:
+                reason = "Льгота МПТ недоступна. " + override["error"]
+                result["notes"].append("Льгота из калькулятора МПТ не пересчитана: "
+                                       + override["error"])
+            result["mpt_source"] = {"kind": status, "text": reason}
+            result["mpt_reason"] = reason
+            result["notes"].append(reason)
 
     apartments = tep.get("apartments") if isinstance(tep.get("apartments"), dict) else {}
     transfer = _num((apartments or {}).get("transfer"))
@@ -301,14 +330,16 @@ def compute(inputs: dict[str, Any], tep: dict[str, Any],
         result["transfer_mln"] = round(transfer / 1000.0 * TRANSFER_RATE_MLN_PER_THS_SQM, 3)
         result["transfer"] = {"area_sqm": transfer, "source": TRANSFER_SOURCE,
                               "area_origin": "ТЭП проекта: «Квартиры», передаваемая площадь"}
-    result["total_mln"] = round(result["mpt_mln"] + result["transfer_mln"], 3)
+    # Нулевая сумма зачёта не означает установленную нулевую льготу.
+    result["mpt_credit_mln"] = result["mpt_mln"] if result["mpt_mln"] is not None else 0.0
+    result["total_mln"] = round(result["mpt_credit_mln"] + result["transfer_mln"], 3)
 
     gross = _num(inputs.get("land_rights_cost_mln"))
     result["gross_mln"] = gross
     if result["total_mln"] > 0 and gross > 0 and result["total_mln"] > gross:
         result["notes"].append("льготы больше платы за ВРИ проекта — к оплате останется ноль, "
                                "остаток льготы не переносится")
-    if result["mpt_mln"] > 0 and kzatr is not None:
+    if result["mpt_credit_mln"] > 0 and kzatr is not None and (override or {}).get("kzatr_mode") != "agreement":
         ours_text = f"{kzatr:.2f}".replace(".", ",")
         theirs_text = f"{glavapu_kzatr:.2f}".replace(".", ",")
         result["notes"].append(

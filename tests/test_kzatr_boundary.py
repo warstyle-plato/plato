@@ -80,7 +80,8 @@ def test_project_does_not_reuse_previous_quarter():
     assert new["mpt_source"]["kind"] == "unavailable" and new["kzatr"]["value"] is None
     assert new["total_mln"] == new["transfer_mln"] and new["jobs_total"] == old["jobs_total"]
     inputs[vri_benefits.OVERRIDE_KEY] = {"payload": dict(OFFICE, kzatr=180, kzatr_manual=True)}
-    assert compute(JAN)["mpt_mln"] == 0
+    assert compute(JAN)["mpt_mln"] is None
+    assert compute(JAN)["mpt_credit_mln"] == 0
 
 def test_agreement_not_used_for_increment(monkeypatch):
     client = at(monkeypatch, JAN)

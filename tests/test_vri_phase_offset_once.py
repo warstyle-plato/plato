@@ -143,7 +143,7 @@ def test_the_regression_case_detects_a_consumer_that_ignores_net_origin(monkeypa
 
 
 def test_moscow_calculated_mpt_and_transfer_reliefs_stay_project_wide():
-    x, t = project(vri_region="msk", land_rights_cost_mln=5000,
+    x, t = project(vri_region="msk", vri_obligation_date="2026-12-01", land_rights_cost_mln=5000,
                    offices_enabled=True, offices_gba_sqm=22000, offices_saleable_sqm=19800,
                    _cadastral_analysis={"recognized": ["77:00:0000000:1"],
                        "territory": {"district": "Нагатино-Садовники", "inside_ttc": False,
