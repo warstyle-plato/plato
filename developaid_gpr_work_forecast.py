@@ -507,6 +507,11 @@ def executive_summary(summary):
         short = 'Старт работ не подтверждён. ' + short
         help_text = warning + ' Сценарий полного переноса до ' + date_text(w['finish']) + '.'
         text = help_text + ' ' + text.split('. ', 1)[-1]
+    fronts = w.get('front_balance')
+    if fronts:
+        short += ' ' + fronts['short']
+        help_text += ' ' + ' '.join(fronts['details'])
+        text += ' ' + fronts['short'] + ' ' + ' '.join(fronts['details'])
     out.update(finish=None if warning else w['finish'], forecast_label=label, forecast_text=text,
                forecast_short=short, forecast_help=help_text,
                tail_finish=tail, tail_forecast_label='Поздний риск отдельных работ',

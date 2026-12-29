@@ -284,7 +284,7 @@ def from_readiness(state, rows, history, target=None):
             records.append(dict(id='unlinked:'+str(ref), weight=weight))
             continue
         f = r.get('display_progress') or {}
-        records.append(dict(id=rid, weight=weight, object=r.get('object'), group=section(r),
+        records.append(dict(id=rid, weight=weight, name=r.get('name'), object=r.get('object'), group=section(r),
                             start=r.get('plan_start'),end=r.get('plan_finish'),progress=f.get('value'),
                             source_date=f.get('date'),origin=r.get('gpr_progress_origin'),
                             reconcile=f.get('requires_reconciliation') or r.get('requires_reconciliation')))
@@ -293,6 +293,8 @@ def from_readiness(state, rows, history, target=None):
     if len({r['id'] for r in records}) != len(records):
         return None  # The profile identity is not one-to-one.
     result = calculate(records, state['cut'], history=history,target=target)
+    if result.get('known_weight'):
+        result['front_balance'] = front_balance(records, result)
     if not state.get('full_scope_confirmed') and result.get('state') != 'unavailable':
         result['state'] = 'partial'
     result.update(source_sha256=state['source_sha256'], profile_revision=state.get('profile_revision'),
@@ -307,3 +309,71 @@ def from_readiness(state, rows, history, target=None):
             result['note'] += f" Не учтены в календарном сценарии {len(result['gaps'])} работ без веса, корректных дат или показания."
         result['note'] += ' Для РНВ нужен отдельно подтверждённый состав работ до ввода; работы после ввода автоматически не исключаются.'
     return result
+
+
+def front_balance(records, result):
+    """Use rates qualified by this calculation only. No assumed RNV dependency."""
+    cut, target = _day(result['cut']), _day(result.get('target'))
+    known = result['known_weight']
+    rates = {a['id']: a for group in result['groups'] for a in group['calibration_rows']}
+    groups = defaultdict(list)
+    for record in records:
+        key = record['id']
+        if key not in rates:
+            continue
+        row = dict(record, start=_day(record['start']), end=_day(record['end']))
+        item = rates[key]
+        rate = item['rate'] if item['finish'] and not item['reason'] else None
+        plan = _row_finish(row, cut, 1)
+        measured = _row_finish(row, cut, rate)
+        def loss(speed):
+            if not target or not speed:
+                return None
+            return 100 * row['weight'] * (1 - _row_at(row, cut, target, speed)) / known
+        groups[row.get('group') or 'Без группы'].append(dict(
+            id=key, name=row.get('name') or key, object=row.get('object'),
+            fact_date=str(row['source_date']), remaining=row['weight']*(1-row['progress']),
+            plan=str(plan) if plan else None, observed=str(measured) if measured else None,
+            plan_pp=loss(1), observed_pp=loss(rate), reason=item['reason'],
+            needs_start=row['progress']==0 and row['start']<cut))
+    if not groups:
+        return None
+    def fmt(x):
+        return f'{x:.3f}'.replace('.', ',')
+    def day(x):
+        return '.'.join(reversed(x.split('-')))
+    def span(rows, mode):
+        dates = sorted(x[mode] for x in rows if x[mode])
+        if result.get('gaps') or len(dates) != len(rows):
+            return 'недостаточно данных'
+        if mode == 'plan' and any(x['needs_start'] for x in rows):
+            return 'уточнить старт'
+        if not dates:
+            return 'нет данных'
+        return day(dates[0]) + ('–'+day(dates[-1]) if dates[0]!=dates[-1] else '')
+    rows = [x for members in groups.values() for x in members]
+    missing = [x for x in rows if not x['observed']]
+    late = [x for x in rows if x['observed_pp'] and x['observed_pp']>1e-9]
+    stamps = sorted(set(x['fact_date'] for x in rows))
+    stamp = day(stamps[0]) if len(stamps)==1 else day(stamps[0])+'–'+day(stamps[-1])
+    short = (f"Срез {day(str(cut))} · факт {stamp}. Положительный темп у "
+             f"{len(rows)-len(missing)} из {len(rows)} незавершённых работ с весом. "
+             f"Без оценки по темпу — {len(missing)}. ")
+    if target:
+        short += f"Позже {day(str(target))} по этому темпу — {len(late)} из оценённых. " if len(rows)>len(missing) else ''
+    if result.get('gaps'):
+        short += f"Пропуски исходных данных — {len(result['gaps'])}. "
+    details = ['Даты первой и последней работы показаны только при полном покрытии незавершённых строк группы с весом. Плановый сценарий отсчитывает остаток от среза или будущего старта. При нулевом факте прошедший старт требует проверки. Принадлежность работ к этапу после РНВ не установлена.']
+    ordered = sorted(groups.items(), key=lambda pair: -sum(x['remaining'] for x in pair[1]))
+    for name, members in ordered:
+        measured = [x for x in members if x['observed']]
+        line = (f"{name} · остаток {fmt(sum(x['remaining'] for x in members))} ед. веса. "
+                f"Плановый сценарий {span(members,'plan')}. По темпу ({len(measured)}/{len(members)}) {span(members,'observed')}.")
+        if target:
+            for label, field, entries in [('план','plan_pp',members),('темп','observed_pp',measured)]:
+                risks = [x for x in entries if x[field]>1e-9]
+                if risks:
+                    line += f" Остаток за целью по оценённым строкам ({label}) {fmt(sum(x[field] for x in risks))} п.п. — "
+                    line += ', '.join(dict.fromkeys(x['name'] for x in risks)) + ' (' + ', '.join(x['id'].split('!')[-1] for x in risks) + ').'
+        details.append(line)
+    return dict(short=short, details=details, groups=dict(ordered), post_rnv=None)
