@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import date
 import os
 import sys
 from pathlib import Path
@@ -62,7 +63,7 @@ def _moscow_offices(core, **changes):
     """Нагатино вне режима КРТ: офисы и ТЦ, Москва, ручной льготы нет, района нет."""
     import golden_snapshot
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True, vri_region="msk",
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True, vri_region="msk",
                   social_area_source="norm", vri_relief_mode="none",
                   land_rights_cost_mln=FEE_MLN)
     inputs.pop("_cadastral_analysis", None)
@@ -125,9 +126,9 @@ def test_the_kzatr_quarter_follows_the_vri_obligation_date(core) -> None:
     later = dict(inputs, vri_obligation_date="2028-02-01")
     benefits = _calc(core, later, tep)["vri"]["benefits"]
     assert benefits["kzatr"]["obligation_quarter"] == "2028-Q1"
-    # Кзатр 2028 года не опубликован: берётся последний опубликованный — и это сказано.
-    assert benefits["kzatr"]["quarter"] != "2028-Q1"
-    assert any("2028-Q1" in note and "не опубликован" in note for note in benefits["notes"])
+    assert benefits["kzatr"]["value"] is None and not benefits["kzatr"]["available"]
+    assert benefits["auto_mpt_mln"] == 0
+    assert any("2028-Q1" in note and "не подтверждён" in note for note in benefits["notes"])
 
 
 def test_the_calculator_for_another_parcel_replaces_the_project_relief(core) -> None:
@@ -140,7 +141,7 @@ def test_the_calculator_for_another_parcel_replaces_the_project_relief(core) -> 
                 "address": "Москва, Хорошёвское ш.", "applied_at": "2026-10-14T09:00:00Z"}
     result = _calc(core, dict(base, vri_mpt_override=override), tep)
     benefits = result["vri"]["benefits"]
-    direct = mpt_calculator.calculate_mpt_benefit(mpt_calculator.MptInput(**OTHER_PARCEL))
+    direct = mpt_calculator.calculate_mpt_benefit(mpt_calculator.MptInput(**OTHER_PARCEL), today=date(2026, 12, 31))
     assert benefits["mpt_mln"] == pytest.approx(direct.benefit_rub / 1e6, abs=1e-3)
     assert benefits["mpt_mln"] != pytest.approx(auto["mpt_mln"])
     assert benefits["auto_mpt_mln"] == pytest.approx(auto["mpt_mln"])
@@ -196,8 +197,10 @@ def test_a_full_relief_keeps_the_result_block_on_the_page() -> None:
     assert "Обязательство до льготы" in got["text"] and "Льгота" in got["text"], got
 
 
-def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_clears(core) -> None:
+def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_clears(core, monkeypatch) -> None:
     """Страница владельца: 100% → «Нет ручной» → калькулятор по другому участку → снять."""
+    import mpt_calculator
+    monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: date(2026, 12, 31))
     import json
 
     from browser import chromium_or_skip, serve, wait_for_result
@@ -208,7 +211,7 @@ def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_cle
     import main_registry  # боевое приложение: калькулятор МПТ ставится им
 
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True, vri_region="msk", social_area_source="norm",
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True, vri_region="msk", social_area_source="norm",
                   land_rights_cost_mln=40000.0, parking_district="Нагатино-Садовники",
                   parking_inside_ttk="outside", vri_relief_mode="percent", vri_relief_pct=100)
     inputs.pop("_cadastral_analysis", None)

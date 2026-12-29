@@ -16,8 +16,9 @@ import json
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
+import mpt_calculator
 from mpt_calculator import (
-    KZATR_DEFAULT,
+    quarter_of, kzatr_for_quarter, missing_index,
     MptCalculationError,
     MptInput,
     calculate_mpt_benefit,
@@ -119,7 +120,9 @@ class MptCalculateRequest(BaseModel):
     hotel_rooms_sqm: float = Field(default=0, ge=0)
     area_business_sqm: float = Field(default=0, ge=0)
     area_social_sqm: float = Field(default=0, ge=0)
-    kzatr: float = Field(default=KZATR_DEFAULT, gt=0)
+    kzatr: float | None = Field(default=None, gt=0)
+    kzatr_manual: bool = False
+    kzatr_agreement_increase: bool = False
     kzatr_quarter: str = ""
     kzatr_fixed_by_agreement: bool = False
     ons_readiness_pct: float = Field(default=0, ge=0, lt=100)
@@ -264,9 +267,11 @@ _MPT_FRAGMENT = r'''
         <div id="mpt-yard-wrap"><label for="mpt-yard">Открытая складская площадка, м²</label><input id="mpt-yard" type="number" min="0" step="1" value="0"></div>
         <div id="mpt-rooms-wrap" class="mpt-hidden"><label for="mpt-rooms">Номерной фонд, м² <span style="opacity:.6">не менее 75%</span></label><input id="mpt-rooms" type="number" min="0" step="1" value="0"></div>
         <div><label for="mpt-kterm">Ксрок <span style="opacity:.6">п. 1.14.1</span></label><select id="mpt-kterm"><option value="1" selected>1 — обычный срок регистрации права</option><option value="1.05">1,05 — регистрация раньше срока на 6–12 мес.</option><option value="1.1">1,1 — регистрация раньше срока на 12+ мес.</option></select></div>
-        <div><label for="mpt-kzatr">Кзатр <span style="opacity:.6">приказ ДИиПП</span></label><input id="mpt-kzatr" type="number" min="0" step="0.00001" value="166.23078"></div>
-        <div><label for="mpt-kzatr-quarter">Квартал, к которому относится Кзатр</label><input id="mpt-kzatr-quarter" type="text" placeholder="напр. 2026-Q1"></div>
-        <div class="mpt-wide"><label><input id="mpt-kzatr-fixed" type="checkbox" style="width:auto"> Соглашение заключено до вступления приказа от 10.03.2026 в силу — Кзатр не индексируется</label>
+        <div><label for="mpt-kzatr">Кзатр <span style="opacity:.6">приказ ДИиПП</span></label><input id="mpt-kzatr" type="number" min="0" step="0.00001" readonly></div>
+        <div><label for="mpt-kzatr-quarter">Квартал, к которому относится Кзатр</label><input id="mpt-kzatr-quarter" type="text" readonly placeholder="напр. 2026-Q1"></div>
+        <div class="mpt-wide"><label><input id="mpt-kzatr-manual" type="checkbox" style="width:auto"> Ручной сценарий Кзатр (оценка без подтверждения)</label></div>
+        <div class="mpt-wide"><label><input id="mpt-kzatr-fixed" type="checkbox" style="width:auto"> Соглашение заключено до вступления приказа от 10.03.2026 в силу. Введите закреплённый Кзатр только для прежней площади. Прирост рассчитывается отдельно</label>
+          <label><input id="mpt-kzatr-increase" type="checkbox" style="width:auto"> Расчёт только для прироста площади по соглашению</label>
           <p id="mpt-kzatr-note" class="mpt-note" style="margin:4px 0 0"></p></div>
         <div id="mpt-split-wrap" class="mpt-wide">
           <p class="mpt-note" style="margin:2px 0 8px">Если назначение сразу по нескольким ВРИ из граф 2 и 3, укажите площади: коэффициенты применяются пропорционально (примечание к таблице приложения 3), а минимальная площадь поднимается до 5 000 м² (п. 3.1.3). Пустые поля — весь объект идёт по графе выбранного типа.</p>
@@ -461,8 +466,18 @@ _MPT_FRAGMENT = r'''
     // иначе поле квартала остаётся пустым, и расчёт честно говорит, что
     // значение не сверено.
     if(meta.current_quarter) q('mpt-kzatr-quarter').placeholder='сейчас '+meta.current_quarter;
-    if(meta.kzatr_default) q('mpt-kzatr').value=meta.kzatr_default;
-    if(meta.kzatr_default_quarter) q('mpt-kzatr-quarter').value=meta.kzatr_default_quarter;
+    const manual=q('mpt-kzatr-manual'), fixed=q('mpt-kzatr-fixed');
+    function modeChanged(e){
+      if(e?.target.checked)(e.target===manual?fixed:manual).checked=false;
+      const custom=manual.checked||fixed.checked;
+      q('mpt-kzatr').readOnly=!custom;
+      q('mpt-kzatr').value=custom?'':(meta.kzatr_default??'');
+      q('mpt-kzatr-quarter').value=custom?'':(meta.kzatr_default_quarter||'');
+      q('mpt-result').classList.add('mpt-hidden');
+    }
+    manual.onchange=fixed.onchange=modeChanged;
+    q('mpt-kzatr-increase').onchange=()=>q('mpt-result').classList.add('mpt-hidden');
+    modeChanged();
     if(meta.kzatr_source) q('mpt-kzatr-note').textContent=meta.kzatr_source;
     q('mpt-category').innerHTML=(meta.categories||[]).map(x=>`<option value="${x.value}">${x.label}</option>`).join('');
     q('mpt-district').innerHTML='<option value="">— выберите район —</option>'+(meta.districts||[]).map(x=>`<option value="${x}">${x}</option>`).join('');
@@ -499,7 +514,9 @@ _MPT_FRAGMENT = r'''
       hotel_rooms_sqm:Number(q('mpt-rooms').value||0),
       area_business_sqm:Number(q('mpt-area-business').value||0),
       area_social_sqm:Number(q('mpt-area-social').value||0),
-      kzatr:Number(q('mpt-kzatr').value||0)||undefined,
+      kzatr:q('mpt-kzatr').value===''?undefined:Number(q('mpt-kzatr').value),
+      kzatr_manual:q('mpt-kzatr-manual').checked,
+      kzatr_agreement_increase:q('mpt-kzatr-increase').checked,
       kzatr_quarter:(q('mpt-kzatr-quarter').value||'').trim(),
       kzatr_fixed_by_agreement:q('mpt-kzatr-fixed').checked,
       ons_readiness_pct:Number(q('mpt-ready').value||0),
@@ -548,7 +565,10 @@ _MPT_FRAGMENT = r'''
   async function apply(){
     const payload=payloadOf();
     const data=await calculate(payload);
-    if(!data) return;
+    if(!data || data.kzatr_mode==='manual'){
+      if(data)q('mpt-warnings').textContent+=' Ручная оценка не применяется к проекту автоматически.';
+      return;
+    }
     if(typeof applyMptOverride!=='function'){
       q('mpt-warnings').textContent='Страница проекта не найдена — применить льготу некуда.';
       return;
@@ -660,8 +680,17 @@ def install(base: Any) -> None:
                 if field in payload:
                     raise MptCalculationError(f"Поле «{field}» больше не применяется. {reason}")
             data = MptCalculateRequest(**payload)
+            day = mpt_calculator.moscow_today()
+            quarter = quarter_of(day)
+            if not data.kzatr_manual and not data.kzatr_fixed_by_agreement:
+                expected = kzatr_for_quarter(quarter)
+                if expected is None:
+                    raise MptCalculationError(missing_index(quarter))
+                if ((data.kzatr_quarter and data.kzatr_quarter != quarter)
+                        or (data.kzatr is not None and data.kzatr != expected)):
+                    raise MptCalculationError("Кзатр не соответствует кварталу. Обновите форму или выберите ручной сценарий.")
             result = calculate_mpt_benefit(
-                MptInput(**(data.model_dump() if hasattr(data, "model_dump") else data.dict()))
+                MptInput(**(data.model_dump() if hasattr(data, "model_dump") else data.dict())), today=day
             )
         except ValidationError as exc:
             raise HTTPException(status_code=400, detail=_first_error(exc)) from exc
