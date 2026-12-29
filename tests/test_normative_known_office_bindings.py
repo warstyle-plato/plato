@@ -72,7 +72,19 @@ def test_new_context_and_numeric_default_do_not_inherit_bindings():
     assert fresh and not fresh & BINDINGS.keys()
     moved = {key for key, _ in candidates("engine/new_business_rules.py", raw)}
     assert moved and not moved & BINDINGS.keys()
-    assert all(key not in BINDINGS for key in REVIEW["excluded_new_docstring_ids"])
+
+
+def test_reviewed_docstrings_are_confined_to_non_executable_spans():
+    path = "engine/norms.py"
+    raw = (ROOT / path).read_bytes()
+    actual = dict(candidates(path, raw))
+    owners = {node.name: node for node in ast.parse(raw).body if isinstance(node, ast.FunctionDef)}
+    names = ("parking_basis_readiness", "parking_provision_view")
+    for key, name in zip(REVIEW["excluded_new_docstring_ids"], names, strict=True):
+        node = owners[name]
+        assert ast.get_docstring(node)
+        assert node.body[0].lineno <= actual[key] <= node.body[0].end_lineno
+        assert BINDINGS[key] == "technical"
 
 
 def test_a_reviewed_carrier_moved_to_another_owner_is_not_admitted_by_hash_refresh():
@@ -92,11 +104,29 @@ def test_a_reviewed_carrier_moved_to_another_owner_is_not_admitted_by_hash_refre
 
 
 def test_numeric_area_carriers_are_not_admitted_as_caption_technical():
-    for site in REVIEW["unclassified_numeric_carriers"]:
+    # The 21 December inventory excluded these from caption approval.
+    # A separate review on 29 December binds only these exact project formulas.
+    rows = REVIEW["unclassified_numeric_carriers"]
+    assert len(rows) == 3
+    for site in rows:
         path = site["id"].split(":", 1)[0]
         actual = dict(candidates(path, (ROOT / path).read_bytes()))
         assert actual[site["id"]] == site["line"]
-        assert site["id"] not in BINDINGS and site["reason"].strip()
+        text = (ROOT / path).read_text().splitlines()[site["line"] - 1].strip()
+        assert text == site["text"] and site["reason"].strip()
+        assert BINDINGS[site["id"]] == "project"
+        raw = (ROOT / path).read_bytes()
+        if path == "engine/norms.py":
+            owner = next(n for n in ast.parse(raw).body
+                         if isinstance(n, ast.FunctionDef) and n.name == "underground_parking_requirement")
+            assert owner.lineno <= site["line"] <= owner.end_lineno
+        else:
+            assert path == "engine/page_js_inputs.py"
+            body = raw.decode().split("function getGlavapuUnderground(){", 1)[1].split("\n}", 1)[0]
+            assert text in body
+        changed = raw.replace(text.encode(), text.replace("*", "*1.17*", 1).encode(), 1)
+        fresh = dict(candidates(path, changed)).keys() - actual.keys()
+        assert fresh and not fresh & BINDINGS.keys()
 
 
 def test_repeated_else_carrier_is_not_inherited_by_an_unrelated_owner():

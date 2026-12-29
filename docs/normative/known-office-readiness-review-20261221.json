@@ -388,8 +388,8 @@
       }
     },
     "engine/page_js_tep.py": {
-      "sha256": "0ffa22038c39f1b5ce938e2521f06fc53d8faf5029ee9da3e297f9660a4c0462",
-      "git_blob": "87241ab71efc01bccc02c092dc6b8158b4ce31e6",
+      "sha256": "0ac41f19a52cdf736b69b3e654ea5667509ba2043e3fcfb4349039ac4e0d08c6",
+      "git_blob": "46991bf9dab87e59351a2fd201baae3d915bbebc",
       "groups": {
         "parkingProvisionText": {
           "reason": "Exact typed status/count-presence/declared-owner-method or visible-caption carrier; no source/current/applicability promotion, no new numeric method/coefficient. Numeric parking formulas and70/100 remain unchanged.",
@@ -481,37 +481,37 @@
       }
     },
     "engine/xlsx_book_v4_sheets.py": {
-      "sha256": "5d5cf38e3e7a4c83db96ace6a5eb4ee5d2e0081fefd09530206a5a1cf97e8167",
-      "git_blob": "40c56aae48984cc98333ed0f6d59681eda953385",
+      "sha256": "a9094692c7d12ef381188493168b744d07565f62b5601e3e98fc88154e62843a",
+      "git_blob": "1632e6fab4031e48d826099ebffa01ebc8c7efa7",
       "groups": {
         "_v4_finance_hints": {
           "reason": "Exact typed status/count-presence/declared-owner-method or visible-caption carrier; no source/current/applicability promotion, no new numeric method/coefficient. Numeric parking formulas and70/100 remain unchanged.",
           "sites": [
             {
               "id": "engine/xlsx_book_v4_sheets.py:3ed9656424fd7d666292:1",
-              "line": 614,
+              "line": 617,
               "text": "_provision = parking_provision_view((bundle.get(\"consolidated\") or {}).get(\"parking\") or {})"
             },
             {
               "id": "engine/xlsx_book_v4_sheets.py:ab99cd17c164682e8083:1",
-              "line": 615,
+              "line": 618,
               "text": "if (_provision.get(\"built\") is not None or _provision.get(\"required\") is not None",
               "reason": "Transport an existing known operand including explicit zero independently of the presence of a legal/estimate note; no formula or value is supplied."
             },
             {
               "id": "engine/xlsx_book_v4_sheets.py:434026e521e2d2220cbb:1",
-              "line": 616,
+              "line": 619,
               "text": "or _provision.get(\"basis_note\")):",
               "reason": "Preserve the existing note-only transport branch alongside known operands."
             },
             {
               "id": "engine/xlsx_book_v4_sheets.py:66c865415f002e1710fe:1",
-              "line": 617,
+              "line": 620,
               "text": "hints[\"parking_provision\"] = {\"built\": _provision.get(\"built\"),"
             },
             {
               "id": "engine/xlsx_book_v4_sheets.py:072b01044df918ff3bb5:1",
-              "line": 618,
+              "line": 621,
               "text": "\"required\": _provision.get(\"required\"),"
             }
           ]
@@ -577,5 +577,9 @@
       "owner": "parkingProvisionText",
       "reason": "Guest-only method presence guard no longer has a numeric candidate on its line; the whole UI source remains in the unchanged critical code-owner set. A nonnumeric guest-field mutation changes its code seal, not a normative value."
     }
-  ]
+  ],
+  "review_20261229": {
+    "head": "0aa0c88561aa3623572392c3313102a95a952afb",
+    "reason": "Reviewed the dated Ksr filter in Sources and the manual price, date and preview on TEP recalculation. Status carrier IDs, text and owners unchanged. The two excluded docstring IDs are checked separately as non-executable AST spans. Three previously unclassified area carriers are project arithmetic, never caption metadata: the area per space is a project input with a model fallback, MFC area can come from the import. No legal value or source is established."
+  }
 }

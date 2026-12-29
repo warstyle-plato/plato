@@ -78,22 +78,29 @@ def test_explicit_price_still_wins_over_the_reference():
 
 # --- Кср определяется округом, а не вводится руками -------------------------
 
-def test_reference_carries_ksr_for_every_district():
+def test_reference_carries_ksr_for_every_decree_district():
     """Интерфейс должен показать Кср сразу при выборе округа, без расчёта."""
-    districts = main.mo_reference()["districts"]
+    districts = main.mo_reference("2026-12-31")["districts"]
     assert len(districts) == 60
-    assert all(item["market_price_rub_per_sqm"] for item in districts)
+    assert sum(bool(item["market_price_rub_per_sqm"]) for item in districts) == 56
     by_name = {item["name"]: item for item in districts}
     assert by_name["Городской округ Мытищи"]["market_price_rub_per_sqm"] == pytest.approx(238052.0)
     assert by_name["Богородский городской округ"]["market_price_rub_per_sqm"] == pytest.approx(131783.0)
     assert by_name["Городской округ Серебряные Пруды"]["market_price_rub_per_sqm"] == pytest.approx(77041.0)
 
 
-def test_district_without_a_decree_row_falls_back_to_the_region_average():
-    prices = {item["name"]: item for item in main.mo_reference()["districts"]}
-    region = [item for item in prices.values() if item["market_price_basis"] != "округ"]
-    for item in region:
-        assert item["market_price_rub_per_sqm"] == pytest.approx(198907.0)
+@pytest.mark.parametrize("day,average", [("2026-12-31", 198907), ("2027-01-01", 205147)])
+def test_district_without_a_decree_row_never_inherits_a_regional_price(day, average):
+    ref = main.mo_reference(day)
+    assert ref["market_price"]["region_average"] == average
+    missing = {item["name"] for item in ref["districts"] if item["market_price_basis"] != "округ"}
+    assert missing == {"Городской округ " + name for name in
+                       ("Дзержинский", "Протвино", "Пущино", "Электрогорск")}
+    for item in ref["districts"]:
+        if item["name"] in missing:
+            assert item["market_price_rub_per_sqm"] is None
+        else:
+            assert item["market_price_rub_per_sqm"] > 0
 
 
 def test_ksr_field_is_read_only_with_an_explicit_override():

@@ -2867,5 +2867,8 @@
   "engine/vri_tep.py:b6419d52943130366aa0:1": "mo.club",
   "engine/vri_tep.py:13ae03e5cbdaa50fc384:1": "mo.services",
   "engine/vri_tep.py:2b85a9624b3e5b687e2d:1": "mo.services",
-  "v4_dashboard.py:00ca917b1d82fce5073b:1": "technical"
+  "v4_dashboard.py:00ca917b1d82fce5073b:1": "technical",
+  "data/normatives/registry.json:13c7702170b538040d9b:1": "mo.ksr",
+  "data/normatives/registry.json:65cf606ed0a045cc2bfb:1": "mo.ksr",
+  "engine/page_js_mo_glavapu.py:3f3fb66dacf4aa3ab0ea:1": "mo.upks"
 }
