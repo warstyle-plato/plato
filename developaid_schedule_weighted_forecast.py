@@ -376,4 +376,5 @@ def front_balance(records, result):
                     line += f" Остаток за целью по оценённым строкам ({label}) {fmt(sum(x[field] for x in risks))} п.п. — "
                     line += ', '.join(dict.fromkeys(x['name'] for x in risks)) + ' (' + ', '.join(x['id'].split('!')[-1] for x in risks) + ').'
         details.append(line)
-    return dict(short=short, details=details, groups=dict(ordered), post_rnv=None)
+    compact = f"Положительный темп у {len(rows)-len(missing)} из {len(rows)}."
+    return dict(compact=compact, short=short, details=details, groups=dict(ordered), post_rnv=None)

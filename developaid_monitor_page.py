@@ -864,18 +864,18 @@ function weightedExecutive(v,d,calendar){
  if(Number.isFinite(w.readiness_weight_coverage)&&w.readiness_weight_coverage>=0&&w.readiness_weight_coverage<100)short+=' Покрытие готовности: '+pct(w.readiness_weight_coverage/100)+'.';
  if(Number.isFinite(w.weight_coverage)&&w.weight_coverage>=0&&w.weight_coverage<1)short+=' Покрытие сценария: '+pct(w.weight_coverage)+'.';
  const fronts=w.front_balance;
- if(fronts)short+=' '+fronts.short;
+ if(fronts?.compact)short+=' '+fronts.compact;
  if(w.start_warning)return {fronts,label:'Окончание СМР',finish:null,note,short:'Старт работ не подтверждён. '+short,help:w.start_warning+' Сценарий полного переноса до '+dt(w.finish)+'.'};
  return {fronts,label:'Взвешенный прогноз СМР (условный)',finish:w.finish,note,short,help};
 }
 function frontDetails(w){
- return w?.fronts?'<details class="gpr-fronts"><summary>Остаток и сроки по группам</summary>'+w.fronts.details.map(line=>'<p>'+esc(line)+'</p>').join('')+'</details>':'';
+ return w?.fronts?'<details class="gpr-fronts"><summary>Остаток и сроки по группам</summary>'+[w.fronts.short,...w.fronts.details].map(line=>'<p>'+esc(line)+'</p>').join('')+'</details>':'';
 }
 function canonicalWorkKpis(v){
  const d=canonicalWorkState(v),calendar=d?.state!=='unavailable'?gprCalendarProjection(v):null,s=d?.summary,tile=(...args)=>kpi(...args).replace('<div class="kpi">','<div class="kpi" data-work-forecast-kpi>');
  const primary=(...args)=>tile(...args).replace(' data-work-forecast-kpi>',' data-work-forecast-kpi id="gprProjectAssessment">');
  if(calendar&&d?.project?.forecast?.complete)return primary('Учтённые работы','Отмечены выполненными',esc(s.forecast_text+' '+s.scope_text+' '+s.as_of_text),'','Показание100% само по себе не задаёт дату фактического окончания.');
- const w=weightedExecutive(v,d,calendar),weighted=w?primary(w.label,w.finish?dt(w.finish):'Не определено',esc(w.short)+'<details class="gpr-explain"><summary aria-label="Пояснение прогноза">ⓘ Пояснение</summary><p>'+esc(w.help)+'</p></details><details class="gpr-method"><summary>Расчёт и ограничения</summary><p>'+esc(w.note)+'</p></details>','','Сценарий планового темпа отдельных работ с учётом параллельности. Не прогноз РНВ.'):'',tail=w?tile:primary;
+ const w=weightedExecutive(v,d,calendar),weighted=w?primary(w.label,w.finish?dt(w.finish):'Не определено',esc(w.short)+frontDetails(w)+'<details class="gpr-explain"><summary aria-label="Пояснение прогноза">ⓘ Пояснение</summary><p>'+esc(w.help)+'</p></details><details class="gpr-method"><summary>Расчёт и ограничения</summary><p>'+esc(w.note)+'</p></details>','','Сценарий планового темпа отдельных работ с учётом параллельности. Не прогноз РНВ.'):'',tail=w?tile:primary;
  if(!calendar||!s?.finish)return weighted+tail(w?'Поздний риск отдельных работ':'Оценка окончания работ','Не определена',esc(d?.reason||'Источник, срез или состав оценки требуют обновления.'),'','План и показания работ сохранены; другая дата или состав не подставляются.');
  return weighted+tail(w?'Поздний риск отдельных работ':esc(s.forecast_label),dt(s.finish),w?'Не РНВ.':esc(s.scope_text+' '+s.as_of_text),'',esc(s.forecast_text))+(s.delta_days==null?'':tile('Отклонение от плана того же состава',`${s.delta_days>0?'+':''}${s.delta_days} дн.`,esc(s.plan_text+' '+s.as_of_text),s.delta_days>0?'bad':'','Сравниваются только те же работы с датой или подтверждённым завершением. Это не перенос РНВ.'));
 }

@@ -50,3 +50,24 @@ def test_report_unknown_rnv_and_same_explanation():
     assert report._executive_schedule(v)['rnv_forecast'] is None
     tile = next(a for a in report.tiles(v) if a.get('gpr_role') == 'forecast')
     assert all(line in tile['details'] for line in f['details'])
+
+
+def test_compact_warning_and_full_explanation_in_both_sections():
+    from lxml import html
+    from test_gpr_exec_independent_mo import fixture
+    import developaid_reports_results as results
+
+    value = fixture()
+    weighted = value['gantt']['readiness']['weighted_construction_forecast']
+    weighted['start_warning'] = 'Уточнить дату старта.'
+    fronts = weighted['front_balance']
+    views = results.sections(value)
+    for section in ('report', 'gpr'):
+        root = html.fragment_fromstring(views[section]['html'], create_parent='div')
+        card = root.xpath(".//*[@data-gpr-role='forecast']")[0]
+        note = card.xpath('./div[@class="n"]')[0].text
+        assert len(note) < 180 and 'Не РНВ' in note and 'Старт работ не подтверждён' in note
+        assert 'Положительный темп у 0 из 1.' in note
+        explanation = card.xpath('./details[not(@open)]')[0].text_content()
+        assert fronts['short'] in explanation
+        assert all(line in explanation for line in fronts['details'])

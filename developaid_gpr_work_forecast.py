@@ -509,8 +509,9 @@ def executive_summary(summary):
         text = help_text + ' ' + text.split('. ', 1)[-1]
     fronts = w.get('front_balance')
     if fronts:
-        short += ' ' + fronts['short']
-        help_text += ' ' + ' '.join(fronts['details'])
+        if fronts.get('compact'):
+            short += ' ' + fronts['compact']
+        help_text += ' ' + fronts['short'] + ' ' + ' '.join(fronts['details'])
         text += ' ' + fronts['short'] + ' ' + ' '.join(fronts['details'])
     out.update(finish=None if warning else w['finish'], forecast_label=label, forecast_text=text,
                forecast_short=short, forecast_help=help_text,
