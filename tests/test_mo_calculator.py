@@ -500,7 +500,13 @@ def test_explicit_ksr_wins_over_reference():
 def test_without_reference_never_substitutes_upks(monkeypatch):
     from datetime import date
     monkeypatch.setattr(main, "_mo_today", lambda: date(2027,7,1))
-    result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, district="Мытищи"))
+    request = dict(site_area_ha=10, district="Мытищи")
+    with pytest.raises(HTTPException, match="Кср на дату не подтверждён") as exc:
+        main.mo_calculate(main.MoCalculateRequest(**request))
+    assert exc.value.status_code == 422
+    result = main.mo_calculate(main.MoCalculateRequest(
+        **request, scenario_contract=2, allow_physical_preview=True))
+    assert result["physical_preview"] and result["financial_summary"] is None
     assert result["vri"]["market_price_rub_per_sqm"] is None
     assert result["vri"]["payment_used_rub"] is None
 

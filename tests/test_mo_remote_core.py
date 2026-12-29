@@ -360,17 +360,23 @@ def test_endpoints_forward_when_the_core_is_configured(monkeypatch):
     monkeypatch.setattr(main, "_MO_CALC_API_URL", "https://developaid.ru/mo/calculate")
     from datetime import date
     monkeypatch.setattr(main, "_mo_today", lambda: date(2027, 1, 1))
-    table = main._mo_dated_prices(date(2027, 1, 1))
-    event = {"payable_rub": None, "model_amount_mln": None}
-    monkeypatch.setattr(main, "_core_post",
-                        lambda url, payload, timeout: calls.append((url, payload)) or {
-                            "scenario_contract": 2, "vri": {"event": event, "payment_used_mln": None,
-                                "market_price_document": table["document"], "market_price_rub_per_sqm": 254672,
-                                "table_versions": dict(as_of="2027-01-01", scenario_date=True,
-                                                       ksr=table["edition"], ksr_sha256=table["sha256"])},
-                            "inputs": {"land_rights_cost_mln": None, "_mo_vri_event": event}})
+    def forward(url, payload, timeout):
+        calls.append((url, payload))
+        if not url.endswith("/mo/calculate"):
+            return {}
+        with monkeypatch.context() as local:
+            local.setattr(main, "_MO_CALC_API_URL", "")
+            local.setattr(main, "_mo_parcels_from_query", lambda *_: (
+                [dict(cadastral_number=ONE_NUMBER, area_sqm=24000, address="г. Мытищи")], []))
+            local.setattr(main, "land_restrictions", lambda *_: None)
+            return main.mo_calculate(main.MoCalculateRequest(**payload))
 
-    main.mo_calculate(main.MoCalculateRequest(query=ONE_NUMBER, site_area_ha=2.4, district="Мытищи"))
+    monkeypatch.setattr(main, "_core_post", forward)
+    result = main.mo_calculate(main.MoCalculateRequest(
+        query=ONE_NUMBER, site_area_ha=2.4, district="Мытищи",
+        scenario_contract=2, allow_physical_preview=True))
+    assert result["physical_preview"] and result["financial_summary"] is None
+    assert result["vri"]["market_price_rub_per_sqm"] == 254672
     main.land_lookup(main.LandLookupRequest(query=ADDRESS))
     main.analyze_cadastral_territory(main.CadastralAnalysisRequest(cadastral_numbers=[ONE_NUMBER]))
 
