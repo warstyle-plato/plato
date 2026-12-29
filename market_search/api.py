@@ -377,7 +377,7 @@ def install(app: FastAPI) -> MarketDiscoveryService:
         # появлялась, и отличить «не сделано» от «показана вчерашняя копия»
         # было нечем — та же беда, из-за которой версия печатается в шапке.
         return HTMLResponse(
-            cabinet_module.cabinet_page("home"),
+            cabinet_module.cabinet_page("home", allow_layouts=cabinet_module.authorised(request)),
             headers={"Cache-Control": "no-store, must-revalidate"},
         )
 

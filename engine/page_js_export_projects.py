@@ -119,6 +119,7 @@ function downloadBlobResponse(blob,disposition,fallback){
 }
 
 async function exportModelArchive(){
+ if(moPreviewOnly){alert('ВРИ и финансовые итоги — не подтверждено. Предварительный ТЭП нельзя выгрузить как финансовую модель.');return}
  if(partialTepMode()&&partialTepMissing().length){partialTepNotice();openTab('tep');alert('Сначала заполните неизвестные поля черновика ТЭП.');return}
  // Одна модель на выгрузку: книга DevelopAid v4, считающая проект формулами
  // из текущих вводных. Прежние выгрузки — архив очередей с консолидатором и
@@ -137,6 +138,7 @@ async function exportModelArchive(){
    method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({
     inputs,tep,rates,
+    application_date:inputs._mo_calc?moDay():null,
     phasing:(typeof phasing!=='undefined'?phasing:{}),
     project_name:(manualMeta&&manualMeta.project_name)||'',
     export_name:exportName,
@@ -830,7 +832,9 @@ function forgetTerritoryState(){
  if(resultError&&typeof resultError.remove==='function')resultError.remove();
  cadastralAnalysis=null;landLookup=null;otherRegionPending=null;landScreeningLast=null;LAND_MAP=null;
  calcWentWithoutContour=false;
- glavapuImport=null;moResult=null;
+ glavapuImport=null;moResult=null;moPreviewOnly=false;
+ const moDate=document.getElementById('moApplicationDate');
+ if(moDate&&moDate.value){moDate.value='';moDistrictPrices={};syncMoPrice();loadMoReference()}
  // Участок, к которому привязаны условия аренды, и участок последнего
  // расчёта аренды — тоже про прошлый проект. Доживи они, и открытый проект
  // со своим договором читался бы как «участок сменился»: подтверждение

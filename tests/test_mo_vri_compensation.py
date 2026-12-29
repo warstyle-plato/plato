@@ -115,7 +115,7 @@ def _stand(server_answer, tail):
         "async function fetch(url,opts){bodies.push(JSON.parse(opts.body));return {ok:true,json:async()=>SERVER}}",
         "const notes={};",
         "const document={getElementById(id){return notes[id]||(notes[id]={style:{},innerHTML:'',value:''})},"
-        "activeElement:null};",
+        "querySelector(selector){return this.getElementById(selector)},activeElement:null};",
         "function renderTep(){}",
         "function renderInputs(){}",
         "function updateTepTotals(){}",

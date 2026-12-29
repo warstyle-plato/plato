@@ -55,3 +55,6 @@ data/market/lot_documents/
 # едва не уехал проект, записанный пробой.
 data/projects/
 data/profiles/
+
+# Private apartment geometry is runtime-only; never enter public Git history.
+data/layouts/

@@ -75,7 +75,11 @@ def test_the_market_prices_expire_with_the_year():
     """Распоряжение по ценам выходит на период; год сменился — нужен новый."""
     assert not [row for row in core.reference_freshness(date(2026, 8, 14))
                 if row["key"] == "mo_market_price" and row["stale"]]
-    assert [row for row in core.reference_freshness(date(2027, 3, 1))
+    for day in (date(2027, 1, 1), date(2027, 3, 1), date(2027, 6, 30)):
+        price = next(r for r in core.reference_freshness(day) if r["key"] == "mo_market_price")
+        assert "379-Р" in price["source"] and price["review_required"] and price["stale"]
+        assert price["valid_until"] == "2027-06-30"
+    assert [row for row in core.reference_freshness(date(2027, 7, 1))
             if row["key"] == "mo_market_price" and row["stale"]]
 
 

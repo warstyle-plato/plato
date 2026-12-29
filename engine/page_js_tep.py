@@ -2302,8 +2302,8 @@ async function applyNormativeTep(densityOverride,keepRows){
   const analysis=inputs._cadastral_analysis||cadastralAnalysis||{};
   const projectNumbers=(analysis.recognized||analysis.requested||[]).filter(Boolean).join(', ');
   const body={
+   application_date:moDay()||stored.vri?.application_date||null,allow_physical_preview:true,
    query:stored.query||projectNumbers||'',
-   application_date:stored.vri?.table_versions?.scenario_date?null:(stored.vri?.table_versions?.as_of||null),
    scenario_contract:2,
    limit:30,
    site_area_ha:area,
@@ -2319,6 +2319,10 @@ async function applyNormativeTep(densityOverride,keepRows){
   data=await response.json();
   if(moOwner!==inputs||moEpoch!==moTerritoryEpoch||moRun!==moCalculateRun||classRegion()!=='mo')return null;
   if(!response.ok)throw new Error(serverDetail(data)||'Не удалось рассчитать нормативный ТЭП');
+  if(data.physical_preview){
+   showMoPhysicalPreview(data);
+   throw new Error(data.warnings[0]);
+  }
   if(body.query&&data.scenario_contract!==2)throw new Error('Обновите страницу: ядро вернуло старый формат сценария ВРИ.');
   Object.entries(data.tep||{}).forEach(([key,values])=>{if(tep[key])Object.assign(tep[key],values)});
   // Обратный счёт от вписанных метров: строка, которую человек вписал, остаётся

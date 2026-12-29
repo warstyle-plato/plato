@@ -58,7 +58,8 @@ def test_real_district_and_replay(alekseevo, tmp_path):
             ksr_sha256=hashlib.sha256((ROOT / "data/mo_market_price.csv").read_bytes()).hexdigest(),
             as_of="2026-12-20", scenario_date=False, official=False)
     assert saved.read_bytes() == snapshot
-    assert alekseevo(application_date="2026-05-18", replay=True)["vri"] == before["vri"]
+    with pytest.raises(HTTPException, match="Кср на дату не подтверждён"):
+        alekseevo(application_date="2026-05-18", replay=True)
     assert alekseevo(replay=True)["vri"] == before["vri"]
     assert alekseevo(application_date=None)["vri"]["table_versions"]["scenario_date"]
     assert audit.solmanovo(core)[0]["payment_used_rub"] == 1231635724.16

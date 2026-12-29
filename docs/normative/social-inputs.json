@@ -8,12 +8,12 @@
   "engine/mo_calc.py:MO_CLUB_COMPONENT_ID": "4450ca8b9c27739a2a12fb3d07b0d1b08f668f3ab0b1f9d73f359bd0534d8dcb",
   "engine/mo_calc.py:MO_NORMS_DEFAULT": "4335500dbc9ec6d5f386bb9532598f72affe95e329bb94adb53ca994e89384ac",
   "engine/mo_calc.py:MO_PUBLIC_PREMISE_COMPONENT_IDS": "3279870714d44bfec81740404b756334d354aba65b18f521dd2d23adebb8faf4",
-  "engine/mo_calc.py:MoCalculateRequest": "ddd714b37aef7374f432fb38db96bc37b27dcb7fd0761e530bccebd638dd3847",
+  "engine/mo_calc.py:MoCalculateRequest": "4c175f6beffad929ab3aef2a4259f4d8dbc87e4c90230ef0b2930b9edb718ec2",
   "engine/mo_calc.py:_mo_ceil": "b025be1dc29fb14c68dbaf0d5b90de37dc87ea82eacc7d79139c62f1802127be",
   "engine/mo_calc.py:_mo_norms": "a6091127be36ae8fb7895ef92eb0077bd618dce43e0bc59fc63db46e872da096",
   "engine/mo_calc.py:_mo_public_component_area": "03ef1beb3f910061bff3a1021013eddab7a588b109b9572a28d710a9f0aa2349",
   "engine/mo_calc.py:_mo_tep_and_inputs": "09ea85d2a12aa69ead8bfbdaa8d1daf0dbbb903f590025f788b518eb741ae584",
-  "engine/mo_calc.py:mo_calculate": "bf6968682531a95215c181798392b13d04cb68878a3b488381031c0d570e7010",
+  "engine/mo_calc.py:mo_calculate": "fd69ee9df59fba65e412ae5fce7e57cb1fba55606018ffd2f9cbd846b70ffa5d",
   "engine/mo_calc.py:mo_social_program": "7f85514c4b6aed18492ced26788bf6f629597ee8b304e49d6d9af46466db03db",
   "engine/norms.py:PARKING_2118_PARAMS": "3159924f553256e08287b8023fad0c1938a8aa4d1df4e45f4f21ea2bf464dc45",
   "engine/norms.py:PARKING_BASIS_LEGACY_NOTE": "780e4516b485ab93a12b22659fa1d2fa66360d4bff8c9e0c0fe7b1d4253aa35f",
@@ -39,8 +39,8 @@
   "engine/page_js_calc.py:undergroundFieldNote": "0a69b3e82def7ece8150728ae53827763b532ca71a42cbca61f3ce36cd54fa37",
   "engine/page_js_calc.py:undergroundMethodQualifier": "84a7a532b8f591b4e72dea0dc1c4e9d3f3f6cf141490f09f3275f27390a113f1",
   "engine/page_js_inputs.py": "91080c5a54014ea79300963fa84767e1691ae3ea5949d77c5ccac0d0a9b5dbad",
-  "engine/page_js_mo_glavapu.py": "fb39da2dc69dde651a3e3bca401cfbffa0240d3022ccb7e945405e9fee51bb5f",
-  "engine/page_js_tep.py": "3e073c63f9ff8aca9ad65c8503ad8365c2dc82f5081f6f40e7d565c741d2be6c",
+  "engine/page_js_mo_glavapu.py": "84cb88ec7f4b010cd75178adb089ad0c535f2c7d53bd9319eb203dc2722f1c3b",
+  "engine/page_js_tep.py": "0ac41f19a52cdf736b69b3e654ea5667509ba2043e3fcfb4349039ac4e0d08c6",
   "engine/tep_import.py:district_zone_two": "a4ca68070980df11683b39bfa0061be302326fb5e249b4e8ecedd2b190df2a9c",
   "engine/tep_import.py:moscow_social_area_per_place": "4f13060c7ac2de24b5c95d1e8ef49030dc12b3e10934e09e9d374bc22ca7c73b",
   "engine/tep_import.py:moscow_social_places": "407d12bbb747cac6d1883dd578d230212ae59d9584e0e6f8af9c987d93f357ee",
@@ -3060,7 +3060,7 @@
    "mo_social_program:463"
   ],
   "club_sqm_per_1000": [
-   "mo_calculate:1896",
+   "mo_calculate:2055",
    "mo_social_program:481"
   ],
   "fire_cars_per_1000": [
@@ -3214,6 +3214,10 @@
   }
  },
  "requests": {
+  "MoCalculateRequest.allow_physical_preview": [
+   false,
+   "caller"
+  ],
   "MoCalculateRequest.application_date": [
    null,
    "caller"
@@ -3701,79 +3705,115 @@
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1824,
+   1983,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1938,
+   2092,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   1958,
-   "index",
-   0
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2022,
-   "index",
-   0
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2035,
-   "precision-review",
-   6
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2046,
-   "precision-review",
-   6
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2064,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2065,
+   2104,
    "precision-review",
    2
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   2067,
+   2105,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2105,
    "precision-review",
    4
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   2068,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2069,
-   "precision-review",
-   4
-  ],
-  [
-   "engine/mo_calc.py:mo_calculate",
-   2075,
+   2109,
    "index",
    0
   ],
   [
    "engine/mo_calc.py:mo_calculate",
-   2077,
+   2110,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2127,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2147,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2214,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2227,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2238,
+   "precision-review",
+   6
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2256,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2257,
+   "precision-review",
+   2
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2259,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2260,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2261,
+   "precision-review",
+   4
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2267,
+   "index",
+   0
+  ],
+  [
+   "engine/mo_calc.py:mo_calculate",
+   2269,
    "precision-review",
    2
   ],

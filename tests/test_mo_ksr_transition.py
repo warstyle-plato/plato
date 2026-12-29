@@ -34,9 +34,12 @@ def test_isolated_upload(monkeypatch, tmp_path, district, old, new):
     monkeypatch.setattr(core, "_mo_market_price", None)
     for day, price in [(DEC,old),(JAN,new),(DEC,old)]:
         core._mo_market_price_save([dict(municipality=district,price_rub_per_sqm=77777)], "test","test")
-        v = core.mo_calculate(core.MoCalculateRequest(site_area_ha=1, district=district, application_date=day))["vri"]
+        v = core.mo_calculate(core.MoCalculateRequest(site_area_ha=1, district=district, application_date=day, scenario_contract=2, allow_physical_preview=True))["vri"]
         assert v["market_price_rub_per_sqm"] == price
-        assert not v["table_versions"]["official"]
+        if day == JAN:
+            assert v["payment_used_rub"] is None and v["status"] == "не подтверждено"
+        else:
+            assert not v["table_versions"]["official"]
 
 
 def test_core(alekseevo, monkeypatch):
@@ -47,18 +50,22 @@ def test_core(alekseevo, monkeypatch):
             return core.mo_calculate(core.MoCalculateRequest(**json.loads(json.dumps(payload))))
     monkeypatch.setattr(core, "_MO_CALC_API_URL", "https://core.invalid")
     monkeypatch.setattr(core, "_core_post", post)
-    assert alekseevo(application_date=JAN)["vri"]["market_price_rub_per_sqm"] == 127819
+    assert alekseevo(application_date=JAN, scenario_contract=2, allow_physical_preview=True)["vri"]["market_price_rub_per_sqm"] == 127819
     monkeypatch.setattr(core, "_core_post", lambda *_: local)
     with pytest.raises(HTTPException) as err:
-        alekseevo(application_date=JAN)
+        alekseevo(application_date=JAN, scenario_contract=2, allow_physical_preview=True)
     assert err.value.status_code == 503
 
 
 def test_manual_and_replay(alekseevo):
-    v = alekseevo(application_date=JAN,market_price_rub_per_sqm=201201)["vri"]
-    assert v["table_versions"]["ksr"] is None and not v["market_price_document"]
-    assert alekseevo(application_date=JAN,replay=True)["vri"]["market_price_rub_per_sqm"] == 117028
-    assert alekseevo(application_date="2027-06-30")["vri"]["market_price_rub_per_sqm"] == 127819
+    v = alekseevo(application_date=JAN, market_price_rub_per_sqm=201201,
+                  scenario_contract=2, allow_physical_preview=True)["vri"]
+    assert v["scenario_price_rub_per_sqm"] == 201201 and not v.get("market_price_document")
+    assert v["market_price_rub_per_sqm"] is None and v["payment_used_rub"] is None
+    with pytest.raises(HTTPException, match="УПКС"):
+        alekseevo(application_date=JAN,replay=True)
+    assert alekseevo(application_date="2027-06-30", scenario_contract=2,
+                     allow_physical_preview=True)["vri"]["market_price_rub_per_sqm"] == 127819
     with pytest.raises(HTTPException):
         alekseevo(application_date=JAN,district="Неизвестный округ")
 
@@ -76,13 +83,22 @@ def test_moscow_midnight(monkeypatch):
 
 def test_independent_valuation_dates():
     row = dict(kind="resettlement",district="Мытищи",area_sqm=100)
-    result = core.mo_vri_benefit_estimate(config(dict(row,valuation_date=DEC),dict(row,valuation_date=JAN),row),{}, {})
-    assert [r.get("unit_rate_rub") for r in result["rows"]] == [238052,254672,None]
-    assert result["rows"][2]["amount_rub"] is None
+    with pytest.raises(HTTPException, match="УПКС"):
+        core.mo_vri_benefit_estimate(config(dict(row,valuation_date=DEC),dict(row,valuation_date=JAN)),{}, {})
+    result = core.mo_vri_benefit_estimate(config(dict(row,valuation_date=DEC),row),{}, {})
+    assert [r.get("unit_rate_rub") for r in result["rows"]] == [238052,None]
+    assert result["rows"][1]["amount_rub"] is None
 
 
 @pytest.mark.parametrize("day,value,act,other", [(DEC,117028,"114-Р","379-Р"),(JAN,127819,"379-Р","114-Р")])
 def test_ksr_book(alekseevo, day, value, act, other):
+    if day == JAN:
+        result = alekseevo(application_date=day, scenario_contract=2, allow_physical_preview=True)
+        assert result["vri"]["market_price_rub_per_sqm"] == value
+        assert act in result["vri"]["market_price_document"]
+        with pytest.raises(HTTPException, match="не подтверждено"):
+            core.build_project_workbook(result["inputs"], result["tep"], [], None, project_name="Алексеево")
+        return
     result = alekseevo(application_date=day)
     x = dict(core.DEFAULT_INPUTS, vri_region="mo")
     x.update(result["inputs"])

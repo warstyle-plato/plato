@@ -14,7 +14,7 @@ def test_dated_scenario_forwarded_with_new_contract(monkeypatch):
                 'inputs': {'land_rights_cost_mln': 1.0, '_mo_vri_event': event}}
     table = core._mo_dated_prices(date(2026, 12, 24))
     response["territory"] = {"district": "Одинцовский городской округ"}
-    response["vri"].update(market_price_rub_per_sqm=223135, market_price_document=table["document"],
+    response["vri"].update(application_date="2026-12-24", market_price_rub_per_sqm=223135, market_price_document=table["document"],
                            table_versions=dict(as_of="2026-12-24", scenario_date=False,
                                                ksr=table["edition"], ksr_sha256=table["sha256"]))
     monkeypatch.setattr(core, '_core_post', lambda url, payload, timeout: calls.append(payload) or response)

@@ -7,8 +7,8 @@ from scripts import social_inputs as gate
 @pytest.mark.parametrize("path,marker", [
     ("engine/mo_calc.py", "round(expected, 2)"),
     ("engine/vri_tep.py", "mm_guest = math.ceil(mm_permanent / 10.0)"),
-    ("engine/page_js_tep.py", "application_date:stored.vri?.table_versions?.scenario_date?null:(stored.vri?.table_versions?.as_of||null)"),
-    ("engine/page_js_mo_glavapu.py", "application_date:applicationDate"),
+    ("engine/page_js_tep.py", "application_date:moDay()||stored.vri?.application_date||null"),
+    ("engine/page_js_mo_glavapu.py", "application_date:applicationDate,allow_physical_preview:true"),
 ])
 def test_undeclared_factor_on_shared_path(path, marker):
     def read(name):
