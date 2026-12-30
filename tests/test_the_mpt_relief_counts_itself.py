@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import date
 import os
 import sys
 from pathlib import Path
@@ -41,7 +42,7 @@ for _key in ("AUCTION_KRT_WEEKLY", "AUCTION_KRT_WATCH", "DEVELOPAID_WORKBOOK_CAC
 FEE_MLN = 10170.0
 OTHER_PARCEL = {"category": "office", "district": "Хорошево-Мневники", "area_sqm": 20000.0,
                 "mode": "new", "ttk_position": "outside", "cadastral_number": "",
-                "kzatr": 166.23078, "kterm": 1.0}
+                "kzatr": 172.78027, "kzatr_quarter": "2026-Q4", "kterm": 1.0}
 
 
 @pytest.fixture(scope="module")
@@ -58,11 +59,17 @@ def _calc(core, inputs, tep):
     return core._calculate_economics(core.CalcRequest(inputs=inputs, tep=tep))
 
 
+@pytest.fixture(autouse=True)
+def _known_run_date(monkeypatch):
+    import mpt_calculator
+    monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: date(2026, 12, 31))
+
+
 def _moscow_offices(core, **changes):
     """Нагатино вне режима КРТ: офисы и ТЦ, Москва, ручной льготы нет, района нет."""
     import golden_snapshot
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True, vri_region="msk",
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True, vri_region="msk",
                   social_area_source="norm", vri_relief_mode="none",
                   land_rights_cost_mln=FEE_MLN)
     inputs.pop("_cadastral_analysis", None)
@@ -125,9 +132,10 @@ def test_the_kzatr_quarter_follows_the_vri_obligation_date(core) -> None:
     later = dict(inputs, vri_obligation_date="2028-02-01")
     benefits = _calc(core, later, tep)["vri"]["benefits"]
     assert benefits["kzatr"]["obligation_quarter"] == "2028-Q1"
-    # Кзатр 2028 года не опубликован: берётся последний опубликованный — и это сказано.
-    assert benefits["kzatr"]["quarter"] != "2028-Q1"
-    assert any("2028-Q1" in note and "не опубликован" in note for note in benefits["notes"])
+    assert benefits["kzatr"]["value"] is None and not benefits["kzatr"]["available"]
+    assert benefits["auto_mpt_mln"] is None
+    assert benefits["mpt_credit_mln"] == 0
+    assert any("2028-Q1" in note and "не подтверждён" in note for note in benefits["notes"])
 
 
 def test_the_calculator_for_another_parcel_replaces_the_project_relief(core) -> None:
@@ -140,7 +148,7 @@ def test_the_calculator_for_another_parcel_replaces_the_project_relief(core) -> 
                 "address": "Москва, Хорошёвское ш.", "applied_at": "2026-10-14T09:00:00Z"}
     result = _calc(core, dict(base, vri_mpt_override=override), tep)
     benefits = result["vri"]["benefits"]
-    direct = mpt_calculator.calculate_mpt_benefit(mpt_calculator.MptInput(**OTHER_PARCEL))
+    direct = mpt_calculator.calculate_mpt_benefit(mpt_calculator.MptInput(**OTHER_PARCEL), today=date(2026, 12, 31))
     assert benefits["mpt_mln"] == pytest.approx(direct.benefit_rub / 1e6, abs=1e-3)
     assert benefits["mpt_mln"] != pytest.approx(auto["mpt_mln"])
     assert benefits["auto_mpt_mln"] == pytest.approx(auto["mpt_mln"])
@@ -196,8 +204,10 @@ def test_a_full_relief_keeps_the_result_block_on_the_page() -> None:
     assert "Обязательство до льготы" in got["text"] and "Льгота" in got["text"], got
 
 
-def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_clears(core) -> None:
+def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_clears(core, monkeypatch) -> None:
     """Страница владельца: 100% → «Нет ручной» → калькулятор по другому участку → снять."""
+    import mpt_calculator
+    monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: date(2026, 12, 31))
     import json
 
     from browser import chromium_or_skip, serve, wait_for_result
@@ -208,7 +218,7 @@ def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_cle
     import main_registry  # боевое приложение: калькулятор МПТ ставится им
 
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True, vri_region="msk", social_area_source="norm",
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True, vri_region="msk", social_area_source="norm",
                   land_rights_cost_mln=40000.0, parking_district="Нагатино-Садовники",
                   parking_inside_ttk="outside", vri_relief_mode="percent", vri_relief_pct=100)
     inputs.pop("_cadastral_analysis", None)
@@ -261,6 +271,30 @@ def test_in_a_real_browser_the_relief_recounts_applies_survives_a_reload_and_cle
             "() => [!!inputs.vri_mpt_override, (lastResult.vri.benefits.mpt_source||{}).kind]")
         page.evaluate("() => {openTab('vri');"
                       " document.getElementById('mpt-benefit-panel').open=true;}")
+        # Сохранённый ввод без нового флага. После смены даты и перезагрузки
+        # оценка не должна попадать в деньги даже при известной ставке проекта.
+        page.evaluate("""() => {
+            const p=inputs.vri_mpt_override.payload;
+            delete p.kzatr_manual;
+            p.kzatr=180;
+            calculate();
+        }""")
+        page.wait_for_function("() => lastResult.vri.benefits.override?.status==='manual'")
+        wait_for_result(page)
+        assert "без зачёта" in page.locator("#mpt-applied").text_content()
+        monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: date.fromisoformat("2027-01-01"))
+        page.evaluate("() => { calculate(); }")
+        page.wait_for_function("() => lastResult.vri.benefits.override?.status==='unavailable'")
+        wait_for_result(page)
+        page.reload(wait_until="networkidle")
+        page.wait_for_function("() => window.__developaidBooted && lastResult?.vri?.benefits?.override?.status==='unavailable'")
+        page.evaluate("() => {openTab('vri'); document.getElementById('mpt-benefit-panel').open=true;}")
+        assert page.evaluate("() => inputs.vri_mpt_override.payload.kzatr") == 180
+        box = page.locator("#mpt-applied").text_content()
+        assert "недоступна" in box and "Применено" not in box and "180" in box
+        monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: date.fromisoformat("2026-12-31"))
+        page.evaluate("() => { calculate(); }")
+        page.wait_for_function("() => lastResult.vri.benefits.override?.status==='manual'")
         page.click("#mpt-clear")
         page.wait_for_function(
             "() => (lastResult.vri.benefits.mpt_source||{}).kind==='auto'", timeout=60000)
@@ -310,3 +344,64 @@ def test_the_book_takes_the_same_relief_and_names_where_the_mpt_came_from(core) 
         texts = {cell.value for sheet in book.worksheets for row in sheet.iter_rows()
                  for cell in row if isinstance(cell.value, str)}
         assert words in texts, words
+
+
+@pytest.mark.parametrize("flags,dec_status,jan_status", [
+    ({}, "manual", "unavailable"),
+    ({"kzatr_manual": True}, "manual", "manual"),
+    ({"kzatr_fixed_by_agreement": True}, "calculated", "calculated"),
+    ({"kzatr_fixed_by_agreement": True, "kzatr_agreement_increase": True},
+     "unavailable", "unavailable"),
+    ({"kzatr_fixed_by_agreement": "false"}, "unavailable", "unavailable"),
+])
+def test_saved_estimate_credit_on_reopen(core, monkeypatch, flags, dec_status, jan_status):
+    import json
+
+    base, tep = _moscow_offices(core, parking_district="Нагатино-Садовники",
+                                parking_inside_ttk="outside")
+    tep["apartments"]["transfer"] = 1000
+    payload = dict(category="office", district="Ясенево", ttk_position="outside",
+                   mode="new", area_sqm=10000, kzatr=180, **flags)
+    saved = json.dumps({"payload": payload, "applied_at": "2026-12-30T11:00:00Z"})
+    for day, status in [("2026-12-31", dec_status), ("2027-01-01", jan_status),
+                        ("2026-12-31", dec_status)]:
+        monkeypatch.setattr("mpt_calculator.moscow_today", lambda: date.fromisoformat(day))
+        x = dict(base, vri_mpt_override=json.loads(saved))
+        vri = _calc(core, x, tep)["vri"]
+        b = vri["benefits"]
+        assert x["vri_mpt_override"] == json.loads(saved)
+        assert b["override"]["payload"] == payload
+        assert b["override"]["status"] == status
+        assert b["transfer_mln"] > 0
+        if status == "calculated":
+            assert b["mpt_mln"] == b["mpt_credit_mln"] == 1260
+            assert "соглашению" in vri["totals"]["relief_source"]
+        else:
+            assert b["mpt_mln"] is b["override"]["benefit_mln"] is None
+            assert b["mpt_credit_mln"] == 0
+            assert b["mpt_source"]["kind"] == status
+            assert "из калькулятора" not in vri["totals"]["relief_source"]
+            assert b["mpt_reason"] in vri["warnings"]
+            if status == "manual":
+                assert b["override"]["scenario_mln"] == 1260
+        assert vri["totals"]["relief"] == pytest.approx(
+            (b["transfer_mln"] + (1260 if status == "calculated" else 0)) * 1e6)
+
+
+@pytest.mark.parametrize("day,label", [("2026-12-31", "Ручная оценка"),
+                                       ("2027-01-01", "Льгота МПТ недоступна")])
+def test_saved_estimate_workbook(core, day, label, monkeypatch):
+    monkeypatch.setattr("mpt_calculator.moscow_today", lambda: date.fromisoformat(day))
+    import io
+    import openpyxl
+    import v4_inputs
+
+    x, tep = _moscow_offices(core, vri_obligation_date=day,
+                             vri_mpt_override={"payload": dict(OTHER_PARCEL, kzatr=180)})
+    tep["apartments"]["transfer"] = 1000
+    vri = _calc(core, x, tep)["vri"]
+    data, _, _ = core.build_project_workbook(x, tep, [], {}, project_name="проба")
+    book = openpyxl.load_workbook(io.BytesIO(data), data_only=False)
+    assert float(v4_inputs.value(book, "B82")) == pytest.approx(vri["benefits"]["transfer_mln"])
+    assert any(label in str(c.value) and "передача квартир" in str(c.value)
+               for sheet in book for row in sheet for c in row)

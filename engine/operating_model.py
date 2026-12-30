@@ -730,7 +730,7 @@ def build_operating_model(x: dict, t: dict, rates: list[dict[str, Any]] | None =
         # льготы за МПТ выглядел как «ничего не пересчиталось».
         _benefits = vri_benefits_for(x, t)
         vri["totals"]["relief_source"] = (_benefits.get("mpt_source") or {}).get("text", "")
-        if _benefits.get("mpt_reason") and not _benefits.get("override"):
+        if _benefits.get("mpt_reason"):
             vri.setdefault("warnings", []).append(_benefits["mpt_reason"])
     # Ксу* и зачёт площадей вычитаются оба; предупреждение о двойном счёте
     # одних и тех же метров видно в карточке платы и у самого поля.

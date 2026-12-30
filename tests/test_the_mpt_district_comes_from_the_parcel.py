@@ -61,7 +61,7 @@ def _nagatino_as_saved(core):
     """
     import golden_snapshot
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True, vri_region="msk",
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True, vri_region="msk",
                   social_area_source="manual", vri_relief_mode="none", vri_relief_pct=100,
                   land_rights_cost_mln=FEE_MLN, parking_district="", parking_inside_ttk="",
                   _cadastral_query=", ".join(NUMBERS))
@@ -122,6 +122,10 @@ def test_the_page_asks_for_the_parcel_only_when_the_district_is_missing() -> Non
     reason = {"mpt_reason": "не хватает: район участка"}
     base = {"vri_region": "msk", "_cadastral_query": NUMBERS[0]}
     assert wanted(base, reason) is True
+    unavailable = {"mpt_reason": "Кзатр не подтверждён", "kzatr": {"available": False}}
+    assert wanted(base, dict(unavailable, missing=[])) is False
+    for field in ("район участка", "положение относительно ТТК"):
+        assert wanted(base, dict(unavailable, missing=[field])) is True
     assert wanted(dict(base, _cadastral_analysis=ANALYSIS), reason) is False
     assert wanted(dict(base, parking_district="Нагатино-Садовники",
                        parking_inside_ttk="outside"), reason) is False
