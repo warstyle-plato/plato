@@ -205,6 +205,14 @@ def calculate(records, cut, *, history=None, target=None):
                            plan_finish=end.isoformat(),
                            at_target=_at(model,target) if target else None, work_count=len(rows),
                            **calibration))
+        # A zero reading after the scheduled start does not establish a new
+        # mobilisation date. Keep the full-duration stress case for audit.
+        if base:
+            output[-1]['unconfirmed_starts'] = [
+                dict(id=r['id'], start=r['start'].isoformat(), fact_date=r['source_date'].isoformat(),
+                     days=(r['end']-r['start']).days, weight=r['weight'])
+                for r in rows if r['progress'] == 0 and r['start'] < cut
+                and _row_finish(r, cut, 1.0) == base]
     known = fsum(g['weight'] for g in models)
     if not known:
         return dict(state='unavailable', cut=cut.isoformat(), gaps=gaps, groups=[])
@@ -218,12 +226,21 @@ def calculate(records, cut, *, history=None, target=None):
     calibration_state = ('completed' if not calibration_required and not gaps else
                          'complete' if complete_calibration else
                          'partial' if calibration_forecastable else 'unavailable')
-    return dict(state='partial' if gaps else 'conditional', cut=cut.isoformat(),
+    stress = max(dates, default=None) if complete_projection else None
+    blocked = [g for g in output if stress and g['finish'] == stress and g.get('unconfirmed_starts')]
+    warning = ''
+    if blocked:
+        names = ', '.join(f"{g['object']} / {g['group']}" for g in blocked[:3])
+        days = sorted({r['days'] for g in blocked for r in g['unconfirmed_starts']})
+        warning = (f"Плановый старт прошёл, выполнение 0%. {names}. "
+                   f"От даты среза повторно отсчитан весь плановый срок ({', '.join(map(str,days))} дн.). "
+                   "Нужны актуальная дата начала и оставшаяся длительность.")
+    return dict(start_warning=warning, state='partial' if gaps else 'conditional', cut=cut.isoformat(),
                 known_weight=known, total_mapped_weight=total_weight,
                 weight_coverage=known/total_weight if total_weight else None,
                 fact=fsum(g['weight']*g['actual'] for g in models)/known,
                 plan=fsum(g['weight']*_curve(g['rows'],cut) for g in models)/known,
-                finish=max(dates,default=None) if complete_projection else None, calibrated_finish=max(calibrated,default=None) if complete_calibration else None,
+                finish=stress, calibrated_finish=max(calibrated,default=None) if complete_calibration else None,
                 calibration_state=calibration_state, calibration_required_weight=calibration_required,
                 calibration_known_weight=calibration_known, calibration_forecastable_weight=calibration_forecastable,
                 calibration_unmapped_weight=max(0.0, total_weight-known),

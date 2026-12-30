@@ -1825,6 +1825,16 @@ def _usage_digest_loop() -> None:
             _deliver_normatives_announcements()
         except Exception:
             pass  # рассылка — удобство: молчание лучше падения фонового потока
+        # Public editorial delivery is opt-in and shares the existing host
+        # loop; it never creates a new scheduler, webhook, or subscriber.
+        if os.environ.get("DEVELOPAID_EDITORIAL_OUTBOX_ENABLED") == "1":
+            try:
+                from developaid_editorial_outbox import deliver_editorial_outbox
+                deliver_editorial_outbox(core)
+            except Exception:
+                # A failure here must not leak API payloads or credentials.
+                import logging
+                logging.getLogger("developaid.editorial").error("Editorial cycle failed")
         time.sleep(900)
 
 
@@ -2226,6 +2236,30 @@ def _deliver_krt_announcements() -> None:
                               "last_error": str(exc)[:300]})
         raise
     _KRT_DELIVERY["taken"] = len(records)
+    # The queue is taken only once. Persist the public subset before private
+    # delivery (no network calls), then drain only afterwards. The channel is
+    # not a subscriber and cannot change private delivery parameters or state.
+    public_staged = False
+    try:
+        import developaid_public_krt
+        public_staged = developaid_public_krt.stage(records, os.environ)
+    except Exception:  # noqa: BLE001
+        import logging
+        logging.getLogger("developaid.public_krt").error("Public KRT: staging failed")
+    try:
+        _deliver_krt_to_private(records, subscribers, overrides)
+    finally:
+        if public_staged:
+            try:
+                developaid_public_krt.deliver([], core._telegram_api, os.environ)
+            except Exception:  # noqa: BLE001
+                # Telegram exceptions may contain credentials or payload text.
+                import logging
+                logging.getLogger("developaid.public_krt").error("Public KRT: cycle failed")
+
+
+def _deliver_krt_to_private(records: list[dict], subscribers: list[int],
+                            overrides: dict[str, dict[str, bool]]) -> None:
     if not records:
         _KRT_DELIVERY["stopped_by"] = "очередь пуста"
         return
