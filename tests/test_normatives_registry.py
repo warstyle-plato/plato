@@ -531,3 +531,28 @@ def test_the_kind_of_force_is_named() -> None:
         assert "его нет" in notes, key
     notes = rows["mo-435-18-comfort-standards"]["notes"]
     assert "на обязательной основе" in notes and "подлежат учету" in notes
+
+
+def test_public_ksr_cards_show_both_application_periods(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    import main_registry
+
+    monkeypatch.setattr(registry, "_STATE_PATH", tmp_path / "offline.json")
+    response = TestClient(main_registry.app).get("/normatives")
+    assert response.status_code == 200
+    page = response.text
+    assert "потребуется новое распоряжение" not in page
+    assert "нужно новое распоряжение Комитета" not in page
+    cards = page.split('<details class="ncard"')[1:]
+    for act, start, end in (("114-Р", "01.07.2026", "31.12.2026"),
+                            ("379-Р", "01.01.2027", "30.06.2027")):
+        card, = [part for part in cards if f"<h2>{act} —" in part]
+        assert f"с {start} по {end} включительно" in card.split("</summary>")[0]
+        assert f"<b>Учтён с</b><span>{start}</span>" in card
+        if act == "379-Р":
+            assert "https://mosreg.ru/download/document/1375299" in card
+            assert "не подтверждает УПКС и сумму платежа" in card
+            assert "Проверка последующих изменений не завершена" in card
+    rows = {r["id"]: r for r in registry._load_registry()}
+    assert rows["mo-379r-market-price"]["status"] == "not_confirmed"
+    assert rows["mo-114r-market-price"]["status"] == "verified"
