@@ -289,6 +289,8 @@ class FakeGitHub:
             return copy.deepcopy(s["statuses"])
         if path.endswith("/check-runs"):
             return copy.deepcopy(s["checks"])
+        if path == "/issues/42/comments":
+            return copy.deepcopy(s.get("comments", []))
         if path == "/pulls/42/reviews":
             return copy.deepcopy(s["reviews"])
         if path == "/actions/workflows/release-approval.yml/runs":
@@ -658,3 +660,26 @@ def test_automatic_requires_trusted_base_and_live_production(monkeypatch):
     diff["status"] = "ahead"
     jobs.pop()
     assert not accepted()
+
+
+@pytest.mark.parametrize("uid", [41898282, 62310815, 199175422])
+def test_developer_connector_and_shared_automation_are_never_independent(monkeypatch, uid):
+    monkeypatch.setenv("RELEASE_REVIEWER_IDS", f"10,{uid}")
+    assert not queue.reviewer_ids()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_late_domain_hold_in_owner_comment_stops_both_paths(monkeypatch, paired, automatic):
+    monkeypatch.setattr(queue, "trusted_context", lambda *args: True)
+    api = FakeGitHub(paired if automatic else ready())
+    api.after_intent = lambda: api.snapshot.update(comments=[
+        {"user": {"login": "owner"}, "body": "Основному контролю · социальная часть МО · HOLD · " + HEAD}])
+    assert "HOLD" in queue.dispatch(api, copy.deepcopy(api.snapshot), ACTORS, JOBS, "run")
+    assert len(api.writes) == 1
+
+
+def test_hold_in_pr_body_is_not_confused_with_threshold(paired):
+    paired["pull"]["body"] = "threshold"
+    assert not queue.refusal(paired, ACTORS, JOBS)
+    paired["pull"]["body"] = "legal HOLD"
+    assert "HOLD" in queue.refusal(paired, ACTORS, JOBS)

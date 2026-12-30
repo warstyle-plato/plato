@@ -108,6 +108,9 @@ def reviewer_ids() -> tuple[int, ...]:
     if not re.fullmatch(r"[1-9][0-9]{0,18},[1-9][0-9]{0,18}", raw):
         return ()
     ids = tuple(map(int, raw.split(",")))
+    # Shared automation, security scanner and developer connector are not reviewers.
+    if set(ids) & {41898282, 62310815, 199175422}:
+        return ()
     return ids if ids[0] != ids[1] else ()
 
 
@@ -211,6 +214,9 @@ def source_refusal(snapshot: dict, actors: set[str], own_intent: int | None = No
     if any(re.search(r"(?i)(?<![a-z])hold(?![a-z])|блокир|стоп|release.stop", value)
            for value in [pull.get("title", ""), *(label["name"] for label in pull.get("labels", []))]):
         return "release HOLD"
+    if any(re.search(r"(?i)(?<![a-z])hold(?![a-z])", text or "")
+           for text in [pull.get("body"), *snapshot.get("control_notes", [])]):
+        return "release HOLD in description or control note"
     reason = control_refusal(snapshot, actors, pull["number"], source)
     if reason:
         return reason
@@ -365,7 +371,16 @@ def inspect(api: GitHub, number: int, actors: set[str], own_intent: int | None =
             snapshot["trusted_context"] = trusted_context(api, snapshot["main"], head, reviewer_ids())
     if source_refusal(snapshot, actors, own_intent):
         return snapshot
-    snapshot.update({"reviews": snapshot.get("reviews") or api.items(f"/pulls/{number}/reviews"),
+    if "reviews" not in snapshot:
+        snapshot["reviews"] = api.items(f"/pulls/{number}/reviews")
+    # Re-read both surfaces on every gate, including after the version bump.
+    notes = api.items(f"/issues/{number}/comments") + snapshot["reviews"]
+    snapshot["control_notes"] = [
+        note.get("body") for note in notes
+        if (note.get("user") or {}).get("login", "").lower() in actors
+        or (note.get("user") or {}).get("id") in reviewer_ids()
+        or note.get("author_association") in {"OWNER", "MEMBER", "COLLABORATOR"}]
+    snapshot.update({
                      "checks": api.items(f"/commits/{head}/check-runs", "check_runs", filter="latest"),
                      "active_release": active_release(api, exclude_run_id), "runs": {}, "jobs": {}})
     snapshot["all_runs"] = [r for r in api.items("/actions/runs", "workflow_runs", head_sha=head,
