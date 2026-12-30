@@ -102,11 +102,18 @@ def control_record_refusal(run: dict, repo: str, workflow_id: int, actors: set[s
     return ""
 
 
-# Only the main policy can enroll independently reviewed, deterministic cases.
-PROTOCOLS = {
-    1352: "e8051fffca00ec96dc426c41aa04a4874bba62db",
-    1357: "99500b95b0eb21a82df826f9981a567201f9ffe7",
-}
+# Membership routes a PR to a read-only verifier. It grants no approval.
+FRONTS = "e441c87b76b505fe378e4ca0c1897519a349924a"
+
+
+def enrolled(pull, source):
+    head = pull.get("head") or {}
+    return ((pull["number"] == 1358 and source == FRONTS)
+            or (head.get("ref", "").startswith("codex/gpr-copy-")
+                and (pull.get("user") or {}).get("login") == "warstyle-plato"
+                and (head.get("repo") or {}).get("full_name") == "warstyle-plato/plato"))
+
+
 ACCEPT = "release-acceptance.yml"
 
 
@@ -157,11 +164,11 @@ def acceptance(api, number, head, base, actors):
 
 
 # One bootstrap exception, not a general classification of service directories.
-BOOTSTRAP_LIVE = "ef2bc6436c6d41950331bb028db24047f4ae2c6f"
+BOOTSTRAP_LIVE = "346ac116e69680a91268620d73124eec036f33d0"
 SMOKE_WORKFLOW_ID = 369150625
-BOOTSTRAP_SMOKE_ID = 52747561509
+BOOTSTRAP_SMOKE_ID = 52796907600
 SMOKE_STEPS = {"Поверхности прода": "Проверка прода", "Визуал прода": "Визуальная проверка"}
-BOOTSTRAP_JOBS = {"Поверхности прода": 163256049044, "Визуал прода": 163262833739}
+BOOTSTRAP_JOBS = {"Поверхности прода": 163424250760, "Визуал прода": 163430186342}
 BOOTSTRAP_FILES = {
     ".github/workflows/prod-smoke.yml": "modified",
     ".github/workflows/release-acceptance.yml": "added",
@@ -235,7 +242,7 @@ def control_refusal(snapshot: dict, actors: set[str], number: int, head: str) ->
                 if (match := CONTROL_BINDING.match(run.get("display_title") or ""))
                 and match.groups() == (str(number), head)]
     if not matching:
-        if snapshot.get("acceptance_id") and PROTOCOLS.get(number) == head:
+        if snapshot.get("acceptance_id") and enrolled(snapshot["pull"], head):
             return ""
         return "no successful human control attestation or trusted acceptance"
     latest = max(matching, key=lambda run: int(run["id"]))
@@ -421,7 +428,7 @@ def inspect(api: GitHub, number: int, actors: set[str], own_intent: int | None =
                                        event="workflow_dispatch", branch="main")}
     if source_head:
         snapshot.update(source_head=source_head, expected_actual_head=actual_head)
-    if (PROTOCOLS.get(number) == head and not pull.get("draft") and pull.get("state") == "open"
+    if (enrolled(pull, head) and not pull.get("draft") and pull.get("state") == "open"
             and not any((r.get("display_title") or "").startswith(
                 f"release-control pr={number} head={head} ") for r in snapshot["approvals"])):
         snapshot["acceptance_id"] = acceptance(api, number, head, snapshot["main"], actors)
@@ -544,7 +551,7 @@ def request_protocol(api, snapshot) -> bool:
     number, base = snapshot["pull"]["number"], snapshot["main"]
     head = snapshot["pull"]["head"]["sha"]
     context = "control/accept-" + str(number) + "-" + base
-    if (PROTOCOLS.get(number) != head or not snapshot.get("needs_protocol")
+    if (not enrolled(snapshot["pull"], head) or not snapshot.get("needs_protocol")
             or context in latest_statuses(snapshot["statuses"])):
         return False
     api.request("POST", f"/statuses/{head}", {

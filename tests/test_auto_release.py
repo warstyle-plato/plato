@@ -590,7 +590,7 @@ class ProtocolAPI(FakeGitHub):
 
 @pytest.fixture
 def protocol(monkeypatch):
-    monkeypatch.setattr(queue, "PROTOCOLS", {42: HEAD})
+    monkeypatch.setattr(queue, "enrolled", lambda pull, source: pull["number"] == 42 and source == HEAD)
     monkeypatch.setattr(queue, "live_base", lambda *a: True)
     return ProtocolAPI()
 
@@ -664,7 +664,7 @@ def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
     files = [dict(filename=name, status=status) for name, status in queue.BOOTSTRAP_FILES.items()]
     policy = dict(merged=True, merge_commit_sha=BASE, base={"ref": "main"})
     diff = dict(status="ahead", files=files, total_commits=1, merge_base_commit={"sha": OTHER})
-    run = dict(control_run(52747561509), path=".github/workflows/prod-smoke.yml", head_sha=OTHER,
+    run = dict(control_run(52796907600), path=".github/workflows/prod-smoke.yml", head_sha=OTHER,
                workflow_id=369150625, display_title="Проверка прода после выката")
     jobs = [dict(name=n, id=queue.BOOTSTRAP_JOBS[n], conclusion="success",
                  steps=[dict(name=step, conclusion="success")]) for n, step in queue.SMOKE_STEPS.items()]
@@ -803,3 +803,51 @@ def test_smoke_title_binds_the_same_inputs_as_both_jobs():
             ") }} expected=${{ toJSON(" + expected + ") }}\n") in flow
     assert flow.count("BASE: ${{ " + target + " }}") == 2
     assert flow.count("EXPECT_COMMIT: ${{ " + expected + " }}") == 2
+
+
+def test_protocol_selection_is_not_a_general_branch_grant():
+    pull = dict(number=876, user=dict(login="warstyle-plato"),
+                head=dict(ref="codex/gpr-copy-123", repo=dict(full_name="warstyle-plato/plato")))
+    assert queue.enrolled(pull, HEAD)
+    assert not queue.enrolled(dict(pull, user=dict(login="stranger")), HEAD)
+    assert not queue.enrolled(dict(pull, head=dict(pull["head"], repo=dict(full_name="other/repo"))), HEAD)
+    assert not queue.enrolled(dict(number=1358), OTHER)
+    assert queue.enrolled(dict(number=1358), queue.FRONTS)
+    assert not queue.enrolled(dict(number=1352), HEAD)
+
+
+def test_warning_requires_identical_reviewed_copy_on_both_surfaces():
+    from scripts import release_acceptance as policy
+    before = [("report " + policy.START).encode(), ("PWA " + policy.START).encode()]
+    after = [b.replace(policy.START.encode(), policy.ALTERNATIVES[1].encode()) for b in before]
+    policy.check_copy(before, after)
+    for bad in (before, [before[0], after[1]], [after[0], after[1]+b" "],
+                [after[0], after[1]+b"\nimport os"], [b"date", b"date"]):
+        with pytest.raises(ValueError):
+            policy.check_copy(before, bad)
+
+
+def test_reusable_scope_in_a_real_git_tree(tmp_path, monkeypatch):
+    from scripts import release_acceptance as policy
+    monkeypatch.chdir(tmp_path)
+    git = policy.git
+    git("init", "-q")
+    for name in policy.COPY_FILES:
+        Path(name).write_text(policy.START)
+    git("add", ".")
+    base = git("write-tree").decode().strip()
+    for name in policy.COPY_FILES:
+        Path(name).write_text(policy.ALTERNATIVES[1])
+    git("add", ".")
+    revised = git("write-tree").decode().strip()
+    policy.classify(base, revised, False)
+    with pytest.raises(ValueError):
+        policy.classify(base, revised, True)
+    git("update-index", "--chmod=+x", policy.COPY_FILES[0])
+    with pytest.raises(ValueError):
+        policy.classify(base, git("write-tree").decode().strip(), False)
+    git("update-index", "--chmod=-x", policy.COPY_FILES[0])
+    Path("unexpected.py").write_text("extra")
+    git("add", "unexpected.py")
+    with pytest.raises(ValueError):
+        policy.classify(base, git("write-tree").decode().strip(), False)
