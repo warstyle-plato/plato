@@ -2823,7 +2823,9 @@ def _work_schedule_summary(view: dict[str, Any]) -> str | None:
         from developaid_schedule_visual import date_text
         q = (view.get('dashboard') or {}).get('schedule', {}).get('qualified_rnv') or {}
         rnv = q.get('forecast') if q.get('state') == 'complete' else None
-        return ('Срок. Взвешенный прогноз СМР (условный): '+date_text(summary['finish'])+'. '
+        lead = ('Взвешенный прогноз СМР (условный): '+date_text(summary['finish'])
+                if summary['finish'] else 'Окончание СМР не определено')
+        return ('Срок. '+lead+'. '
                 +summary['forecast_short']+' Поздний риск отдельных работ: '
                 +(date_text(summary['tail_finish']) if summary.get('tail_finish') else 'нет даты')
                 +'. Прогноз РНВ: '+(date_text(rnv) if monitor._day(rnv) else 'не определён')+'.')
