@@ -863,6 +863,9 @@ def _weighted_corpus_dates(executive, groups):
     """
     from developaid_gpr_work_forecast import _day
     weighted = executive.get('weighted_construction_forecast') or {}
+    limit = _day(weighted.get('finish'))
+    if not limit:
+        return {}, True
     candidates = weighted.get('groups', [])
     if not isinstance(candidates, list):
         return {}, True
@@ -888,13 +891,13 @@ def _weighted_corpus_dates(executive, groups):
         invalid = False
         for part in parts:
             fact, weight = part.get('fact'), part.get('weight')
-            if (type(fact) not in (int,float) or not math.isfinite(fact) or not 0 <= fact <= 1
+            if (part.get('unconfirmed_starts') or type(fact) not in (int,float) or not math.isfinite(fact) or not 0 <= fact <= 1
                     or type(weight) not in (int,float) or not math.isfinite(weight) or weight <= 0):
                 invalid = True
                 break
             if fact < 1-1e-12:
                 date = _day(part.get('finish'))
-                if date is None or date <= _day(weighted['cut']) or date > _day(executive['finish']):
+                if date is None or date <= _day(weighted['cut']) or date > limit:
                     invalid = True
                     break
                 unfinished.append(date)
@@ -920,9 +923,9 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '', stalled_bri
     plot_dates, unassigned = _weighted_corpus_dates(executive, model['groups']) if weighted else ({}, False)
     chart_finish = executive['finish'] if weighted else finish
     if weighted:
-        project_attr = ' data-project-forecast="'+esc(chart_finish)+'" data-tail-risk="'+esc(finish)+'"'
+        project_attr = ' data-project-forecast="'+esc(chart_finish or '')+'" data-tail-risk="'+esc(finish)+'"'
     headline = executive['forecast_label'] if weighted else 'Прогноз учтённых работ'
-    headline_date = date_text(executive['finish']) if weighted else finish_text
+    headline_date = (date_text(chart_finish) if chart_finish else 'Не определено') if weighted else finish_text
     out = [_COMPACT_STYLE, '<div class="report-gpr-compact">', '<section data-gpr-block="forecast"'+project_attr+'><h3>'+esc(headline)+'</h3><strong class="rg-project-date">'+esc(headline_date)+'</strong>']
     if model.get('work_forecast'):
         if weighted:
@@ -971,8 +974,10 @@ def render_compact(model: dict[str, Any], *, stalled_risk: str = '', stalled_bri
     line_label = ('взвешенный прогноз СМР' if weighted else 'общая оценка учтённых работ') if model.get('work_forecast') else 'прогноз проекта'
     legend = ('Пунктир — план, синяя полоса — остаток учтённых СМР по сценарию, красная отметка — поздний риск отдельных работ. Вертикальная линия — '
               if weighted else 'Пунктир — план учтённых работ, цветная полоса — их оценка окончания. Вертикальная линия — ')
-    out.append('</section><section data-gpr-block="gantt"'+project_attr+'><h3>Гант по корпусам</h3><p>'+legend+line_label+': '+esc(date_text(chart_finish) if chart_finish else finish_text)+'.</p>')
-    if weighted and not plot_dates:
+    out.append('</section><section data-gpr-block="gantt"'+project_attr+'><h3>Гант по корпусам</h3><p>'+legend+line_label+': '+esc(headline_date)+'.</p>')
+    if weighted and not chart_finish:
+        out.append('<p>Нет подтверждённой даты для линии окончания СМР.</p>')
+    elif weighted and not plot_dates:
         out.append('<p>Общая оценка показана числом; даты сценария по корпусам не подтверждены.</p>')
     elif weighted and unassigned:
         out.append('<p>Часть учтённого веса не сопоставлена однозначно с корпусами; общая оценка показана отдельно.</p>')

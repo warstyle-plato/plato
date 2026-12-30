@@ -4454,7 +4454,7 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
         add(readiness['label'], readiness['value'] if readiness['progress'] is not None else None,
             readiness['scope_text']+' '+readiness['as_of_text'], hint=readiness['reason'])
         full_note = readiness['forecast_text']+' '+readiness['scope_text']+' '+readiness['as_of_text']
-        add(readiness.get('forecast_label') or 'Оценка окончания учтённых работ', _day(readiness['finish']) if readiness['finish'] else None,
+        add(readiness.get('forecast_label') or 'Оценка окончания учтённых работ', _day(readiness['finish']) if readiness['finish'] else ('Не определено' if readiness.get('executive_weighted') else None),
             readiness.get('forecast_short') or full_note)
         if readiness.get('forecast_short'):
             out[-1]['details'] = readiness['forecast_help']

@@ -501,7 +501,13 @@ def executive_summary(summary):
     calendar_coverage = w.get('weight_coverage')
     if type(calendar_coverage) in (float,int) and math.isfinite(calendar_coverage) and 0 <= calendar_coverage < 1:
         short += ' Покрытие сценария: '+pct(calendar_coverage)+'.'
-    out.update(finish=w['finish'], forecast_label=label, forecast_text=text,
+    warning = w.get('start_warning')
+    if warning:
+        label = 'Окончание СМР'
+        short = 'Старт работ не подтверждён. ' + short
+        help_text = warning + ' Сценарий полного переноса до ' + date_text(w['finish']) + '.'
+        text = help_text + ' ' + text.split('. ', 1)[-1]
+    out.update(finish=None if warning else w['finish'], forecast_label=label, forecast_text=text,
                forecast_short=short, forecast_help=help_text,
                tail_finish=tail, tail_forecast_label='Поздний риск отдельных работ',
                tail_forecast_text=summary.get('forecast_text') or '',
