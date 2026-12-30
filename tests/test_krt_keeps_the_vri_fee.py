@@ -51,7 +51,7 @@ def _calc(core, inputs, tep):
 def _nagatino(core, **changes):
     import golden_snapshot
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True,
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True,
                   _cadastral_analysis=copy.deepcopy(OUTSIDE), **changes)
     return inputs, case["tep"], case["phasing"]
 
@@ -270,3 +270,19 @@ def test_in_a_real_browser_the_krt_mode_keeps_the_fee_and_shows_the_footer() -> 
     assert fee == pytest.approx(2864.3), "режим КРТ снова обнулил плату за ВРИ"
     assert visible, "подвал КРТ не виден на отрисованной странице"
     assert "Плата за смену ВРИ при ручном вводе соцобъектов" in text and "начисляется" in text, text
+
+
+def test_saved_kzatr_is_not_promoted_by_date_and_footer_explains_zero_credit(core):
+    payload = dict(category="office", district="Ясенево", ttk_position="outside",
+                   mode="new", area_sqm=10000, kzatr=166.23078)
+    x, tep, _ = _nagatino(core, social_area_source="manual", land_rights_cost_mln=30000.0,
+                           vri_mpt_override={"payload": payload})
+    tep["apartments"]["transfer"] = 0
+    for day, kind in (("2026-12-31", "manual"), ("2026-01-01", "manual"),
+                      ("2027-01-01", "unavailable"), ("2026-12-31", "manual")):
+        vri = _calc(core, dict(x, vri_obligation_date=day), tep)["vri"]
+        b = vri["benefits"]
+        assert b["mpt_source"]["kind"] == kind
+        assert b["mpt_mln"] is None and vri["totals"]["relief"] == 0
+        html = _footer(vri)
+        assert b["mpt_reason"] in html and "нет нежилых объектов" not in html

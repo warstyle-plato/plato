@@ -30,7 +30,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, datetime, timezone, timedelta
 from typing import Any, Literal
 
 Category = Literal[
@@ -73,10 +73,10 @@ KZATR_SOURCE = (
     "декабрю 2025 года"
 )
 # Переходное положение того же приказа: квартальная корректировка не
-# применяется к заявлениям по соглашениям, заключённым до его вступления в
+# применяется к заявлениям сторон об изменении соглашений, заключённым до его вступления в
 # силу, — кроме увеличения общей площади МПТ и только в части прироста.
 KZATR_TRANSITION = (
-    "Квартальная корректировка не применяется к заявлениям по соглашениям, "
+    "Квартальная корректировка не применяется к заявлениям сторон об изменении соглашений, "
     "заключённым до вступления приказа от 10.03.2026 в силу, за исключением "
     "увеличения общей площади МПТ и только в части прироста такой площади."
 )
@@ -118,6 +118,15 @@ def kzatr_for_quarter(quarter: str) -> float | None:
     if index is None:
         return None
     return round(KZATR_BASE * index, 5)
+
+
+def moscow_today() -> date:
+    return datetime.now(timezone(timedelta(hours=3))).date()
+
+
+def missing_index(quarter: str) -> str:
+    return (f"Кзатр за {quarter} не подтверждён. Автоматический расчёт льготы МПТ "
+            "недоступен. Для оценки можно выбрать ручной сценарий.")
 
 
 def quarter_of(day: date) -> str:
@@ -399,7 +408,7 @@ class MptInput:
     # по графе выбранной категории.
     area_business_sqm: float = 0.0
     area_social_sqm: float = 0.0
-    kzatr: float = KZATR_DEFAULT
+    kzatr: float | None = None
     kzatr_quarter: str = ""
     # Переходное положение приказа от 10.03.2026: по соглашению, заключённому
     # до его вступления в силу, коэффициент не индексируется поквартально.
@@ -417,6 +426,8 @@ class MptInput:
     existing_area_sqm: float = 0.0
     # Ксрок (п. 1.14.1): 1, если инвестор не заявлял досрочную регистрацию.
     kterm: float = 1.0
+    kzatr_manual: bool = False
+    kzatr_agreement_increase: bool = False
 
 
 @dataclass(frozen=True)
@@ -449,6 +460,7 @@ class MptResult:
     formula: str
     normative_snapshot: str
     calculation_date: str
+    kzatr_mode: str
 
     def as_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -544,7 +556,7 @@ def _finite(label: str, value: float) -> float:
 
 
 def calculate_mpt_benefit(data: MptInput, *, today: date | None = None) -> MptResult:
-    today = today or date.today()
+    today = today or moscow_today()
     category = str(data.category)
     if category not in CATEGORY_LABELS:
         raise MptCalculationError("Неизвестная категория МПТ.")
@@ -568,7 +580,29 @@ def calculate_mpt_benefit(data: MptInput, *, today: date | None = None) -> MptRe
     kterm = next((value for value in KTERM_VALUES if abs(value - kterm) < 1e-9), kterm)
     if kterm not in KTERM_VALUES:
         raise MptCalculationError("Ксрок по п. 1.14.1 равен 1; 1,05 или 1,1.")
-    kzatr = _finite("Кзатр", data.kzatr)
+    current_quarter = quarter_of(today)
+    stated_quarter = str(data.kzatr_quarter or "").strip()
+    expected = kzatr_for_quarter(current_quarter)
+    # Изменение согласованной площади нельзя вывести из физической реконструкции.
+    if data.kzatr_fixed_by_agreement and data.kzatr_agreement_increase:
+        raise MptCalculationError(
+            "Прирост площади по соглашению рассчитывается отдельно без фиксации прежнего Кзатр.")
+    if data.kzatr_manual and data.kzatr_fixed_by_agreement:
+        raise MptCalculationError("Выберите один режим Кзатр.")
+    if data.kzatr_fixed_by_agreement or data.kzatr_manual:
+        if data.kzatr is None:
+            raise MptCalculationError("Укажите Кзатр вручную для выбранного режима.")
+        mode = "agreement" if data.kzatr_fixed_by_agreement else "manual"
+    else:
+        if expected is None:
+            raise MptCalculationError(missing_index(current_quarter))
+        # Сторонние явные значения в прежних расчётах остаются вводом пользователя.
+        mode = "manual" if data.kzatr is not None and data.kzatr != expected else "automatic"
+        if data.kzatr is None:
+            if stated_quarter and stated_quarter != current_quarter:
+                raise MptCalculationError("Квартал Кзатр изменился. Обновите расчёт.")
+            stated_quarter = current_quarter
+    kzatr = _finite("Кзатр", data.kzatr if data.kzatr is not None else expected)
     if kzatr <= 0:
         raise MptCalculationError("Кзатр должен быть больше нуля.")
 
@@ -723,14 +757,16 @@ def calculate_mpt_benefit(data: MptInput, *, today: date | None = None) -> MptRe
             f"Ксрок {kterm:g}: {KTERM_VALUES[kterm]} (п. 1.14.1). Это обязательство "
             "инвестора, заявленное при подаче документов, а не свойство объекта."
         )
-    current_quarter = quarter_of(today)
-    stated_quarter = str(data.kzatr_quarter or "").strip()
+    if mode == "manual":
+        warnings.append("Ручной сценарий Кзатр. Значение не подтверждено как нормативное.")
     if data.kzatr_fixed_by_agreement:
         # Индексации нет — сверять квартал не с чем, ругаться не на что.
         warnings.append(
             f"Кзатр {kzatr:g} принят зафиксированным по ранее заключённому "
             f"соглашению. {KZATR_TRANSITION}"
         )
+    elif mode == "manual" and data.kzatr_manual:
+        pass
     elif not quarter_is_indexed(stated_quarter or current_quarter):
         # До второго квартала 2026 года значение установлено приказом прямо.
         pass
@@ -796,7 +832,10 @@ def calculate_mpt_benefit(data: MptInput, *, today: date | None = None) -> MptRe
     if not eligible_for_status:
         formula += " → 0,00 ₽: условия присвоения статуса не выполнены"
 
+    if mode == "manual":
+        formula = "Ручной сценарий · " + formula
     return MptResult(
+        kzatr_mode=mode,
         benefit_rub=benefit,
         potential_benefit_rub=potential,
         eligible_area_sqm=eligible_area,
@@ -825,7 +864,7 @@ def calculate_mpt_benefit(data: MptInput, *, today: date | None = None) -> MptRe
 
 
 def metadata() -> dict[str, Any]:
-    today_quarter = quarter_of(date.today())
+    today_quarter = quarter_of(moscow_today())
     current_kzatr = kzatr_for_quarter(today_quarter)
     source = KZATR_SOURCE
     if quarter_is_indexed(today_quarter):
@@ -834,8 +873,7 @@ def metadata() -> dict[str, Any]:
                       f"{current_kzatr} = {KZATR_BASE} × "
                       f"{KZATR_INDICES_TO_DEC2025[today_quarter]} ({KZATR_INDICES_SOURCE})")
         else:
-            source = (f"{KZATR_SOURCE}. Для квартала {today_quarter} индекс ещё "
-                      f"не принесён — подставлено значение базы, требуется сверка")
+            source = missing_index(today_quarter)
     return {
         "categories": [{"value": key, "label": label, "column": CATEGORY_COLUMN[key]}
                        for key, label in CATEGORY_LABELS.items()],
@@ -849,7 +887,7 @@ def metadata() -> dict[str, Any]:
         "hotel_rooms_min_share": HOTEL_ROOMS_MIN_SHARE,
         "kterm_values": [{"value": value, "label": label}
                          for value, label in KTERM_VALUES.items()],
-        "kzatr_default": current_kzatr if current_kzatr is not None else KZATR_DEFAULT,
+        "kzatr_default": current_kzatr,
         # Квартал, которому дефолт соответствует: страница подставляет его в
         # поле квартала, и расчёт не ругается «значение не сверено» зря.
         "kzatr_default_quarter": today_quarter if current_kzatr is not None else "",
@@ -861,7 +899,7 @@ def metadata() -> dict[str, Any]:
         "kzatr_indexation_from_quarter": KZATR_INDEXATION_FROM_QUARTER,
         "kzatr_index_base_to": KZATR_INDEX_BASE_TO,
         "kzatr_transition": KZATR_TRANSITION,
-        "current_quarter": quarter_of(date.today()),
+        "current_quarter": today_quarter,
         "ttk_required_outside": True,
         "normative_snapshot": NORMATIVE_SNAPSHOT,
     }
@@ -886,9 +924,12 @@ def agent_answer(
     считаются только по плотности, которую назвал человек: 1874-ПП её не
     задаёт, и своё число здесь выглядело бы нормой города.
     """
-    today = today or date.today()
+    today = today or moscow_today()
     quarter = quarter_of(today)
     kzatr = kzatr_for_quarter(quarter)
+    if kzatr is None:
+        return {"available": False, "reason": missing_index(quarter),
+                "kzatr_quarter": quarter, "edition_read": EDITION_READ}
     payload = MptInput(
         category=category,  # type: ignore[arg-type]
         district=district,
@@ -898,8 +939,8 @@ def agent_answer(
         ttk_position=ttk_position,  # type: ignore[arg-type]
         existing_area_sqm=float(existing_area_sqm or 0.0),
         kterm=float(kterm) if kterm else 1.0,
-        kzatr=kzatr if kzatr is not None else KZATR_DEFAULT,
-        kzatr_quarter=quarter if kzatr is not None else "",
+        kzatr=kzatr,
+        kzatr_quarter=quarter,
     )
     try:
         result = calculate_mpt_benefit(payload, today=today)

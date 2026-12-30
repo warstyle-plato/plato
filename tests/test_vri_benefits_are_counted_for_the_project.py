@@ -161,7 +161,7 @@ def test_the_engine_cuts_the_fee_by_the_benefits_and_a_hand_relief_wins(core) ->
     case = golden_snapshot.s_nagatino(core, ROOT)
     # Вне КРТ тоже: без ручной льготы посчитанная входит в плату сама
     # (решение владельца, 14.10.2026).
-    inputs = dict(case["inputs"], land_rights_cost_mln=5000.0, vri_required=True,
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", land_rights_cost_mln=5000.0, vri_required=True,
                   social_area_source="norm", _cadastral_analysis=copy.deepcopy(OUTSIDE))
     tep = case["tep"]
     result = _calc(core, inputs, tep)

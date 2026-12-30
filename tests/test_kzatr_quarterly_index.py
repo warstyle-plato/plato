@@ -68,12 +68,12 @@ def test_the_fourth_quarter_names_the_september_decree(monkeypatch):
     assert "ДПР-Р-25/26 от 28.09.2026" in meta["kzatr_source"]
 
 
-def test_an_unknown_quarter_falls_back_loudly(monkeypatch):
+def test_an_unknown_quarter_has_no_default(monkeypatch):
     monkeypatch.setattr(mpt_calculator, "quarter_of", lambda day: "2027-Q1")
     meta = mpt_calculator.metadata()
-    assert meta["kzatr_default"] == pytest.approx(166.23078), "дефолт — база, не чужой квартал"
+    assert meta["kzatr_default"] is None
     assert meta["kzatr_default_quarter"] == "", "квартал не подставляется — значение не сверено"
-    assert "не принесён" in meta["kzatr_source"]
+    assert "не подтверждён" in meta["kzatr_source"]
 
 
 def test_the_status_reminder_follows_the_known_quarters():

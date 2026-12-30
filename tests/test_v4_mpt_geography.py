@@ -19,7 +19,7 @@ def fictional(source="analysis", right="ownership", offset=37):
     x = {**copy.deepcopy(core.DEFAULT_INPUTS),
          "vri_region": "msk", "land_right": right,
          "land_rights_cost_mln": 6000, "vri_transfer_offset_mln": offset,
-         "vri_payment_mode": "lump", "vri_obligation_date": "2028-05-15",
+         "vri_payment_mode": "lump", "vri_obligation_date": "2026-12-15",
          "social_mode": "Денежная компенсация", "social_compensation_mln": 0,
          "kindergarten_places": 0, "school_places": 0, "clinic_capacity": 0,
          "offices_enabled": True, "offices_gba_sqm": 24000, "offices_saleable_sqm": 21600}

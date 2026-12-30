@@ -74,7 +74,7 @@ def _drawn(monkeypatch, indices: dict[str, float]) -> dict[str, str]:
             }""")
             page.click("#mpt-calc")
             page.wait_for_function(
-                "() => (document.getElementById('mpt-formula')||{}).textContent", timeout=20000)
+                "() => document.getElementById('mpt-formula').textContent || document.getElementById('mpt-warnings').textContent.includes('не подтверждён')", timeout=20000)
             shown["formula"] = page.evaluate(
                 "() => document.getElementById('mpt-formula').textContent")
             shown["warnings"] = page.evaluate(
@@ -108,7 +108,8 @@ def test_the_august_index_is_caught(monkeypatch):
 
 
 def test_a_missing_quarter_is_caught(monkeypatch):
-    """Подделка: Q4 не принесён — страница показывает базу, проверка обязана упасть."""
     forged = {k: v for k, v in mpt_calculator.KZATR_INDICES_TO_DEC2025.items() if k != "2026-Q4"}
-    with pytest.raises(AssertionError, match=r"'kzatr': '166\.23078'"):
-        _assert_q4(_drawn(monkeypatch, forged))
+    shown = _drawn(monkeypatch, forged)
+    assert not shown["errors"]
+    assert shown["quarter"] == shown["kzatr"] == shown["formula"] == ""
+    assert "не подтверждён" in shown["warnings"]
