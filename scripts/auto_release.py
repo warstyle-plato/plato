@@ -110,7 +110,27 @@ PROTOCOLS = {
 ACCEPT = "release-acceptance.yml"
 
 
-def acceptance(api, number, head, base):
+PROTOCOL_STEP = "Verify merged candidate against trusted fixtures"
+
+
+def permitted_attempt(api, run, actors):
+    if run["run_attempt"] == 1:
+        return True
+    # Only an operator may recover a failed setup, once, on the original run.
+    actor = run.get("triggering_actor") or {}
+    login = actor.get("login", "").lower()
+    if (run["run_attempt"] != 2 or actor.get("type") != "User"
+            or login not in actors or login.endswith("[bot]")):
+        return False
+    first = api.items(f"/actions/runs/{run['id']}/attempts/1/jobs", "jobs")
+    if len(first) != 1 or first[0].get("name") != "protocol" or first[0].get("conclusion") != "failure":
+        return False
+    steps = first[0].get("steps") or []
+    return ([step.get("conclusion") for step in steps if step.get("name") == PROTOCOL_STEP] == ["skipped"]
+            and any(step.get("conclusion") == "failure" for step in steps))
+
+
+def acceptance(api, number, head, base, actors):
     path = f"/actions/workflows/{ACCEPT}"
     workflow = api.request("GET", path)
     title = f"accept pr={number} head={head} base={base}"
@@ -124,16 +144,43 @@ def acceptance(api, number, head, base):
     run = runs[0]
     if (run["workflow_id"] != workflow["id"] or run["path"] != ".github/workflows/" + ACCEPT
             or run["head_branch"] != "main" or run["head_sha"] != base
-            or run["event"] != "workflow_dispatch" or run["run_attempt"] != 1
+            or run["event"] != "workflow_dispatch" or not permitted_attempt(api, run, actors)
             or any(run[key]["full_name"] != api.repo for key in ("head_repository", "repository"))
             or run["status"] != "completed" or run["conclusion"] != "success"):
         return False
     jobs = api.items(f"/actions/runs/{run['id']}/jobs", "jobs", filter="latest")
     if (len(jobs) != 1 or jobs[0]["name"] != "protocol" or jobs[0]["conclusion"] != "success"
-            or not any(s["name"] == "Verify merged candidate against trusted fixtures"
+            or not any(s["name"] == PROTOCOL_STEP
                        and s["conclusion"] == "success" for s in jobs[0]["steps"])):
         return False
     return run["id"]
+
+
+# One bootstrap exception, not a general classification of service directories.
+BOOTSTRAP_LIVE = "ef2bc6436c6d41950331bb028db24047f4ae2c6f"
+BOOTSTRAP_FILES = {
+    ".github/workflows/release-acceptance.yml": "added",
+    "scripts/release_acceptance.py": "added",
+    "scripts/auto_release.py": "modified",
+    "tests/test_auto_release.py": "modified",
+    "docs/work_sessions/AUTO_RELEASE.md": "modified",
+}
+
+
+def bootstrap_only(api, live, base):
+    if live != BOOTSTRAP_LIVE:
+        return False
+    policy = api.request("GET", "/pulls/1360")
+    if (policy.get("merged") is not True or policy.get("merge_commit_sha") != base
+            or policy.get("base", {}).get("ref") != "main"):
+        return False
+    diff = api.request("GET", f"/compare/{live}...{base}")
+    files = diff.get("files") or []
+    return (diff.get("status") == "ahead" and diff.get("total_commits") == 1
+            and diff.get("merge_base_commit", {}).get("sha") == live
+            and len(files) == len(BOOTSTRAP_FILES)
+            and all("previous_filename" not in f for f in files)
+            and {f.get("filename"): f.get("status") for f in files} == BOOTSTRAP_FILES)
 
 
 def live_base(api, base):
@@ -142,14 +189,8 @@ def live_base(api, base):
         live = json.loads(response.read(65536)).get("commit")
         if response.geturl() != url or not SHA.fullmatch(live or ""):
             return False
-    if live != base:
-        # Process-only merges do not issue a production version.
-        diff = api.request("GET", f"/compare/{live}...{base}")
-        files = diff.get("files", [])
-        if (diff.get("status") != "ahead" or not 0 < len(files) < 300
-                or any(not name.startswith((".github/", "scripts/", "docs/", "tests/"))
-                       for f in files for name in (f["filename"], f.get("previous_filename", f["filename"])))):
-            return False
+    if live != base and not bootstrap_only(api, live, base):
+        return False
     base = live
     runs = api.items("/actions/workflows/prod-smoke.yml/runs", "workflow_runs",
                      head_sha=base, branch="main", event="workflow_dispatch")
@@ -363,7 +404,7 @@ def inspect(api: GitHub, number: int, actors: set[str], own_intent: int | None =
     if (PROTOCOLS.get(number) == head and not pull.get("draft") and pull.get("state") == "open"
             and not any((r.get("display_title") or "").startswith(
                 f"release-control pr={number} head={head} ") for r in snapshot["approvals"])):
-        snapshot["acceptance_id"] = acceptance(api, number, head, snapshot["main"])
+        snapshot["acceptance_id"] = acceptance(api, number, head, snapshot["main"], actors)
         if snapshot["acceptance_id"] is not False and live_base(api, snapshot["main"]):
             snapshot["needs_protocol"] = snapshot["acceptance_id"] is None
         else:

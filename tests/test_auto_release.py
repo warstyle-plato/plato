@@ -581,6 +581,8 @@ class ProtocolAPI(FakeGitHub):
     def items(self, path, key=None, **query):
         if path.endswith("release-acceptance.yml/runs"):
             return [self.protocol] if self.protocol else []
+        if path == "/actions/runs/100/attempts/1/jobs":
+            return getattr(self, "first_jobs", [])
         if path == "/actions/runs/100/jobs":
             return [dict(name="protocol", conclusion="success", steps=[self.step])]
         return super().items(path, key, **query)
@@ -658,10 +660,13 @@ def test_protocol_races_and_consumer(protocol, change):
 
 def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
     api = FakeGitHub()
-    files = [dict(filename="scripts/auto_release.py")]
+    monkeypatch.setattr(queue, "BOOTSTRAP_LIVE", OTHER)
+    files = [dict(filename=name, status=status) for name, status in queue.BOOTSTRAP_FILES.items()]
+    policy = dict(merged=True, merge_commit_sha=BASE, base={"ref": "main"})
+    diff = dict(status="ahead", files=files, total_commits=1, merge_base_commit={"sha": OTHER})
     run = dict(control_run(), path=".github/workflows/prod-smoke.yml", head_sha=OTHER)
     jobs = [dict(name=n, conclusion="success") for n in ("Поверхности прода", "Визуал прода")]
-    monkeypatch.setattr(api, "request", lambda *a: dict(status="ahead", files=files))
+    monkeypatch.setattr(api, "request", lambda method, path: policy if path == "/pulls/1360" else diff)
     monkeypatch.setattr(api, "items", lambda path, *a, **kw: jobs if path.endswith("/jobs") else [run])
 
     def health(url, timeout):
@@ -671,6 +676,16 @@ def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
 
     monkeypatch.setattr(queue.urllib.request, "urlopen", health)
     assert queue.live_base(api, BASE)
+    for extra in ("scripts/runtime.py", ".github/workflows/build-yandex.yml", "docs/other.md", "tests/new.py"):
+        files.append(dict(filename=extra, status="added"))
+        assert not queue.live_base(api, BASE)
+        files.pop()
+    policy["merge_commit_sha"] = HEAD
+    assert not queue.live_base(api, BASE)
+    policy["merge_commit_sha"] = BASE
+    diff["total_commits"] = 2
+    assert not queue.live_base(api, BASE)
+    diff["total_commits"] = 1
     files[0]["previous_filename"] = "engine/app.py"
     assert not queue.live_base(api, BASE)
     files[0].pop("previous_filename")
@@ -700,3 +715,34 @@ def test_queue_requests_only_after_all_preconditions(protocol, monkeypatch, bloc
         protocol.protocol = ProtocolAPI().protocol
         assert queue.main() == 0
         assert protocol.writes[-1][0].endswith("release-merge.yml/dispatches")
+
+
+@pytest.mark.parametrize("case", ["setup", "test_failure", "untrusted", "third", "intent", "revoke", "duplicate"])
+def test_operator_can_recover_setup_only_once(protocol, case, monkeypatch):
+    protocol.protocol.update(run_attempt=2)
+    protocol.first_jobs = [dict(name="protocol", conclusion="failure", steps=[
+        dict(name="Checkout", conclusion="failure"),
+        dict(name=queue.PROTOCOL_STEP, conclusion="skipped")])]
+    if case == "test_failure":
+        protocol.first_jobs[0]["steps"][1]["conclusion"] = "failure"
+    if case == "untrusted":
+        protocol.protocol["triggering_actor"] = {"login": "dev", "type": "User"}
+    if case == "third":
+        protocol.protocol["run_attempt"] = 3
+    if case == "intent":
+        protocol.snapshot["statuses"].append(dict(context=queue.DISPATCHED, id=21, state="success"))
+    if case == "revoke":
+        protocol.snapshot["approvals"].append(control_run(101, "revoke"))
+    if case == "duplicate":
+        items = protocol.items
+        monkeypatch.setattr(protocol, "items", lambda path, *a, **kw:
+                            [protocol.protocol, dict(protocol.protocol, id=101)]
+                            if path.endswith("release-acceptance.yml/runs") else items(path, *a, **kw))
+    candidate = queue.inspect(protocol, 42, ACTORS)
+    assert bool(queue.refusal(candidate, ACTORS, JOBS)) == (case != "setup")
+    if case == "setup":
+        assert not queue.dispatch(protocol, candidate, ACTORS, JOBS, "run")
+        assert queue.dispatch(protocol, candidate, ACTORS, JOBS, "run")
+        assert len(protocol.writes) == 2
+    else:
+        assert not protocol.writes
