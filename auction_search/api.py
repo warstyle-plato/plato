@@ -1210,11 +1210,27 @@ def install(app: FastAPI) -> None:
             # Обе половины списка: у площадки-решения карточки каталога нет, и
             # по каталогу её имя не найти — в чат уехал бы слаг
             # `decision:333331220`, немой для читателя.
+            rows = _krt_all_sites()
             names = {str(row.get("slug") or ""): str(row.get("name") or "")
-                     for row in _krt_all_sites()}
+                     for row in rows}
+            # Explicit, public provenance only. The screen also includes early
+            # unpublished projects and internal calculation fields: neither is
+            # allowed into a public Telegram announcement.
+            public = {}
+            for row in rows:
+                slug = str(row.get("slug") or "")
+                if slug.startswith("decision:") and row.get("no_card") is True:
+                    public[slug] = {"name": str(row.get("name") or ""),
+                                    "source_url": row.get("draft_decision_url"),
+                                    "published_at": row.get("draft_decision_at")}
+                elif row.get("source") == "krt.mos.ru" and not row.get("no_card"):
+                    public[slug] = {"name": str(row.get("name") or ""),
+                                    "source_url": row.get("url")}
         except Exception:  # noqa: BLE001
             names = {}
-        return [{**record, "name": names.get(str(record.get("slug") or ""), "")}
+            public = {}
+        return [{**record, "name": names.get(str(record.get("slug") or ""), ""),
+                 "public_krt": public.get(str(record.get("slug") or ""))}
                 for record in records]
 
     app.state.krt_announcements_take = _take_krt_announcements
