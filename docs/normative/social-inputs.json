@@ -28,7 +28,7 @@
   "engine/norms.py:parking_provision": "c4295bd609fe92fd45774d630c11bf2f22a27dec829d185c673f43ab0bdd3ee9",
   "engine/norms.py:parking_provision_view": "09724d0d450d5ff70f02ce0b493a2bff80d239672b553e74d2180bcb9a84d6b4",
   "engine/norms.py:project_parking_requirement": "4ae9367e7607cf5ebd06a0b45bc91136a42653a2032cbe4aab61a2c7454c2966",
-  "engine/norms.py:recalculate_from_glavapu_baseline": "6d3f9035b789af179d1c2098f1504918cead6d163d16bea134659f1ddd79e9df",
+  "engine/norms.py:recalculate_from_glavapu_baseline": "4aae23bd2569848895d81abfc31f529e8cb211d50a4440d806ba804e9bf5e6ef",
   "engine/norms.py:tep_derived_norms": "5aab68df24605a6f06bbb24f7a84bfaad888f784a8d34780d74578bcb3027c77",
   "engine/norms.py:underground_parking_requirement": "1dfc657503a503489d8452c4f279a59680964385967745f97d52f0c78511277a",
   "engine/nspd.py:TepBySiteRequest": "82a4f6838656b3332801d11c283974507f6bc9af00f9aed67986d50427f9e19b",
@@ -4023,163 +4023,163 @@
   ],
   [
    "engine/norms.py:moscow_permanent_parking_by_mix",
-   584,
+   621,
    "index",
    0
   ],
   [
    "engine/norms.py:moscow_permanent_parking_by_mix",
-   585,
+   622,
    "index",
    1
   ],
   [
    "engine/norms.py:moscow_permanent_parking_by_mix",
-   586,
+   623,
    "index",
    2
   ],
   [
    "engine/norms.py:moscow_social_population",
-   511,
+   548,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1084,
+   1120,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1168,
+   1204,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1169,
+   1205,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1199,
+   1235,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1200,
+   1236,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1255,
+   1291,
    "precision-review",
    12
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1276,
+   1314,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1276,
+   1314,
    "precision-review",
    6
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1277,
+   1315,
    "precision-review",
    2
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1345,
+   1383,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1351,
+   1389,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1352,
+   1390,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1359,
+   1397,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:recalculate_from_glavapu_baseline",
-   1360,
+   1398,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1432,
+   1470,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1434,
+   1472,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1436,
+   1474,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1464,
+   1502,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1465,
+   1503,
    "scale-review",
    1000
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1479,
+   1517,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1481,
+   1519,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1482,
+   1520,
    "precision-review",
    3
   ],
   [
    "engine/norms.py:tep_derived_norms",
-   1483,
+   1521,
    "precision-review",
    3
   ],
