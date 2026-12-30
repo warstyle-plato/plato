@@ -827,3 +827,95 @@ def test_otherwise_clean_future_local_day_retries_on_utc_boundary(monkeypatch,tm
     assert manifest.read_bytes()==original and ledgers.latest_snapshot(project,'2026-12-23')['snapshot_id']==old['snapshot_id']
     assert weekly.run_due(now=threshold+weekly.INTERVAL,**worker)=={'checked':1}
     assert ledgers.list_snapshots(project)==saved and client.downloads==[path]
+
+
+@pytest.mark.parametrize('legacy', [True, False])
+def test_weekly_act_recovery_preserves_scope_and_card(monkeypatch, tmp_path, legacy):
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    row = dict(ROW, contract='88-ТСТ', contract_date='2026-02-01', customer=CUSTOMER, contractor=CONTRACTOR)
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = 1800000000
+    path = '/Сметчик/Подрядчик Учебный/88-ТСТ/КС-2/акт.pdf'
+    raw = stamped(native_act_pdf())
+    client = Client({path.replace('акт.pdf','старый.pdf'): b'-'} if legacy else {path: raw})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(lambda *args: [row], None))
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start)
+    assert weekly.run_due(now=start+weekly.INTERVAL, **worker) == {'checked': 1}
+    if legacy:
+        client.files[path] = raw
+        assert weekly.run_due(now=start+2*weekly.INTERVAL, epoch=epoch, client_factory=lambda: client) == {'checked': 1}
+        with weekly._locked(project) as folder:
+            bundle = weekly._read(folder, project)
+            bundle['state'].pop('intake')
+            weekly._write(folder/'connection.json', bundle)
+    else:
+        cfg = weekly.view(project, epoch=epoch)
+        assert 'Только опись' in cfg['pending'][0]['intake_notice']
+        cfg = weekly.configure(project, URL, True, cfg['config_revision'], epoch=epoch,
+                               now=start+2*weekly.INTERVAL, include_existing=True)
+        assert weekly.run_due(now=start+2*weekly.INTERVAL, **worker) == {'checked': 1}
+        assert not client.downloads
+        weekly.configure(project, URL, True, cfg['config_revision'], epoch=epoch,
+                         now=start+3*weekly.INTERVAL, include_existing=True, include_acts=True)
+    for n in (3, 4):
+        assert weekly.run_due(now=start+n*weekly.INTERVAL, **worker) == {'checked': 1}
+        event, = [x for x in weekly.view(project, epoch=epoch)['pending'] if x['path'] == path]
+        assert event['intake'] == 'Загружен'
+        doc, = files._all_records(files._folders(project, row['id']))
+        assert event['sha256'] == doc['sha256'] == disk.hashlib.sha256(raw).hexdigest()
+    assert client.downloads == [path]
+
+
+def test_old_manual_date_result_retries_only_exact_current_change():
+    import copy
+    path = '/Экономист/Учебный/А-01/КС-6а/Книга.xlsx'
+    config = dict(source=URL, source_generation='b'*32)
+    item = dict(path=path, classification_path=path, sha256='a'*64)
+    manifest = dict(config, coverage_key='c'*64, files=[item])
+    bundle = dict(config=config, state=weekly._new_state())
+    weekly._merge(bundle, dict(manifest, files=[]), manifest, 1800000000)
+    manual = 'Укажите дату снимка при ручной проверке ведомости.'
+    bundle['state']['intake'][path]['result'] = manual
+    for field in ('source', 'classification_path', 'sha256', 'coverage_key'):
+        changed = copy.deepcopy(bundle)
+        next(iter(changed['state']['pending'].values()))[field] = 'd'*64
+        weekly._merge(changed, manifest, manifest, 1800000001)
+        assert changed['state']['intake'][path]['result'] == manual
+    weekly._merge(bundle, manifest, manifest, 1800000001)
+    assert bundle['state']['intake'][path]['result'] == ''
+    bundle['state']['intake'][path]['result'] = manual
+    weekly._merge(bundle, manifest, manifest, 1800000002)
+    assert bundle['state']['intake'][path]['result'] == manual
+
+
+def test_ocr_failure_leaves_owner_due_and_other_contract_can_finish(monkeypatch, tmp_path):
+    from pdf_ocr import BoundExceeded
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    row = dict(ROW, contract='88-ТСТ', contract_date='2026-02-01', customer=CUSTOMER, contractor=CONTRACTOR)
+    other = dict(row, id='b'*64, contract='89-ТСТ')
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = 1800000000
+    path = '/Юрист/Подрядчик Учебный/88-ТСТ/ДС.pdf'
+    scan = path.replace('88-', '89-')
+    client = Client({path: stamped(native_legal_pdf('agreement')), scan: b'bad scan'})
+    worker = dict(epoch=epoch, client_factory=lambda: client, intake=(lambda *args: [row, other], None))
+    original = disk.check_document
+
+    def check(entry, raw, *args):
+        if raw == b'bad scan':
+            raise BoundExceeded()
+        return original(entry, raw, *args)
+
+    monkeypatch.setattr(disk, 'check_document', check)
+    weekly.configure(project, URL, True, '', epoch=epoch, now=start, include_existing=True)
+    for when in (start, start+weekly.RETRY):
+        assert weekly.run_due(now=when, **worker) == {'checked': 1}
+        results = {e['path']: e.get('intake') for e in weekly.view(project, epoch=epoch)['pending']}
+        assert results[path] == 'Загружен' and 'Повтор' in results[scan]
+        assert len(files._all_records(files._folders(project, row['id']))) == 1
+        assert not files._all_records(files._folders(project, other['id']))
+    assert client.downloads.count(scan) == 2

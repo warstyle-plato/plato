@@ -183,7 +183,8 @@ def _storage(project):
 
 
 def _binding(project, config):
-    return {**({'include_existing': True} if config.get('include_existing') is True else {}), 'project_scope': ns.project_scope(project), 'storage_scope': _storage(project),
+    return {**({'include_acts': True} if config.get('include_acts') is True else {}),
+            **({'include_existing': True} if config.get('include_existing') is True else {}), 'project_scope': ns.project_scope(project), 'storage_scope': _storage(project),
             'source': config['source'], 'generation': config['generation'],
             'source_generation': config['source_generation']}
 
@@ -286,11 +287,20 @@ def _view(folder, bundle, *, service_ready):
         outcome = s.get('intake', {}).get(event['path'])
         if event.get('current') and outcome and outcome['sha256'] == event['sha256']:
             event['intake'] = outcome['result'] or 'Загрузка не завершена. Повтор при следующей проверке.'
+        elif event.get('current') and event['kind'] == 'baseline':
+            purpose = disk.location_purpose(disk.location(event.get('classification_path') or event['path']) or {})
+            if not c.get('include_existing') or (purpose == 'ks2_pdf' and not c.get('include_acts')):
+                event['inventory_disabled'] = True
+                event['intake_notice'] = 'Только опись. Приём ранее найденных файлов этой группы выключен.'
+            else:
+                event['intake_notice'] = 'Файл из описи не в очереди. Проверьте область обхода и формат.'
+        elif event.get('current'):
+            event['intake_notice'] = 'Результата пока нет. Повтор при следующем обходе.'
     latest = _load_manifest(folder, s['latest_manifest']) if s.get('latest_manifest') else None
     next_check = max(_due(bundle), s.get('retry_after') or 0) if c['enabled'] else None
     status = ('service_off' if not service_ready else 'auth_paused' if s.get('auth_paused') else
               'disabled' if not c['enabled'] else 'checking' if s.get('running') else 'scheduled')
-    return {'configured': True, 'include_existing': c.get('include_existing') is True, 'source': c['source'], 'enabled': c['enabled'],
+    return {'configured': True, 'include_acts': c.get('include_acts') is True, 'include_existing': c.get('include_existing') is True, 'source': c['source'], 'enabled': c['enabled'],
             'config_revision': _revision(bundle), 'service_ready': service_ready,
             'pending_revision': _pending_revision(bundle), 'pending': pending,
             'files': latest['files'] if latest else [], 'scope': latest['coverage'] if latest else None,
@@ -314,7 +324,9 @@ def view(project, *, epoch, service_ready=True):
         return _view(folder, bundle, service_ready=service_ready)
 
 
-def configure(project, source, enabled, expected_revision, *, epoch, now=None, service_ready=True, include_existing=False):
+def configure(project, source, enabled, expected_revision, *, epoch, now=None, service_ready=True, include_existing=False, include_acts=False):
+    if type(include_acts) is not bool or (include_acts and not (enabled and include_existing)):
+        raise WeeklyProblem('invalid')
     if type(enabled) is not bool or type(include_existing) is not bool or not isinstance(expected_revision, str):
         raise WeeklyProblem('invalid')
     if enabled and not service_ready:
@@ -328,6 +340,7 @@ def configure(project, source, enabled, expected_revision, *, epoch, now=None, s
             trial = copy.deepcopy(old)
             authorized = _auth(trial, project, epoch)
             if (authorized and old['config']['source'] == source and old['config']['enabled'] == enabled
+                    and old['config'].get('include_acts', False) == include_acts
                     and old['config'].get('include_existing', False) == include_existing):
                 return _view(folder, old, service_ready=service_ready)
         changed_source = old is None or old['config']['source'] != source
@@ -338,12 +351,20 @@ def configure(project, source, enabled, expected_revision, *, epoch, now=None, s
                                else old['config']['enabled_at']}
         if include_existing and enabled:
             c['include_existing'] = True
+        if include_acts:
+            c['include_acts'] = True
         c['auth_epoch'] = epoch(_binding(project, c))
         if not c['auth_epoch']:
             raise WeeklyProblem('auth', 403)
         if changed_source:
             state.pop('requested', None)
             state.update(last_success=None, latest_manifest=None, baseline='none', intake={})
+        # A delayed retry must not outlive the grant for the inventory.
+        for path, item in list(state.get('intake', {}).items()):
+            grant = item.get('inventory_grant')
+            if grant and not c.get(grant) and (not item['result'] or item.get('waiting_for_source')
+                                              or item.get('waiting_for_admission')):
+                del state['intake'][path]
         if enabled and include_existing:
             state['requested'] = now
         state.update(auth_paused=False, error='', retry_after=None, running=None)
@@ -518,20 +539,39 @@ def _merge(bundle, previous, manifest, now):
         if event['current']:
             event['last_seen_at'] = _stamp(now)
             # Discovery predates the intake queue. Recover only still-pending
-            # changes on this connection, never the first inventory or an ACK.
+            # changes on this connection. Baseline acts need their own grant.
             legacy = comparable and event['kind'] in ('discovered', 'modified')
             initial = (config.get('include_existing') is True and event['kind'] == 'baseline'
                        and (comparable or previous is None))
+            if legacy:
+                # Older workers asked for a manual date without inspecting
+                # the book. Retry only this exact outcome, once per SHA.
+                item = current[event['path']]
+                queued = state['intake'].get(event['path'])
+                if (queued and queued['sha256'] == item['sha256']
+                        and queued['result'] == 'Укажите дату снимка при ручной проверке ведомости.'
+                        and not queued.get('date_preflight') and not queued.get('waiting_for_source')
+                        and not queued.get('waiting_for_admission')
+                        and event['source'] == config['source']
+                        and event.get('classification_path') == item.get('classification_path')
+                        and event['path'].lower().endswith('.xlsx')
+                        and disk.location_purpose(disk.location(item.get('classification_path') or event['path']) or {}) == 'ks6_book'):
+                    queued.update(result='', date_preflight=True)
             if (legacy or initial) and event['path'] not in state['intake']:
                 item = current[event['path']]
                 loc = disk.location(item.get('classification_path', event['path']))
                 suffix = event['path'].lower()
                 purpose = disk.location_purpose(loc or {})
-                admissible = (purpose == 'legal_pdf' and suffix.endswith('.pdf')
+                admissible = (legacy
+                              or purpose == 'ks2_pdf' and config.get('include_acts') is True
+                              or purpose == 'legal_pdf' and suffix.endswith('.pdf')
                               or purpose == 'ks6_book' and suffix.endswith('.xlsx'))
                 if (admissible and event.get('classification_path') == item.get('classification_path')
                         and event.get('source') == config['source']):
-                    state['intake'][event['path']] = {'sha256': item['sha256'], 'result': ''}
+                    queued = {'sha256': item['sha256'], 'result': ''}
+                    if initial:
+                        queued['inventory_grant'] = 'include_acts' if purpose == 'ks2_pdf' else 'include_existing'
+                    state['intake'][event['path']] = queued
 
 
 def _complete(project, revision, run_id, *, epoch, storage, manifest=None, error='', deferred='', now=None,

@@ -42,6 +42,9 @@ def route_weekly(page, value=None, handler=None):
         if path.endswith('/settings'):
             expected |= {'source', 'enabled', 'expected_revision'}
             assert type(body['enabled']) is bool
+            if body.get('include_existing') is True:
+                expected |= {'include_existing', 'include_acts'}
+                assert body['enabled'] and type(body['include_acts']) is bool
         elif path.endswith('/reviewed'):
             expected |= {'expected_revision', 'pending_revision', 'observation_ids'}
         assert set(body) == expected  # No cut, ticket or native/server fields.
@@ -482,3 +485,25 @@ def test_weekly_combined_acts_skip_saved_old_versions_and_other_contracts():
         assert calls[-1][1]['item_ids'] == [f'{i:064x}' for i in (0, 2, 3)]
         assert len(weekly_calls)==1 and not any(p.endswith('/apply') for p,_ in calls)
         assert not errors
+
+
+def test_inventory_scope_is_explicit_and_reset_on_source_change():
+    from playwright.sync_api import expect
+    with browser_page(390) as (page, _, errors):
+        item = observation(inventory_disabled=True, intake_notice='Только опись. Приём выключен.')
+        calls = route_weekly(page, weekly(pending=[item]))
+        open_weekly(page)
+        expect(page.locator('#contractWeeklyStatus')).to_contain_text('Только в описи без обработки: 1')
+        acts = page.locator('#contractWeeklyInitialActs')
+        expect(acts).to_be_disabled()
+        page.locator('#contractWeeklyExisting').check()
+        acts.check()
+        page.locator('#contractWeeklySave').click()
+        expect(page.locator('#contractWeeklyMsg')).to_contain_text('Настройка сохранена')
+        assert calls[-1][1]['include_acts'] and calls[-1][1]['include_existing']
+        page.locator('#contractWeeklyExisting').check()
+        acts.check()
+        page.locator('#contractDiskUrl').fill(URL+'-other')
+        expect(acts).not_to_be_checked()
+        expect(acts).to_be_disabled()
+        assert len(calls) == 2 and not errors

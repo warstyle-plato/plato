@@ -63,6 +63,7 @@ def _deferred_book_binding(entry):
 
 
 def process(project, manifest, pending, client, intake, cut, guard):
+    from pdf_ocr import Unavailable
     rows, commit = intake[:2]
     book_commit = intake[2] if len(intake) == 3 else None
     candidates = rows(project, cut)
@@ -77,6 +78,7 @@ def process(project, manifest, pending, client, intake, cut, guard):
     view = disk.classify(project, manifest['source'], cut, candidates,
                          manifest['files'], manifest['coverage'])
     outcomes = {}
+    unread = set()
     prepared = []
     numbers = {}
     for item in view['issues']:
@@ -123,11 +125,18 @@ def process(project, manifest, pending, client, intake, cut, guard):
                             numbers[key] = numbers.get(key, 0) + 1
                         prepared.append((paths, entry, key))
                         continue
+            except Unavailable:
+                # An unread PDF might be a competing revision for this owner.
+                # Leave this PDF and its siblings due, but keep other owners moving.
+                unread.add(entry['contract_id'])
+                continue
             except (ValueError, OSError):
                 continue  # retain durable queue for retry
         outcomes.update(dict.fromkeys(paths, reason))
     groups = {}
     for paths, entry, key in prepared:
+        if entry['contract_id'] in unread:
+            continue
         if key and numbers[key] > 1:
             outcomes.update(dict.fromkeys(paths, 'Несколько редакций акта. Сверьте номер и содержание.'))
         else:
@@ -160,13 +169,18 @@ def process(project, manifest, pending, client, intake, cut, guard):
                 revision = fresh['revision']
             # Recheck native ownership and source guards together. Only the
             # normal batch writer may carry a guard across its own writes.
-            staged = disk.stage(project, revision, list(batch), client=client, row_provider=rows)
+            try:
+                staged = disk.stage(project, revision, list(batch), client=client, row_provider=rows)
+            except Unavailable:
+                break
             result = {'review': staged['entries'], 'entries': []}
             if staged['counts']['ready']:
                 with guard():
                     current = visible_from.set(cut)
                     try:
                         result = disk.apply(project, staged['stage_token'], row_provider=rows, document_commit=commit)
+                    except Unavailable:
+                        break
                     finally:
                         visible_from.reset(current)
             for item in result['entries'] + result['review']:
@@ -174,6 +188,7 @@ def process(project, manifest, pending, client, intake, cut, guard):
                     item['status'], item.get('reason') or 'Требуется сверка документа.')
                 outcomes.update(dict.fromkeys(batch[item['id']], reason))
     deferred = {}
+    books = [(entry, paths) for entry, paths in books if entry['contract_id'] not in unread]
     if books:
         # Legal PDFs may have changed the already confirmed row metadata.
         # Restage against the current catalog, but never silently retarget
