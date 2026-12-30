@@ -558,3 +558,103 @@ def test_manual_main_queue_run_still_skips_every_pr_without_human_admission(monk
     assert queue.main() == 0
     assert "no successful human control" in capsys.readouterr().out
     assert api.writes == []
+
+
+@pytest.fixture
+def paired(monkeypatch):
+    monkeypatch.setenv("RELEASE_REVIEWER_IDS", "10,20")
+    s = ready()
+    s.update(approvals=[], trusted_context=True)
+    s["pull"]["user"] = {"id": 99}
+    for uid, role in [(10, "technical"), (20, "domain")]:
+        s["reviews"].append(dict(id=uid, user=dict(id=uid, type="Bot", login=f"{role}[bot]"),
+                                 state="APPROVED", commit_id=HEAD,
+                                 body=f"release-go role={role} pr=42 head={HEAD} base={BASE} evidence={OTHER + 'd'*24}"))
+    assert not queue.refusal(s, ACTORS, JOBS)
+    return s
+
+
+@pytest.mark.parametrize("change", [
+    lambda s: s["reviews"].pop(),
+    lambda s: s["reviews"][0].update(commit_id=OTHER),
+    lambda s: s["reviews"][0].update(state="DISMISSED"),
+    lambda s: s["reviews"][1].update(body="approved"),
+    lambda s: s["reviews"][1]["user"].update(id=10),
+    lambda s: s["reviews"][1]["user"].update(type="User"),
+    lambda s: s["pull"]["user"].update(id=10),
+    lambda s: s["pull"]["head"].update(sha=OTHER),
+    lambda s: s.update(main=OTHER),
+    lambda s: s.update(trusted_context=False),
+    lambda s: s["checks"][0].update(conclusion="failure"),
+    lambda s: s["jobs"][queue.TEST_WORKFLOW].pop(),
+    lambda s: s["pull"].update(labels=[{"name": "legal-HOLD"}]),
+    lambda s: s["pull"].update(title="[user HOLD] stop"),
+    lambda s: s["approvals"].append(control_run(101, "revoke")),
+    lambda s: s["approvals"].append(control_run(101, status="queued")),
+])
+def test_pair_must_be_current_and_independent(paired, change):
+    change(paired)
+    assert queue.refusal(paired, ACTORS, JOBS)
+
+
+@pytest.mark.parametrize("change", ["none", "hold", "revoke", "base", "dismiss"])
+def test_automatic_intent_is_single_use(monkeypatch, paired, change):
+    monkeypatch.setattr(queue, "trusted_context", lambda *args: True)
+    api = FakeGitHub(paired)
+
+    def race():
+        if change == "hold":
+            paired["pull"].update(labels=[{"name": "HOLD"}])
+        if change == "revoke":
+            paired["approvals"].append(control_run(102, "revoke"))
+        if change == "base":
+            paired["main"] = OTHER
+        if change == "dismiss":
+            paired["reviews"][1]["state"] = "DISMISSED"
+
+    api.after_intent = race
+    assert bool(queue.dispatch(api, copy.deepcopy(paired), ACTORS, JOBS, "run")) == (change != "none")
+    assert len(api.writes) == (2 if change == "none" else 1)
+    if change == "none":
+        assert queue.dispatch(api, paired, ACTORS, JOBS, "run")
+        paired["pull"]["head"]["sha"] = OTHER
+        assert not queue.validate_approved_source(api, 42, HEAD, OTHER, ACTORS, JOBS, "200")
+        paired["reviews"].pop()
+        assert queue.validate_approved_source(api, 42, HEAD, OTHER, ACTORS, JOBS, "200")
+        assert len(api.writes) == 2
+
+
+def test_automatic_requires_trusted_base_and_live_production(monkeypatch):
+    api = FakeGitHub()
+    diff = dict(status="ahead", merge_base_commit={"sha": BASE}, total_commits=1,
+                files=[{"filename": "app.py"}], commits=[dict(author={"id": 99}, committer={"id": 98})])
+    run = dict(control_run(), path=".github/workflows/prod-smoke.yml")
+    jobs = [dict(name=n, conclusion="success") for n in ("Поверхности прода", "Визуал прода")]
+    monkeypatch.setattr(api, "request", lambda *args: diff)
+    monkeypatch.setattr(api, "items", lambda path, *a, **kw: jobs if path.endswith("/jobs") else [run])
+
+    def health(url, timeout):
+        response = io.BytesIO(json.dumps({"commit": live}).encode())
+        response.geturl = lambda: url
+        return response
+
+    monkeypatch.setattr(queue.urllib.request, "urlopen", health)
+
+    def accepted():
+        return queue.trusted_context(api, BASE, HEAD, (10, 20))
+
+    live = OTHER
+    assert not accepted()
+    live = BASE
+    assert accepted()
+    diff["files"][0]["previous_filename"] = ".github/workflows/auto-release.yml"
+    assert not accepted()
+    diff["files"][0].pop("previous_filename")
+    diff["commits"][0]["author"]["id"] = 10
+    assert not accepted()
+    diff["commits"][0]["author"]["id"] = 99
+    diff["status"] = "diverged"
+    assert not accepted()
+    diff["status"] = "ahead"
+    jobs.pop()
+    assert not accepted()

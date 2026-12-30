@@ -66,5 +66,6 @@ jobs:
           METHOD: ${{ inputs.method }}
           EXPECTED_HEAD: ${{ inputs.expected_head }}
           EXPECTED_BASE: ${{ inputs.expected_base }}
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
           RELEASE_CONTROL_ACTORS: ${{ vars.RELEASE_CONTROL_ACTORS }}
         run: python3 scripts/release_merge.py --pr "$PR" --method "$METHOD" --expected-head "$EXPECTED_HEAD" --expected-base "$EXPECTED_BASE"
