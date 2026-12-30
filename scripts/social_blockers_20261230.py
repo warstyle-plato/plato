@@ -7,6 +7,8 @@ ROOT = Path(__file__).resolve().parents[1] / "docs/normative"
 
 
 def obstacle(key, group):
+    if key == "mo.police_people_per_job":
+        return "713/30 п. 5.24, 124/7 с. 5 сн. 2", "Рекомендация. Город 2800–3000 постоянных жителей, село 2800 на участкового. Подтвердить тип территории, население и основания зачёта в рабочие места. Универсальный делитель не установлен."
     if key.startswith("msk.k2"):
         return "945-ПП прил. 3, ред. 3074-ПП", "Сверить строку района после 01.09.2025 и последующие акты. Для разделённых районов требуется сторона ТТК."
     if key.startswith("msk.k1"):
@@ -82,6 +84,11 @@ def rows(d, review):
             proofs = ["1420-ПП", "СП42-Л.1", "1238-ПП"]
         elif k == "mo.school_site_sqm_per_place":
             proofs = ["1504/47"]
+        if group == "mo.population":
+            proofs = ["622/28"]
+            check += " С. 2, п. 1 изменений к п. 10 общих положений. Исключить неотапливаемые помещения."
+        if group == "mo.jobs":
+            proofs = ["623/27", *proofs]
         links = []
         for name in proofs:
             e = review["evidence"][name]
@@ -89,13 +96,13 @@ def rows(d, review):
         owner = "Проектировщик" if kind in ("source-gap", "conflict") else "Правовая сверка"
         if "Собственная логика" in norm:
             owner = "Владелец модели"
-        yield [k, "64" if k in cohort else "277", kind, value, unit, norm, check, edition or "", since, checked, url, d["paths"].get(path, path), owner, " | ".join(links)]
+        yield [k, "64" if k in cohort else "добавлено" if k == "mo.police_people_per_job" else "277", kind, value, unit, norm, check, edition or "", since, checked, url, d["paths"].get(path, path), owner, " | ".join(links)]
 
 
 if __name__ == "__main__":
     data, review = [json.loads((ROOT / ("social-" + name + ".json")).read_text()) for name in ("inputs", "review")]
     result = list(rows(data, review))
-    assert len(result) == 341 and len({row[0] for row in result}) == 341
+    assert len(result) == 342 and len({row[0] for row in result}) == 342
     assert not data.get("acceptance"), "Пересмотреть матрицу после появления доказательств допуска"
     with (ROOT / "social-blockers-20261230.csv").open("w", encoding="utf-8", newline="") as out:
         writer = csv.writer(out, lineterminator="\n")

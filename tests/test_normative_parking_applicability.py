@@ -55,7 +55,7 @@ def test_source_exclusions_and_table_ranges_are_preserved():
     assert not office["reason"]
     review = json.loads((ROOT / "docs/normative/social-review.json").read_text())
     assert review["positions"]["MO_FALLBACK_DENOMINATOR"]["level"] == "primary"
-    with pytest.raises(ValueError, match="341"):
+    with pytest.raises(ValueError, match="342"):
         social_inputs.accept(social_inputs.build(core))
 
 

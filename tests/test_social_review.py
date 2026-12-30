@@ -16,7 +16,7 @@ records = review["positions"]
 
 def test_fixed_cohort():
     data = contract.build(core)
-    assert len(data["inputs"]) == 362
+    assert len(data["inputs"]) == 363
     assert len(records) + len(review["pending"]) == 64
     assert {k for k, v in data["inputs"].items() if v[4] == "source-gap"} == set(review["pending"])
     assert Counter(v["level"] for v in records.values()) == {
@@ -311,3 +311,44 @@ def test_g8_minimum_is_not_a_flat_rate(visits, baseline):
     clinic = core.mo_social_program(28000, {"clinic_visits_per_1000": visits})["clinic"]
     assert clinic["capacity"] == visits
     assert (clinic["site_ha"] == pytest.approx(baseline)) == (visits <= 300)
+
+
+def test_mirror_scans_leave_the_police_rule_unconfirmed():
+    evidence = review["evidence"]
+    for key, digest in [
+        ("124/7", "5c415aa7fc33b139852eeb381b82a8e054e799ef94b3ac0c621a86bb1e766693"),
+        ("623/27", "8b9fd9a9276b9d38fafb49e1c01fccd3f04288eb812a7bf7e28e66e87510a20d"),
+    ]:
+        assert evidence[key]["type"] == "скан акта в зеркале"
+        assert evidence[key]["official_copy_verified"] is False
+        assert evidence[key]["pdf_sha256"] == digest
+    act = evidence["124/7"]
+    assert act["recommended"] and act["urban_per_officer"] == [2800, 3000]
+    assert act["rural_per_officer"] == 2800
+    assert act["min_sqm_per_station"] == 45 and act["min_sqm_per_officer"] == 20
+    assert records["mo.police_sqm"]["level"] == "reprint"
+    assert contract.build(core)["inputs"]["mo.police_people_per_job"][:5] == [
+        2800, "чел./раб. место", "mo", "mo.police", "candidate"]
+
+
+@pytest.mark.parametrize("people, jobs", [(2800, 1), (2801, 2), (3000, 2), (6001, 3)])
+def test_police_job_divisor_and_floor_area_are_distinct(people, jobs):
+    # Фиксируем наблюдаемый результат. На 3000 жителей верхняя граница
+    # городской рекомендации дала бы одного участкового вместо двух.
+    result = core.mo_social_program(people * 28)
+    label = "Отделение полиции"
+    assert result["population"] == people
+    assert next(r["jobs"] for r in result["jobs"]["rows"] if r["label"] == label) == jobs
+    area = next(r["gba_sqm"] for r in result["public_premises"] if r["label"] == label)
+    assert area == 45
+    if jobs == 3:
+        assert area < 3 * review["evidence"]["124/7"]["min_sqm_per_officer"]
+
+
+def test_police_divisor_mutation_is_visible():
+    def read(path):
+        body = (contract.ROOT / path).read_text()
+        return body.replace("population / 2800.0", "population / 3000.0") if path == "engine/mo_calc.py" else body
+    assert contract.build(core, read)["inputs"]["mo.police_people_per_job"][0] == 3000
+    with pytest.raises(ValueError, match="Не зарегистрировано"):
+        contract.check(core, read)

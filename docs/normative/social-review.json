@@ -27,6 +27,33 @@
       "sha256": "c4c436e6e40f124f2044be1fe2d6c6072a0378ce04136b7c300848b93bf80762",
       "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-25092025-1238-pp-o-vnesenii-izmenenii-v-postanovlenie-pravitelstva-moskovskoi-oblasti-ot-17082015-71330-ob-utverzdenii-normativov-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti"
     },
+    "124/7": {
+      "act_date": "2017-02-21",
+      "bytes": 333756,
+      "clause": "п. 2, новая редакция п. 5.24, сноска 2",
+      "commencement": "п. 4, по истечении месяца после официального опубликования. 22.03.2017 по сообщённой дате. Требуется первичная публикация.",
+      "min_sqm_per_officer": 20,
+      "min_sqm_per_station": 45,
+      "official_copy_verified": false,
+      "pages": [
+        1,
+        5,
+        7
+      ],
+      "pdf_sha256": "5c415aa7fc33b139852eeb381b82a8e054e799ef94b3ac0c621a86bb1e766693",
+      "publication_reported": "2017-02-21",
+      "publication_source": "https://base.garant.ru/43178678/",
+      "recommended": true,
+      "rural_per_officer": 2800,
+      "scope": "Новое строительство, помещение участкового пункта полиции",
+      "signature": "Печать и имя на с. 7. Рукописная подпись не различима.",
+      "type": "скан акта в зеркале",
+      "urban_per_officer": [
+        2800,
+        3000
+      ],
+      "url": "https://files.stroyinf.ru/Data2/0/4294799/4294799963.pdf"
+    },
     "136-ПП": {
       "file": "docs/normative/mo_rngp_chain/2025-02-12_136-ПП.ocr.txt",
       "pdf_sha256": "090869891028df6811ad6c251ca093b0ac8551e0b094a1e0882f6157439ad23d",
@@ -197,7 +224,23 @@
           60,
           70
         ]
-      }
+      },
+      "visual_review": "30.12.2026, с. 1–2 официального PDF. Преамбула называет № 124/7 и № 623/27. Изменения п. 1 к п. 10 общих положений определяют площадь квартир без неотапливаемых помещений и делитель 28 м²/чел. Прямая загрузка HTTP 403 HTML, хеш PDF не получен."
+    },
+    "623/27": {
+      "act_date": "2017-08-01",
+      "bytes": 208933,
+      "official_copy_verified": false,
+      "pages": [
+        1,
+        3
+      ],
+      "pdf_sha256": "8b9fd9a9276b9d38fafb49e1c01fccd3f04288eb812a7bf7e28e66e87510a20d",
+      "publication_reported": "2017-08-16",
+      "publication_source": "https://base.garant.ru/43193086/",
+      "scope": "П. 1 подп. 1 меняет п. 1.7 о рабочих местах. Приложение на с. 3 к № 623/27 относится к классификации городов. П. 5.24 не переиздан.",
+      "type": "скан акта в зеркале",
+      "url": "https://files.stroyinf.ru/Data2/0/4294799/4294799975.pdf"
     },
     "713/30": {
       "edition": "2026-04-09",
@@ -365,7 +408,10 @@
       "clause": "п. 5.24, № 124/7 от 21.02.2017",
       "consumer": "engine/mo_calc.py:mo_social_program",
       "proof": [
-        "713/30"
+        "713/30",
+        "124/7",
+        "623/27",
+        "622/28"
       ],
       "since": "2017-03-22",
       "url": "https://base.garant.ru/43178678/"
@@ -706,7 +752,7 @@
       "expected": 45,
       "group": "mo.police",
       "level": "reprint",
-      "note": "Минимум для помещения, также не менее 20 м² на каждого уполномоченного. Недостаточно при трёх и более."
+      "note": "Новое строительство, участковый пункт, сноска 2 — рекомендация. 45 м² на пункт и 20 м² на каждого участкового. Для трёх в одном пункте нужно 60 м², модель оставляет 45."
     },
     "mo.pool_mirror_sqm_per_1000": {
       "expected": 9.96,

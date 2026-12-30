@@ -37,7 +37,7 @@ def test_build_preserves_the_explicit_bound_card_without_accepting_it():
     data = gate.build(main.core, _read_with({KEY: proof}))
     assert data["acceptance"] == {KEY: proof}
     assert not any(data["acceptance"][KEY][k] for k in ("current", "applicability", "engine_match"))
-    with pytest.raises(ValueError, match="341"):
+    with pytest.raises(ValueError, match="342"):
         gate.accept(data)
 
 
@@ -83,5 +83,5 @@ def test_current_source_cards_remain_unaccepted_and_unchanged():
     assert not review.get("acceptance")
     data = gate.check(main.core)
     assert data["primary"] == 50
-    with pytest.raises(ValueError, match="341"):
+    with pytest.raises(ValueError, match="342"):
         gate.accept(gate.build(main.core))

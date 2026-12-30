@@ -126,7 +126,7 @@
   ]
  },
  "counts": {
-  "candidate": 277,
+  "candidate": 278,
   "conflict": 1,
   "historical": 1,
   "model": 20,
@@ -1158,6 +1158,14 @@
    "mo.medical",
    "primary",
    "2020-09-12"
+  ],
+  "mo.police_people_per_job": [
+   2800.0,
+   "чел./раб. место",
+   "mo",
+   "mo.police",
+   "candidate",
+   null
   ],
   "mo.police_sqm": [
    45.0,
@@ -3479,7 +3487,7 @@
    "model"
   ]
  },
- "review_sha256": "9ae90ce50ecff9a4292eba41e0acd721991fdd36d6d67cf959bddaadf14428f5",
+ "review_sha256": "93126afa3d093f088dcf0ff0f25d243e9da8b88b2635bb2973ade9e702de8d95",
  "source_columns": [
   "act",
   "registry_url",

@@ -257,6 +257,17 @@ def build(core, read=None):
                       "gns_commercial_factor")
         put("mo."+k, v, unit, "mo", group,
             "candidate" if group else "model" if model else "source-gap")
+    # Отдельный потребитель п. 5.24. В MO_NORMS_DEFAULT есть только площадь.
+    program, = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "mo_social_program"]
+    jobs, = [n.value for n in program.body if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "jobs_rows" for t in n.targets)]
+    police, = [row.elts[1] for row in jobs.elts if isinstance(row, ast.Tuple)
+               and isinstance(row.elts[0], ast.Constant) and row.elts[0].value == "Отделение полиции"]
+    divisor, = [n.right for n in ast.walk(police) if isinstance(n, ast.BinOp)
+                and isinstance(n.op, ast.Div) and isinstance(n.left, ast.Name) and n.left.id == "population"]
+    if not isinstance(divisor, ast.Constant) or type(divisor.value) not in (int, float) or divisor.value <= 0:
+        raise ValueError("Не распознан делитель численности для участкового пункта")
+    put("mo.police_people_per_job", divisor.value, "чел./раб. место", "mo", "mo.police")
     for name, v in core.MKD_SPP_SPLIT.items():
         put("msk.split."+name,v,"доля","quick",kind="model")
     for i, (ha,density) in enumerate(core.GLAVAPU_DENSITY_BY_AREA):
