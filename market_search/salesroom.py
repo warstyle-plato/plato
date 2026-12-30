@@ -947,6 +947,8 @@ _REGISTERING_HEAD = re.compile(r"(?:сделк[аи]|ДДУ)\s*на\s*регис
 _REGISTERING_STOP = re.compile(r"текущих\s*(?:устных\s+)?брон|план\s+встреч|наполнение\s*эскроу"
                                r"|зарегистрированн|количество\s*ЦО|встречи\s*:|брокер\s*тур\w*\s*:", re.I)
 _BOOKED = re.compile(r"квартир\w*\s*№?\s*(\d{1,4})", re.I)
+_PARKING_ROW = re.compile(r"\bпаркинг\s*№\s*(\d{1,4})(?=[\s,.;]|$)", re.I)
+_PARKING_DATE = re.compile(r"\b(?:дата\s+сделки|сделка)\s*[:–—-]?\s*(\d{2})\.(\d{2})\.(\d{4})\b", re.I)
 _TOWER = re.compile(r"башн\w*\s+[^\s,.;]+", re.I)
 # Менеджер брони — в скобках у самой брони: «АГЕНТСКАЯ (Помазанова Александра)».
 # Порядок слов пишут по-разному («Мария Вольпи» и «Вольпи Мария») — это один
@@ -1011,9 +1013,17 @@ def _listed_lots(text: str, heading, ending) -> list[dict[str, Any]] | None:
     if stop:
         tail = tail[:stop.start()]
     found = list(_BOOKED.finditer(tail))
+    if heading is _BOOKINGS_HEAD and _PARKING_ROW.search(tail):
+        count = re.match(r"\s*[:–—-]?\s*(\d+)\b", tail)
+        if count and len(found) + len(_PARKING_ROW.findall(tail)) != int(count[1]):
+            return None
     out = []
     for i, match in enumerate(found):
         piece = tail[match.start():found[i + 1].start() if i + 1 < len(found) else len(tail)]
+        # A neighbouring parking row never supplies an apartment's date or manager.
+        parking = _PARKING_ROW.search(piece)
+        if parking:
+            piece = piece[:parking.start()]
         area = _AREA.search(piece)
         tower = _TOWER.search(piece)
         manager = _MANAGER.search(piece)
@@ -1024,6 +1034,41 @@ def _listed_lots(text: str, heading, ending) -> list[dict[str, Any]] | None:
                     "channel": booking_channel(piece),
                     "deal_day": _deal_day(piece)})
     return out
+
+
+def parking_dates(text: str) -> dict[str, tuple[str, str]] | None:
+    """Only complete, unambiguous paid lists. Keep parking out of apartment totals."""
+    heads = list(_BOOKINGS_HEAD.finditer(text))
+    if len(heads) != 1:
+        return None
+    section = _BOOKINGS_STOP.split(text[heads[0].end():], 1)[0]
+    count = re.match(r"\s*[:–—-]?\s*(\d+)\b", section)
+    markers = sorted([*_BOOKED.finditer(section), *_PARKING_ROW.finditer(section)], key=lambda m: m.start())
+    if not count or len(markers) != int(count[1]):
+        return None
+    result = {}
+    for i, marker in enumerate(markers):
+        if marker.re is not _PARKING_ROW:
+            continue
+        number = marker[1]
+        piece = section[marker.end():markers[i + 1].start() if i + 1 < len(markers) else None]
+        area = _AREA.search(piece)
+        dates = list(_PARKING_DATE.finditer(piece))
+        if not area or number in result or len(dates) > 1:
+            return None
+        value = ""
+        extra = _PARKING_DATE.sub("", piece)
+        if re.search(r"\b\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\b|\b(?:перен[её]с|подписан|назначен)", _AREA.sub("", extra), re.I):
+            value = "unspecified"
+        elif dates:
+            try:
+                value = datetime.datetime.strptime(".".join(dates[0].groups()), "%d.%m.%Y").date().isoformat()
+            except ValueError:
+                return None
+        elif re.search(r"\b(?:сделк[аи]|дат[аы])\b", piece, re.I):
+            value = "unspecified"
+        result[number] = (area[1].replace(",", "."), value)
+    return result
 
 
 def booked_lots(text: str) -> list[dict[str, Any]] | None:

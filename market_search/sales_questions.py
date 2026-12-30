@@ -357,6 +357,40 @@ def _unusual(rows: list[dict[str, Any]], uploaded: datetime.date) -> list[dict[s
     return out
 
 
+def _parking_date_removed(read, rows, today, report_text):
+    """Ask only on the due day, with matching rows and no registration pending."""
+    if not report_text or salesroom.registering_lots(report_text) != []:
+        return []
+    now = salesroom.parking_dates(report_text)
+    if not now:
+        return []
+    days = {}
+    for message in (read or {}).get("messages") or []:
+        day = message.get("day")
+        text = message.get("text") or ""
+        if _date(day) and salesroom.is_sales_report(text):
+            days[day] = text
+    if not days or max(days) != today or " ".join(report_text.split()) != " ".join(days[today].split()):
+        return []
+    prior = max((d for d in days if d < today), default=None)
+    if not prior or (_date(today) - _date(prior)).days > DROPPED_DAYS:
+        return []
+    previous = salesroom.parking_dates(days[prior]) or {}
+    out = []
+    for number, (area, value) in now.items():
+        if value or previous.get(number) != (area, today):
+            continue
+        if any(row.get("signed") and contracting.product_name(row.get("product") or "") == "Машиноместо"
+               and re.search(rf"(?:^|\b(?:паркинг|машино[- ]?место|место|м/м))\s*№?\s*0*{int(number)}(?=$|[\s,;])",
+                             str(row.get("unit") or ""), re.I)
+               for row in rows):
+            continue
+        out.append(dict(kind="parking_date", key=f"parking-date:{number}:{today}",
+                        text=f"Паркинг № {number} остаётся в бронях. В прошлом отчёте сделка была "
+                             f"назначена на {_dm(_date(today))}, сейчас дата не указана. Каков статус сделки?"))
+    return out
+
+
 def questions(read: dict[str, Any] | None, contracts: dict[str, Any] | None,
               uploaded: str | None, today: str,
               asked: set[str] | None = None, snapshot: dict | None = None,
@@ -372,6 +406,7 @@ def questions(read: dict[str, Any] | None, contracts: dict[str, Any] | None,
     if rows and fresh:
         found += _no_money(rows, loaded)
     found += _dropped(read, rows, str(uploaded)[:10] if loaded else None, today, fresh)
+    found += _parking_date_removed(read, rows, today, report_text)
     if rows and loaded:
         found += _unusual(rows, loaded)
     seen = set(asked or ())
