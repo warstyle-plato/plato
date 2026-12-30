@@ -664,8 +664,10 @@ def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
     files = [dict(filename=name, status=status) for name, status in queue.BOOTSTRAP_FILES.items()]
     policy = dict(merged=True, merge_commit_sha=BASE, base={"ref": "main"})
     diff = dict(status="ahead", files=files, total_commits=1, merge_base_commit={"sha": OTHER})
-    run = dict(control_run(), path=".github/workflows/prod-smoke.yml", head_sha=OTHER)
-    jobs = [dict(name=n, conclusion="success") for n in ("Поверхности прода", "Визуал прода")]
+    run = dict(control_run(52747561509), path=".github/workflows/prod-smoke.yml", head_sha=OTHER,
+               workflow_id=369150625, display_title="Проверка прода после выката")
+    jobs = [dict(name=n, id=queue.BOOTSTRAP_JOBS[n], conclusion="success",
+                 steps=[dict(name=step, conclusion="success")]) for n, step in queue.SMOKE_STEPS.items()]
     monkeypatch.setattr(api, "request", lambda method, path: policy if path == "/pulls/1360" else diff)
     monkeypatch.setattr(api, "items", lambda path, *a, **kw: jobs if path.endswith("/jobs") else [run])
 
@@ -676,6 +678,13 @@ def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
 
     monkeypatch.setattr(queue.urllib.request, "urlopen", health)
     assert queue.live_base(api, BASE)
+    run["id"] += 1
+    assert not queue.live_base(api, BASE)
+    run["id"] -= 1
+    jobs[0]["id"] += 1
+    assert not queue.live_base(api, BASE)
+    jobs[0]["id"] -= 1
+    assert not queue.live_base(api, OTHER)  # pinned legacy exception is bootstrap-only
     for extra in ("scripts/runtime.py", ".github/workflows/build-yandex.yml", "docs/other.md", "tests/new.py"):
         files.append(dict(filename=extra, status="added"))
         assert not queue.live_base(api, BASE)
@@ -746,3 +755,51 @@ def test_operator_can_recover_setup_only_once(protocol, case, monkeypatch):
         assert len(protocol.writes) == 2
     else:
         assert not protocol.writes
+
+
+@pytest.mark.parametrize("case", ["ok", "staging", "old", "empty", "legacy", "newer_staging",
+                                  "skipped", "wrong_workflow", "rerun", "foreign", "wrong_branch"])
+def test_live_smoke_requires_proven_target_and_commit(monkeypatch, case):
+    api = FakeGitHub()
+    run = dict(control_run(), path=".github/workflows/prod-smoke.yml", head_sha=BASE,
+               workflow_id=369150625, display_title=f'prod-smoke target="https://developaid.ru" expected="{BASE}"')
+    jobs = [dict(name=name, conclusion="success", steps=[dict(name=step, conclusion="success")])
+            for name, step in queue.SMOKE_STEPS.items()]
+    runs = [run]
+    if case in ("staging", "newer_staging"):
+        if case == "newer_staging":
+            runs.append(dict(run, id=99))
+        run["display_title"] = run["display_title"].replace("developaid.ru", "staging.example.org")
+    if case in ("old", "empty"):
+        run["display_title"] = run["display_title"].replace(BASE, OTHER if case == "old" else "")
+    if case == "legacy":
+        run["display_title"] = "Проверка прода после выката"
+    if case == "skipped":
+        jobs[1]["steps"][0]["conclusion"] = "skipped"
+    if case == "wrong_workflow":
+        run["workflow_id"] += 1
+    if case == "rerun":
+        run["run_attempt"] = 2
+    if case == "foreign":
+        run["repository"]["full_name"] = "other/repo"
+    if case == "wrong_branch":
+        run["head_branch"] = "other"
+    monkeypatch.setattr(api, "items", lambda path, *a, **kw: jobs if path.endswith("/jobs") else runs)
+
+    def health(url, timeout):
+        response = io.BytesIO(json.dumps({"commit": BASE}).encode())
+        response.geturl = lambda: url
+        return response
+
+    monkeypatch.setattr(queue.urllib.request, "urlopen", health)
+    assert queue.live_base(api, BASE) is (case == "ok")
+
+
+def test_smoke_title_binds_the_same_inputs_as_both_jobs():
+    flow = (ROOT / ".github/workflows/prod-smoke.yml").read_text()
+    target = "github.event.inputs.base || 'https://developaid.ru'"
+    expected = "github.event.inputs.expect_commit"
+    assert ("run-name: prod-smoke target=${{ toJSON(" + target +
+            ") }} expected=${{ toJSON(" + expected + ") }}\n") in flow
+    assert flow.count("BASE: ${{ " + target + " }}") == 2
+    assert flow.count("EXPECT_COMMIT: ${{ " + expected + " }}") == 2

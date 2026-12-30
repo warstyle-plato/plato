@@ -1,4 +1,5 @@
 name: Проверка прода после выката
+run-name: prod-smoke target=${{ toJSON(github.event.inputs.base || 'https://developaid.ru') }} expected=${{ toJSON(github.event.inputs.expect_commit) }}
 
 # Тест PR проверяет код, а не то, что видит пользователь: тизер КРТ Нагатино
 # рисовал 10 участков из 20, из выгрузки торгов пропали примечания, а CI был

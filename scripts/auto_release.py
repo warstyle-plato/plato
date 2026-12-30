@@ -158,7 +158,12 @@ def acceptance(api, number, head, base, actors):
 
 # One bootstrap exception, not a general classification of service directories.
 BOOTSTRAP_LIVE = "ef2bc6436c6d41950331bb028db24047f4ae2c6f"
+SMOKE_WORKFLOW_ID = 369150625
+BOOTSTRAP_SMOKE_ID = 52747561509
+SMOKE_STEPS = {"Поверхности прода": "Проверка прода", "Визуал прода": "Визуальная проверка"}
+BOOTSTRAP_JOBS = {"Поверхности прода": 163256049044, "Визуал прода": 163262833739}
 BOOTSTRAP_FILES = {
+    ".github/workflows/prod-smoke.yml": "modified",
     ".github/workflows/release-acceptance.yml": "added",
     "scripts/release_acceptance.py": "added",
     "scripts/auto_release.py": "modified",
@@ -191,20 +196,35 @@ def live_base(api, base):
             return False
     if live != base and not bootstrap_only(api, live, base):
         return False
-    base = live
     runs = api.items("/actions/workflows/prod-smoke.yml/runs", "workflow_runs",
-                     head_sha=base, branch="main", event="workflow_dispatch")
+                     head_sha=live, branch="main", event="workflow_dispatch")
     if not runs or any(r["status"] != "completed" for r in runs):
         return False
     run = max(runs, key=run_order)
-    if (run["head_sha"] != base or run["conclusion"] != "success"
-            or run["path"] != ".github/workflows/prod-smoke.yml"
-            or run["head_repository"]["full_name"] != api.repo):
+    if (run.get("workflow_id") != SMOKE_WORKFLOW_ID or run.get("head_sha") != live
+            or run.get("head_branch") != "main" or run.get("event") != "workflow_dispatch"
+            or run.get("conclusion") != "success" or run.get("run_attempt") != 1
+            or run.get("path") != ".github/workflows/prod-smoke.yml"
+            or any((run.get(k) or {}).get("full_name") != api.repo
+                   for k in ("repository", "head_repository"))):
+        return False
+    # Never search backwards for a green run when the latest one is ambiguous.
+    if live != base:
+        # Only the independently audited pre-migration run, never a new manual run.
+        if run["id"] != BOOTSTRAP_SMOKE_ID:
+            return False
+    elif run.get("display_title") != f'prod-smoke target="https://developaid.ru" expected="{live}"':
         return False
     jobs = api.items(f"/actions/runs/{run['id']}/jobs", "jobs", filter="latest")
-    if not {"Поверхности прода", "Визуал прода"} <= {
-        j["name"] for j in jobs if j["conclusion"] == "success"}:
-        return False
+    for name, step in SMOKE_STEPS.items():
+        matches = [j for j in jobs if j.get("name") == name]
+        if len(matches) != 1 or matches[0].get("conclusion") != "success":
+            return False
+        job = matches[0]
+        if live != base and job.get("id") != BOOTSTRAP_JOBS[name]:
+            return False
+        if [s.get("conclusion") for s in job.get("steps", []) if s.get("name") == step] != ["success"]:
+            return False
     return True
 
 
