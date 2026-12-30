@@ -190,22 +190,52 @@ def vri_manual_payment(rows: list[dict[str, Any]], rent_coeff: float,
 # плата зависит от даты возникновения обязательства и применимой редакции.
 #
 # Версии из поставляемого с кодом реестра. Данные обхода сюда не попадают.
-def _vri_registry_path():
-    root = Path(__file__).resolve().parent
-    shipped = root / "reference_data" / "normatives_registry.json"
-    return shipped if shipped.is_file() else root / "data" / "normatives" / "registry.json"
+def _load_vri_prices(root):
+    # Docker packs the whole registry. Native deployments mount data/ over
+    # the checkout, so ship its CI-verified k1 projection outside that volume.
+    import logging
+    import math
+    folder = root / "reference_data"
+    path = folder / "normatives_registry.json"
+    if not path.is_file():
+        path = folder / "moscow_vri_k1.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, list) or not all(isinstance(r, dict) for r in data):
+            raise ValueError("invalid registry")
+        prices = []
+        for row in data:
+            if "price_k1" not in row:
+                continue
+            entry = {
+                "effective_from": date.fromisoformat(row["effective_from"]).isoformat(),
+                "value": row["price_k1"], "published_at": row["published_at"],
+                "document": row["short_name"], "act": row["cited_as"][0],
+                "url": row["source_url"], "clause": row["clause"],
+                "reviewed": (row["status"] in ("verified", "current")
+                             and row.get("legal_date") == "application_date" and bool(row.get("source_url"))),
+                "until": row.get("superseded_from"),
+            }
+            if entry["until"] is not None:
+                date.fromisoformat(entry["until"])
+            if "legacy_index" in row or "legacy_base" in row:
+                entry.update(legacy_index=row["legacy_index"], legacy_base=row["legacy_base"])
+            for key in ("value", "legacy_index", "legacy_base"):
+                if key in entry and not (type(entry[key]) in (float, int)
+                                         and math.isfinite(entry[key]) and entry[key] > 0):
+                    raise ValueError("invalid k1")
+            prices.append(entry)
+        bases = [r["legacy_base"] for r in prices if "legacy_base" in r]
+        if len(bases) != 1 or len({r["effective_from"] for r in prices}) != len(prices):
+            raise ValueError("missing or ambiguous VRI price history")
+        return prices, bases[0]
+    except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError):
+        logging.getLogger(__name__).exception("Moscow VRI k1 unavailable at %s", path)
+        return [], None
 
 
-MOSCOW_VRI_PRICE_INDEX = [
-    {"effective_from": row["effective_from"], "value": row["price_k1"],
-     "published_at": row["published_at"], "document": row["short_name"], "act": row["cited_as"][0],
-     "url": row["source_url"], "clause": row["clause"], "reviewed": (row["status"] in ("verified", "current")
-                   and row.get("legal_date") == "application_date" and bool(row.get("source_url"))),
-     "until": row.get("superseded_from"),
-     **({"legacy_index": row["legacy_index"], "legacy_base": row["legacy_base"]} if "legacy_index" in row else {})}
-    for row in json.loads(_vri_registry_path().read_text(encoding="utf-8"))
-    if "price_k1" in row
-]
+MOSCOW_VRI_PRICE_INDEX, _VRI_LEGACY_BASE = _load_vri_prices(Path(__file__).resolve().parent)
+
 
 # Функциональный коэффициент платы за ВРИ по 593-ПП. Не путать с K2
 # приобъектной парковки (деловая активность территории): разные таблицы и
@@ -384,9 +414,6 @@ def glavapu_social_compensation_mln(kind: str, places: float, upks: float,
 MOSCOW_ATTACHED_PARKING_X2: dict[str, float] = {
     "office": 63.0, "mall": 54.0, "shop": 63.0, "catering": 54.0,
 }
-
-
-_VRI_LEGACY_BASE, = [r["legacy_base"] for r in MOSCOW_VRI_PRICE_INDEX if "legacy_base" in r]
 
 
 def moscow_price_index(at: str = "") -> dict[str, Any]:
@@ -1257,7 +1284,9 @@ def recalculate_from_glavapu_baseline(baseline: dict[str, Any],
     base_rent = num(baseline, "rent_coefficient")
     check_cost = base_mkd or num(baseline, "vri_base_cost_rub")
     checked_rate = vri_rate > 0 and base_rent > 0 and check_cost > 0
-    if checked_rate:
+    if checked_rate and expected is None:
+        problems.append("нет подтверждённой базы k1 для сверки ВРИ")
+    elif checked_rate:
         formula_rate = expected * base_rent * check_cost / _VRI_RIGHT_DIVISOR["ownership"] / 1e6
         drift = abs(vri_rate - formula_rate) / formula_rate
         self_check["checked"].append({
