@@ -257,7 +257,7 @@ def test_the_status_names_the_revision_and_the_check_date():
     assert state["in_force_since"] == "2026-10-26"
     assert "1420-ПП" in state["amended_by"]
     assert "1080-ПП" in state["previous_amendment"]
-    assert state["previous_in_force_since"] == "2026-09-03"
+    assert state["previous_in_force_since"] == "2026-09-02"
     assert state["official_source"].startswith("http")
     date.fromisoformat(state["verified_at"])
     assert state["rules_unresolved"] == len(ref.UNRESOLVED)
@@ -322,7 +322,19 @@ def test_the_machine_rules_agree_with_the_1080_source_pack():
     assert pack.exists(), "source pack 1080-ПП не найден"
     text = pack.read_text(encoding="utf-8")
     assert ref.PP_1080["official_source"].split("/")[-1] in text
-    assert "03.09.2026" in text                      # в силе с
+    from datetime import date, timedelta
+
+    act = ref.PP_1080
+    regional = date.fromisoformat(act["published_mosreg"])
+    federal = date.fromisoformat(act["published_pravo"])
+    assert (regional, federal) == (date(2026, 9, 1), date(2026, 9, 2))
+    start = date.fromisoformat(act["in_force_since"])
+    assert start == min(regional, federal) + timedelta(days=1) == date(2026, 9, 2)
+    assert "**Вступление в силу:** 02.09.2026" in text
+    assert "1369664#page=2" in text
+    assert [line for line in text.splitlines() if line.startswith("effective_from:")] == [
+        "effective_from: 2026-09-02"
+    ] * 4
     assert "не суммируется" in text
     assert "1 место на 50 кв. м" in text
     assert "многоуровневых паркингов" in text
