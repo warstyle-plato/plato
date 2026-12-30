@@ -531,3 +531,22 @@ def test_the_kind_of_force_is_named() -> None:
         assert "его нет" in notes, key
     notes = rows["mo-435-18-comfort-standards"]["notes"]
     assert "на обязательной основе" in notes and "подлежат учету" in notes
+
+
+def test_public_ksr_cards_distinguish_periods_and_unconfirmed_payment():
+    rows = {row["id"]: row for row in registry._load_registry()}
+    old, new = (rows[key] for key in ("mo-114r-market-price", "mo-379r-market-price"))
+    assert old["district_table"]["through"] == "2026-12-31"
+    assert new["effective_from"] == "2027-01-01"
+    assert new["district_table"]["through"] == "2027-06-30"
+    assert new["status"] == "not_confirmed"
+    for admin in (False, True):
+        previous, current = registry._card(old, admin), registry._card(new, admin)
+        assert "114-Р" in previous and "379-Р" in previous
+        assert "потребуется новое распоряжение" not in previous
+        assert "нужно новое распоряжение" not in previous
+        assert "379-Р" in current and "не подтверждает ни УПКС, ни сумму платежа" in current
+    chain = {s["number"]: s for s in registry.chain_steps(rows["mo-713-30"])}
+    for number in ("124/7", "623/27", "622/28"):
+        assert not registry.step_in_library(chain[number])
+        assert "зеркале" in chain[number]["reason"] or "1080053" in chain[number]["reason"]
