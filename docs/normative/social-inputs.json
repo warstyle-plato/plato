@@ -130,8 +130,8 @@
   "conflict": 1,
   "historical": 1,
   "model": 20,
-  "primary": 43,
-  "reprint": 10,
+  "primary": 50,
+  "reprint": 3,
   "source-gap": 10
  },
  "inputs": {
@@ -716,7 +716,7 @@
    "авто/1000",
    "mo",
    "mo.services",
-   "reprint",
+   "primary",
    "2023-01-17"
   ],
   "mo.catering_seats_per_1000": [
@@ -724,7 +724,7 @@
    "мест/1000",
    "mo",
    "mo.services",
-   "reprint",
+   "primary",
    "2023-01-17"
   ],
   "mo.catering_sqm_per_seat": [
@@ -820,7 +820,7 @@
    "коек/1000",
    "mo",
    "mo.plan",
-   "reprint",
+   "primary",
    "2025-01-29"
   ],
   "mo.jobs_share_of_population": [
@@ -1180,7 +1180,7 @@
    "м²/1000",
    "mo",
    "mo.services",
-   "reprint",
+   "primary",
    "2023-01-17"
   ],
   "mo.retail_gba_factor": [
@@ -1196,7 +1196,7 @@
    "м²/1000",
    "mo",
    "mo.plan",
-   "reprint",
+   "primary",
    "2025-01-29"
   ],
   "mo.school_gba_sqm_per_place": [
@@ -1236,7 +1236,7 @@
    "раб. мест/1000",
    "mo",
    "mo.services",
-   "reprint",
+   "primary",
    "2023-01-17"
   ],
   "mo.service_sqm_per_job": [
@@ -1252,7 +1252,7 @@
    "м²/1000",
    "mo",
    "mo.services",
-   "reprint",
+   "primary",
    "2023-01-17"
   ],
   "mo.total_area_apartment_factor": [
@@ -3479,7 +3479,7 @@
    "model"
   ]
  },
- "review_sha256": "9aedb41b35401927fbfcaf09cfb57f3c05e04b860f7180e6db7a06ef9ffea693",
+ "review_sha256": "9ae90ce50ecff9a4292eba41e0acd721991fdd36d6d67cf959bddaadf14428f5",
  "source_columns": [
   "act",
   "registry_url",
@@ -3556,7 +3556,7 @@
    "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-28012025-60-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniya-moskovskoi-oblasti",
    "п. 5.18 пп. 1 и 3, № 60-ПП от 28.01.2025",
    "2025-01-29",
-   "2026-12-20"
+   "2026-12-30"
   ],
   "mo.police": [
    "mo-713-30",
@@ -3574,10 +3574,10 @@
   ],
   "mo.services": [
    "mo-713-30",
-   "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/16-01-2023-18-21-18-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp",
+   "https://mosreg.ru/download/document/1232656",
    "п. 5.18 в ред. № 1504/47 от 30.12.2022",
    "2023-01-17",
-   "2026-12-20"
+   "2026-12-30"
   ],
   "mo.unassigned": [
    "mo-713-30",

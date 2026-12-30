@@ -20,7 +20,7 @@ def test_fixed_cohort():
     assert len(records) + len(review["pending"]) == 64
     assert {k for k, v in data["inputs"].items() if v[4] == "source-gap"} == set(review["pending"])
     assert Counter(v["level"] for v in records.values()) == {
-        "primary":43, "reprint":10, "conflict":1}
+        "primary":50, "reprint":3, "conflict":1}
     assert all(review["pending"].values())
     with pytest.raises(ValueError, match="mo.club_sqm_per_1000"):
         contract.accept(data)
@@ -213,3 +213,101 @@ def test_club_and_jobs_primary_scans_preserve_conflict_status():
     assert records["mo.club_sqm_per_1000"]["level"] == "conflict"
     assert records["mo.club_sqm_per_1000"]["expected"] == 15
     assert core.MO_NORMS_DEFAULT["club_sqm_per_1000"] == 150
+
+
+@pytest.mark.parametrize("key,page,value", [
+    ("hospital_beds_per_1000", 3, 6),
+    ("ambulance_cars_per_1000", 3, .1),
+    ("retail_sqm_per_1000", 3, 1530),
+    ("catering_seats_per_1000", 4, 40),
+    ("service_jobs_per_1000", 4, 10.9),
+    ("sport_hall_sqm_per_1000", 4, 106),
+    ("pool_mirror_sqm_per_1000", 4, 9.96),
+])
+def test_mo_1504_primary_numbers_only(key, page, value):
+    source = review["evidence"]["1504/47"]
+    assert source["url"] == "https://mosreg.ru/download/document/1232656"
+    assert (source["published"], source["since"]) == ("2023-01-16", "2023-01-17")
+    record = records["mo." + key]
+    assert record["page"] == page and record["level"] == "primary"
+    assert record["expected"] == core.MO_NORMS_DEFAULT[key] == value
+    assert "1504/47" in review["groups"][record["group"]]["proof"]
+
+
+def _site_baseline(capacity, kind, on, *, planning, exception):
+    """Контроль без льгот только для изученного среза. Не правило выдачи."""
+    from datetime import date
+    src = review["evidence"]["СП42-Л.1"]
+    if (type(capacity) is not int or capacity <= 0 or kind not in ("single", "complex")
+            or planning is not True or exception is not False or not on
+            or not date.fromisoformat(src["mo_since"]) <= on <= date.fromisoformat(src["checked"])):
+        return None
+    if kind == "complex" and capacity > 500:
+        return capacity * src["complex_above_500"]
+    return capacity * next(rate for limit, rate in src["standalone"]
+                           if limit is None or capacity <= limit)
+
+
+@pytest.mark.parametrize("places,single,complex_area", [
+    (100, 4400, 4400), (101, 3838, 3838), (500, 19000, 19000), (501, 19038, 15030),
+])
+def test_mo_1420_l1_baseline_vs_real_engine(places, single, complex_area):
+    from datetime import date
+    on = date(2026, 10, 26)
+    src = review["evidence"]["СП42-Л.1"]
+    assert src["since"] == "2026-07-12" and src["unit"] == "м²/место"
+    assert "mo.kindergarten_site_sqm_per_place" in review["pending"]
+    # 50 мест на тысячу при отсутствии демографических данных.
+    got = core.mo_social_program(places * 20 * 28)["kindergarten"]
+    assert got["places"] == places
+    for kind, expected in [("single", single), ("complex", complex_area)]:
+        area = _site_baseline(places, kind, on, planning=True, exception=False)
+        assert area == expected
+        mismatch = abs(got["site_ha"] * 10000 - area) > .001
+        assert mismatch == (places == 100 or (places == 501 and kind == "complex"))
+    for d, k, planning, exc in [
+        (date(2026, 10, 25), "single", True, False), (None, "single", True, False),
+        (date(2027, 1, 1), "single", True, False), (on, None, True, False),
+        (on, "single", None, False), (on, "single", True, None),
+        (on, "single", True, True), (on, "mixed", True, False),
+    ]:
+        assert _site_baseline(places, k, d, planning=planning, exception=exc) is None
+
+
+def test_mo_historical_school_and_sport_do_not_authorize_credit():
+    src = review["evidence"]["1504/47"]
+    def historical(n):
+        return next(rate for limit, rate in src["school_historical"]
+                    if limit is None or n <= limit)
+    for n, before, after in [(175, 80, 55), (350, 55, 45), (500, 45, 40),
+                             (700, 40, 31), (1000, 31, 24), (1500, 24, 22)]:
+        assert (historical(n), historical(n+1)) == (before, after)
+    assert src["sport_historical"] == {"sqm_per_1000": 948.3, "walk_m": 500}
+    assert "mo.school_site_sqm_per_place" in review["pending"]
+    _, project = audit.solmanovo(core)
+    assert project["kindergarten"]["site_ha"] == pytest.approx(117 * 38 / 10000)
+    for school, places in [(project["school"], 275),
+                           (core.mo_social_program(65361, {"school_places_step": 1})["school"], 255)]:
+        assert school["places"] == places
+        assert historical(places) == 55
+        assert school["site_ha"] == pytest.approx(places * 31 / 10000)
+
+
+def test_404_scoped_by_act_date():
+    entry = next(e for e in json.loads((contract.ROOT / "data/normatives/registry.json").read_text())
+                 if e["id"] == "mo-713-30")
+    step = next(s for s in entry["amendment_chain"]
+                if (s["number"], s["act_date"]) == ("404-ПП", "20.06.2023"))
+    assert step["file_url"] == "https://mosreg.ru/download/document/1262799"
+    assert "1.20 и 8.6" in step["touches"]
+    assert all("404-ПП/2023" not in g["proof"] for g in review["groups"].values())
+
+
+@pytest.mark.parametrize("visits,baseline", [(100, .3), (300, .3), (400, .4)])
+def test_g8_minimum_is_not_a_flat_rate(visits, baseline):
+    # Целые сотни, без предположения об округлении неполной сотни.
+    values = review["evidence"]["622/28"]["values"]
+    assert max(values["clinic_site_min"], visits // 100 * values["clinic_site_per_100"]) == pytest.approx(baseline)
+    clinic = core.mo_social_program(28000, {"clinic_visits_per_1000": visits})["clinic"]
+    assert clinic["capacity"] == visits
+    assert (clinic["site_ha"] == pytest.approx(baseline)) == (visits <= 300)

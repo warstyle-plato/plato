@@ -82,6 +82,6 @@ def test_current_source_cards_remain_unaccepted_and_unchanged():
     review = json.loads((gate.ROOT / REVIEW_PATH).read_text())
     assert not review.get("acceptance")
     data = gate.check(main.core)
-    assert data["primary"] == 43
+    assert data["primary"] == 50
     with pytest.raises(ValueError, match="341"):
         gate.accept(gate.build(main.core))

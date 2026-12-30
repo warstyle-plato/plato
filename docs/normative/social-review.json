@@ -54,9 +54,48 @@
       "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/30-12-2021-14-37-20-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
     },
     "1504/47": {
+      "card": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/16-01-2023-18-21-18-postanovlenie-pravitelstva-moskovskoy-oblasti-ot",
+      "checked": "2026-12-30",
       "dates": "https://base.garant.ru/19135476/",
+      "pages": 7,
+      "published": "2023-01-16",
+      "school_historical": [
+        [
+          175,
+          80
+        ],
+        [
+          350,
+          55
+        ],
+        [
+          500,
+          45
+        ],
+        [
+          700,
+          40
+        ],
+        [
+          1000,
+          31
+        ],
+        [
+          1500,
+          24
+        ],
+        [
+          null,
+          22
+        ]
+      ],
+      "since": "2023-01-17",
+      "sport_historical": {
+        "sqm_per_1000": 948.3,
+        "walk_m": 500
+      },
       "text": "https://mosoblpravo.ru/postanovlenie/2022/12/30/n-1504-47/",
-      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/16-01-2023-18-21-18-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
+      "url": "https://mosreg.ru/download/document/1232656"
     },
     "1762-ПП": {
       "sha256": "39c689b8a51c34b468e9f9938c57f32b66d244d94ac4b874c870f4304ba90f55",
@@ -117,6 +156,12 @@
       "pdf_url": "http://publication.pravo.gov.ru/file/pdf?eoNumber=5000202604090003",
       "sha256": "eb5b5f6f2b930ec2e22ab159a40a048234155b979471f330ad458c581235486b",
       "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/postanovlenie-pravitelstva-moskovskoi-oblasti-ot-09042026-369-pp-o-vnesenii-izmenenii-v-normativy-gradostroitelnogo-proektirovaniia-moskovskoi-oblasti/amp"
+    },
+    "404-ПП/2023": {
+      "checked": "2026-12-30",
+      "pages": 5,
+      "scope": "С. 3, п. 2 изменений, РНГП пп. 1.20 и 8.6. Видеонаблюдение и связь. Числовые нормы социальной нагрузки не меняет.",
+      "url": "https://mosreg.ru/download/document/1262799"
     },
     "60-ПП": {
       "file": "docs/normative/mo_rngp_chain/2025-01-28_60-ПП.ocr.txt",
@@ -199,6 +244,26 @@
       "sha256": "baefff8010d48ff3837272e6a81dfa839a85ab83ab4a218c145e2f4b0dc9d8d5",
       "sheet": "соц",
       "url": "https://github.com/warstyle-plato/plato/blob/5eeba0b0fab8d9753933331c44bd40e0745984c9/docs/reference/rngp_mo_200k_sqm_reference.xlsx"
+    },
+    "СП42-Л.1": {
+      "checked": "2026-12-30",
+      "clause": "9.3, Л.1 строка 1, с. 169, сноски 3 и 5 с. 212",
+      "complex_above_500": 30,
+      "mo_since": "2026-10-26",
+      "sha256": "b7e36c3e05e30d9f6d10a71b4c843599a14ff933ae86e789c7c3df3b501c76ec",
+      "since": "2026-07-12",
+      "standalone": [
+        [
+          100,
+          44
+        ],
+        [
+          null,
+          38
+        ]
+      ],
+      "unit": "м²/место",
+      "url": "https://www.frcds.ru/wp-content/uploads/2026/10/SP-42.13330.2026.pdf"
     }
   },
   "groups": {
@@ -283,7 +348,7 @@
     "mo.plan": {
       "act": "mo-713-30",
       "applies": "МО, редакция условий. Значения из № 1504/47.",
-      "checked": "2026-12-20",
+      "checked": "2026-12-30",
       "clause": "п. 5.18 пп. 1 и 3, № 60-ПП от 28.01.2025",
       "consumer": "engine/mo_calc.py:mo_social_program",
       "proof": [
@@ -308,7 +373,7 @@
     "mo.services": {
       "act": "mo-713-30",
       "applies": "МО, на 1000 жителей. Пп. 1 и 3 изменены № 60-ПП от 28.01.2025. Спорт в КРТ дополнительно пп. 9¹ с 21.09.2024 с оговорками п. 3 № 1025-ПП.",
-      "checked": "2026-12-20",
+      "checked": "2026-12-30",
       "clause": "п. 5.18 в ред. № 1504/47 от 30.12.2022",
       "consumer": "engine/mo_calc.py:mo_social_program",
       "proof": [
@@ -319,7 +384,7 @@
         "1420-ПП"
       ],
       "since": "2023-01-17",
-      "url": "https://mosreg.ru/dokumenty/normotvorchestvo/prinyato-pravitelstvom/postanovleniya-pmo/16-01-2023-18-21-18-postanovlenie-pravitelstva-moskovskoy-oblasti-ot/amp"
+      "url": "https://mosreg.ru/download/document/1232656"
     },
     "mo.unassigned": {
       "act": "mo-713-30",
@@ -381,11 +446,11 @@
     "mo.green_public_sqm_per_person": "Дать тип поселения, население, этажность и применимую таблицу 7–32 для озеленения общего пользования.",
     "mo.green_quarter_sqm_per_person": "Дать режим застройки и строку РНГП или стандарта 435/18 для квартала.",
     "mo.kindergarten_gba_sqm_per_place": "Подтвердить 27 м² ГНС на место заданием ДОО, отличать от площади участка.",
-    "mo.kindergarten_site_sqm_per_place": "П. 5.18 в ред. 1420-ПП, нужна таблица Л.1 СП 42.13330.2026, вместимость и режим ДОО.",
+    "mo.kindergarten_site_sqm_per_place": "Есть Л.1 СП 42.13330.2026. Константа 38 не покрывает до 100 включительно и комплекс ДОО свыше 500. Нужны вместимость каждой организации, режим и документы.",
     "mo.pool_gba_factor": "Подтвердить у владельца основание множителя площади зеркала 1,5 для ГНС.",
     "mo.retail_gba_factor": "Подтвердить у владельца основание множителя торговой площади 1,3 для ГНС.",
     "mo.school_gba_sqm_per_place": "Нужен проектный норматив ГНС школы. Не переносить из ДОО.",
-    "mo.school_site_sqm_per_place": "Проверить диапазон вместимости и тип школы по действующим СП, основание постоянных 31 м²."
+    "mo.school_site_sqm_per_place": "Прил. 12 РНГП МО, скан № 1504/47 с. 7. Проверить действующую цепочку и примечания. 31 соответствует только диапазону 701–1000 в исторической таблице."
   },
   "positions": {
     "MO_FALLBACK_DENOMINATOR": {
@@ -397,14 +462,16 @@
     "mo.ambulance_cars_per_1000": {
       "expected": 0.1,
       "group": "mo.services",
-      "level": "reprint",
-      "note": "Пп. 2, городская станция в пределах 15 мин. Для сельского выдвижного пункта 0,2 в пределах 30 мин"
+      "level": "primary",
+      "note": "Пп. 2, городская станция в пределах 15 мин. Для сельского выдвижного пункта 0,2 в пределах 30 мин",
+      "page": 3
     },
     "mo.catering_seats_per_1000": {
       "expected": 40,
       "group": "mo.services",
-      "level": "reprint",
-      "note": "Пп. 4, посадочные места"
+      "level": "primary",
+      "note": "Пп. 4, посадочные места",
+      "page": 4
     },
     "mo.clinic_site_ha": {
       "expected": 0.3,
@@ -433,8 +500,9 @@
     "mo.hospital_beds_per_1000": {
       "expected": 6,
       "group": "mo.plan",
-      "level": "reprint",
-      "note": "Пп. 1, минимум при территориальном планировании. В п. 5.23 пп. 1 самостоятельная рекомендация 8,1 для городского округа."
+      "level": "primary",
+      "note": "Пп. 1, минимум при территориальном планировании. В п. 5.23 пп. 1 самостоятельная рекомендация 8,1 для городского округа.",
+      "page": 3
     },
     "mo.jobs_share_of_population": {
       "expected": 0.5,
@@ -643,20 +711,23 @@
     "mo.pool_mirror_sqm_per_1000": {
       "expected": 9.96,
       "group": "mo.services",
-      "level": "reprint",
-      "note": "Пп. 8, площадь зеркала воды"
+      "level": "primary",
+      "note": "Пп. 8, площадь зеркала воды",
+      "page": 4
     },
     "mo.retail_sqm_per_1000": {
       "expected": 1530,
       "group": "mo.plan",
-      "level": "reprint",
-      "note": "Пп. 3, торговая площадь. Условие 300 м² отдельно стоящих исключено."
+      "level": "primary",
+      "note": "Пп. 3, торговая площадь. Условие 300 м² отдельно стоящих исключено.",
+      "page": 3
     },
     "mo.service_jobs_per_1000": {
       "expected": 10.9,
       "group": "mo.services",
-      "level": "reprint",
-      "note": "Пп. 5, рабочие места бытовых услуг"
+      "level": "primary",
+      "note": "Пп. 5, рабочие места бытовых услуг",
+      "page": 4
     },
     "mo.service_sqm_per_job": {
       "expected": 30,
@@ -667,8 +738,9 @@
     "mo.sport_hall_sqm_per_1000": {
       "expected": 106,
       "group": "mo.services",
-      "level": "reprint",
-      "note": "Пп. 7, площадь залов, не ГНС"
+      "level": "primary",
+      "note": "Пп. 7, площадь залов, не ГНС",
+      "page": 4
     },
     "msk.clinic.1": {
       "expected": 19,
