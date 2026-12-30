@@ -562,124 +562,141 @@ def test_manual_main_queue_run_still_skips_every_pr_without_human_admission(monk
     assert api.writes == []
 
 
+class ProtocolAPI(FakeGitHub):
+    def __init__(self):
+        super().__init__()
+        self.snapshot["approvals"] = []
+        self.protocol = dict(control_run(), path=".github/workflows/release-acceptance.yml",
+                             display_title=f"accept pr=42 head={HEAD} base={BASE}")
+        self.step = dict(name="Verify merged candidate against trusted fixtures", conclusion="success")
+
+    def request(self, method, path, body=None):
+        if path == "/actions/workflows/release-acceptance.yml":
+            return {"id": 501}
+        if path.endswith("release-acceptance.yml/dispatches"):
+            self.writes.append((path, body))
+            return
+        return super().request(method, path, body)
+
+    def items(self, path, key=None, **query):
+        if path.endswith("release-acceptance.yml/runs"):
+            return [self.protocol] if self.protocol else []
+        if path == "/actions/runs/100/jobs":
+            return [dict(name="protocol", conclusion="success", steps=[self.step])]
+        return super().items(path, key, **query)
+
+
 @pytest.fixture
-def paired(monkeypatch):
-    monkeypatch.setenv("RELEASE_REVIEWER_IDS", "10,20")
-    s = ready()
-    s.update(approvals=[], trusted_context=True)
-    s["pull"]["user"] = {"id": 99}
-    for uid, role in [(10, "technical"), (20, "domain")]:
-        s["reviews"].append(dict(id=uid, user=dict(id=uid, type="Bot", login=f"{role}[bot]"),
-                                 state="APPROVED", commit_id=HEAD,
-                                 body=f"release-go role={role} pr=42 head={HEAD} base={BASE} evidence={OTHER + 'd'*24}"))
-    assert not queue.refusal(s, ACTORS, JOBS)
-    return s
+def protocol(monkeypatch):
+    monkeypatch.setattr(queue, "PROTOCOLS", {42: HEAD})
+    monkeypatch.setattr(queue, "live_base", lambda *a: True)
+    return ProtocolAPI()
 
 
-@pytest.mark.parametrize("change", [
-    lambda s: s["reviews"].pop(),
-    lambda s: s["reviews"][0].update(commit_id=OTHER),
-    lambda s: s["reviews"][0].update(state="DISMISSED"),
-    lambda s: s["reviews"][1].update(body="approved"),
-    lambda s: s["reviews"][1]["user"].update(id=10),
-    lambda s: s["reviews"][1]["user"].update(type="User"),
-    lambda s: s["pull"]["user"].update(id=10),
-    lambda s: s["pull"]["head"].update(sha=OTHER),
-    lambda s: s.update(main=OTHER),
-    lambda s: s.update(trusted_context=False),
-    lambda s: s["checks"][0].update(conclusion="failure"),
-    lambda s: s["jobs"][queue.TEST_WORKFLOW].pop(),
-    lambda s: s["pull"].update(labels=[{"name": "legal-HOLD"}]),
-    lambda s: s["pull"].update(title="[user HOLD] stop"),
-    lambda s: s["approvals"].append(control_run(101, "revoke")),
-    lambda s: s["approvals"].append(control_run(101, status="queued")),
+@pytest.mark.parametrize("mutation", [
+    lambda a: a.protocol.update(run_attempt=2),
+    lambda a: a.protocol.update(head_sha=OTHER),
+    lambda a: a.protocol.update(head_branch="pr"),
+    lambda a: a.protocol.update(workflow_id=88),
+    lambda a: a.protocol.update(event="push"),
+    lambda a: a.protocol.update(conclusion="failure"),
+    lambda a: a.protocol.update(display_title=f"accept pr=42 head={OTHER} base={BASE}"),
+    lambda a: a.step.update(conclusion="skipped"),
+    lambda a: a.snapshot["checks"][0].update(conclusion="failure"),
+    lambda a: a.snapshot.update(main=OTHER),
+    lambda a: a.snapshot["pull"]["head"].update(sha=OTHER),
+    lambda a: a.snapshot["pull"].update(labels=[{"name": "legal-HOLD"}]),
+    lambda a: a.snapshot["pull"].update(body="user HOLD"),
+    lambda a: a.snapshot["approvals"].append(control_run(102, "revoke")),
 ])
-def test_pair_must_be_current_and_independent(paired, change):
-    change(paired)
-    assert queue.refusal(paired, ACTORS, JOBS)
+def test_no_automatic_dispatch_without_current_protocol(protocol, mutation):
+    mutation(protocol)
+    assert queue.refusal(queue.inspect(protocol, 42, ACTORS), ACTORS, JOBS)
+    assert not protocol.writes
 
 
-@pytest.mark.parametrize("change", ["none", "hold", "revoke", "base", "dismiss"])
-def test_automatic_intent_is_single_use(monkeypatch, paired, change):
-    monkeypatch.setattr(queue, "trusted_context", lambda *args: True)
-    api = FakeGitHub(paired)
+def test_request_only_once_and_not_a_release(protocol):
+    protocol.protocol = None
+    s = queue.inspect(protocol, 42, ACTORS)
+    assert s["needs_protocol"] and not queue.checks_refusal(s, JOBS)
+    assert queue.refusal(s, ACTORS, JOBS)
+    queue.request_protocol(protocol, s)
+    queue.request_protocol(protocol, queue.inspect(protocol, 42, ACTORS))
+    assert len(protocol.writes) == 2
+    assert protocol.writes[-1][0].endswith("release-acceptance.yml/dispatches")
+
+
+@pytest.mark.parametrize("change", ["none", "hold", "revoke", "base", "rerun", "failed_ci"])
+def test_protocol_races_and_consumer(protocol, change):
+    api = protocol
+    s = api.snapshot
+    candidate = queue.inspect(api, 42, ACTORS)
 
     def race():
         if change == "hold":
-            paired["pull"].update(labels=[{"name": "HOLD"}])
+            s["comments"] = [dict(user={"login": "owner"}, body="социальная часть МО · HOLD")]
         if change == "revoke":
-            paired["approvals"].append(control_run(102, "revoke"))
+            s["approvals"].append(control_run(102, "revoke"))
         if change == "base":
-            paired["main"] = OTHER
-        if change == "dismiss":
-            paired["reviews"][1]["state"] = "DISMISSED"
+            s["main"] = OTHER
+        if change == "rerun":
+            api.protocol.update(run_attempt=2)
+        if change == "failed_ci":
+            s["checks"][0].update(conclusion="failure")
 
     api.after_intent = race
-    assert bool(queue.dispatch(api, copy.deepcopy(paired), ACTORS, JOBS, "run")) == (change != "none")
+    assert bool(queue.dispatch(api, candidate, ACTORS, JOBS, "run")) == (change != "none")
     assert len(api.writes) == (2 if change == "none" else 1)
     if change == "none":
-        assert queue.dispatch(api, paired, ACTORS, JOBS, "run")
-        paired["pull"]["head"]["sha"] = OTHER
+        assert queue.dispatch(api, candidate, ACTORS, JOBS, "run")
+        s["pull"]["head"]["sha"] = OTHER
         assert not queue.validate_approved_source(api, 42, HEAD, OTHER, ACTORS, JOBS, "200")
-        paired["reviews"].pop()
+        api.protocol = None
         assert queue.validate_approved_source(api, 42, HEAD, OTHER, ACTORS, JOBS, "200")
         assert len(api.writes) == 2
 
 
-def test_automatic_requires_trusted_base_and_live_production(monkeypatch):
+def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
     api = FakeGitHub()
-    diff = dict(status="ahead", merge_base_commit={"sha": BASE}, total_commits=1,
-                files=[{"filename": "app.py"}], commits=[dict(author={"id": 99}, committer={"id": 98})])
-    run = dict(control_run(), path=".github/workflows/prod-smoke.yml")
+    files = [dict(filename="scripts/auto_release.py")]
+    run = dict(control_run(), path=".github/workflows/prod-smoke.yml", head_sha=OTHER)
     jobs = [dict(name=n, conclusion="success") for n in ("Поверхности прода", "Визуал прода")]
-    monkeypatch.setattr(api, "request", lambda *args: diff)
+    monkeypatch.setattr(api, "request", lambda *a: dict(status="ahead", files=files))
     monkeypatch.setattr(api, "items", lambda path, *a, **kw: jobs if path.endswith("/jobs") else [run])
 
     def health(url, timeout):
-        response = io.BytesIO(json.dumps({"commit": live}).encode())
+        response = io.BytesIO(json.dumps({"commit": OTHER}).encode())
         response.geturl = lambda: url
         return response
 
     monkeypatch.setattr(queue.urllib.request, "urlopen", health)
-
-    def accepted():
-        return queue.trusted_context(api, BASE, HEAD, (10, 20))
-
-    live = OTHER
-    assert not accepted()
-    live = BASE
-    assert accepted()
-    diff["files"][0]["previous_filename"] = ".github/workflows/auto-release.yml"
-    assert not accepted()
-    diff["files"][0].pop("previous_filename")
-    diff["commits"][0]["author"]["id"] = 10
-    assert not accepted()
-    diff["commits"][0]["author"]["id"] = 99
-    diff["status"] = "diverged"
-    assert not accepted()
-    diff["status"] = "ahead"
+    assert queue.live_base(api, BASE)
+    files[0]["previous_filename"] = "engine/app.py"
+    assert not queue.live_base(api, BASE)
+    files[0].pop("previous_filename")
     jobs.pop()
-    assert not accepted()
+    assert not queue.live_base(api, BASE)
 
 
-@pytest.mark.parametrize("uid", [41898282, 62310815, 199175422])
-def test_developer_connector_and_shared_automation_are_never_independent(monkeypatch, uid):
-    monkeypatch.setenv("RELEASE_REVIEWER_IDS", f"10,{uid}")
-    assert not queue.reviewer_ids()
-
-
-@pytest.mark.parametrize("automatic", [False, True])
-def test_late_domain_hold_in_owner_comment_stops_both_paths(monkeypatch, paired, automatic):
-    monkeypatch.setattr(queue, "trusted_context", lambda *args: True)
-    api = FakeGitHub(paired if automatic else ready())
-    api.after_intent = lambda: api.snapshot.update(comments=[
-        {"user": {"login": "owner"}, "body": "Основному контролю · социальная часть МО · HOLD · " + HEAD}])
-    assert "HOLD" in queue.dispatch(api, copy.deepcopy(api.snapshot), ACTORS, JOBS, "run")
-    assert len(api.writes) == 1
-
-
-def test_hold_in_pr_body_is_not_confused_with_threshold(paired):
-    paired["pull"]["body"] = "threshold"
-    assert not queue.refusal(paired, ACTORS, JOBS)
-    paired["pull"]["body"] = "legal HOLD"
-    assert "HOLD" in queue.refusal(paired, ACTORS, JOBS)
+@pytest.mark.parametrize("blocked", ["", "ci", "hold", "prod"])
+def test_queue_requests_only_after_all_preconditions(protocol, monkeypatch, blocked):
+    protocol.protocol = None
+    if blocked == "ci":
+        protocol.snapshot["checks"][0]["conclusion"] = "failure"
+    if blocked == "hold":
+        protocol.snapshot["comments"] = [dict(user={"login": "owner"}, body="HOLD")]
+    if blocked == "prod":
+        monkeypatch.setattr(queue, "live_base", lambda *a: False)
+    for key, value in {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "schedule",
+                       "GITHUB_WORKFLOW_REF": REPO + "/.github/workflows/auto-release.yml@refs/heads/main",
+                       "GITHUB_REPOSITORY": REPO, "GH_TOKEN": "synthetic", "GITHUB_RUN_ID": "7"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(queue, "GitHub", lambda *a: protocol)
+    monkeypatch.setattr(queue.subprocess, "check_output", lambda *a, **k: BASE)
+    assert queue.main() == 0
+    assert len(protocol.writes) == (0 if blocked else 2)
+    if not blocked:
+        assert protocol.writes[-1][0].endswith("release-acceptance.yml/dispatches")
+        protocol.protocol = ProtocolAPI().protocol
+        assert queue.main() == 0
+        assert protocol.writes[-1][0].endswith("release-merge.yml/dispatches")

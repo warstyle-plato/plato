@@ -102,60 +102,55 @@ def control_record_refusal(run: dict, repo: str, workflow_id: int, actors: set[s
     return ""
 
 
-def reviewer_ids() -> tuple[int, ...]:
-    """Ordered technical/domain GitHub App bot user IDs, configured outside PRs."""
-    raw = os.environ.get("RELEASE_REVIEWER_IDS", "")
-    if not re.fullmatch(r"[1-9][0-9]{0,18},[1-9][0-9]{0,18}", raw):
-        return ()
-    ids = tuple(map(int, raw.split(",")))
-    # Shared automation, security scanner and developer connector are not reviewers.
-    if set(ids) & {41898282, 62310815, 199175422}:
-        return ()
-    return ids if ids[0] != ids[1] else ()
+# Only the main policy can enroll independently reviewed, deterministic cases.
+PROTOCOLS = {
+    1352: "e8051fffca00ec96dc426c41aa04a4874bba62db",
+    1357: "99500b95b0eb21a82df826f9981a567201f9ffe7",
+}
+ACCEPT = "release-acceptance.yml"
 
 
-def independent_reviews(snapshot: dict, number: int, head: str) -> tuple[int, ...]:
-    pull, base = snapshot["pull"], snapshot["main"]
-    author = (pull.get("user") or {}).get("id")
-    ids = reviewer_ids()
-    if (not ids or not isinstance(author, int) or author <= 0 or author in ids
-            or pull["base"].get("sha") != base or not SHA.fullmatch(head)):
-        return ()
-    evidence = []
-    for role, uid in zip(("technical", "domain"), ids):
-        decisions = [r for r in snapshot.get("reviews", [])
-                     if (r.get("user") or {}).get("id") == uid and r["state"] != "PENDING"]
-        if not decisions:
-            return ()
-        review = max(decisions, key=lambda r: int(r["id"]))
-        user = review["user"]
-        prefix = f"release-go role={role} pr={number} head={head} base={base} evidence="
-        if (user.get("type") != "Bot" or not user.get("login", "").endswith("[bot]")
-                or user["login"].lower() in {"github-actions[bot]", "dependabot[bot]"}
-                or review["state"] != "APPROVED" or review.get("commit_id") != head
-                or not re.fullmatch(re.escape(prefix) + r"[0-9a-f]{64}", review.get("body") or "")):
-            return ()
-        evidence.append(int(review["id"]))
-    return tuple(evidence)
-
-
-def trusted_context(api: GitHub, base: str, head: str, ids: tuple[int, ...]) -> bool:
-    # The live pull_requests[].base association is not proof of the tested tree.
-    diff = api.request("GET", f"/compare/{base}...{head}")
-    files, commits = diff.get("files", []), diff.get("commits", [])
-    if (diff.get("status") != "ahead" or diff.get("merge_base_commit", {}).get("sha") != base
-            or not 0 < len(files) < 300 or not commits or len(commits) != diff.get("total_commits")):
+def acceptance(api, number, head, base):
+    path = f"/actions/workflows/{ACCEPT}"
+    workflow = api.request("GET", path)
+    title = f"accept pr={number} head={head} base={base}"
+    runs = [r for r in api.items(path + "/runs", "workflow_runs", head_sha=base,
+                                 event="workflow_dispatch", branch="main")
+            if r.get("display_title") == title]
+    if not runs:
+        return None
+    if len(runs) != 1:
         return False
-    for commit in commits:
-        for key in ("author", "committer"):
-            uid = (commit.get(key) or {}).get("id")
-            if not uid or uid in ids:
-                return False
-    for file in files:
-        for path in (file["filename"], file.get("previous_filename", "")):
-            if path.startswith((".github/", "scripts/", "docs/work_sessions/", "tests/test_auto_release",
-                                "tests/test_the_release_number", "tests/conftest", "conftest")):
-                return False
+    run = runs[0]
+    if (run["workflow_id"] != workflow["id"] or run["path"] != ".github/workflows/" + ACCEPT
+            or run["head_branch"] != "main" or run["head_sha"] != base
+            or run["event"] != "workflow_dispatch" or run["run_attempt"] != 1
+            or any(run[key]["full_name"] != api.repo for key in ("head_repository", "repository"))
+            or run["status"] != "completed" or run["conclusion"] != "success"):
+        return False
+    jobs = api.items(f"/actions/runs/{run['id']}/jobs", "jobs", filter="latest")
+    if (len(jobs) != 1 or jobs[0]["name"] != "protocol" or jobs[0]["conclusion"] != "success"
+            or not any(s["name"] == "Verify merged candidate against trusted fixtures"
+                       and s["conclusion"] == "success" for s in jobs[0]["steps"])):
+        return False
+    return run["id"]
+
+
+def live_base(api, base):
+    url = "https://developaid.ru/health"
+    with urllib.request.urlopen(url, timeout=10) as response:
+        live = json.loads(response.read(65536)).get("commit")
+        if response.geturl() != url or not SHA.fullmatch(live or ""):
+            return False
+    if live != base:
+        # Process-only merges do not issue a production version.
+        diff = api.request("GET", f"/compare/{live}...{base}")
+        files = diff.get("files", [])
+        if (diff.get("status") != "ahead" or not 0 < len(files) < 300
+                or any(not name.startswith((".github/", "scripts/", "docs/", "tests/"))
+                       for f in files for name in (f["filename"], f.get("previous_filename", f["filename"])))):
+            return False
+    base = live
     runs = api.items("/actions/workflows/prod-smoke.yml/runs", "workflow_runs",
                      head_sha=base, branch="main", event="workflow_dispatch")
     if not runs or any(r["status"] != "completed" for r in runs):
@@ -169,10 +164,7 @@ def trusted_context(api: GitHub, base: str, head: str, ids: tuple[int, ...]) -> 
     if not {"Поверхности прода", "Визуал прода"} <= {
         j["name"] for j in jobs if j["conclusion"] == "success"}:
         return False
-    # A manually dispatched smoke may target another URL or omit expect_commit.
-    url = "https://developaid.ru/health"
-    with urllib.request.urlopen(url, timeout=10) as response:
-        return response.geturl() == url and json.loads(response.read(65536)).get("commit") == base
+    return True
 
 
 def control_refusal(snapshot: dict, actors: set[str], number: int, head: str) -> str:
@@ -182,9 +174,9 @@ def control_refusal(snapshot: dict, actors: set[str], number: int, head: str) ->
                 if (match := CONTROL_BINDING.match(run.get("display_title") or ""))
                 and match.groups() == (str(number), head)]
     if not matching:
-        if snapshot.get("trusted_context") and independent_reviews(snapshot, number, head):
+        if snapshot.get("acceptance_id") and PROTOCOLS.get(number) == head:
             return ""
-        return "no successful human control attestation or verified independent pair"
+        return "no successful human control attestation or trusted acceptance"
     latest = max(matching, key=lambda run: int(run["id"]))
     reason = control_record_refusal(latest, snapshot["repo"], snapshot["approval_workflow_id"],
                                     actors, number, head)
@@ -195,7 +187,7 @@ def control_refusal(snapshot: dict, actors: set[str], number: int, head: str) ->
     return ""
 
 
-def source_refusal(snapshot: dict, actors: set[str], own_intent: int | None = None) -> str:
+def source_refusal(snapshot: dict, actors: set[str], own_intent: int | None = None, *, preflight=False) -> str:
     """Cheap checks, also repeated immediately before dispatch."""
     pull, main = snapshot["pull"], snapshot["main"]
     head = pull.get("head") or {}
@@ -217,9 +209,10 @@ def source_refusal(snapshot: dict, actors: set[str], own_intent: int | None = No
     if any(re.search(r"(?i)(?<![a-z])hold(?![a-z])", text or "")
            for text in [pull.get("body"), *snapshot.get("control_notes", [])]):
         return "release HOLD in description or control note"
-    reason = control_refusal(snapshot, actors, pull["number"], source)
-    if reason:
-        return reason
+    if not (preflight and snapshot.get("needs_protocol")):
+        reason = control_refusal(snapshot, actors, pull["number"], source)
+        if reason:
+            return reason
     statuses = latest_statuses(snapshot["statuses"])
     intent = statuses.get(DISPATCHED)
     if intent and intent["id"] != own_intent:
@@ -269,6 +262,10 @@ def refusal(snapshot: dict, actors: set[str], required_jobs: set[str],
     reason = source_refusal(snapshot, actors, own_intent)
     if reason:
         return reason
+    return checks_refusal(snapshot, required_jobs)
+
+
+def checks_refusal(snapshot, required_jobs):
     pull = snapshot["pull"]
     head = snapshot.get("source_head") or pull["head"]["sha"]
     states = {"clean"}
@@ -363,13 +360,15 @@ def inspect(api: GitHub, number: int, actors: set[str], own_intent: int | None =
                                        event="workflow_dispatch", branch="main")}
     if source_head:
         snapshot.update(source_head=source_head, expected_actual_head=actual_head)
-    if (reviewer_ids() and not pull.get("draft") and pull.get("state") == "open"
+    if (PROTOCOLS.get(number) == head and not pull.get("draft") and pull.get("state") == "open"
             and not any((r.get("display_title") or "").startswith(
                 f"release-control pr={number} head={head} ") for r in snapshot["approvals"])):
-        snapshot["reviews"] = api.items(f"/pulls/{number}/reviews")
-        if independent_reviews(snapshot, number, head):
-            snapshot["trusted_context"] = trusted_context(api, snapshot["main"], head, reviewer_ids())
-    if source_refusal(snapshot, actors, own_intent):
+        snapshot["acceptance_id"] = acceptance(api, number, head, snapshot["main"])
+        if snapshot["acceptance_id"] is not False and live_base(api, snapshot["main"]):
+            snapshot["needs_protocol"] = snapshot["acceptance_id"] is None
+        else:
+            snapshot["acceptance_id"] = False
+    if source_refusal(snapshot, actors, own_intent, preflight=True):
         return snapshot
     if "reviews" not in snapshot:
         snapshot["reviews"] = api.items(f"/pulls/{number}/reviews")
@@ -378,7 +377,6 @@ def inspect(api: GitHub, number: int, actors: set[str], own_intent: int | None =
     snapshot["control_notes"] = [
         note.get("body") for note in notes
         if (note.get("user") or {}).get("login", "").lower() in actors
-        or (note.get("user") or {}).get("id") in reviewer_ids()
         or note.get("author_association") in {"OWNER", "MEMBER", "COLLABORATOR"}]
     snapshot.update({
                      "checks": api.items(f"/commits/{head}/check-runs", "check_runs", filter="latest"),
@@ -457,9 +455,10 @@ def dispatch(api: GitHub, candidate: dict, actors: set[str], required_jobs: set[
     reason = refusal(fresh, actors, required_jobs)
     if reason:
         return reason
-    if fresh.get("trusted_context"):
-        print(f"Independent acceptance pr={number} head={head} base={base} "
-              f"actors={reviewer_ids()} reviews={independent_reviews(fresh, number, head)}")
+    if fresh.get("acceptance_id") != candidate.get("acceptance_id"):
+        return "acceptance changed"
+    if fresh.get("acceptance_id"):
+        print(f"Accepted pr={number} head={head} base={base} run={fresh['acceptance_id']}")
     intent = api.request("POST", f"/statuses/{head}", {
         "context": DISPATCHED, "state": "success", "target_url": run_url,
         "description": f"One-shot intent: pr={number} head={head} base={base}"})
@@ -468,6 +467,8 @@ def dispatch(api: GitHub, candidate: dict, actors: set[str], required_jobs: set[
     final = inspect(api, number, actors, int(intent["id"]))
     if final["pull"]["head"]["sha"] != head or final["main"] != base:
         return "PR head or main changed after intent; control must investigate"
+    if final.get("acceptance_id") != fresh.get("acceptance_id"):
+        return "acceptance changed after intent"
     reason = refusal(final, actors, required_jobs, int(intent["id"]))
     if reason:
         return reason
@@ -476,6 +477,20 @@ def dispatch(api: GitHub, candidate: dict, actors: set[str], required_jobs: set[
                                     "expected_head": head, "expected_base": base}})
     print(f"PR #{number}: release-merge dispatched for {head}; intent {intent['id']}")
     return ""
+
+
+def request_protocol(api, snapshot) -> bool:
+    number, base = snapshot["pull"]["number"], snapshot["main"]
+    head = snapshot["pull"]["head"]["sha"]
+    context = "control/accept-" + str(number) + "-" + base
+    if (PROTOCOLS.get(number) != head or not snapshot.get("needs_protocol")
+            or context in latest_statuses(snapshot["statuses"])):
+        return False
+    api.request("POST", f"/statuses/{head}", {
+        "context": context, "state": "success", "description": "Acceptance request reserved only"})
+    api.request("POST", f"/actions/workflows/{ACCEPT}/dispatches", {
+        "ref": "main", "inputs": {"pr": str(number), "head": head, "base": base}})
+    return True
 
 
 def main() -> int:
@@ -500,6 +515,12 @@ def main() -> int:
         return 0
     for pull in sorted(api.items("/pulls", state="open", base="main"), key=lambda p: p["number"]):
         snapshot = inspect(api, pull["number"], actors)
+        if checked_out != snapshot["main"]:
+            return 0
+        if snapshot.get("needs_protocol") and not source_refusal(snapshot, actors, preflight=True):
+            reason = checks_refusal(snapshot, required_jobs)
+            if not reason and request_protocol(api, snapshot):
+                return 0
         reason = refusal(snapshot, actors, required_jobs)
         if reason:
             print(f"PR #{pull['number']}: {reason}")
