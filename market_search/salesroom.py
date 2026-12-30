@@ -1040,14 +1040,30 @@ def booked_lots(text: str) -> list[dict[str, Any]] | None:
         return None
     if not int(count[1]) and section[count.end():].strip(" .,:;-–—").lower() not in ("", "шт"):
         return None
-    return _listed_lots(text, _BOOKINGS_HEAD, _BOOKINGS_STOP)
+    lots = _listed_lots(text, _BOOKINGS_HEAD, _BOOKINGS_STOP)
+    if len({int(n) for n in parking}) != len(parking):
+        return None
+    if lots and len({_lot_key(lot) for lot in lots}) != len(lots):
+        return None
+    return lots
+
+
+def _booking_messages(read):
+    """A later explicit correction supersedes even an earlier zero on this day."""
+    by_day = {}
+    for msg in (read or {}).get("messages") or []:
+        day = str(msg.get("day") or "")
+        text = msg.get("text") or ""
+        if _BOOKINGS_HEAD.search(text) or (day not in by_day and is_sales_report(text)):
+            by_day[day] = msg
+    return by_day.values()
 
 
 def booking_coverage(read: dict | None, end: str) -> str:
     """Describe evidence in this project's saved history, never infer network failure."""
     latest = ""
     status = "За выбранную дату в истории нет подтверждённого отчёта продаж"
-    for msg in (read or {}).get("messages") or []:
+    for msg in _booking_messages(read):
         day, text = str(msg.get("day") or ""), msg.get("text") or ""
         if not day or day > end:
             continue
@@ -1120,7 +1136,7 @@ def booking_outcomes(read: dict[str, Any] | None, contracts: list[dict[str, Any]
     """
     lists: dict[str, list[dict[str, Any]]] = {}
     registrations: dict[str, list[dict[str, Any]]] = {}
-    for message in (read or {}).get("messages") or []:
+    for message in _booking_messages(read):
         day = str(message.get("day") or "")
         lots = booked_lots(message.get("text") or "")
         if day and lots is not None:
