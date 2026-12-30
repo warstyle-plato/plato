@@ -122,6 +122,10 @@ def test_the_page_asks_for_the_parcel_only_when_the_district_is_missing() -> Non
     reason = {"mpt_reason": "не хватает: район участка"}
     base = {"vri_region": "msk", "_cadastral_query": NUMBERS[0]}
     assert wanted(base, reason) is True
+    unavailable = {"mpt_reason": "Кзатр не подтверждён", "kzatr": {"available": False}}
+    assert wanted(base, dict(unavailable, missing=[])) is False
+    for field in ("район участка", "положение относительно ТТК"):
+        assert wanted(base, dict(unavailable, missing=[field])) is True
     assert wanted(dict(base, _cadastral_analysis=ANALYSIS), reason) is False
     assert wanted(dict(base, parking_district="Нагатино-Садовники",
                        parking_inside_ttk="outside"), reason) is False

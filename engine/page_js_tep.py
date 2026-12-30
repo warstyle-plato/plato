@@ -234,6 +234,9 @@ function sitePositionNumbers(){
 }
 function sitePositionWanted(b,basis){
  if(!b||!b.mpt_reason||b.override||basis!=='project_benefits')return false;
+ // Кадастр может дополнить район и ТТК, но не квартальный индекс.
+ // Старые ответы без списка missing сохраняют прежнюю проверку участка.
+ if(Array.isArray(b.missing)&&b.missing.length===0)return false;
  if(classRegion()!=='msk')return false;
  const facts=projectParcelFacts();
  const hand=String(inputs.parking_district||'').trim()&&String(inputs.parking_inside_ttk||'').trim();
