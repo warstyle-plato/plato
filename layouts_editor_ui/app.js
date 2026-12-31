@@ -195,6 +195,7 @@ function selectRoom(id){
   for(const g of svg.querySelectorAll('[data-label-id]'))g.classList.toggle('room-active',g.dataset.labelId===id);
 }
 function setRoomEdit(id,l){
+  if(l.existing&&l.hidden&&!l.name&&!("dx" in l))l={...l,dx:0,dy:0};
   if(l.existing&&sameRoomLabel(sourceRoom(id),l))delete labelChanges[id];
   else labelChanges[id]=l;
 }
