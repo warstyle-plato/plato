@@ -483,6 +483,45 @@ def areas(card: dict[str, Any]) -> dict[str, tuple[float, str, str]]:
 
 
 _CADASTRE_PATTERN = re.compile(r"\b\d{2}:\d{2}:\d{6,7}:\d+\b")
+# /land/lot-context принимает не более 30 номеров за один запрос.
+_MAX_RANGE = 30
+_RANGE_END = re.compile(
+    r"\s*[-–—]\s*(?P<prefix>[0-9]{2}:[0-9]{2}:[0-9]{6,7}:|:)?"
+    r"(?P<last>[1-9][0-9]{0,9})(?![\w:/]|[.,]\d|\s*[-–—]\s*:?\d)"
+)
+_PARCEL_COUNT = re.compile(r"\b([1-9][0-9]*)\s+(?:земельн\w+\s+)?участ(?:ок|ка|ков)\b", re.I)
+_NEGATION = (r"не (?:в составе|вход\w*|включ\w*|подлеж(?:ит|ат) (?:продаже|реализации)|"
+             r"прода(?:[её]т|ют)ся)|исключ[её]н[аыо]?")
+_EXCLUSION = re.compile(
+    rf"\b(?:кроме|за исключением|за вычетом|исключить|исключая|{_NEGATION}|"
+    r"без (?=(?:земельн\w+ )?(?:участ\w*|кн|номера|№|:?\d)))", re.I,
+)
+_NUMBER_LIST = rf"{_CADASTRE_PATTERN.pattern}(?:\s*(?:,|и)\s*{_CADASTRE_PATTERN.pattern})*"
+_EXCLUDED_NUMBERS = re.compile(
+    rf"\s*(?:земельн\w+\s+)?(?:участ\w+\s+)?(?:с (?:кадастровым номером|КН)\s+)?(?:№\s*)?{_NUMBER_LIST}", re.I,
+)
+_NEGATED_NUMBERS = re.compile(rf"{_NUMBER_LIST}\s+(?:{_NEGATION})\b", re.I)
+
+
+def _range_tail(text: str, match: re.Match) -> list[str]:
+    """Только явный интервал одного квартала. Границы читаем и без раскрытия."""
+    end = _RANGE_END.match(text, match.end())
+    if not end or re.search(r"\d\s*[-–—]\s*$", text[:match.start()]):
+        return []
+    prefix, first = match.group().rsplit(":", 1)
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", first):
+        return []
+    if end["prefix"] not in (None, ":", prefix + ":"):
+        return []
+    start, stop = int(first), int(end["last"])
+    size = stop - start + 1
+    if not 2 <= size <= _MAX_RANGE:
+        return []
+    # «:401 – 413 м²» может называть площадь, а не конец диапазона.
+    if not end["prefix"]:
+        if _PARCEL_COUNT.findall(text) != [str(size)] or not re.match(r"\s*(?:$|[,;.)])", text[end.end():]):
+            return []
+    return [f"{prefix}:{number}" for number in range(start + 1, stop + 1)]
 
 
 def cadastral_numbers(card: dict[str, Any]) -> list[str]:
@@ -494,17 +533,40 @@ def cadastral_numbers(card: dict[str, Any]) -> list[str]:
     номера жёсткая и ни с чем не совпадает, а потерять участок — значит
     потерять то, ради чего лот вообще смотрят.
     """
-    found: list[str] = []
     structured = characteristic(card, CHAR_CADASTRE)
-    if structured:
-        found.extend(_CADASTRE_PATTERN.findall(structured) or [structured])
-    for key in ("lotName", "lotDescription"):
-        found.extend(_CADASTRE_PATTERN.findall(_text(card.get(key))))
-    seen: list[str] = []
-    for item in found:
-        if item not in seen:
-            seen.append(item)
-    return seen
+    fields = [structured or "", _text(card.get("lotName")), _text(card.get("lotDescription"))]
+    explicit: dict[str, None] = {}
+    expanded: dict[str, None] = {}
+    excluded = set()
+    for text in fields:
+        # Keep fully spelled exclusions out of the explicit fallback, too.
+        for marker in _EXCLUSION.finditer(text):
+            if marker[0].lower().startswith("не ") and re.search(r":\d+\s*$", text[:marker.start()]):
+                continue
+            group = _EXCLUDED_NUMBERS.match(text, marker.end())
+            if group:
+                excluded.update(_CADASTRE_PATTERN.findall(group[0]))
+        for group in _NEGATED_NUMBERS.finditer(text):
+            excluded.update(_CADASTRE_PATTERN.findall(group[0]))
+    for index, text in enumerate(fields):
+        matches = list(_CADASTRE_PATTERN.finditer(text))
+        if index == 0 and text and not matches:
+            explicit[text] = expanded[text] = None
+        for match in matches:
+            explicit[match.group()] = expanded[match.group()] = None
+            if len(expanded) <= _MAX_RANGE:
+                expanded.update(dict.fromkeys(_range_tail(text, match)))
+    # Исключения и количество могут быть указаны в другом поле карточки.
+    if excluded:
+        return [number for number in explicit if number not in excluded]
+    if len(expanded) > _MAX_RANGE or len(expanded) == len(explicit):
+        return list(explicit)
+    for text in fields:
+        if _EXCLUSION.search(text):
+            return list(explicit)
+        if any(count != str(len(expanded)) for count in _PARCEL_COUNT.findall(text)):
+            return list(explicit)
+    return list(expanded)
 
 
 _LOT_ID_CHARS = re.compile(r"^[0-9a-zA-Z_-]{6,}$")
