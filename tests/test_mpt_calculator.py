@@ -31,7 +31,7 @@ TODAY = date(2026, 8, 8)
 
 
 def calc(**kwargs):
-    base = dict(category="office", district="Ясенево", area_sqm=10_000.0,
+    base = dict(category="office", district="Ясенево", area_sqm=10_000.0, kzatr=KZATR_DEFAULT,
                 ttk_position="outside")
     return calculate_mpt_benefit(MptInput(**{**base, **kwargs}), today=TODAY)
 
