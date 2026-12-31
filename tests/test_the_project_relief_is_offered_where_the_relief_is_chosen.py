@@ -125,7 +125,7 @@ def test_in_a_real_browser_the_counted_relief_is_one_click_from_the_field(core) 
     import main_registry
 
     case = golden_snapshot.s_nagatino(core, ROOT)
-    inputs = dict(case["inputs"], vri_required=True, vri_region="msk", social_area_source="norm",
+    inputs = dict(case["inputs"], vri_obligation_date="2026-12-31", vri_required=True, vri_region="msk", social_area_source="norm",
                   land_rights_cost_mln=FEE_MLN, parking_district="Нагатино-Садовники",
                   parking_inside_ttk="outside", vri_relief_mode="percent", vri_relief_pct=100)
     inputs.pop("_cadastral_analysis", None)

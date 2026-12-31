@@ -74,7 +74,7 @@ def _drawn(monkeypatch, indices: dict[str, float]) -> dict[str, str]:
             }""")
             page.click("#mpt-calc")
             page.wait_for_function(
-                "() => (document.getElementById('mpt-formula')||{}).textContent", timeout=20000)
+                "() => document.getElementById('mpt-formula').textContent || document.getElementById('mpt-warnings').textContent.includes('не подтверждён')", timeout=20000)
             shown["formula"] = page.evaluate(
                 "() => document.getElementById('mpt-formula').textContent")
             shown["warnings"] = page.evaluate(
@@ -108,7 +108,57 @@ def test_the_august_index_is_caught(monkeypatch):
 
 
 def test_a_missing_quarter_is_caught(monkeypatch):
-    """Подделка: Q4 не принесён — страница показывает базу, проверка обязана упасть."""
     forged = {k: v for k, v in mpt_calculator.KZATR_INDICES_TO_DEC2025.items() if k != "2026-Q4"}
-    with pytest.raises(AssertionError, match=r"'kzatr': '166\.23078'"):
-        _assert_q4(_drawn(monkeypatch, forged))
+    shown = _drawn(monkeypatch, forged)
+    assert not shown["errors"]
+    assert shown["quarter"] == shown["kzatr"] == shown["formula"] == ""
+    assert "не подтверждён" in shown["warnings"]
+
+
+def test_form_kept_open_across_new_year(monkeypatch):
+    from datetime import date
+    from playwright.sync_api import sync_playwright
+    import main_registry
+    import mpt_calculator
+    import browser
+
+    day = date(2026, 12, 31)
+    monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: day)
+    chrome = browser.chromium_or_skip()
+    with browser.serve(main_registry.app, _free_port()) as base, sync_playwright() as pw:
+        with pw.chromium.launch(executable_path=str(chrome)) as engine:
+            page = engine.new_page()
+            def open_form():
+                page.goto(base + "/?section=mpt", wait_until="domcontentloaded")
+                page.wait_for_function("document.getElementById('mpt-kzatr-note')?.textContent")
+                page.select_option("#mpt-category", "office")
+                page.select_option("#mpt-district", "Ясенево")
+                page.select_option("#mpt-ttk", "outside")
+                page.fill("#mpt-area", "10000")
+
+            def calculate(status, expected):
+                with page.expect_response("**/api/mpt/calculate") as response:
+                    page.click("#mpt-calc")
+                assert response.value.status == status
+                page.wait_for_function("document.getElementById('mpt-warnings').textContent!=='Считаю…'")
+                assert "".join(page.inner_text("#mpt-benefit").split()) == expected
+
+            open_form()
+            calculate(200, "1209461890₽")
+            day = date(2027, 1, 1)
+            calculate(400, "—")
+            assert "2027-Q1" in page.inner_text("#mpt-warnings")
+            assert not page.inner_text("#mpt-formula")
+            open_form()
+            assert not page.input_value("#mpt-kzatr")
+            page.check("#mpt-kzatr-manual")
+            page.fill("#mpt-kzatr", "180")
+            calculate(200, "1260000000₽")
+            assert "Ручной сценарий" in page.inner_text("#mpt-warnings")
+            page.check("#mpt-kzatr-fixed")
+            page.fill("#mpt-kzatr", "166.23078")
+            calculate(200, "1163615460₽")
+            day = date(2026, 12, 31)
+            calculate(200, "1163615460₽")
+            open_form()
+            calculate(200, "1209461890₽")
