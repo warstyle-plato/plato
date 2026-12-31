@@ -4469,9 +4469,17 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
             out[-1]['gpr_role'] = 'tail_risk'
             # RNV stays an independent qualified milestone, never the work tail.
             rnv = _executive_schedule(report)
-            add('Прогноз РНВ', _day(rnv['rnv_forecast']) if rnv.get('rnv_forecast') else None,
-                'Подтверждённая цепочка до ввода.' if rnv.get('rnv_forecast')
-                else 'Нужен подтверждённый состав работ до ввода.')
+            context = rnv.get('rnv_context') or {}
+            target = context.get('approved') if context.get('owner_rnv') else None
+            note = 'Подтверждённая цепочка до ввода.'
+            if not rnv.get('rnv_forecast'):
+                note = ('План ввода — '+_day(target)+'. ' if target else '') + 'Для прогноза нужны перечень обязательных работ, сроки испытаний и приёмки до выдачи разрешения.'
+                gaps = [line for line in context.get('reasons') or []
+                        if isinstance(line, str) and line.startswith('Без оценки окончания ')]
+                if gaps:
+                    note += ' ' + gaps[0]
+            add('Прогноз РНВ', _day(rnv['rnv_forecast']) if rnv.get('rnv_forecast') else
+                ('Срок не определён' if target else None), note)
             out[-1]['group'] = 'gpr_readiness'
             out[-1]['gpr_role'] = 'rnv'
     elif _report_uses_owner(report):

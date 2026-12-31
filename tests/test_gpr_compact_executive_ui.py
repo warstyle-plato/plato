@@ -183,3 +183,23 @@ def test_weighted_stalled_risk_visible_on_desktop_mobile_and_real_pdf():
             assert text.count('Демонтаж учебного крана') == 1
         finally:
             browser.close()
+
+
+def test_owner_target_is_never_used_as_the_permit_forecast():
+    value = fixture()
+    source = value['gantt'].setdefault('dependency_timeline', {})
+    gap = 'Без оценки окончания 2 строительных работ: двери и отделка.'
+    source['rnv'] = dict(state='partial', owner_rnv={'date': '2027-09-30'},
+                         approved='2027-09-30', indicative_forecast='2029-05-17', reasons=[gap])
+    tiles = {t['gpr_role']: t for t in report.tiles(value) if t.get('gpr_role')}
+    assert tiles['rnv']['value'] == 'Срок не определён'
+    assert 'План ввода — 30.09.2027' in tiles['rnv']['note']
+    assert gap in tiles['rnv']['note']
+    assert '17.05.2029' not in tiles['rnv']['note']
+    assert '88,0% проекта' in tiles['forecast']['note']
+    assert '97,9% готовности' in tiles['forecast']['note']
+    assert 'Это не процент выполнения' in tiles['forecast']['details']
+    source['rnv'].update(state='complete', forecast='2027-10-12')
+    permit = next(t for t in report.tiles(value) if t.get('gpr_role') == 'rnv')
+    assert permit['value'] == '12.10.2027'
+    assert gap not in permit['note']
