@@ -490,10 +490,17 @@ _RANGE_END = re.compile(
     r"(?P<last>[1-9][0-9]{0,9})(?![\w:/]|[.,]\d|\s*[-–—]\s*:?\d)"
 )
 _PARCEL_COUNT = re.compile(r"\b([1-9][0-9]*)\s+(?:земельн\w+\s+)?участ(?:ок|ка|ков)\b", re.I)
+_NEGATION = (r"не (?:в составе|вход\w*|включ\w*|подлеж(?:ит|ат) (?:продаже|реализации)|"
+             r"прода(?:[её]т|ют)ся)|исключ[её]н[аыо]?")
 _EXCLUSION = re.compile(
-    r"\b(?:кроме|за исключением|за вычетом|не в составе|не подлежит продаже|исключить|исключая|исключ[её]н[аыо]?|не (?:вход\w*|включ\w*|прода[её]тся)|"
-    r"без (?:земельн\w+ )?(?:участ\w*|кн|номера))\b|\bбез\s+(?:№|:?\d)", re.I,
+    rf"\b(?:кроме|за исключением|за вычетом|исключить|исключая|{_NEGATION}|"
+    r"без (?=(?:земельн\w+ )?(?:участ\w*|кн|номера|№|:?\d)))", re.I,
 )
+_NUMBER_LIST = rf"{_CADASTRE_PATTERN.pattern}(?:\s*(?:,|и)\s*{_CADASTRE_PATTERN.pattern})*"
+_EXCLUDED_NUMBERS = re.compile(
+    rf"\s*(?:земельн\w+\s+)?(?:участ\w+\s+)?(?:с (?:кадастровым номером|КН)\s+)?(?:№\s*)?{_NUMBER_LIST}", re.I,
+)
+_NEGATED_NUMBERS = re.compile(rf"{_NUMBER_LIST}\s+(?:{_NEGATION})\b", re.I)
 
 
 def _range_tail(text: str, match: re.Match) -> list[str]:
@@ -530,6 +537,17 @@ def cadastral_numbers(card: dict[str, Any]) -> list[str]:
     fields = [structured or "", _text(card.get("lotName")), _text(card.get("lotDescription"))]
     explicit: dict[str, None] = {}
     expanded: dict[str, None] = {}
+    excluded = set()
+    for text in fields:
+        # Keep fully spelled exclusions out of the explicit fallback, too.
+        for marker in _EXCLUSION.finditer(text):
+            if marker[0].lower().startswith("не ") and re.search(r":\d+\s*$", text[:marker.start()]):
+                continue
+            group = _EXCLUDED_NUMBERS.match(text, marker.end())
+            if group:
+                excluded.update(_CADASTRE_PATTERN.findall(group[0]))
+        for group in _NEGATED_NUMBERS.finditer(text):
+            excluded.update(_CADASTRE_PATTERN.findall(group[0]))
     for index, text in enumerate(fields):
         matches = list(_CADASTRE_PATTERN.finditer(text))
         if index == 0 and text and not matches:
@@ -539,6 +557,8 @@ def cadastral_numbers(card: dict[str, Any]) -> list[str]:
             if len(expanded) <= _MAX_RANGE:
                 expanded.update(dict.fromkeys(_range_tail(text, match)))
     # Исключения и количество могут быть указаны в другом поле карточки.
+    if excluded:
+        return [number for number in explicit if number not in excluded]
     if len(expanded) > _MAX_RANGE or len(expanded) == len(explicit):
         return list(explicit)
     for text in fields:

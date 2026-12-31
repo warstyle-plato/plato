@@ -42,6 +42,8 @@ def test_preserve_explicit_numbers_without_guessing():
 @pytest.mark.parametrize("description", [
     "Без участка :408", "Участок :408 не входит в состав лота", "Без земельного участка :408",
     "За вычетом :408", "Исключить :408", ":408 не в составе лота", ":408 не подлежит продаже",
+    ":408 не подлежит реализации",
+    "Не подлежат продаже :408 и :409", "Не продаются :408 и :409",
     "За исключением участка :408", "12 земельных участков", "1 земельный участок",
 ])
 def test_conflicting_description_blocks_expansion(description):
@@ -101,3 +103,15 @@ def test_refresh_and_open_gis_parcels(tmp_path, monkeypatch, offline_krt_catalog
             assert page.locator("#lotCadastre .cad").all_text_contents() == NUMBERS
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("text", ["За вычетом " + NUMBERS[7], NUMBERS[7] + " не входит в состав лота",
+    NUMBERS[7] + " не в составе лота", "За исключением участка с кадастровым номером " + NUMBERS[7]])
+def test_full_excluded_number_is_not_a_fallback_parcel(text):
+    assert cadastral_numbers({"lotName": TITLE, "lotDescription": text}) == [NUMBERS[0]]
+
+
+def test_multiple_explicit_exclusions():
+    pair = NUMBERS[7] + " и " + NUMBERS[8]
+    for text in ("Исключить " + pair, pair + " не подлежат продаже"):
+        assert cadastral_numbers({"lotName": TITLE, "lotDescription": text}) == [NUMBERS[0]]
