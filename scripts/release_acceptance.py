@@ -12,7 +12,34 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
-def verify(number, source, base):
+SALES_DELTAS = {
+    1364: {
+        "804b03ee2ef0d6f665cb7ed17330b50fe6a914950dcbc9c57ec123c0b1b2f63c",  # after none
+        "e97e6e113d971d241188456581884be822d66e8e333ad4108c1ba517acdff240",  # after (1365,)
+        "3f271b06ebe178bd92f22684e504ce41978999c690d83443527b7aab4cc8c7b8",  # after (1365, 1366)
+        "9fc70a3983322e95ae257e554d231583aea437fcc863afc3f0a4d17c52f74bdd",  # after (1366,)
+    },
+    1365: {
+        "facbf8975bfdd9fe6bffd4a0b58d6ca20d91662b6bda1b1cfd54588021b381f8",  # after (1364,)
+        "a5f9e17d0cf65c7a2d03ff877b928529b2d0ab520ded8d3dc6d75bde2fa82c54",  # after (1364, 1366)
+        "c7f45338f288473c9b7513f153b883802f7afc79bdce322f5806536a63e802eb",  # after none
+        "2a5115bd20ee064c46b1cb42a548629d0f5ade5bc7ca45c244ad20b4f5cd3fae",  # after (1366,)
+    },
+    1366: {
+        "8b8455aaff7eee5e7bf7242a0e78f326fb2b39b44b5eed846b0c6dbab5071ee2",  # after (1364, 1365)
+        "2835c9f34776999c680ff5629540a889e0ea3d3885f467241fb707f7adf97923",  # after (1364,)
+        "efc3d479f6850e5e78d24e44804feb9e91bc58147357d64f45f2809fdab60cf8",  # after (1365,)
+        "c879245f811c5ed37bd41e5cc5a9ae889f7cdbe35f98eeb7ef556eff60991320",  # after none
+    },
+}
+
+
+def check_sales_delta(number, delta):
+    if hashlib.sha256(delta).hexdigest() not in SALES_DELTAS[number]:
+        raise ValueError("unreviewed sales integration")
+
+
+def verify(number, source, base, sales=None):
     if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (source, base)):
         raise ValueError("invalid SHA")
     if git("rev-parse", "HEAD").decode().strip() != base:
@@ -24,7 +51,13 @@ def verify(number, source, base):
     original = git("merge-base", source, base).decode().strip()
     def delta(left, right):
         return git("diff", "--raw", "--no-abbrev", "--no-renames", "-z", left, right)
-    if not delta(base, tree) or delta(original, source) != delta(base, tree):
+    if int(number) in (sales or {}):
+        if sales[int(number)] != source:
+            raise ValueError("unexpected sales SHA")
+        # Every combination of the three overlapping, independently reviewed
+        # patches is pinned, including the complete before/after blob IDs.
+        check_sales_delta(int(number), delta(base, tree))
+    elif not delta(base, tree) or delta(original, source) != delta(base, tree):
         raise ValueError("candidate overlaps a changed base")
     return tree
 
@@ -103,13 +136,44 @@ def groups():
         raise ValueError("coverage or RNV regression")
 
 
+def sales_fixture(number, tree):
+    import types
+    room = types.ModuleType("salesroom")
+    # Only the pinned salesroom blob is loaded. No PR dependencies or tests.
+    exec(git("show", tree + ":market_search/salesroom.py"), room.__dict__)
+    row = "Текущих броней: 2 квартира № 15, 41 кв.м. паркинг № 9, 15 кв.м. дата сделки 01.02.2027"
+    if number == 1364:
+        lots = room.booked_lots(row)
+        if len(lots) != 1 or lots[0]["deal_day"] or room.parking_dates(row)["9"][1] != "2027-02-01":
+            raise ValueError("mixed booking regression")
+    elif number == 1365:
+        data = room.append_message(None, "2027-02-01", "", row)
+        data = room.append_message(data, "2027-02-02", "", "Текущих броней: 2 квартира № 15")
+        if (not room.booking_coverage(data, "2027-02-02")
+                or room.booking_coverage(data, "2027-02-01")
+                or room.booked_lots("Текущих броней: 0") != []
+                or room.booked_lots("Текущих броней: 2 квартира № 15") is not None):
+            raise ValueError("missing report regression")
+    elif number == 1366:
+        for label in ("Север", "Юг", "", "Север / Юг"):
+            text = f"Добрый вечер! Отчёт за 01.02.2027 г. {label} Встречи за день - 1 " + row
+            if room.report_in_scope(text, "Север", "Север") != (label == "Север"):
+                raise ValueError("sales isolation regression")
+    else:
+        raise ValueError("unknown fixture")
+
+
 if __name__ == "__main__":
     import runpy
     policy = runpy.run_path(str(Path(__file__).with_name("auto_release.py")))
     number, source, base = (os.environ[k] for k in ("NUMBER", "SOURCE", "BASE"))
     if not re.fullmatch("[1-9][0-9]*", number):
         raise ValueError("invalid PR")
-    tree = verify(number, source, base)
+    tree = verify(number, source, base, policy["SALES"])
+    if int(number) in policy["SALES"]:
+        sales_fixture(int(number), tree)
+        print("verified sales", number, source, base, tree)
+        sys.exit(0)
     fronts = number == "1358" and source == policy["FRONTS"]
     classify(base, tree, fronts)
     # Load only after verifying the exact reviewed delta or regenerating every

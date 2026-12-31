@@ -664,7 +664,7 @@ def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
     files = [dict(filename=name, status=status) for name, status in queue.BOOTSTRAP_FILES.items()]
     policy = dict(merged=True, merge_commit_sha=BASE, base={"ref": "main"})
     diff = dict(status="ahead", files=files, total_commits=1, merge_base_commit={"sha": OTHER})
-    run = dict(control_run(52796907600), path=".github/workflows/prod-smoke.yml", head_sha=OTHER,
+    run = dict(control_run(52845774214), path=".github/workflows/prod-smoke.yml", head_sha=OTHER,
                workflow_id=369150625, display_title="Проверка прода после выката")
     jobs = [dict(name=n, id=queue.BOOTSTRAP_JOBS[n], conclusion="success",
                  steps=[dict(name=step, conclusion="success")]) for n, step in queue.SMOKE_STEPS.items()]
@@ -851,3 +851,24 @@ def test_reusable_scope_in_a_real_git_tree(tmp_path, monkeypatch):
     git("add", "unexpected.py")
     with pytest.raises(ValueError):
         policy.classify(base, git("write-tree").decode().strip(), False)
+
+
+def test_sales_protocol_binds_reviewed_pr_and_complete_integration(monkeypatch):
+    from scripts import release_acceptance as policy
+    import hashlib
+    assert set(queue.SALES) == set(policy.SALES_DELTAS) == {1364, 1365, 1366}
+    for number, sha in queue.SALES.items():
+        assert queue.enrolled(dict(number=number), sha)
+        assert not queue.enrolled(dict(number=number), OTHER)
+        assert not queue.enrolled(dict(number=1360), sha)
+        assert len(policy.SALES_DELTAS[number]) == 4
+        with pytest.raises(ValueError):
+            policy.check_sales_delta(number, b"")
+    expected = b"reviewed integration"
+    monkeypatch.setitem(policy.SALES_DELTAS, 1364, {hashlib.sha256(expected).hexdigest()})
+    policy.check_sales_delta(1364, expected)
+    for extra in (b"extra path", b"changed base", b"mode"):
+        with pytest.raises(ValueError):
+            policy.check_sales_delta(1364, expected + extra)
+    with pytest.raises(ValueError):
+        policy.check_sales_delta(1365, expected)

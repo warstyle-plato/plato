@@ -106,9 +106,17 @@ def control_record_refusal(run: dict, repo: str, workflow_id: int, actors: set[s
 FRONTS = "e441c87b76b505fe378e4ca0c1897519a349924a"
 
 
+SALES = {
+    1364: "15191972ea1993f8e42d651d0a015823f8934ef1",
+    1365: "a1445fe29b6af97d8bc9b091092feb0e80041094",
+    1366: "c315481f606eb1621b40353bd325424a3c1e6149",
+}
+
+
 def enrolled(pull, source):
     head = pull.get("head") or {}
     return ((pull["number"] == 1358 and source == FRONTS)
+            or (pull["number"] in SALES and source == SALES[pull["number"]])
             or (head.get("ref", "").startswith("codex/gpr-copy-")
                 and (pull.get("user") or {}).get("login") == "warstyle-plato"
                 and (head.get("repo") or {}).get("full_name") == "warstyle-plato/plato"))
@@ -164,11 +172,11 @@ def acceptance(api, number, head, base, actors):
 
 
 # One bootstrap exception, not a general classification of service directories.
-BOOTSTRAP_LIVE = "346ac116e69680a91268620d73124eec036f33d0"
+BOOTSTRAP_LIVE = "8ad4f497f16eafc43a2986b43c97627b9e6df092"
 SMOKE_WORKFLOW_ID = 369150625
-BOOTSTRAP_SMOKE_ID = 52796907600
+BOOTSTRAP_SMOKE_ID = 52845774214
 SMOKE_STEPS = {"Поверхности прода": "Проверка прода", "Визуал прода": "Визуальная проверка"}
-BOOTSTRAP_JOBS = {"Поверхности прода": 163424250760, "Визуал прода": 163430186342}
+BOOTSTRAP_JOBS = {"Поверхности прода": 163590592035, "Визуал прода": 163597689386}
 BOOTSTRAP_FILES = {
     ".github/workflows/prod-smoke.yml": "modified",
     ".github/workflows/release-acceptance.yml": "added",
