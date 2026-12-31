@@ -102,6 +102,147 @@ def control_record_refusal(run: dict, repo: str, workflow_id: int, actors: set[s
     return ""
 
 
+# Membership routes a PR to a read-only verifier. It grants no approval.
+FRONTS = "e441c87b76b505fe378e4ca0c1897519a349924a"
+
+
+SALES = {
+    1364: "15191972ea1993f8e42d651d0a015823f8934ef1",
+    1365: "a1445fe29b6af97d8bc9b091092feb0e80041094",
+    1366: "c315481f606eb1621b40353bd325424a3c1e6149",
+}
+
+
+def enrolled(pull, source):
+    head = pull.get("head") or {}
+    return ((pull["number"] == 1358 and source == FRONTS)
+            or (pull["number"] in SALES and source == SALES[pull["number"]])
+            or (head.get("ref", "").startswith("codex/gpr-copy-")
+                and (pull.get("user") or {}).get("login") == "warstyle-plato"
+                and (head.get("repo") or {}).get("full_name") == "warstyle-plato/plato"))
+
+
+ACCEPT = "release-acceptance.yml"
+
+
+PROTOCOL_STEP = "Verify merged candidate against trusted fixtures"
+
+
+def permitted_attempt(api, run, actors):
+    if run["run_attempt"] == 1:
+        return True
+    # Only an operator may recover a failed setup, once, on the original run.
+    actor = run.get("triggering_actor") or {}
+    login = actor.get("login", "").lower()
+    if (run["run_attempt"] != 2 or actor.get("type") != "User"
+            or login not in actors or login.endswith("[bot]")):
+        return False
+    first = api.items(f"/actions/runs/{run['id']}/attempts/1/jobs", "jobs")
+    if len(first) != 1 or first[0].get("name") != "protocol" or first[0].get("conclusion") != "failure":
+        return False
+    steps = first[0].get("steps") or []
+    return ([step.get("conclusion") for step in steps if step.get("name") == PROTOCOL_STEP] == ["skipped"]
+            and any(step.get("conclusion") == "failure" for step in steps))
+
+
+def acceptance(api, number, head, base, actors):
+    path = f"/actions/workflows/{ACCEPT}"
+    workflow = api.request("GET", path)
+    title = f"accept pr={number} head={head} base={base}"
+    runs = [r for r in api.items(path + "/runs", "workflow_runs", head_sha=base,
+                                 event="workflow_dispatch", branch="main")
+            if r.get("display_title") == title]
+    if not runs:
+        return None
+    if len(runs) != 1:
+        return False
+    run = runs[0]
+    if (run["workflow_id"] != workflow["id"] or run["path"] != ".github/workflows/" + ACCEPT
+            or run["head_branch"] != "main" or run["head_sha"] != base
+            or run["event"] != "workflow_dispatch" or not permitted_attempt(api, run, actors)
+            or any(run[key]["full_name"] != api.repo for key in ("head_repository", "repository"))
+            or run["status"] != "completed" or run["conclusion"] != "success"):
+        return False
+    jobs = api.items(f"/actions/runs/{run['id']}/jobs", "jobs", filter="latest")
+    if (len(jobs) != 1 or jobs[0]["name"] != "protocol" or jobs[0]["conclusion"] != "success"
+            or not any(s["name"] == PROTOCOL_STEP
+                       and s["conclusion"] == "success" for s in jobs[0]["steps"])):
+        return False
+    return run["id"]
+
+
+# One bootstrap exception, not a general classification of service directories.
+BOOTSTRAP_LIVE = "8ad4f497f16eafc43a2986b43c97627b9e6df092"
+SMOKE_WORKFLOW_ID = 369150625
+BOOTSTRAP_SMOKE_ID = 52845774214
+SMOKE_STEPS = {"Поверхности прода": "Проверка прода", "Визуал прода": "Визуальная проверка"}
+BOOTSTRAP_JOBS = {"Поверхности прода": 163590592035, "Визуал прода": 163597689386}
+BOOTSTRAP_FILES = {
+    ".github/workflows/prod-smoke.yml": "modified",
+    ".github/workflows/release-acceptance.yml": "added",
+    "scripts/release_acceptance.py": "added",
+    "scripts/auto_release.py": "modified",
+    "tests/test_auto_release.py": "modified",
+    "docs/work_sessions/AUTO_RELEASE.md": "modified",
+}
+
+
+def bootstrap_only(api, live, base):
+    if live != BOOTSTRAP_LIVE:
+        return False
+    policy = api.request("GET", "/pulls/1360")
+    if (policy.get("merged") is not True or policy.get("merge_commit_sha") != base
+            or policy.get("base", {}).get("ref") != "main"):
+        return False
+    diff = api.request("GET", f"/compare/{live}...{base}")
+    files = diff.get("files") or []
+    return (diff.get("status") == "ahead" and diff.get("total_commits") == 1
+            and diff.get("merge_base_commit", {}).get("sha") == live
+            and len(files) == len(BOOTSTRAP_FILES)
+            and all("previous_filename" not in f for f in files)
+            and {f.get("filename"): f.get("status") for f in files} == BOOTSTRAP_FILES)
+
+
+def live_base(api, base):
+    url = "https://developaid.ru/health"
+    with urllib.request.urlopen(url, timeout=10) as response:
+        live = json.loads(response.read(65536)).get("commit")
+        if response.geturl() != url or not SHA.fullmatch(live or ""):
+            return False
+    if live != base and not bootstrap_only(api, live, base):
+        return False
+    runs = api.items("/actions/workflows/prod-smoke.yml/runs", "workflow_runs",
+                     head_sha=live, branch="main", event="workflow_dispatch")
+    if not runs or any(r["status"] != "completed" for r in runs):
+        return False
+    run = max(runs, key=run_order)
+    if (run.get("workflow_id") != SMOKE_WORKFLOW_ID or run.get("head_sha") != live
+            or run.get("head_branch") != "main" or run.get("event") != "workflow_dispatch"
+            or run.get("conclusion") != "success" or run.get("run_attempt") != 1
+            or run.get("path") != ".github/workflows/prod-smoke.yml"
+            or any((run.get(k) or {}).get("full_name") != api.repo
+                   for k in ("repository", "head_repository"))):
+        return False
+    # Never search backwards for a green run when the latest one is ambiguous.
+    if live != base:
+        # Only the independently audited pre-migration run, never a new manual run.
+        if run["id"] != BOOTSTRAP_SMOKE_ID:
+            return False
+    elif run.get("display_title") != f'prod-smoke target="https://developaid.ru" expected="{live}"':
+        return False
+    jobs = api.items(f"/actions/runs/{run['id']}/jobs", "jobs", filter="latest")
+    for name, step in SMOKE_STEPS.items():
+        matches = [j for j in jobs if j.get("name") == name]
+        if len(matches) != 1 or matches[0].get("conclusion") != "success":
+            return False
+        job = matches[0]
+        if live != base and job.get("id") != BOOTSTRAP_JOBS[name]:
+            return False
+        if [s.get("conclusion") for s in job.get("steps", []) if s.get("name") == step] != ["success"]:
+            return False
+    return True
+
+
 def control_refusal(snapshot: dict, actors: set[str], number: int, head: str) -> str:
     # IDs order HUMAN dispatch decisions. Re-running an old approval cannot
     # make it newer than a subsequently dispatched revocation.
@@ -109,7 +250,9 @@ def control_refusal(snapshot: dict, actors: set[str], number: int, head: str) ->
                 if (match := CONTROL_BINDING.match(run.get("display_title") or ""))
                 and match.groups() == (str(number), head)]
     if not matching:
-        return "no successful human control attestation"
+        if snapshot.get("acceptance_id") and enrolled(snapshot["pull"], head):
+            return ""
+        return "no successful human control attestation or trusted acceptance"
     latest = max(matching, key=lambda run: int(run["id"]))
     reason = control_record_refusal(latest, snapshot["repo"], snapshot["approval_workflow_id"],
                                     actors, number, head)
@@ -120,7 +263,7 @@ def control_refusal(snapshot: dict, actors: set[str], number: int, head: str) ->
     return ""
 
 
-def source_refusal(snapshot: dict, actors: set[str], own_intent: int | None = None) -> str:
+def source_refusal(snapshot: dict, actors: set[str], own_intent: int | None = None, *, preflight=False) -> str:
     """Cheap checks, also repeated immediately before dispatch."""
     pull, main = snapshot["pull"], snapshot["main"]
     head = pull.get("head") or {}
@@ -136,9 +279,16 @@ def source_refusal(snapshot: dict, actors: set[str], own_intent: int | None = No
         return "invalid PR head"
     if snapshot.get("source_head") and head["sha"] != snapshot.get("expected_actual_head"):
         return "actual PR head changed during the consumer gate"
-    reason = control_refusal(snapshot, actors, pull["number"], source)
-    if reason:
-        return reason
+    if any(re.search(r"(?i)(?<![a-z])hold(?![a-z])|блокир|стоп|release.stop", value)
+           for value in [pull.get("title", ""), *(label["name"] for label in pull.get("labels", []))]):
+        return "release HOLD"
+    if any(re.search(r"(?i)(?<![a-z])hold(?![a-z])", text or "")
+           for text in [pull.get("body"), *snapshot.get("control_notes", [])]):
+        return "release HOLD in description or control note"
+    if not (preflight and snapshot.get("needs_protocol")):
+        reason = control_refusal(snapshot, actors, pull["number"], source)
+        if reason:
+            return reason
     statuses = latest_statuses(snapshot["statuses"])
     intent = statuses.get(DISPATCHED)
     if intent and intent["id"] != own_intent:
@@ -188,6 +338,10 @@ def refusal(snapshot: dict, actors: set[str], required_jobs: set[str],
     reason = source_refusal(snapshot, actors, own_intent)
     if reason:
         return reason
+    return checks_refusal(snapshot, required_jobs)
+
+
+def checks_refusal(snapshot, required_jobs):
     pull = snapshot["pull"]
     head = snapshot.get("source_head") or pull["head"]["sha"]
     states = {"clean"}
@@ -282,9 +436,25 @@ def inspect(api: GitHub, number: int, actors: set[str], own_intent: int | None =
                                        event="workflow_dispatch", branch="main")}
     if source_head:
         snapshot.update(source_head=source_head, expected_actual_head=actual_head)
-    if source_refusal(snapshot, actors, own_intent):
+    if (enrolled(pull, head) and not pull.get("draft") and pull.get("state") == "open"
+            and not any((r.get("display_title") or "").startswith(
+                f"release-control pr={number} head={head} ") for r in snapshot["approvals"])):
+        snapshot["acceptance_id"] = acceptance(api, number, head, snapshot["main"], actors)
+        if snapshot["acceptance_id"] is not False and live_base(api, snapshot["main"]):
+            snapshot["needs_protocol"] = snapshot["acceptance_id"] is None
+        else:
+            snapshot["acceptance_id"] = False
+    if source_refusal(snapshot, actors, own_intent, preflight=True):
         return snapshot
-    snapshot.update({"reviews": api.items(f"/pulls/{number}/reviews"),
+    if "reviews" not in snapshot:
+        snapshot["reviews"] = api.items(f"/pulls/{number}/reviews")
+    # Re-read both surfaces on every gate, including after the version bump.
+    notes = api.items(f"/issues/{number}/comments") + snapshot["reviews"]
+    snapshot["control_notes"] = [
+        note.get("body") for note in notes
+        if (note.get("user") or {}).get("login", "").lower() in actors
+        or note.get("author_association") in {"OWNER", "MEMBER", "COLLABORATOR"}]
+    snapshot.update({
                      "checks": api.items(f"/commits/{head}/check-runs", "check_runs", filter="latest"),
                      "active_release": active_release(api, exclude_run_id), "runs": {}, "jobs": {}})
     snapshot["all_runs"] = [r for r in api.items("/actions/runs", "workflow_runs", head_sha=head,
@@ -361,6 +531,10 @@ def dispatch(api: GitHub, candidate: dict, actors: set[str], required_jobs: set[
     reason = refusal(fresh, actors, required_jobs)
     if reason:
         return reason
+    if fresh.get("acceptance_id") != candidate.get("acceptance_id"):
+        return "acceptance changed"
+    if fresh.get("acceptance_id"):
+        print(f"Accepted pr={number} head={head} base={base} run={fresh['acceptance_id']}")
     intent = api.request("POST", f"/statuses/{head}", {
         "context": DISPATCHED, "state": "success", "target_url": run_url,
         "description": f"One-shot intent: pr={number} head={head} base={base}"})
@@ -369,6 +543,8 @@ def dispatch(api: GitHub, candidate: dict, actors: set[str], required_jobs: set[
     final = inspect(api, number, actors, int(intent["id"]))
     if final["pull"]["head"]["sha"] != head or final["main"] != base:
         return "PR head or main changed after intent; control must investigate"
+    if final.get("acceptance_id") != fresh.get("acceptance_id"):
+        return "acceptance changed after intent"
     reason = refusal(final, actors, required_jobs, int(intent["id"]))
     if reason:
         return reason
@@ -377,6 +553,20 @@ def dispatch(api: GitHub, candidate: dict, actors: set[str], required_jobs: set[
                                     "expected_head": head, "expected_base": base}})
     print(f"PR #{number}: release-merge dispatched for {head}; intent {intent['id']}")
     return ""
+
+
+def request_protocol(api, snapshot) -> bool:
+    number, base = snapshot["pull"]["number"], snapshot["main"]
+    head = snapshot["pull"]["head"]["sha"]
+    context = "control/accept-" + str(number) + "-" + base
+    if (not enrolled(snapshot["pull"], head) or not snapshot.get("needs_protocol")
+            or context in latest_statuses(snapshot["statuses"])):
+        return False
+    api.request("POST", f"/statuses/{head}", {
+        "context": context, "state": "success", "description": "Acceptance request reserved only"})
+    api.request("POST", f"/actions/workflows/{ACCEPT}/dispatches", {
+        "ref": "main", "inputs": {"pr": str(number), "head": head, "base": base}})
+    return True
 
 
 def main() -> int:
@@ -401,6 +591,12 @@ def main() -> int:
         return 0
     for pull in sorted(api.items("/pulls", state="open", base="main"), key=lambda p: p["number"]):
         snapshot = inspect(api, pull["number"], actors)
+        if checked_out != snapshot["main"]:
+            return 0
+        if snapshot.get("needs_protocol") and not source_refusal(snapshot, actors, preflight=True):
+            reason = checks_refusal(snapshot, required_jobs)
+            if not reason and request_protocol(api, snapshot):
+                return 0
         reason = refusal(snapshot, actors, required_jobs)
         if reason:
             print(f"PR #{pull['number']}: {reason}")

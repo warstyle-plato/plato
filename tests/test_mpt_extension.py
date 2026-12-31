@@ -11,8 +11,11 @@ from mpt_extension import (
 )
 
 
-@pytest.fixture(scope="module")
-def client():
+@pytest.fixture
+def client(monkeypatch):
+    from datetime import date
+    import mpt_calculator
+    monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: date(2026, 12, 31))
     return TestClient(main_registry.app, raise_server_exceptions=False)
 
 

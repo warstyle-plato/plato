@@ -49,7 +49,7 @@ def test_reconstruction_to_a_smaller_area_gives_no_benefit() -> None:
 def test_reconstruction_counts_only_the_increment() -> None:
     got = _office(190_000, 177_000, "reconstruction")
     assert got.eligible_area_sqm == 13_000
-    assert got.benefit_rub == pytest.approx(1000 * 13_000 * mpt.KZATR_DEFAULT * 0.7)
+    assert got.benefit_rub == pytest.approx(1000 * 13_000 * 172.78027 * 0.7)
 
 
 def test_without_existing_area_reconstruction_keeps_the_old_meaning() -> None:
@@ -68,13 +68,14 @@ def test_new_construction_does_not_net_demolished_area_but_says_so() -> None:
     """
     got = _office(167_000, 177_000, "new")
     assert got.eligible_area_sqm == 167_000
-    assert got.benefit_rub == pytest.approx(1000 * 167_000 * mpt.KZATR_DEFAULT * 0.7)
+    assert got.benefit_rub == pytest.approx(1000 * 167_000 * 172.78027 * 0.7)
     note = " ".join(got.warnings)
     assert "ст. 1, п. 13" in note
     assert "-10 000" in note and "льготы не будет" in note
 
 
-def test_platon_answers_the_owners_question_through_his_own_tool() -> None:
+def test_platon_answers_the_owners_question_through_his_own_tool(monkeypatch) -> None:
+    monkeypatch.setattr(mpt, "moscow_today", lambda: TODAY)
     answer = core._execute_agent_tool("calculate_mpt_benefit", {
         "category": "office", "district": "Нагатино-Садовники",
         "ttk_position": "outside", "mode": "new", "area_sqm": 167_000,
@@ -121,7 +122,8 @@ def test_the_decree_excerpt_answers_the_owners_words(question: str, heading: str
     assert any("moscow_mpt_1874pp" in t and heading in t for t in titles[:2]), titles
 
 
-def test_the_page_sends_the_existing_area_to_the_calculator() -> None:
+def test_the_page_sends_the_existing_area_to_the_calculator(monkeypatch) -> None:
+    monkeypatch.setattr(mpt, "moscow_today", lambda: TODAY)
     import main_registry
     client = TestClient(main_registry.app, raise_server_exceptions=False)
     response = client.post("/api/mpt/calculate", json={
@@ -137,8 +139,9 @@ def test_the_page_sends_the_existing_area_to_the_calculator() -> None:
     assert "existing_area_sqm:" in _MPT_FRAGMENT
 
 
-def test_the_page_and_the_api_take_kterm_again() -> None:
+def test_the_page_and_the_api_take_kterm_again(monkeypatch) -> None:
     """Ксрок есть в п. 1.14.1 (ред. 24.04.2026); прежде API отказывал полю."""
+    monkeypatch.setattr(mpt, "moscow_today", lambda: TODAY)
     import main_registry
     client = TestClient(main_registry.app, raise_server_exceptions=False)
     base = {"category": "office", "district": "Нагатино-Садовники",
