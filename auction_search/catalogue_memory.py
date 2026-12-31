@@ -28,7 +28,7 @@ def _key(row):
 
 
 def stale(row):
-    if row.get("offer_period"):
+    if any(row.get(k) for k in ("offer_period", "current_period", "next_period", "price_schedule")):
         row = {**row, "offer_period": None, "current_period": None, "next_period": None,
                "price_schedule": [], "current_price_rub": None, "deposit_rub": None,
                "price_basis": "start_price_rub",
