@@ -413,3 +413,69 @@ function renderSheet(){};function selectLot(l){selected=l};function lotModalNote
 })().catch(e=>{console.error(e);process.exit(1)});'''
     r=subprocess.run(['node','-'],input=funcs+'\n'+tail,text=True,capture_output=True)
     assert r.returncode==0,r.stderr
+
+
+def test_watchdog_supplies_unverified_lot_to_refresh(tmp_path, monkeypatch, offline_krt_catalogue):
+    from urllib.parse import urlsplit
+    from fastapi.testclient import TestClient
+    from playwright.sync_api import sync_playwright, expect
+    from browser import chromium_or_skip
+    from test_the_collection_is_not_cut_by_the_gateway import _app, TEAM_KEY
+    from auction_search.service import AuctionSearchService
+
+    monkeypatch.setenv("MARKET_CABINET_KEY", TEAM_KEY)
+    monkeypatch.setenv("AUCTION_KRT_NOTICES", "0")
+    app = _app(tmp_path, monkeypatch, links={})
+    client = TestClient(app, headers={"X-Market-Key": TEAM_KEY})
+    budgets = []
+
+    def collect(self, *, budget_seconds, **kw):
+        budgets.append(budget_seconds)
+        return [AuctionLot(source=AuctionSource(SourceKind.ROSELTORG,
+                f"https://www.roseltorg.ru/procedure/COM{i}/1", f"COM{i}/1", "now"),
+                lot_kind=LotKind.LAND_LEASE, title=f"Аренда участка {i}", address="Москва",
+                application_deadline="2099-01-01", land_area_sqm=10000, start_price_rub=100)
+                for i in ([1, 2] if len(budgets) == 1 else [1])]
+
+    monkeypatch.setattr(AuctionSearchService, "discover_moscow", collect)
+    app.state.krt_tender_links_collect()
+    answers = []
+
+    def serve(route):
+        path = urlsplit(route.request.url)
+        if path.path in ("/auctions", "/auctions/discover"):
+            response = client.get(path.path, params=path.query)
+            if path.path.endswith("/discover"):
+                answers.append(response.json())
+            route.fulfill(status=response.status_code, content_type=response.headers["content-type"],
+                          body=response.content)
+        else:
+            route.fulfill(json={})
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(chromium_or_skip()))
+        try:
+            page = browser.new_page()
+            page.route("**/*", serve)
+            page.goto("http://auction.test/auctions")
+            page.locator("#refresh").click()
+            expect(page.locator("#refresh")).to_be_enabled()
+            assert budgets == [300, 40]
+            result = answers[-1]
+            assert (result["count"], result["stale_count"]) == (1, 1)
+            assert result["lots"][1]["verification_state"] == "stale"
+            assert result["lots"][1]["main_selection"] is False
+            expect(page.locator("#sCount")).to_have_text("1")
+        finally:
+            browser.close()
+
+
+def test_overlapping_watchdog_supplements_only_missing_unconfirmed_rows(tmp_path):
+    from auction_search.catalogue_memory import merge
+
+    a, b, c = [{"url": "https://example.test/" + n} for n in "abc"]
+    merge(tmp_path, "all", False, [a], {c["url"]: {"confirmed_exclusion": True}}, at=950, now=950)
+    merge(tmp_path, "all", False, [dict(a, title="old"), b, c], {}, at=800, now=990, background=True)
+    rows = merge(tmp_path, "all", False, [], {}, at=1000, now=1000)
+    assert [(r["url"], r["last_verified_at"]) for r in rows] == [(a["url"], 950), (b["url"], 800)]
+    assert all(r["verification_state"] == "stale" and "title" not in r for r in rows)

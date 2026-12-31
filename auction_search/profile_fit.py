@@ -158,7 +158,7 @@ def profile_fit(lot: dict[str, Any]) -> dict[str, Any]:
     land = _number(lot.get("land_area_sqm"))
     building = _number(lot.get("building_area_sqm"))
     price, price_note = comparable_price(lot)
-    per_sqm = price / building if price and building else None
+    per_sqm = price / building if price and building and not lot.get("package_note") else None
 
     # Удельная цена в соответствие НЕ входит. Она измерена и показывается, но
     # низкая цена метра — это выгодно, а не «мимо профиля»: штрафовать за неё

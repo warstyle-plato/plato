@@ -60,6 +60,7 @@ from datetime import date, datetime
 from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo
 
+from . import vertrades
 from auction_search.adapters.base import AuctionPlatformAdapter
 from auction_search.adapters.torgi_gov import trust_context
 from auction_search.classifier import classify_lot, origin_from_evidence
@@ -541,7 +542,8 @@ def to_lots(entry: dict[str, Any], fetched_at: str, *, finished: bool = False,
                                        fetched_at, access_status="public")]
             + ([AuctionDocument("Торги в ЕФРСБ", bidding_url(guid), "registry",
                                 fetched_at, access_status="public")] if guid else []),
-            raw={"efrsb_bidding_guid": guid, "efrsb_message_guid": message_guid,
+            raw={"efrsb_single_numbered_lot": len(lots_raw) == 1 and str(raw_lot.get("number")) == "1",
+                 "efrsb_message_number": message.get("number"), "efrsb_bidding_guid": guid, "efrsb_message_guid": message_guid,
                  "efrsb_trade_number": row.get("number"),
                  "efrsb_trade_place": place.get("name"), "efrsb_trade_place_host": place_host,
                  "efrsb_lot_number": number, "classifiers": raw_lot.get("classifiers") or [],
@@ -574,7 +576,7 @@ def lots_from_message(message: dict[str, Any], guid: str, fetched_at: str) -> li
                     str(content.get("tradeType") or ""), str(content.get("tradeType") or "")),
                 "bankrupt": {"name": (message.get("bankrupt") or {}).get("name")},
                 "tradePlace": {"name": content.get("tradeSite")}},
-        "card": {"message": {"guid": guid},
+        "card": {"message": {"guid": guid, "number": message.get("number")},
                  "applicationPeriod": {
                      "startDate": (application.get("dateTimeBegin") or {}).get("dateTime"),
                      "endDate": (application.get("dateTimeEnd") or {}).get("dateTime")}},
@@ -673,6 +675,7 @@ class EfrsbAdapter(AuctionPlatformAdapter):
                 "last_verified_at": observed if completed else None,
                 "last_observed_at": observed,
             }
+            vertrades.enrich(lot, deadline=deadline, now=self.now)
         self._report(run, state, lots, totals)
         # Terminal proof is per lot number, not shared message URL. Only a
         # completed current snapshot may produce authoritative negatives.
@@ -734,11 +737,11 @@ class EfrsbAdapter(AuctionPlatformAdapter):
         if not requested:
             if len(raw_rows) != 1 or len(lots) != 1:
                 raise ValueError("Сообщение ЕФРСБ содержит несколько лотов; укажите точный номер лота")
-            return lots[0]
+            return vertrades.enrich(lots[0], now=self.now)
         exact = [lot for lot in lots if lot.source.external_lot_id == requested]
         exact_number = requested.rpartition("#")[2]
         if len(exact) == 1 and sum(str(item.get("order") or "1") == exact_number for item in raw_rows) == 1:
-            return exact[0]
+            return vertrades.enrich(exact[0], now=self.now)
         if exact:
             raise ValueError("Номер лота в сообщении неоднозначен")
         prefix, sep, number = requested.rpartition("#")
@@ -762,7 +765,7 @@ class EfrsbAdapter(AuctionPlatformAdapter):
         if classify_lot(_plain(bindings[0].get("tradeObject")), "банкротство") != lot.lot_kind:
             raise ValueError("В сообщении изменилась юридическая конструкция лота; обновите каталог")
         lot.source = replace(lot.source, external_lot_id=requested)
-        return lot
+        return vertrades.enrich(lot, now=self.now)
 
 
 def same_trade(efrsb_lot: AuctionLot, other: AuctionLot) -> bool:
