@@ -1087,6 +1087,7 @@ def sales(sales_project: str, kind: str, end: Any,
                                            bounds["start"].isoformat(),
                                            bounds["end"].isoformat()),
         # Брони из того же отчёта против договоров контрактации.
+        "booking_warning": salesroom.booking_coverage(part("salesroom"), bounds["end"].isoformat()),
         "bookings": salesroom.booking_outcomes(part("salesroom"), rows, uploaded or None,
                                                bounds["start"].isoformat(),
                                                bounds["end"].isoformat()),
@@ -2659,7 +2660,7 @@ def _booked_words(item: dict[str, Any]) -> str:
     return f"кв. {item['apartment']}{area}"
 
 
-def _bookings_line(block: dict[str, Any] | None, kind: str) -> str:
+def _bookings_line(block: dict[str, Any] | None, kind: str, *, stale: bool = False) -> str:
     """«Брони за неделю: из списка ушли 3 — 2 стали договорами, 1 снята без
     сделки (кв. 20, 90,2 м², держалась 12 дней)…» (владелец, 24.10.2026: «надо
     следить, сколько броней не вышло в сделку в итоге»)."""
@@ -2685,6 +2686,8 @@ def _bookings_line(block: dict[str, Any] | None, kind: str) -> str:
             parts.append(f"{len(registering)} передано на регистрацию по отчёту отдела продаж")
         text = (f"Брони за {PERIODS[kind]}: из списка ушли {len(period)} — "
                 + ", ".join(parts) + ".")
+    elif stale:
+        text = "В доступных списках за период уход броней не зафиксирован."
     else:
         text = f"Брони за {PERIODS[kind]}: из списка не ушла ни одна."
     total = block.get("total") or {}
@@ -2697,7 +2700,8 @@ def _bookings_line(block: dict[str, Any] | None, kind: str) -> str:
     held = block.get("held") or []
     if held:
         oldest = held[0]
-        text += (f" Сейчас в списке {len(held)} "
+        when = f"На {_day(block['latest'])}" if stale else "Сейчас"
+        text += (f" {when} в списке {len(held)} "
                  f"{_plural(len(held), 'бронь', 'брони', 'броней')}, самая давняя — "
                  f"{_booked_words(oldest)}, с {_day(oldest['first'])} "
                  f"({oldest['days']} {_plural(oldest['days'], 'день', 'дня', 'дней')}).")
@@ -3690,8 +3694,10 @@ def render_text(report: dict[str, Any]) -> str:
             lines.append(esc(_funnel_line(block, report["kind"])))
         if _managers_line(block):
             lines.append(esc(_managers_line(block)))
+        if block.get("booking_warning"):
+            lines.append(esc(block["booking_warning"]))
         if block.get("bookings"):
-            lines.append(esc(_bookings_line(block["bookings"], report["kind"])))
+            lines.append(esc(_bookings_line(block["bookings"], report["kind"], stale=bool(block.get("booking_warning")))))
         lines.append(esc(_signed_note(quarter, block.get("registered"))))
         if block.get("stale"):
             lines.append(f"Внимание: договоры загружены {_day(block['uploaded'])}, "
@@ -5395,8 +5401,10 @@ def render_html(report: dict[str, Any]) -> str:
             out.append(_funnel_figure(block, report["kind"]))
         if _managers_line(block):
             out.append(f"<p class='note'>{esc(_managers_line(block))}</p>")
+        if block.get("booking_warning"):
+            out.append(f"<p class='note warn'>{esc(block['booking_warning'])}</p>")
         if block.get("bookings"):
-            out.append(f"<p>{esc(_bookings_line(block['bookings'], report['kind']))}</p>")
+            out.append(f"<p>{esc(_bookings_line(block['bookings'], report['kind'], stale=bool(block.get('booking_warning'))))}</p>")
         out.append(f"<p class='note'>{esc(_signed_note(quarter, block.get('registered')))}</p>")
         if block.get("stale"):
             out.append(f"<p class='note warn'>Договоры загружены {_day(block['uploaded'])}, "

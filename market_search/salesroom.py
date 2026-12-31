@@ -1028,7 +1028,59 @@ def _listed_lots(text: str, heading, ending) -> list[dict[str, Any]] | None:
 
 def booked_lots(text: str) -> list[dict[str, Any]] | None:
     """Confirmed booking list; an absent section is unknown, not an empty list."""
-    return _listed_lots(text, _BOOKINGS_HEAD, _BOOKINGS_STOP)
+    heads = list(_BOOKINGS_HEAD.finditer(text or ""))
+    if len(heads) != 1:
+        return None
+    section = _BOOKINGS_STOP.split(text[heads[0].end():], 1)[0]
+    count = re.match(r"\s*[:–—-]?\s*(\d+)\b", section)
+    apartments = _BOOKED.findall(section)
+    parking = re.findall(r"\bпаркинг\s*№\s*(\d{1,4})(?=[\s,.;]|$)", section, re.I)
+    # A heading alone, a truncated list or an unknown format cannot close bookings.
+    if not count or int(count[1]) != len(apartments) + len(parking):
+        return None
+    if not int(count[1]) and section[count.end():].strip(" .,:;-–—").lower() not in ("", "шт"):
+        return None
+    lots = _listed_lots(text, _BOOKINGS_HEAD, _BOOKINGS_STOP)
+    if len({int(n) for n in parking}) != len(parking):
+        return None
+    if lots and len({_lot_key(lot) for lot in lots}) != len(lots):
+        return None
+    return lots
+
+
+def _booking_messages(read):
+    """A later explicit correction supersedes even an earlier zero on this day."""
+    by_day = {}
+    for msg in (read or {}).get("messages") or []:
+        day = str(msg.get("day") or "")
+        text = msg.get("text") or ""
+        if _BOOKINGS_HEAD.search(text) or (day not in by_day and is_sales_report(text)):
+            by_day[day] = msg
+    return by_day.values()
+
+
+def booking_coverage(read: dict | None, end: str) -> str:
+    """Describe evidence in this project's saved history, never infer network failure."""
+    latest = ""
+    status = "За выбранную дату в истории нет подтверждённого отчёта продаж"
+    for msg in _booking_messages(read):
+        day, text = str(msg.get("day") or ""), msg.get("text") or ""
+        if not day or day > end:
+            continue
+        try:
+            datetime.date.fromisoformat(day)
+        except ValueError:
+            continue
+        if booked_lots(text) is not None:
+            latest = max(latest, day)
+        elif day == end and (is_sales_report(text) or _BOOKINGS_HEAD.search(text)):
+            status = "В сохранённом сообщении нет полного распознанного списка броней"
+    if latest == end:
+        return ""
+    stamp = datetime.date.fromisoformat(end).strftime("%d.%m.%Y")
+    previous = ("Последний список от " + datetime.date.fromisoformat(latest).strftime("%d.%m.%Y")
+                if latest else "Предыдущего подтверждённого списка нет")
+    return f"{stamp}. {status}. {previous}. Число броней на дату неизвестно."
 
 
 def registering_lots(text: str) -> list[dict[str, Any]] | None:
@@ -1084,7 +1136,7 @@ def booking_outcomes(read: dict[str, Any] | None, contracts: list[dict[str, Any]
     """
     lists: dict[str, list[dict[str, Any]]] = {}
     registrations: dict[str, list[dict[str, Any]]] = {}
-    for message in (read or {}).get("messages") or []:
+    for message in _booking_messages(read):
         day = str(message.get("day") or "")
         lots = booked_lots(message.get("text") or "")
         if day and lots is not None:
