@@ -42,6 +42,8 @@ def test_published_intervals(monkeypatch, stamp, number, price):
     old = catalogue_memory.stale(row)
     assert not any(old[k] for k in ("current_price_rub", "next_period", "deposit_rub", "current_period"))
     assert old["price_basis"] == "start_price_rub"
+    partial = dict(row, offer_period=None)
+    assert catalogue_memory.stale(partial) == old
 
 
 @pytest.mark.parametrize("old,new", [
