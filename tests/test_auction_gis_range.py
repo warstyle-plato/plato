@@ -41,6 +41,7 @@ def test_preserve_explicit_numbers_without_guessing():
 
 @pytest.mark.parametrize("description", [
     "Без участка :408", "Участок :408 не входит в состав лота", "Без земельного участка :408",
+    "За вычетом :408", "Исключить :408", ":408 не в составе лота", ":408 не подлежит продаже",
     "За исключением участка :408", "12 земельных участков", "1 земельный участок",
 ])
 def test_conflicting_description_blocks_expansion(description):
