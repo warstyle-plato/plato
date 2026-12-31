@@ -516,9 +516,15 @@ def _merge(bundle, previous, manifest, now):
         kind = ('baseline' if not comparable else 'discovered' if path not in old else
                 'modified' if old[path]['sha256'] != item['sha256'] else '')
         if kind in ('discovered', 'modified'):
-            state['intake'][path] = {'sha256': item['sha256'], 'result': ''}
+            state['intake'][path] = {'sha256': item['sha256'], 'result': '', 'inventory_grant': None}
         elif path in prior:
-            state['intake'][path] = prior[path]
+            queued = prior[path]
+            # Old workers did not distinguish inventory from new files. Rebuild
+            # unfinished entries only from eligible pending observations below.
+            unfinished = (not queued['result'] or queued.get('waiting_for_source')
+                          or queued.get('waiting_for_admission'))
+            if not unfinished or 'inventory_grant' in queued:
+                state['intake'][path] = queued
         if kind:
             events.append((kind, item))
     if comparable:
@@ -556,7 +562,7 @@ def _merge(bundle, previous, manifest, now):
                         and event.get('classification_path') == item.get('classification_path')
                         and event['path'].lower().endswith('.xlsx')
                         and disk.location_purpose(disk.location(item.get('classification_path') or event['path']) or {}) == 'ks6_book'):
-                    queued.update(result='', date_preflight=True)
+                    queued.update(result='', date_preflight=True, inventory_grant=None)
             if (legacy or initial) and event['path'] not in state['intake']:
                 item = current[event['path']]
                 loc = disk.location(item.get('classification_path', event['path']))
@@ -568,7 +574,11 @@ def _merge(bundle, previous, manifest, now):
                               or purpose == 'ks6_book' and suffix.endswith('.xlsx'))
                 if (admissible and event.get('classification_path') == item.get('classification_path')
                         and event.get('source') == config['source']):
-                    queued = {'sha256': item['sha256'], 'result': ''}
+                    prior_item = prior.get(event['path'], {})
+                    queued = {'sha256': item['sha256'], 'result': '', 'inventory_grant': None}
+                    if prior_item.get('sha256') == item['sha256']:
+                        # Preserve bindings and backoff across the migration.
+                        queued.update(prior_item)
                     if initial:
                         queued['inventory_grant'] = 'include_acts' if purpose == 'ks2_pdf' else 'include_existing'
                     state['intake'][event['path']] = queued
@@ -699,6 +709,9 @@ def _receive(project, storage, revision, manifest, epoch, ready, stop, clock, cl
     with guard() as (_, bundle):
         pending = {}
         for path, item in bundle['state']['intake'].items():
+            grant = item.get('inventory_grant')
+            if 'inventory_grant' not in item or (grant is not None and bundle['config'].get(grant) is not True):
+                continue
             wait = item.get('waiting_for_admission') or {}
             if wait and wait.get('not_before', 0) <= instant:
                 pending[path] = wait.get('binding')

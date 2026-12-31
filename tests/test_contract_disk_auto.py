@@ -919,3 +919,28 @@ def test_ocr_failure_leaves_owner_due_and_other_contract_can_finish(monkeypatch,
         assert len(files._all_records(files._folders(project, row['id']))) == 1
         assert not files._all_records(files._folders(project, other['id']))
     assert client.downloads.count(scan) == 2
+
+
+@pytest.mark.parametrize('keep_grant,keep_event,expected', [(False, True, 0), (True, True, 1), (True, False, 0)])
+def test_unfinished_legacy_inventory_requires_provenance(monkeypatch, tmp_path, keep_grant, keep_event, expected):
+    project = 'Fixture'
+    monkeypatch.setattr(monitor, '_SNAPSHOT_DIR', tmp_path/'monitor')
+    monitor._project_dir(project)
+    row = dict(ROW, contract='88-ТСТ', contract_date='2026-02-01', customer=CUSTOMER, contractor=CONTRACTOR)
+    epoch = lambda binding: weekly.authorization_epoch('fixture', binding)
+    start = 1800000000
+    path = '/Юрист/Подрядчик Учебный/88-ТСТ/ДС.pdf'
+    client = Client({path: stamped(native_legal_pdf('agreement'))})
+    worker = dict(epoch=epoch, client_factory=lambda: client)
+    cfg = weekly.configure(project, URL, True, '', epoch=epoch, now=start, include_existing=True)
+    assert weekly.run_due(now=start, **worker) == {'checked': 1}
+    with weekly._locked(project) as folder:
+        bundle = weekly._read(folder, project)
+        bundle['state']['intake'][path].pop('inventory_grant')
+        if not keep_event:
+            bundle['state']['pending'].clear()
+        weekly._write(folder/'connection.json', bundle)
+    weekly.configure(project, URL, True, cfg['config_revision'], epoch=epoch, now=start+1, include_existing=keep_grant)
+    assert weekly.run_due(now=start+weekly.INTERVAL, **worker, intake=(lambda *args: [row], None)) == {'checked': 1}
+    assert len(client.downloads) == expected
+    assert len(files._all_records(files._folders(project, row['id']))) == expected
