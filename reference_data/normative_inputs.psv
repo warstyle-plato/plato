@@ -37,7 +37,7 @@ msk.attached|Москва, встроенные|норма|moscow-945-pp|при�
 msk.social|Москва, ДОО/СОШ|норма|moscow-3135-pp|прил. 2, п. 2.5|коэфф.|engine/norms.py:glavapu_social_compensation_mln|uupss_doo_place uupss_school_place|2026-12-04|2026-12-20
 msk.uupss|Москва, строительство|калькулятор|-|МКЭ-ОД/26-84 прил. 1 табл. 1 пп. 2, 4, 6|тыс. ₽/место|engine/norms.py:GLAVAPU_SOCIAL_COMPENSATION_RATES|uupss_doo_place uupss_school_place uupss_policlinic_place|2026-10-02|2026-12-20
 msk.social_land|Москва, отсутствует УПКС|допущение|-|-|₽/м²|engine/vri_tep.py:GLAVAPU_SOCIAL_FALLBACK_UPKS|-|-|-
-msk.kzatr|Москва, МПТ|норма|moscow-dipp-kzatr|база и квартальный индекс ДЭПР|тыс. ₽/м²|mpt_calculator.py:kzatr_for_quarter vri_benefits.py:_published_kzatr|kzatr|2026-01-01|-
+msk.kzatr|Москва, МПТ|норма|moscow-dipp-kzatr|база и квартальный индекс ДЭПР|тыс. ₽/м²|mpt_calculator.py:kzatr_for_quarter vri_benefits.py:_override vri_benefits.py:compute|kzatr|2026-01-01|-
 rf.vat|РФ, ставка проекта|ввод|rf-nk-rf-part2|164|%|engine/inputs.py:vat_pct engine/payments.py:vat_pct|-|-|-
 rf.profit|РФ, ставка проекта|ввод|rf-nk-rf-part2|284|%|engine/inputs.py:profit_tax_pct engine/financing.py:profit_tax_pct|-|-|-
 mo.app10|МО, 1 место на диапазон единиц. Проверять функцию, абз. 27 п. 5.12 и исключение ТК/ТРК. Выбор края модельный.|условно|mo-713-30|изм. № 1480/45 от 29.12.2021 п. 4, прил. 10|seats, total_area_sqm|parking_norms.py:mo_required|-|2022-01-30|2026-12-20

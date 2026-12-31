@@ -877,21 +877,21 @@
       ]
     },
     "developaid_monitor_page.py": {
-      "sha256": "aa2136f50e58e8f717694869fa6f86bc47ef3d197ca2f95a44542121caddbd4b",
+      "sha256": "08076d3e19d56118fa58932e76a13c62c6a79196f0f6ee81c6c839bb92dc14a3",
       "owner": {
         "target": "MONITOR_PAGE",
         "kind": "Assign",
         "lines": [
           21,
-          3315
+          3321
         ],
         "value_kind": "Call"
       },
       "literal_lines": [
         21,
-        3315
+        3321
       ],
-      "literal_sha256": "519734c89062246e9203e9376445ff9a127c50c139ad68f02026b98f7146b9dd",
+      "literal_sha256": "a2605f9f9dfc5c4986c2788db94d61f8a60831e33ff86747177331f1681c2acc",
       "style_lines": [
         27,
         169
@@ -1279,7 +1279,7 @@
       }
     },
     "developaid_management_report.py": {
-      "sha256": "3d9b6253aaed14381323e4dc27c9a0a4c9fd701a2990adb18e0fcb5562db63b9",
+      "sha256": "e34d3f46700c7bd6b0585fbbbee7898461eac549ffa68e0236bd2c085faff2ba",
       "owner": {
         "target": "REPORT_STYLE",
         "kind": "Assign",

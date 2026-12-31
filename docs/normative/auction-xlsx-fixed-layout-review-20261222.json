@@ -3,8 +3,8 @@
  "scope": "Exactly45 display line carriers. Financial keys/header/unit strings are context only; no financial/default/date/source/access/completeness admission.",
  "source": {
   "path": "auction_search/api.py",
-  "git_blob": "64c12f806d5f1f73011b8771a7c5c87fa8097b54",
-  "sha256": "5c425000a5cc57926291366ab022e91cc738eb0b20272e891e6ba9ad8060b426"
+  "git_blob": "9b6dc78661c2d0eec7505d3b168a43afb1bf121a",
+  "sha256": "7939b36fbb920afd052d19bf0a149dd67f5ce04a85124c4441ca97435849bf15"
  },
  "counts": {
   "proposed_line_ids": 45,
