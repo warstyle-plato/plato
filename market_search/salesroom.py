@@ -458,7 +458,14 @@ def report_in_scope(text: str, project: str, sales_project: str) -> bool:
         return False
     if titles:
         title = titles[0]
-        head = head[:title.start()] + " " + head[title.end():]
+        prefix = head[:title.start()]
+        # An exact salutation may precede a dated report with an explicit project.
+        # Never turn an unlabelled greeting into permission to inherit the group.
+        if (metric and re.fullmatch(r"\s*добрый\s+вечер!\s+", prefix, re.I)
+                and re.search(r"\d{1,2}\.\d{1,2}\.\d{4}", title.group())
+                and name(head[title.end():])):
+            prefix = ""
+        head = prefix + " " + head[title.end():]
     elif not metric:
         return True
     if re.search(r'[^а-яёa-z0-9\s«»"“”„:–—-]', head, re.I):
