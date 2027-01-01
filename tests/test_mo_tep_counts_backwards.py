@@ -56,6 +56,7 @@ def _calc(client, apartments: float) -> dict:
 
 # --- нормативы идут за объёмом ------------------------------------------------
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_every_normative_follows_the_housing_volume(client):
     """Втрое меньше квартир — втрое меньше всего, что считается от населения."""
     big, small = _calc(client, POTENTIAL), _calc(client, WANTED)
@@ -79,6 +80,7 @@ def test_every_normative_follows_the_housing_volume(client):
         assert now == pytest.approx(was * ratio, rel=0.10), f"{name}: {was} → {now}"
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_vri_payment_follows_too(client):
     """Плата за ВРИ считается от метров: она обязана упасть вместе с ними."""
     big, small = _calc(client, POTENTIAL), _calc(client, WANTED)
@@ -88,6 +90,7 @@ def test_the_vri_payment_follows_too(client):
     assert now < was * 0.5, f"плата не пошла за объёмом: {was} → {now}"
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_land_balance_stops_going_negative(client):
     """Минус в «остатке под жильё» и был признаком того, что социалка
     посчитана на объёме, которого больше нет."""

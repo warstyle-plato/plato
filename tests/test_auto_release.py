@@ -289,6 +289,8 @@ class FakeGitHub:
             return copy.deepcopy(s["statuses"])
         if path.endswith("/check-runs"):
             return copy.deepcopy(s["checks"])
+        if path == "/issues/42/comments":
+            return copy.deepcopy(s.get("comments", []))
         if path == "/pulls/42/reviews":
             return copy.deepcopy(s["reviews"])
         if path == "/actions/workflows/release-approval.yml/runs":
@@ -558,3 +560,315 @@ def test_manual_main_queue_run_still_skips_every_pr_without_human_admission(monk
     assert queue.main() == 0
     assert "no successful human control" in capsys.readouterr().out
     assert api.writes == []
+
+
+class ProtocolAPI(FakeGitHub):
+    def __init__(self):
+        super().__init__()
+        self.snapshot["approvals"] = []
+        self.protocol = dict(control_run(), path=".github/workflows/release-acceptance.yml",
+                             display_title=f"accept pr=42 head={HEAD} base={BASE}")
+        self.step = dict(name="Verify merged candidate against trusted fixtures", conclusion="success")
+
+    def request(self, method, path, body=None):
+        if path == "/actions/workflows/release-acceptance.yml":
+            return {"id": 501}
+        if path.endswith("release-acceptance.yml/dispatches"):
+            self.writes.append((path, body))
+            return
+        return super().request(method, path, body)
+
+    def items(self, path, key=None, **query):
+        if path.endswith("release-acceptance.yml/runs"):
+            return [self.protocol] if self.protocol else []
+        if path == "/actions/runs/100/attempts/1/jobs":
+            return getattr(self, "first_jobs", [])
+        if path == "/actions/runs/100/jobs":
+            return [dict(name="protocol", conclusion="success", steps=[self.step])]
+        return super().items(path, key, **query)
+
+
+@pytest.fixture
+def protocol(monkeypatch):
+    monkeypatch.setattr(queue, "enrolled", lambda pull, source: pull["number"] == 42 and source == HEAD)
+    monkeypatch.setattr(queue, "live_base", lambda *a: True)
+    return ProtocolAPI()
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda a: a.protocol.update(run_attempt=2),
+    lambda a: a.protocol.update(head_sha=OTHER),
+    lambda a: a.protocol.update(head_branch="pr"),
+    lambda a: a.protocol.update(workflow_id=88),
+    lambda a: a.protocol.update(event="push"),
+    lambda a: a.protocol.update(conclusion="failure"),
+    lambda a: a.protocol.update(display_title=f"accept pr=42 head={OTHER} base={BASE}"),
+    lambda a: a.step.update(conclusion="skipped"),
+    lambda a: a.snapshot["checks"][0].update(conclusion="failure"),
+    lambda a: a.snapshot.update(main=OTHER),
+    lambda a: a.snapshot["pull"]["head"].update(sha=OTHER),
+    lambda a: a.snapshot["pull"].update(labels=[{"name": "legal-HOLD"}]),
+    lambda a: a.snapshot["pull"].update(body="user HOLD"),
+    lambda a: a.snapshot["approvals"].append(control_run(102, "revoke")),
+])
+def test_no_automatic_dispatch_without_current_protocol(protocol, mutation):
+    mutation(protocol)
+    assert queue.refusal(queue.inspect(protocol, 42, ACTORS), ACTORS, JOBS)
+    assert not protocol.writes
+
+
+def test_request_only_once_and_not_a_release(protocol):
+    protocol.protocol = None
+    s = queue.inspect(protocol, 42, ACTORS)
+    assert s["needs_protocol"] and not queue.checks_refusal(s, JOBS)
+    assert queue.refusal(s, ACTORS, JOBS)
+    queue.request_protocol(protocol, s)
+    queue.request_protocol(protocol, queue.inspect(protocol, 42, ACTORS))
+    assert len(protocol.writes) == 2
+    assert protocol.writes[-1][0].endswith("release-acceptance.yml/dispatches")
+
+
+@pytest.mark.parametrize("change", ["none", "hold", "revoke", "base", "rerun", "failed_ci"])
+def test_protocol_races_and_consumer(protocol, change):
+    api = protocol
+    s = api.snapshot
+    candidate = queue.inspect(api, 42, ACTORS)
+
+    def race():
+        if change == "hold":
+            s["comments"] = [dict(user={"login": "owner"}, body="социальная часть МО · HOLD")]
+        if change == "revoke":
+            s["approvals"].append(control_run(102, "revoke"))
+        if change == "base":
+            s["main"] = OTHER
+        if change == "rerun":
+            api.protocol.update(run_attempt=2)
+        if change == "failed_ci":
+            s["checks"][0].update(conclusion="failure")
+
+    api.after_intent = race
+    assert bool(queue.dispatch(api, candidate, ACTORS, JOBS, "run")) == (change != "none")
+    assert len(api.writes) == (2 if change == "none" else 1)
+    if change == "none":
+        assert queue.dispatch(api, candidate, ACTORS, JOBS, "run")
+        s["pull"]["head"]["sha"] = OTHER
+        assert not queue.validate_approved_source(api, 42, HEAD, OTHER, ACTORS, JOBS, "200")
+        api.protocol = None
+        assert queue.validate_approved_source(api, 42, HEAD, OTHER, ACTORS, JOBS, "200")
+        assert len(api.writes) == 2
+
+
+def test_live_commit_can_only_lag_by_process_changes(monkeypatch):
+    api = FakeGitHub()
+    monkeypatch.setattr(queue, "BOOTSTRAP_LIVE", OTHER)
+    files = [dict(filename=name, status=status) for name, status in queue.BOOTSTRAP_FILES.items()]
+    policy = dict(merged=True, merge_commit_sha=BASE, base={"ref": "main"})
+    diff = dict(status="ahead", files=files, total_commits=1, merge_base_commit={"sha": OTHER})
+    run = dict(control_run(52845774214), path=".github/workflows/prod-smoke.yml", head_sha=OTHER,
+               workflow_id=369150625, display_title="Проверка прода после выката")
+    jobs = [dict(name=n, id=queue.BOOTSTRAP_JOBS[n], conclusion="success",
+                 steps=[dict(name=step, conclusion="success")]) for n, step in queue.SMOKE_STEPS.items()]
+    monkeypatch.setattr(api, "request", lambda method, path: policy if path == "/pulls/1360" else diff)
+    monkeypatch.setattr(api, "items", lambda path, *a, **kw: jobs if path.endswith("/jobs") else [run])
+
+    def health(url, timeout):
+        response = io.BytesIO(json.dumps({"commit": OTHER}).encode())
+        response.geturl = lambda: url
+        return response
+
+    monkeypatch.setattr(queue.urllib.request, "urlopen", health)
+    assert queue.live_base(api, BASE)
+    run["id"] += 1
+    assert not queue.live_base(api, BASE)
+    run["id"] -= 1
+    jobs[0]["id"] += 1
+    assert not queue.live_base(api, BASE)
+    jobs[0]["id"] -= 1
+    assert not queue.live_base(api, OTHER)  # pinned legacy exception is bootstrap-only
+    for extra in ("scripts/runtime.py", ".github/workflows/build-yandex.yml", "docs/other.md", "tests/new.py"):
+        files.append(dict(filename=extra, status="added"))
+        assert not queue.live_base(api, BASE)
+        files.pop()
+    policy["merge_commit_sha"] = HEAD
+    assert not queue.live_base(api, BASE)
+    policy["merge_commit_sha"] = BASE
+    diff["total_commits"] = 2
+    assert not queue.live_base(api, BASE)
+    diff["total_commits"] = 1
+    files[0]["previous_filename"] = "engine/app.py"
+    assert not queue.live_base(api, BASE)
+    files[0].pop("previous_filename")
+    jobs.pop()
+    assert not queue.live_base(api, BASE)
+
+
+@pytest.mark.parametrize("blocked", ["", "ci", "hold", "prod"])
+def test_queue_requests_only_after_all_preconditions(protocol, monkeypatch, blocked):
+    protocol.protocol = None
+    if blocked == "ci":
+        protocol.snapshot["checks"][0]["conclusion"] = "failure"
+    if blocked == "hold":
+        protocol.snapshot["comments"] = [dict(user={"login": "owner"}, body="HOLD")]
+    if blocked == "prod":
+        monkeypatch.setattr(queue, "live_base", lambda *a: False)
+    for key, value in {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "schedule",
+                       "GITHUB_WORKFLOW_REF": REPO + "/.github/workflows/auto-release.yml@refs/heads/main",
+                       "GITHUB_REPOSITORY": REPO, "GH_TOKEN": "synthetic", "GITHUB_RUN_ID": "7"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(queue, "GitHub", lambda *a: protocol)
+    monkeypatch.setattr(queue.subprocess, "check_output", lambda *a, **k: BASE)
+    assert queue.main() == 0
+    assert len(protocol.writes) == (0 if blocked else 2)
+    if not blocked:
+        assert protocol.writes[-1][0].endswith("release-acceptance.yml/dispatches")
+        protocol.protocol = ProtocolAPI().protocol
+        assert queue.main() == 0
+        assert protocol.writes[-1][0].endswith("release-merge.yml/dispatches")
+
+
+@pytest.mark.parametrize("case", ["setup", "test_failure", "untrusted", "third", "intent", "revoke", "duplicate"])
+def test_operator_can_recover_setup_only_once(protocol, case, monkeypatch):
+    protocol.protocol.update(run_attempt=2)
+    protocol.first_jobs = [dict(name="protocol", conclusion="failure", steps=[
+        dict(name="Checkout", conclusion="failure"),
+        dict(name=queue.PROTOCOL_STEP, conclusion="skipped")])]
+    if case == "test_failure":
+        protocol.first_jobs[0]["steps"][1]["conclusion"] = "failure"
+    if case == "untrusted":
+        protocol.protocol["triggering_actor"] = {"login": "dev", "type": "User"}
+    if case == "third":
+        protocol.protocol["run_attempt"] = 3
+    if case == "intent":
+        protocol.snapshot["statuses"].append(dict(context=queue.DISPATCHED, id=21, state="success"))
+    if case == "revoke":
+        protocol.snapshot["approvals"].append(control_run(101, "revoke"))
+    if case == "duplicate":
+        items = protocol.items
+        monkeypatch.setattr(protocol, "items", lambda path, *a, **kw:
+                            [protocol.protocol, dict(protocol.protocol, id=101)]
+                            if path.endswith("release-acceptance.yml/runs") else items(path, *a, **kw))
+    candidate = queue.inspect(protocol, 42, ACTORS)
+    assert bool(queue.refusal(candidate, ACTORS, JOBS)) == (case != "setup")
+    if case == "setup":
+        assert not queue.dispatch(protocol, candidate, ACTORS, JOBS, "run")
+        assert queue.dispatch(protocol, candidate, ACTORS, JOBS, "run")
+        assert len(protocol.writes) == 2
+    else:
+        assert not protocol.writes
+
+
+@pytest.mark.parametrize("case", ["ok", "staging", "old", "empty", "legacy", "newer_staging",
+                                  "skipped", "wrong_workflow", "rerun", "foreign", "wrong_branch"])
+def test_live_smoke_requires_proven_target_and_commit(monkeypatch, case):
+    api = FakeGitHub()
+    run = dict(control_run(), path=".github/workflows/prod-smoke.yml", head_sha=BASE,
+               workflow_id=369150625, display_title=f'prod-smoke target="https://developaid.ru" expected="{BASE}"')
+    jobs = [dict(name=name, conclusion="success", steps=[dict(name=step, conclusion="success")])
+            for name, step in queue.SMOKE_STEPS.items()]
+    runs = [run]
+    if case in ("staging", "newer_staging"):
+        if case == "newer_staging":
+            runs.append(dict(run, id=99))
+        run["display_title"] = run["display_title"].replace("developaid.ru", "staging.example.org")
+    if case in ("old", "empty"):
+        run["display_title"] = run["display_title"].replace(BASE, OTHER if case == "old" else "")
+    if case == "legacy":
+        run["display_title"] = "Проверка прода после выката"
+    if case == "skipped":
+        jobs[1]["steps"][0]["conclusion"] = "skipped"
+    if case == "wrong_workflow":
+        run["workflow_id"] += 1
+    if case == "rerun":
+        run["run_attempt"] = 2
+    if case == "foreign":
+        run["repository"]["full_name"] = "other/repo"
+    if case == "wrong_branch":
+        run["head_branch"] = "other"
+    monkeypatch.setattr(api, "items", lambda path, *a, **kw: jobs if path.endswith("/jobs") else runs)
+
+    def health(url, timeout):
+        response = io.BytesIO(json.dumps({"commit": BASE}).encode())
+        response.geturl = lambda: url
+        return response
+
+    monkeypatch.setattr(queue.urllib.request, "urlopen", health)
+    assert queue.live_base(api, BASE) is (case == "ok")
+
+
+def test_smoke_title_binds_the_same_inputs_as_both_jobs():
+    flow = (ROOT / ".github/workflows/prod-smoke.yml").read_text()
+    target = "github.event.inputs.base || 'https://developaid.ru'"
+    expected = "github.event.inputs.expect_commit"
+    assert ("run-name: prod-smoke target=${{ toJSON(" + target +
+            ") }} expected=${{ toJSON(" + expected + ") }}\n") in flow
+    assert flow.count("BASE: ${{ " + target + " }}") == 2
+    assert flow.count("EXPECT_COMMIT: ${{ " + expected + " }}") == 2
+
+
+def test_protocol_selection_is_not_a_general_branch_grant():
+    pull = dict(number=876, user=dict(login="warstyle-plato"),
+                head=dict(ref="codex/gpr-copy-123", repo=dict(full_name="warstyle-plato/plato")))
+    assert queue.enrolled(pull, HEAD)
+    assert not queue.enrolled(dict(pull, user=dict(login="stranger")), HEAD)
+    assert not queue.enrolled(dict(pull, head=dict(pull["head"], repo=dict(full_name="other/repo"))), HEAD)
+    assert not queue.enrolled(dict(number=1358), OTHER)
+    assert queue.enrolled(dict(number=1358), queue.FRONTS)
+    assert not queue.enrolled(dict(number=1352), HEAD)
+
+
+def test_warning_requires_identical_reviewed_copy_on_both_surfaces():
+    from scripts import release_acceptance as policy
+    before = [("report " + policy.START).encode(), ("PWA " + policy.START).encode()]
+    after = [b.replace(policy.START.encode(), policy.ALTERNATIVES[1].encode()) for b in before]
+    policy.check_copy(before, after)
+    for bad in (before, [before[0], after[1]], [after[0], after[1]+b" "],
+                [after[0], after[1]+b"\nimport os"], [b"date", b"date"]):
+        with pytest.raises(ValueError):
+            policy.check_copy(before, bad)
+
+
+def test_reusable_scope_in_a_real_git_tree(tmp_path, monkeypatch):
+    from scripts import release_acceptance as policy
+    monkeypatch.chdir(tmp_path)
+    git = policy.git
+    git("init", "-q")
+    for name in policy.COPY_FILES:
+        Path(name).write_text(policy.START)
+    git("add", ".")
+    base = git("write-tree").decode().strip()
+    for name in policy.COPY_FILES:
+        Path(name).write_text(policy.ALTERNATIVES[1])
+    git("add", ".")
+    revised = git("write-tree").decode().strip()
+    policy.classify(base, revised, False)
+    with pytest.raises(ValueError):
+        policy.classify(base, revised, True)
+    git("update-index", "--chmod=+x", policy.COPY_FILES[0])
+    with pytest.raises(ValueError):
+        policy.classify(base, git("write-tree").decode().strip(), False)
+    git("update-index", "--chmod=-x", policy.COPY_FILES[0])
+    Path("unexpected.py").write_text("extra")
+    git("add", "unexpected.py")
+    with pytest.raises(ValueError):
+        policy.classify(base, git("write-tree").decode().strip(), False)
+
+
+def test_sales_protocol_binds_reviewed_pr_and_complete_integration(monkeypatch):
+    from scripts import release_acceptance as policy
+    import hashlib
+    assert set(queue.SALES) == set(policy.SALES_DELTAS) == {1364, 1365, 1366}
+    for number, sha in queue.SALES.items():
+        assert queue.enrolled(dict(number=number), sha)
+        assert not queue.enrolled(dict(number=number), OTHER)
+        assert not queue.enrolled(dict(number=1360), sha)
+        assert len(policy.SALES_DELTAS[number]) == 4
+        with pytest.raises(ValueError):
+            policy.check_sales_delta(number, b"")
+    expected = b"reviewed integration"
+    monkeypatch.setitem(policy.SALES_DELTAS, 1364, {hashlib.sha256(expected).hexdigest()})
+    policy.check_sales_delta(1364, expected)
+    for extra in (b"extra path", b"changed base", b"mode"):
+        with pytest.raises(ValueError):
+            policy.check_sales_delta(1364, expected + extra)
+    with pytest.raises(ValueError):
+        policy.check_sales_delta(1365, expected)

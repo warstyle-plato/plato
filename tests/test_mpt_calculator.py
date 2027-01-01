@@ -341,7 +341,9 @@ def test_an_agreement_signed_earlier_freezes_the_coefficient():
     assert frozen and "прироста такой площади" in frozen[0]
 
 
-def test_the_base_value_comes_from_the_current_edition():
+def test_the_base_value_comes_from_the_2026_edition(monkeypatch):
+    from datetime import date
+    monkeypatch.setattr("mpt_calculator.moscow_today", lambda: date(2026, 12, 31))
     assert KZATR_DEFAULT == 166.23078
     assert metadata()["kzatr_base"] == 166.23078
     assert metadata()["kzatr_base_from"] == "2026-01-01"

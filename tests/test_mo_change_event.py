@@ -30,6 +30,7 @@ def site(monkeypatch, cad, checked=True, compensation=0):
 
 
 @pytest.mark.parametrize("cad", CASES)
+@pytest.mark.usefixtures("mo_december_2026")
 def test_scenario_is_not_a_charge(monkeypatch, cad):
     answer = site(monkeypatch, cad)
     fee = answer["vri"]
@@ -48,6 +49,7 @@ def test_scenario_is_not_a_charge(monkeypatch, cad):
         assert "условный сценарий" in core._telegram_mo_vri_fee(fee)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_no_compensation_or_double_count_without_event(monkeypatch):
     answer = site(monkeypatch, SOL, checked=False, compensation=100000000)
     fee = answer["vri"]
@@ -59,6 +61,7 @@ def test_no_compensation_or_double_count_without_event(monkeypatch):
 
 
 @pytest.mark.parametrize("cad", [SOL, MYT, RUB])
+@pytest.mark.usefixtures("mo_december_2026")
 def test_both_templates_and_project_book(monkeypatch, cad):
     answer = site(monkeypatch, cad)
     fee = answer["inputs"]["land_rights_cost_mln"]
@@ -94,6 +97,7 @@ def test_both_templates_and_project_book(monkeypatch, cad):
         assert "Условная сумма ВРИ включена в экономику" in xml
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_unpatched_remote_core_cannot_supply_a_charge(monkeypatch):
     monkeypatch.setattr(core, "_MO_CALC_API_URL", "https://test.invalid")
     monkeypatch.setattr(core, "_core_post", lambda *a: {"inputs": {"land_rights_cost_mln": 1231.636}})
@@ -101,6 +105,7 @@ def test_unpatched_remote_core_cannot_supply_a_charge(monkeypatch):
         core.mo_calculate(core.MoCalculateRequest(query=SOL))
     assert caught.value.status_code == 503
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_scenario_contract_legacy_ui_unknown_only(monkeypatch):
     from fastapi.testclient import TestClient
     client = TestClient(core.app)
@@ -121,6 +126,7 @@ def test_scenario_contract_legacy_ui_unknown_only(monkeypatch):
     assert client.post("/mo/calculate", json=dict(payload, query=MYT), headers={"User-Agent": "Python-urllib/3.12"}).status_code == 200
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_scenario_compensation_once_and_manual_reserve(monkeypatch):
     answer = site(monkeypatch, MYT, compensation=100000000)
     fee = answer["inputs"]["land_rights_cost_mln"]
@@ -171,6 +177,7 @@ def test_switch_region_clears_conditional_fee_after_reduction_and_keeps_manual()
         assert state == {"fee": 123 if manual else None, "hasComp": False, "hasEvent": False}
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_quick_xlsx_keeps_real_six_decimal_precision_for_compensation(monkeypatch):
     answer = site(monkeypatch, MYT, compensation=100000000)
     fee = answer["inputs"]["land_rights_cost_mln"]

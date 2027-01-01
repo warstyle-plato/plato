@@ -319,6 +319,7 @@ def _mo(monkeypatch, screening):
                                                      density_sqm_per_ha=10000))
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_oblast_says_the_ban(monkeypatch):
     result = _mo(monkeypatch, MYTISHCHI)
     assert result["warnings"][0].startswith("Строить нельзя")
@@ -326,6 +327,7 @@ def test_the_oblast_says_the_ban(monkeypatch):
     assert result["site_restrictions"]["ban_whole"] is True
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_oblast_counts_conditional_flats_on_full_scenario_area(monkeypatch):
     clean = _mo(monkeypatch, _screening("50:12:0100131:497", 7.3156, [], zone=True))
     cut = _mo(monkeypatch, _screening("50:12:0100131:497", 7.3156, [
