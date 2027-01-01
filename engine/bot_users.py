@@ -2568,16 +2568,29 @@ async def monitor_sales_recovery_1367(request: Request):
     import site_chat_access
     from market_search import sales_recovery
 
-    key = request.headers.get(ADMIN_KEY_HEADER)
-    if not key or not admin_key_allowed(key):
-        raise HTTPException(403, "Требуется ключ администратора.")
-    if request.query_params or request.headers.get("content-type") != "application/octet-stream":
-        raise HTTPException(400, "Нужен исходный архив.")
+    import json
+
+    key = request.headers.get(ADMIN_KEY_HEADER, "")
+    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    section = "Восстановление журнала продаж"
+    if media != "application/json" or key:
+        _require_admin_key(key, section)
     raw = bytearray()
     async for chunk in request.stream():
         if len(raw) + len(chunk) > 32768:
             raise HTTPException(413, "Слишком большой архив.")
         raw.extend(chunk)
+    # Authenticate JSON like other Monitor routes, but never accept a
+    # re-serialized archive or an apply instruction from a JSON envelope.
+    if media == "application/json" and not key:
+        try:
+            payload = json.loads(raw)
+        except (ValueError, RecursionError):
+            payload = None
+        candidate = payload.get("key") if isinstance(payload, dict) else None
+        _require_admin_key(candidate if isinstance(candidate, str) else "", section)
+    if request.query_params or media != "application/octet-stream" or not key:
+        raise HTTPException(400, "Нужен исходный архив и ключ в заголовке.")
     try:
         result = await run_in_threadpool(
             sales_recovery.recover, bytes(raw), request.headers.get("x-confirm-snapshot"),

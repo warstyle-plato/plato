@@ -113,3 +113,15 @@ def test_keep_newest(case):
     assert post(post().json()["snapshot"]).json()["added"] == 3
     rows = json.loads(path.read_bytes())["sources"]["salesroom"]["data"]["messages"]
     assert rows[-1] == newer and len(rows) == 5
+
+
+def test_json_cannot_apply_even_with_owner_key(case, bot):
+    path, post, raw = case
+    before = path.read_bytes()
+    client = TestClient(bot.core.app)
+    for key, status in [("invalid", 403), (KEY, 400)]:
+        response = client.post("/monitor/sales/recovery-1367",
+                               json={"key": key, "archive": json.loads(raw)},
+                               headers={"x-confirm-snapshot": recovery.digest(before)})
+        assert response.status_code == status
+    assert path.read_bytes() == before and not list(path.parent.glob("*.bak"))
