@@ -29,6 +29,7 @@ def _calc(district: str, **extra):
 
 
 @pytest.mark.parametrize("district", ["Пущино", "Городской округ Протвино", "Дзержинский", "Электрогорск"])
+@pytest.mark.usefixtures("mo_december_2026")
 def test_district_outside_table_3_gets_no_payment_and_a_named_reason(district):
     result = _calc(district)
     vri = result["vri"]
@@ -52,6 +53,7 @@ def test_district_outside_table_3_gets_no_payment_and_a_named_reason(district):
     assert not any("по умолчанию" in text for text in result["warnings"])
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_manual_kd_still_computes_for_a_district_outside_table_3():
     result = _calc("Пущино", vri_kd=0.05)
     vri = result["vri"]
@@ -65,6 +67,7 @@ def test_manual_kd_still_computes_for_a_district_outside_table_3():
     assert not any("Кд не установлен" in text for text in result["warnings"])
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_district_from_table_3_is_computed_as_before():
     result = _calc("Мытищи")
     vri = result["vri"]

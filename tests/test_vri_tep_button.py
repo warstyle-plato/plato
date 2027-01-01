@@ -26,6 +26,7 @@ from engine_source import engine_source  # noqa: E402
 core = wrapper.core
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_mo_branch_counts_vri_and_returns_a_readable_file():
     """Файл — полный 91-строчный формат калькулятора с секциями: первый
     вариант был огрызком из 13 строк, без секции ВРИ и с «ДОО 0 млн.руб»."""
@@ -209,6 +210,7 @@ def test_a_missing_coefficient_keeps_the_parking_honest(monkeypatch):
     assert (parsed["normalized"]["change_vri_mln"] or 0) == 0
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_both_branches_attach_the_filled_developaid_template(monkeypatch):
     """Экспорт — ещё и в формате шаблона DevelopAid: тот же файл, что бот
     предлагает заполнить и загрузить, — его правят и возвращают в расчёт."""
@@ -394,6 +396,7 @@ def test_the_native_menu_and_the_command_open_the_button(monkeypatch, tmp_path):
     assert sent and "Выберите регион" in sent[-1]
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_chat_accepts_both_of_its_own_file_formats(monkeypatch):
     """Подпись к выгрузке обещает «загрузить как обычный ТЭП», а чат принимал
     только шаблон DevelopAid — файл ГлавАПУ падал с ошибкой структуры.
