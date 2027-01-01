@@ -203,3 +203,28 @@ def test_owner_target_is_never_used_as_the_permit_forecast():
     permit = next(t for t in report.tiles(value) if t.get('gpr_role') == 'rnv')
     assert permit['value'] == '12.10.2027'
     assert gap not in permit['note']
+
+
+def test_long_forecast_explanation_is_reachable_on_small_screens():
+    from browser import chromium_or_skip
+    from playwright.sync_api import sync_playwright
+    tiles = report.tiles(fixture())
+    forecast = next(t for t in tiles if t.get('gpr_role') == 'forecast')
+    forecast['details'] = 'Группа работ. ' * 200
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(chromium_or_skip()))
+        try:
+            page = browser.new_page(has_touch=True)
+            page.set_content('<style>'+report.REPORT_STYLE+'</style>'+report._tiles_html(tiles))
+            box = page.locator('[data-gpr-role="forecast"] .gpr-explain')
+            box.locator('summary').tap()
+            for width, height in ((360, 700), (390, 844), (1366, 768)):
+                page.set_viewport_size(dict(width=width, height=height))
+                assert box.locator('p').evaluate("""p=>{
+                    const r=p.getBoundingClientRect();
+                    p.scrollTop=p.scrollHeight;
+                    return r.top>=0 && r.bottom<=innerHeight && p.scrollTop>0 &&
+                           p.scrollTop+p.clientHeight>=p.scrollHeight-1;
+                }""")
+        finally:
+            browser.close()
