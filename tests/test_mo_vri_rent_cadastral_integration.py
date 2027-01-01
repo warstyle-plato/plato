@@ -32,6 +32,7 @@ def project():
     return cadastral.prepare(x)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_native_and_evaluated_book_detach_mo_fee_but_keep_accepted_cadastral_source():
     x=project();t=deepcopy(core.TEP_DEFAULT)
     parcels=deepcopy(x['_mo_calc']['vri']['parcels'])

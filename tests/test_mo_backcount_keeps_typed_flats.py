@@ -38,7 +38,7 @@ BEFORE = {"gns": 690_599.91, "total_area": 645_000.0, "useful": 438_600.0,
 
 
 @pytest.fixture(scope="module")
-def shown():
+def shown(mo_december_2026_module):
     from fastapi.testclient import TestClient
     import main_registry
 
