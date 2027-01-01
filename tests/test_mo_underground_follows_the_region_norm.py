@@ -48,7 +48,7 @@ REGION = """(value)=>{
 
 
 @pytest.fixture(scope="module")
-def seen():
+def seen(mo_december_2026_module):
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
@@ -161,7 +161,7 @@ APPLY = """async (silent)=>{
 
 
 @pytest.fixture(scope="module")
-def applied():
+def applied(mo_december_2026_module):
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 

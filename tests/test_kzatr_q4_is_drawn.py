@@ -47,7 +47,8 @@ def _drawn(monkeypatch, indices: dict[str, float]) -> dict[str, str]:
     from playwright.sync_api import sync_playwright
 
     # Квартал «сегодня» закреплён: проверка не должна краснеть в 2027 году.
-    monkeypatch.setattr(mpt_calculator, "quarter_of", lambda day: "2026-Q4")
+    from datetime import date, datetime, timezone
+    monkeypatch.setattr(mpt_calculator, "moscow_today", lambda: date(2026, 12, 31))
     monkeypatch.setattr(mpt_calculator, "KZATR_INDICES_TO_DEC2025", indices)
     chrome = browser.chromium_or_skip()
     errors: list[str] = []
@@ -55,6 +56,7 @@ def _drawn(monkeypatch, indices: dict[str, float]) -> dict[str, str]:
         with pw.chromium.launch(executable_path=str(chrome)) as engine:
             page = engine.new_page(viewport={"width": 1280, "height": 900})
             page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.clock.set_fixed_time(datetime(2026, 12, 31, 12, tzinfo=timezone.utc))
             page.goto(base + "/?section=mpt", wait_until="domcontentloaded")
             page.wait_for_function(
                 "() => (document.getElementById('mpt-kzatr-note')||{}).textContent", timeout=20000)
