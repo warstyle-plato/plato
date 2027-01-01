@@ -490,14 +490,14 @@ def executive_summary(summary):
     text += ' Это не прогноз РНВ.'
     short = 'Условный сценарий, не РНВ.'
     if _day(target) and type(share) in (float,int) and math.isfinite(share) and 0 <= share <= 1:
-        short = 'На '+date_text(target)+': '+pct(share)+' учтённого веса. Не РНВ.'
+        short = 'К '+date_text(target)+' при плановом темпе — '+pct(share)+' готовности. Не РНВ.'
     help_text = 'Оставшиеся работы рассчитаны при плановом темпе с учётом параллельности.'
     if drivers:
         help_text += ' Позже всего заканчивается «'+str(drivers[0].get('group') or 'не указана')+'».'
     help_text += ' Дату ввода нужно оценить отдельно по обязательным работам.'
     coverage = w.get('readiness_weight_coverage')
     if type(coverage) in (float,int) and math.isfinite(coverage) and 0 <= coverage < 100:
-        short += ' Покрытие готовности: '+f'{coverage:.1f}%'.replace('.', ',')+'.'
+        short += ' Учтено '+f'{coverage:.1f}%'.replace('.', ',')+' проекта.'
     calendar_coverage = w.get('weight_coverage')
     if type(calendar_coverage) in (float,int) and math.isfinite(calendar_coverage) and 0 <= calendar_coverage < 1:
         short += ' Покрытие сценария: '+pct(calendar_coverage)+'.'
@@ -507,6 +507,7 @@ def executive_summary(summary):
         short = 'Старт работ не подтверждён. ' + short
         help_text = warning + ' Сценарий полного переноса до ' + date_text(w['finish']) + '.'
         text = help_text + ' ' + text.split('. ', 1)[-1]
+    help_text += ' Прогноз учитывает только работы с известным вкладом в готовность и сроками. Для каждой работы берём фактическое выполнение и прибавляем то, что можно сделать к указанной дате при плановом темпе. Чем больше вклад работы в проект, тем сильнее она влияет на прогноз. «Учтено» показывает, какую часть общей оценки удалось связать с фактом на дату отчёта. Это не процент выполнения.'
     fronts = w.get('front_balance')
     if fronts:
         if fronts.get('compact'):

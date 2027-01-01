@@ -4475,9 +4475,17 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
             out[-1]['gpr_role'] = 'tail_risk'
             # RNV stays an independent qualified milestone, never the work tail.
             rnv = _executive_schedule(report)
-            add('Прогноз РНВ', _day(rnv['rnv_forecast']) if rnv.get('rnv_forecast') else None,
-                'Подтверждённая цепочка до ввода.' if rnv.get('rnv_forecast')
-                else 'Нужен подтверждённый состав работ до ввода.')
+            context = rnv.get('rnv_context') or {}
+            target = context.get('approved') if context.get('owner_rnv') else None
+            note = 'Подтверждённая цепочка до ввода.'
+            if not rnv.get('rnv_forecast'):
+                note = ('План ввода — '+_day(target)+'. ' if target else '') + 'Для прогноза нужны перечень обязательных работ, сроки испытаний и приёмки до выдачи разрешения.'
+                gaps = [line for line in context.get('reasons') or []
+                        if isinstance(line, str) and line.startswith('Без оценки окончания ')]
+                if gaps:
+                    note += ' ' + gaps[0]
+            add('Прогноз РНВ', _day(rnv['rnv_forecast']) if rnv.get('rnv_forecast') else
+                ('Срок не определён' if target else None), note)
             out[-1]['group'] = 'gpr_readiness'
             out[-1]['gpr_role'] = 'rnv'
     elif _report_uses_owner(report):
@@ -4886,7 +4894,7 @@ def _tiles_html(items: list[dict[str, str]], footnote: str = "") -> str:
     esc = html.escape
     # Keep full source/forecast notes at their normal font size on the cover.
     # Inline print rules leave REPORT_PAGE's scoped screen styles intact.
-    return ("""<style>.gpr-explain{margin-top:5px;position:relative}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4;color:inherit}.gpr-explain p{position:fixed;z-index:120;left:50%;top:40%;transform:translateX(-50%);margin:4px 0;padding:12px;background:#fff;color:#192434;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;width:min(320px,80vw);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.gpr-method{margin-top:8px;overflow-wrap:anywhere}.gpr-method summary{cursor:pointer;font-size:inherit;line-height:1.4}.gpr-method p{font-size:inherit;line-height:1.45}@media(max-width:600px){.gpr-explain p{position:fixed;left:12px;right:12px;top:auto;bottom:85px;width:auto;transform:none;z-index:120}}@media print{.gpr-explain{display:none}
+    return ("""<style>.gpr-explain{margin-top:5px;position:relative}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4;color:inherit}.gpr-explain p{position:fixed;box-sizing:border-box;max-height:50vh;max-height:50dvh;overflow-y:auto;overscroll-behavior:contain;z-index:120;left:50%;top:40%;transform:translateX(-50%);margin:4px 0;padding:12px;background:#fff;color:#192434;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;width:min(320px,80vw);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.gpr-method{margin-top:8px;overflow-wrap:anywhere}.gpr-method summary{cursor:pointer;font-size:inherit;line-height:1.4}.gpr-method p{font-size:inherit;line-height:1.45}@media(max-width:600px){.gpr-explain p{position:fixed;left:12px;right:12px;top:auto;bottom:85px;width:auto;transform:none;z-index:120}}@media print{.gpr-explain{display:none}
 ol.toc{columns:4;column-gap:12px;margin-bottom:6px}
 .tiles{gap:4px;margin-top:6px}.tile{padding:3px 5px}
 .tile .v{margin:0;line-height:1.1}.tile .n{line-height:1.2}
