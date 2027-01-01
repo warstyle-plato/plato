@@ -45,7 +45,7 @@ def client():
 
 
 @pytest.fixture(scope="module")
-def answers(client) -> dict:
+def answers(client, mo_december_2026_module) -> dict:
     """Ответы обоих маршрутов — у сервера, не выдуманные стендом."""
     gns = round(SALEABLE / core.TEP_RATIOS["apartments"]["saleable_of_gns"], 1)
     msk = client.post("/tep/derived-by-site", json={

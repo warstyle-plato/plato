@@ -354,6 +354,7 @@ def test_webhook_is_not_registered_when_disabled(monkeypatch):
 
 # --- интерфейс на одном сервере, данные ЕГРН на другом ------------------------
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_endpoints_forward_when_the_core_is_configured(monkeypatch):
     """Браузер зовёт эти методы относительной ссылкой — они и должны пересылать."""
     calls = []

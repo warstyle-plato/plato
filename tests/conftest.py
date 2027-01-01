@@ -520,3 +520,22 @@ def pytest_sessionfinish(session, exitstatus):
 
     print("\n" + said)
     faulthandler.dump_traceback(file=sys.stdout, all_threads=True)
+
+
+
+
+@pytest.fixture
+def mo_december_2026(monkeypatch, request):
+    """Undated historical MO examples use the last day of the 114-Р period."""
+    from datetime import date
+    from main import core
+    monkeypatch.setattr(getattr(request.module, "core", core), "_mo_calendar_day", lambda: date(2026, 12, 31))
+
+
+@pytest.fixture(scope="module")
+def mo_december_2026_module(request):
+    """Limit the historical date to a module building shared browser/API examples."""
+    from datetime import date
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(request.module.core, "_mo_calendar_day", lambda: date(2026, 12, 31))
+        yield

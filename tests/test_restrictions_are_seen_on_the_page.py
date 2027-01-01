@@ -93,7 +93,7 @@ def _payloads(monkeypatch) -> dict:
 
 
 @pytest.fixture(scope="module")
-def seen() -> dict:
+def seen(mo_december_2026_module) -> dict:
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 

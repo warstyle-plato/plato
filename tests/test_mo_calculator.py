@@ -267,6 +267,7 @@ def test_quarter_registry_is_loaded():
 
 # --- сквозной расчёт --------------------------------------------------------
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_calculate_from_cadastral_number(egrn):
     result = main.mo_calculate(main.MoCalculateRequest(
         query="50:12:0100131:497", density_sqm_per_ha=8000, market_price_rub_per_sqm=MYTISHCHI_MARKET_PRICE,
@@ -282,24 +283,28 @@ def test_calculate_from_cadastral_number(egrn):
     assert result["inputs"]["land_rights_cost_mln"] == result["vri"]["scenario"]["payment_used_mln"]
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_default_density_is_30000(egrn):
     result = main.mo_calculate(main.MoCalculateRequest(query="50:12:0100131:497"))
     assert result["density_sqm_per_ha"] == 30000
     assert result["social"]["apartments_sqm"] == pytest.approx(7.3156 * 30000, abs=0.01)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_density_is_a_parameter():
     low = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, density_sqm_per_ha=9000, district="Мытищи"))
     high = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, density_sqm_per_ha=18000, district="Мытищи"))
     assert high["social"]["population"] == pytest.approx(low["social"]["population"] * 2, rel=0.001)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_dense_project_warns_about_territory_balance():
     result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, density_sqm_per_ha=30000, district="Мытищи"))
     assert result["balance"]["remaining_ha"] < 0
     assert any("не помещается" in item for item in result["warnings"])
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_moscow_number_is_rejected():
     with pytest.raises(HTTPException) as exc:
         main.mo_calculate(main.MoCalculateRequest(query="77:01:0001001:1"))
@@ -307,18 +312,21 @@ def test_moscow_number_is_rejected():
     assert "Московской области" in str(exc.value.detail)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_manual_area_without_query_works():
     result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=22.89, density_sqm_per_ha=8737.9, district="Мытищи"))
     assert result["territory"]["parcel_count"] == 0
     assert result["social"]["population"] == 7144
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_area_is_required():
     with pytest.raises(HTTPException) as exc:
         main.mo_calculate(main.MoCalculateRequest())
     assert exc.value.status_code == 400
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_egrn_failure_explains_what_to_do(monkeypatch):
     monkeypatch.setattr(main, "_nspd_search_features", lambda query: [])
     with pytest.raises(HTTPException) as exc:
@@ -328,6 +336,7 @@ def test_egrn_failure_explains_what_to_do(monkeypatch):
 
 # --- перенос в модель -------------------------------------------------------
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_tep_and_inputs_feed_the_model():
     result = main.mo_calculate(main.MoCalculateRequest(
         site_area_ha=22.89, density_sqm_per_ha=8737.9, district="Мытищи",
@@ -349,6 +358,7 @@ def test_tep_and_inputs_feed_the_model():
     assert calculated["tep"]["total"]["saleable"] > 0
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_model_export_works_on_mo_project():
     result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=15, density_sqm_per_ha=9000, district="Мытищи"))
     content, filename, meta = main.build_project_workbook(
@@ -361,6 +371,7 @@ def test_model_export_works_on_mo_project():
 
 # --- эндпоинты и бот --------------------------------------------------------
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_reference_endpoint():
     reference = main.mo_reference()
     assert reference["density_default_sqm_per_ha"] == 30000
@@ -374,6 +385,7 @@ def test_routes_are_registered():
     assert {"/mo/calculate", "/mo/reference"}.issubset(routes)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_bot_routes_region_50_to_mo_calculator(monkeypatch, egrn):
     sent: list[dict] = []
     monkeypatch.setattr(main, "_telegram_api", lambda method, payload=None: {"ok": True})
@@ -473,6 +485,7 @@ def test_market_price_manual_upload_and_readback():
     assert table["period"] == "III–IV кварталы 2025"
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_market_price_is_used_as_ksr_by_default():
     main.mo_market_price_set(main.MoMarketPriceRequest(
         rows=[{"municipality": "Городской округ Мытищи", "price_rub_per_sqm": 208733}],
@@ -486,6 +499,7 @@ def test_market_price_is_used_as_ksr_by_default():
     assert vri["payment_used_rub"] == pytest.approx(208733.0 * 90000 * 0.1, rel=1e-9)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_explicit_ksr_wins_over_reference():
     main.mo_market_price_set(main.MoMarketPriceRequest(
         rows=[{"municipality": "Городской округ Мытищи", "price_rub_per_sqm": 208733}],
@@ -497,12 +511,14 @@ def test_explicit_ksr_wins_over_reference():
     assert result["vri"]["market_price_source"] == "запрос"
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_without_reference_falls_back_to_upks():
     result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, district="Мытищи"))
     assert result["vri"]["market_price_source"] == "УПКС ОКС округа"
     assert any("не найдена в справочнике" in item for item in result["warnings"])
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_reference_endpoint_reports_market_price_state():
     assert main.mo_reference()["market_price"]["count"] == 0
     main.mo_market_price_set(main.MoMarketPriceRequest(
@@ -521,6 +537,7 @@ def test_pavlovsky_posad_synonym():
     assert main._mo_district_upks("Павлово-Посадский городской округ")["district"] == "Городской округ Павловский Посад"
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_region_average_is_used_when_district_has_no_row():
     main.mo_market_price_set(main.MoMarketPriceRequest(
         rows=[
@@ -556,6 +573,7 @@ def test_shipped_reference_holds_the_2026_decree(tmp_path, monkeypatch):
     assert unknown == []
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_upks_source_is_reported():
     source = main.mo_reference()["upks_source"]
     assert source["land"]["valuation_date"] == "01.01.2022"
@@ -565,6 +583,7 @@ def test_upks_source_is_reported():
     assert "01/2023" in source["oks"]["report"]
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_calculation_carries_upks_source(egrn):
     result = main.mo_calculate(main.MoCalculateRequest(query="50:12:0100131:497"))
     assert result["upks"]["source"]["land"]["valuation_date"] == "01.01.2022"
