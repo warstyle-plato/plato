@@ -43,6 +43,32 @@ _RUNTIME_VERSION = core.VERSION
 app = core.app
 app.version = _RUNTIME_VERSION
 
+
+@app.post("/internal/editorial/daily", include_in_schema=False)
+async def daily_editorial(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse
+    from developaid_daily_editorial import submit
+
+    key = request.headers.get(core.ADMIN_KEY_HEADER, "")
+    if not key or not core.admin_key_allowed(key):
+        raise HTTPException(403, core.ADMIN_KEY_ONLY_DENIED)
+    if request.query_params or request.headers.get("content-type") != "application/json":
+        raise HTTPException(400, "Invalid submission")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 12 * 1024 * 1024:
+            raise HTTPException(413, "Submission too large")
+        body.extend(chunk)
+    try:
+        result = await run_in_threadpool(
+            submit, core, bytes(body), request.headers.get("x-confirm-sha256"),
+            request.headers.get("x-review-signature", ""))
+    except Exception:
+        raise HTTPException(409, "Daily delivery unavailable. Check preview before any retry.") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 # Счётчик Метрики ставится одной прослойкой на выходе, а не по страницам:
 # любой HTML-ответ получает его перед </head>, всё прочее идёт насквозь.
 # Номер — YANDEX_METRIKA_ID; пустая переменная — счётчика нет нигде.
