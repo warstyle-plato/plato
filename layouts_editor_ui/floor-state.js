@@ -44,6 +44,7 @@ function validChanges(a,raw,templates){
 // Catalog order identifies a label within its apartment. Floor order can differ.
 export function roomNode(l,source,original){
   const g=make('g',{'font-family':'Montserrat','text-anchor':'middle',fill:'#1F3247'});
+  if(source && l.hidden)return g;
   if(source && l.name===source.name){
     g.setAttribute('transform',`translate(${l.dx||0} ${l.dy||0})`);
     g.append(original.cloneNode(true));

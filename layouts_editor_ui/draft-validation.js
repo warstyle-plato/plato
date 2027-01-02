@@ -21,7 +21,7 @@ export function validateDraftState(apt,v,templates,glyphs){
  if(added>100)throw Error('Слишком много добавленной мебели');
  const original=Object.fromEntries(apt.labels.map(l=>[l.id,l]));
  for(const [id,l] of Object.entries(v.labelChanges)){
-  if(!plain(l)||!['area,existing,name,x,y','area,dx,dy,existing,name,x,y'].includes(Object.keys(l).sort().join(','))||typeof l.existing!=='boolean'||typeof l.name!=='string'||(l.name!==""&&!l.name.trim())||[...l.name.trim()].length>80||[...l.name].some(c=>!Object.hasOwn(glyphs,c)||'<>&\r\n'.includes(c))||!area(l.area)||Number(l.area.replace(',','.'))>1000||!position(l.x,l.y))throw Error('Неверная подпись помещения');
+  if(!plain(l)||!['area,existing,name,x,y','area,dx,dy,existing,name,x,y'].includes(Object.keys(l).filter(k=>k!=='hidden').sort().join(','))||('hidden' in l&&(!l.existing||l.hidden!==true))||typeof l.existing!=='boolean'||typeof l.name!=='string'||(l.name!==""&&!l.name.trim())||[...l.name.trim()].length>80||[...l.name].some(c=>!Object.hasOwn(glyphs,c)||'<>&\r\n'.includes(c))||!area(l.area)||Number(l.area.replace(',','.'))>1000||!position(l.x,l.y))throw Error('Неверная подпись помещения');
   if(l.existing){
    const source=Object.hasOwn(original,id)?original[id]:null;
    if(!source||(!l.name&&(source.name||!('dx' in l)))||Number(source.area.replace(',','.'))!==Number(l.area.replace(',','.'))||!close(source.x,l.x,1e-6,1e-9)||!close(source.y,l.y,1e-6,1e-9))throw Error('Исходные метраж и координаты подписи защищены');

@@ -641,7 +641,8 @@ def _version_state(apt: dict, data: dict, changes, labels) -> tuple[dict,dict]:
         raise ValueError('Слишком много добавленной мебели')
     original={l['id']:l for l in apt['labels']}
     for id_,l in labels.items():
-        if (not isinstance(l,dict) or set(l) not in ({'existing','name','area','x','y'}, {'existing','name','area','x','y','dx','dy'}) or type(l['existing']) is not bool or
+        if (not isinstance(l,dict) or (set(l)-{'hidden'}) not in ({'existing','name','area','x','y'}, {'existing','name','area','x','y','dx','dy'}) or type(l['existing']) is not bool or
+                ('hidden' in l and (l['hidden'] is not True or not l['existing'])) or
                 not isinstance(l['name'],str) or (not l['name'].strip() and l['name']!='') or len(l['name'].strip())>80 or any(c not in glyphs or c in '<>&\r\n' for c in l['name']) or
                 not _area(l['area']) or float(l['area'].replace(',','.'))>1000 or not local_position(l['x'],l['y'])):
             raise ValueError('Неверная подпись помещения')

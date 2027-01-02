@@ -131,6 +131,14 @@ assert.equal(rebuilt,0);assert.deepEqual(labelChanges,{});
 savePending=false;fire('pointerdown');fire('pointermove',12);fire('pointerup');
 assert.equal(rebuilt,1);assert.equal(labelChanges.a.dx,12);assert.equal(labelChanges.a.x,10);
 setRoomEdit('a',{...roomState(),dx:0,dy:0});assert.deepEqual(labelChanges,{});
+source.name='';
+setRoomEdit('a',{...roomState(),hidden:true});
+assert.deepEqual(labelChanges.a,{...roomState(),hidden:true,dx:0,dy:0});
+setRoomEdit('a',{...roomState(),dx:0,dy:0});assert.deepEqual(labelChanges,{});
+setRoomEdit('a',{...roomState(),hidden:true,dx:2,dy:3});
+assert.equal(labelChanges.a.dx,2);assert.equal(labelChanges.a.dy,3);
+setRoomEdit('a',roomState());assert.deepEqual(labelChanges,{});
+source.name='Hall';
 const lines=['0','SECTION','2','ENTITIES','0','INSERT','8','FURN','10','10','0','TEXT','8','LABEL','10','100','20','925','1','Hall','0','TEXT','8','LABEL','10','100','20','770','1','4,1'];
 apartment.endEntities=lines.length;
 const raw=lines.concat(['0','ENDSEC','0','EOF']).join('\n')+'\n';
@@ -140,6 +148,8 @@ assert.equal(baseline,raw.replace('FURN\n10\n10\n','FURN\n10\n110\n'));
 for(const edit of [roomState(),{...roomState(),dx:0,dy:0}]){
  assert.equal(patchDXF(raw,apartment,changes,{a:edit}),baseline);
 }
+const hidden={a:{...roomState(),hidden:true}};
+assert.equal(patchDXF(raw,apartment,changes,hidden),baseline.replace(/0\nTEXT[\s\S]*0\nENDSEC/,'0\nENDSEC'));
 const edited=patchDXF(raw,apartment,changes,{a:{...roomState(),name:'Office',dx:2,dy:3}});
 assert.equal(edited,baseline.replace('Hall','Office').replaceAll('10\n100\n','10\n120\n').replace('925','895').replace('770','740'));
 assert.throws(()=>patchDXF(raw.replace('Hall','Other'),apartment,changes,{a:{...roomState(),name:'Office'}}));
@@ -158,6 +168,7 @@ for(const p of labelGeometry({...room,existing:false},cad,glyphs)){
 cad.endEntities=base.length;
 const outlines=base.concat(['0','ENDSEC','0','EOF']).join('\n');
 const renamed={a:{...roomState(),name:'B'}};
+assert.ok(!patchDXF(outlines,cad,{},hidden,glyphs).includes('LWPOLYLINE'));
 const result=patchDXF(outlines,cad,{},renamed,glyphs);
 assert.equal(result.match(/LWPOLYLINE/g).length,5);
 assert.ok(result.includes(base.slice(areaStart).join('\n')));
