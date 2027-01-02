@@ -31,7 +31,9 @@ import page_blocks  # noqa: E402
 from auction_search import api, lot_documents, nagatino_parcels, nagatino_ui  # noqa: E402
 
 DECISION = ROOT / "reference_data" / "krt" / "nagatino-decision-draft.pdf"
-KEY = "21000005000000032802/1"
+EXTERNAL = "21000005000000032802/1"
+KEY = 'lot-v2:["roseltorg","21000005000000032802/1","krt"]'
+LOT = {"store_key":KEY,"source_platform":"roseltorg","external_lot_id":EXTERNAL,"lot_kind":"krt","url":"https://www.roseltorg.ru/procedure/21000005000000032802/1"}
 SLUG = "kurkinskoe"
 
 
@@ -64,7 +66,7 @@ def test_the_picture_comes_from_the_lot_documentation(tmp_path, monkeypatch):
     """Схема границ лота — тот же рисунок города, и извлекается он тем же кодом."""
     _store(tmp_path, "Территория.Схема границ.16995741.pdf", DECISION.read_bytes())
     client = _client(tmp_path, monkeypatch,
-                     lots={SLUG: {"lots": [{"store_key": KEY}]}})
+                     lots={SLUG: {"lots": [LOT]}})
     got = client.get(f"/krt/site/{SLUG}/decision-outline.png?key=ключ-владельца")
     assert got.status_code == 200, got.text[:300]
     assert got.content[:4] == b"\x89PNG"
@@ -83,7 +85,7 @@ def test_a_site_without_a_lot_says_so_instead_of_an_empty_fold(tmp_path, monkeyp
 def test_an_empty_store_is_named_as_our_gap(tmp_path, monkeypatch):
     """«Склад пуст» и «схемы в документах нет» — разные ответы."""
     client = _client(tmp_path, monkeypatch,
-                     lots={SLUG: {"lots": [{"store_key": KEY}]}})
+                     lots={SLUG: {"lots": [LOT]}})
     got = client.get(f"/krt/site/{SLUG}/decision-outline.png?key=ключ-владельца")
     assert got.status_code == 404
     assert "склад" in got.json().get("detail", "").casefold()
@@ -92,7 +94,7 @@ def test_an_empty_store_is_named_as_our_gap(tmp_path, monkeypatch):
 def test_a_document_without_a_big_picture_is_named_too(tmp_path, monkeypatch):
     _store(tmp_path, "Территория.Схема границ.pdf", b"%PDF-1.4\n%%EOF\n")
     client = _client(tmp_path, monkeypatch,
-                     lots={SLUG: {"lots": [{"store_key": KEY}]}})
+                     lots={SLUG: {"lots": [LOT]}})
     got = client.get(f"/krt/site/{SLUG}/decision-outline.png?key=ключ-владельца")
     assert got.status_code == 404
     said = got.json().get("detail", "")

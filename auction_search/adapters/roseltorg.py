@@ -447,7 +447,7 @@ class RoseltorgAdapter(AuctionPlatformAdapter):
         # Их отсутствие в поиске не доказывает завершение торгов.
         known = getattr(self, "known_krt_lots", [])
         known = [row for row in known if re.fullmatch(
-            r"https://www\.roseltorg\.ru/procedure/\d+/\d+/?", str(row.get("url") or ""))][:100]
+            r"https://www\.roseltorg\.ru/procedure/[A-Za-z0-9_-]+/\d+/?", str(row.get("url") or ""))][:100]
         read: dict[str, AuctionLot] = {}
         attempts: dict[str, dict[str, Any]] = {}
         if known:
@@ -579,8 +579,10 @@ class RoseltorgAdapter(AuctionPlatformAdapter):
         krt_dropped: dict[str, int] = {}
         tally = privatization.Tally()
 
-        def drop(reason: str, is_krt: bool) -> None:
+        def drop(reason: str, is_krt: bool, *, confirmed=False) -> None:
             attempts[lot_url] = {"state": "excluded", "reason": reason}
+            if confirmed:
+                attempts[lot_url]["confirmed_exclusion"] = True
             dropped[reason] = dropped.get(reason, 0) + 1
             if is_krt:
                 krt_dropped[reason] = krt_dropped.get(reason, 0) + 1
@@ -620,7 +622,9 @@ class RoseltorgAdapter(AuctionPlatformAdapter):
                 drop("Москва не подтверждена", is_krt)
                 continue
             if not self._is_actionable_status(lot.status):
-                drop(f"статус «{lot.status or 'не назван'}»", is_krt)
+                drop(f"статус «{lot.status or 'не назван'}»", is_krt,
+                     confirmed=any(marker in (lot.status or "").lower() for marker in
+                                   ("отмен", "заверш", "заключение договора", "архив")))
                 continue
             if not deadline_is_current(lot.application_deadline):
                 drop("срок подачи прошёл или не назван", is_krt)

@@ -55,7 +55,8 @@ LOT = {"title": "21000005000000033023 Лот 1 Аукцион на право з
        "url": "https://www.roseltorg.ru/procedure/21000005000000033023/1",
        "address": "г. Москва, Нижние Поля ул.",
        "deadline": "2026-12-01", "price_rub": 1_000_000_000,
-       "store_key": "21000005000000033023/1"}
+       "source_platform":"roseltorg", "external_lot_id":"21000005000000033023/1",
+       "lot_kind":"krt", "store_key": 'lot-v2:["roseltorg","21000005000000033023/1","krt"]'}
 
 LAND = {"kind": "land", "source": "xml", "cadastral_number": "77:04:0004010:1",
         "address": "город Москва, Нижние Поля ул., влд. 1", "area_sqm": 5_000.0,
@@ -197,11 +198,11 @@ def test_the_store_key_travels_with_the_link():
           "address": "г. Москва, Нижние Поля ул.", "lot_kind": "krt",
           "canonical_key": "roseltorg:33023",
           "source": {"lot_url": LOT["url"], "external_lot_id": "21000005000000033023/1",
-                     "catalogue": "roseltorg"}}],
+                     "catalogue": "roseltorg", "platform":"roseltorg"}}],
         [dict(SITE)])
     lots = matched["by_site"].get(SITE["slug"]) or matched["unmatched"]
     assert lots, matched
-    assert lots[0]["store_key"] == "21000005000000033023/1", lots[0]
+    assert lots[0]["store_key"] == LOT["store_key"], lots[0]
 
 
 def test_the_notice_is_read_from_bytes_the_same_way():
@@ -362,7 +363,7 @@ def test_the_pipeline_leaves_what_it_read_where_the_territory_reads_it(
     lot = krt_pipeline.enrich_krt_from_official_documents(
         _krt_lot(), store_dir=tmp_path)
     key = krt_pipeline.store_key(lot)
-    assert key == "21000005000000033023/1"
+    assert key == LOT["store_key"]
 
     kept = egrn_store.load(tmp_path, key)
     assert kept["records"], "разобранные выписки до склада не доехали"

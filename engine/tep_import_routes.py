@@ -24,6 +24,12 @@ def import_project_preset(req: ProjectPresetRequest) -> dict[str, Any]:
         preview = project_preset.build_preview(req.preset)
         filled = {key: value for key, value in (req.filled or {}).items()
                   if value not in (None, "")}
+        if preview.get("auction_manual_price_required"):
+            value = filled.get("purchase_price_mln")
+            if req.mode == "apply" and not project_preset.valid_auction_purchase_price(value):
+                raise project_preset.PresetError("Текущая цена входа не подтверждена. Укажите положительную цену для расчёта вручную, млн ₽")
+            if not project_preset.valid_auction_purchase_price(value):
+                filled.pop("purchase_price_mln", None)
         if filled:
             preview["inputs"].update(filled)
             # `social_mode` — переключатель «или/или»: денежная компенсация

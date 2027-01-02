@@ -234,10 +234,10 @@ def test_the_same_trade_on_nis_is_kept_once_with_the_registry_link() -> None:
     assert nis.raw["efrsb_message_url"] == OWNER_LINK
 
 
-def test_a_shared_cadastral_number_on_sberbank_is_the_same_trade() -> None:
+def test_a_shared_cadastral_number_without_procedure_proof_is_not_the_same_trade() -> None:
     sber = _platform_lot(SourceKind.SBERBANK_AST, "SBR012-1", ["77:01:1:1", "77:01:1:2"])
     copy = _registry_lot("sberbank-ast.ru", "SBR012-999", ["77:01:1:2"])
-    assert AuctionSearchService._deduplicate([sber, copy]) == [sber]
+    assert AuctionSearchService._deduplicate([sber, copy]) == [sber, copy]
 
 
 def test_a_trade_on_a_platform_we_do_not_read_stays() -> None:

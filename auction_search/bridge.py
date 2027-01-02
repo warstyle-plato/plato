@@ -96,7 +96,7 @@ BRIDGE_SCRIPT = r'''
   const preset=pending.project_preset;
   const filled=(preset.auction_import&&preset.auction_import.filled_inputs)||{};
   if(typeof inputs==='undefined'||typeof renderInputs!=='function')return;
-  if(filled.purchase_price_mln!=null){
+  if(preset.auction_import?.price_basis==='current_price_rub'&&Number.isFinite(filled.purchase_price_mln)&&filled.purchase_price_mln>0){
    inputs.purchase_price_mln=Number(filled.purchase_price_mln)||0;
    renderInputs();
    if(typeof persistLocalSilently==='function')persistLocalSilently();
@@ -104,6 +104,11 @@ BRIDGE_SCRIPT = r'''
   const cads=((preset.project||{}).cadastral_numbers||[]).filter(Boolean);
   const field=document.getElementById('cadastralNumbers');
   if(field&&cads.length)field.value=cads.join(', ');
+  if(preset.auction_import?.price_basis!=='current_price_rub'||!Number.isFinite(filled.purchase_price_mln)||filled.purchase_price_mln<=0){
+   // Не применяем чужую/начальную цену и не запускаем автоматический расчёт.
+   if(typeof previewPreset==='function')await previewPreset(preset);
+   return;
+  }
 
   if(pending.lot_kind==='krt'){
    // KRT terms are authoritative and potentially incomplete/ambiguous. Reuse the

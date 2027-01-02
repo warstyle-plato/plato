@@ -42,10 +42,11 @@ from auction_search import krt_pipeline, krt_territory  # noqa: E402
 NOTICE_PDF = ROOT / "reference_data" / "krt" / "nagatino-auction-notice-2026-08-14.pdf"
 NOTICE_URL = "https://www.roseltorg.ru/file/notice.pdf"
 DECISION_PDF = ROOT / "reference_data" / "krt" / "nagatino-decision-draft.pdf"
-KEY = "21000005000000033023/1"
+EXTERNAL = "21000005000000033023/1"
+KEY = 'lot-v2:["roseltorg","21000005000000033023/1","krt"]'
 LOT_URL = "https://www.roseltorg.ru/procedure/21000005000000033023/1"
 BY_SITE = {"nizhnie-polya": [{"title": "Лот 1 · КРТ", "url": LOT_URL,
-                              "store_key": KEY}]}
+                              "store_key": KEY, "source_platform":"roseltorg", "external_lot_id":EXTERNAL, "lot_kind":"krt"}]}
 
 
 def _lot(*, kind=None, title="Территория.Лотовая документация.pdf"):
@@ -55,7 +56,7 @@ def _lot(*, kind=None, title="Территория.Лотовая докумен
 
     return AuctionLot(
         source=AuctionSource(platform=SourceKind.ROSELTORG, lot_url=LOT_URL,
-                             external_lot_id=KEY,
+                             external_lot_id=EXTERNAL,
                              fetched_at="2026-09-14T06:00:00Z"),
         lot_kind=kind or LotKind.KRT,
         title="КРТ: право на заключение договора",
@@ -264,7 +265,8 @@ def test_the_pass_stands_where_the_lots_are_collected(tmp_path, monkeypatch):
     lot = {"title": "Аукцион на право заключения договора о комплексном развитии "
                     "территории по адресу: г. Москва, Нижние Поля ул., площадью 21,3 га",
            "address": "г. Москва, Нижние Поля ул.",
-           "source": {"lot_url": LOT_URL, "external_lot_id": KEY},
+           "source": {"lot_url": LOT_URL, "external_lot_id": EXTERNAL, "platform":"roseltorg"},
+           "lot_kind":"krt",
            "url": LOT_URL, "application_deadline": "2026-12-01"}
 
     monkeypatch.setattr(api_module.AuctionSearchService, "discover_moscow",

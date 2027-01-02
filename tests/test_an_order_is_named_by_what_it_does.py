@@ -82,10 +82,11 @@ def test_an_order_without_a_read_number_is_still_a_tender():
     assert row["order"], "распоряжение выброшено по отсутствию подписи"
     assert row["announced"] and row["on_tender"]
     assert row["stage"] == "upcoming"
-    assert row["price"], "объявленная цена входа не доехала до модели"
+    assert not row["price"], "архивная цена не должна стать текущей ценой модели"
+    assert "историческая цена" in row["historical"] and "Начальная цена" in row["visible_stage"]
     # Внутренний идентификатор mos.ru читателю немой — как «dipp» в адресе
     # публикации: вместо него сказано, что номер не прочитан.
-    assert "без прочитанного номера" in row["price"], row["price"]
+    assert "без прочитанного номера" in row["historical"], row["historical"]
 
 
 def test_a_cancelled_order_without_a_number_is_still_not_a_tender():
@@ -118,9 +119,10 @@ def test_the_order_is_named_once_for_every_reader():
          "unnamed": {"id": "349133220", "number": "", "title": SPACED, "action": "hold",
                      "published_at": 1788382800, "start_price_rub": 23_808_328}},
     )
-    assert "№ ДГП-Р 58/26" in said["named"]["price"], said["named"]["price"]
-    assert "без прочитанного номера" in said["unnamed"]["price"]
-    assert "349133220" not in said["unnamed"]["price"], "внутренний id mos.ru на экране"
+    assert "№ ДГП-Р 58/26" in said["named"]["historical"], said["named"]["historical"]
+    assert "без прочитанного номера" in said["unnamed"]["historical"]
+    assert "349133220" not in said["unnamed"]["historical"], "внутренний id mos.ru на экране"
+    assert all(not row["price"] for row in said.values())
 
 
 def _card(order: dict | None, mark: dict | None, catalogue: bool = True) -> str:

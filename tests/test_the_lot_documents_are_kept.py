@@ -215,10 +215,11 @@ def test_the_store_budget_evicts_a_whole_lot(tmp_path, monkeypatch):
 def test_the_store_key_is_the_procedure_number(tmp_path, platform):
     """Ключ лота — номер процедуры: адрес у Росэлторга меняется со строкой
     запроса, а номер — то, чем лот зовут и люди, и сама площадка."""
-    assert krt_pipeline.store_key(lot()) == "21000005000000033444"
+    key = krt_pipeline.store_key(lot())
+    assert key.startswith("lot-v2:") and "21000005000000033444" in key
     krt_pipeline.enrich_krt_from_official_documents(lot(), store_dir=tmp_path)
     places = sorted(place.name for place in (tmp_path / lot_documents.DIRNAME).iterdir())
-    assert places == [lot_documents.slug("21000005000000033444")]
+    assert places == [lot_documents.slug(key)]
 
 
 def test_the_store_names_what_it_holds(tmp_path, platform):

@@ -24,6 +24,7 @@ class AuctionSearchService:
     def __init__(self, adapters: Iterable[AuctionPlatformAdapter]):
         self.adapters = list(adapters)
         self.last_selection_checks: dict[str, dict] = {}
+        self.last_selection_checks_by_identity: dict[str, dict] = {}
         self.last_quality_report: dict[str, int] = {
             "seen": 0,
             "accepted": 0,
@@ -93,7 +94,8 @@ class AuctionSearchService:
             screening = self.screen_lot(lot)
             quality = catalogue_quality(lot)
             assessed.append((lot, screening, quality))
-        self.last_quality_report = self._quality_report(assessed)
+        fresh_assessed = [item for item in assessed if (item[0].raw.get("discovery_observation") or {}).get("verification_state") != "stale"]
+        self.last_quality_report = self._quality_report(fresh_assessed)
         self.last_selection_checks = {
             lot.source.lot_url: {
                 "state": "collected" if self.in_main_selection(screen, quality) else "excluded",
@@ -101,7 +103,14 @@ class AuctionSearchService:
                            else "; ".join(quality.get("reasons") or screen.get("exclusion_reasons")
                                           or ["Не прошёл условия основной подборки"])),
             }
+            for lot, screen, quality in fresh_assessed
+        }
+        from .catalogue_memory import identity
+        self.last_selection_checks_by_identity = {
+            identity(lot.to_dict()): {"state": "collected" if self.in_main_selection(screen, quality) else "excluded", "selection_check": True,
+                                      "last_observed_at": (lot.raw.get("discovery_observation") or {}).get("last_observed_at")}
             for lot, screen, quality in assessed
+            if (lot.raw.get("discovery_observation") or {}).get("verification_state") != "stale"
         }
         if include_noise:
             return lots
@@ -338,7 +347,10 @@ class AuctionSearchService:
         platforms = [lot for lot in lots if lot.source.platform is not SourceKind.EFRSB]
         kept = list(platforms)
         for copy in registry:
-            twin = next((lot for lot in platforms if same_trade(copy, lot)), None)
+            twins = [lot for lot in platforms if same_trade(copy, lot)]
+            # Procedure number can name a whole multi-lot auction. Ambiguity
+            # is not proof of an alias; keep the registry notice in that case.
+            twin = twins[0] if len(twins) == 1 else None
             if twin is None:
                 kept.append(copy)
                 continue

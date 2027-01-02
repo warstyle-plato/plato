@@ -192,7 +192,7 @@ console.log(JSON.stringify({
  lot:egrnBlock(lot,'Объекты по вложениям лота',''),
  hand:egrnBlock(hand,'Объекты по присланному архиву',''),
  empty:egrnBlock(null,'Объекты по присланному архиву','Выписок ещё не читали.'),
- key:egrnKey({source:{external_lot_id:'21000005000000033444'}}),
+ key:egrnKey({source:{platform:'roseltorg',external_lot_id:'21000005000000033444'},lot_kind:'krt',egrn_store_key:'lot-v2:["roseltorg","21000005000000033444","krt"]'}),
  nokey:egrnKey({source:{}}),
 }));
 """
@@ -213,7 +213,7 @@ console.log(JSON.stringify({
     assert "из печатной формы 14" in got["hand"]
     # Пустой склад говорит «не читали», а не «выписок нет».
     assert "Выписок ещё не читали." in got["empty"]
-    assert got["key"] == "21000005000000033444" and got["nokey"] == ""
+    assert got["key"] == 'lot-v2:["roseltorg","21000005000000033444","krt"]' and got["nokey"] == ""
 
 
 def test_the_upload_button_gets_its_handler_and_the_card_has_the_room(tmp_path):
@@ -237,7 +237,7 @@ def test_the_upload_button_gets_its_handler_and_the_card_has_the_room(tmp_path):
         "const esc=s=>String(s??'');\n"
         "const nodes={};\n"
         "function $(id){return nodes[id]||(nodes[id]={innerHTML:'',onclick:null,className:'',textContent:''})}\n"
-        "const state={selected:{source:{external_lot_id:'21000005000000033444'}},"
+        "const state={selected:{source:{platform:'roseltorg',external_lot_id:'21000005000000033444'},lot_kind:'krt'},"
         "ingested:{screening:{egrn:{records:2,owners:[],refused:[],unread:0,companions:0,reason:''}}},"
         "egrnStore:{view:null,note:'Выписок ещё не читали.'}};\n"
         "function krtWhenExact(){return '13 сентября, 12:00'}\n"

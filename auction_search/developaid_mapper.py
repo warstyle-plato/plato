@@ -13,6 +13,10 @@ def build_developaid_seed(lot: AuctionLot) -> dict:
     Auction facts and DevelopAid assumptions are intentionally separated.
     No ГлавАПУ-derived KRT obligations are created here.
     """
+    from auction_search.krt_tenders import lot_price
+    _, basis = lot_price(lot.to_dict())
+    from auction_search.preset_mapper import _price_mln
+    current_confirmed = _price_mln(lot) is not None
     acquisition = {
         "source_type": "official_etp",
         "source_platform": lot.source.platform.value,
@@ -20,7 +24,8 @@ def build_developaid_seed(lot: AuctionLot) -> dict:
         "external_lot_id": lot.source.external_lot_id,
         "legal_structure": lot.lot_kind.value,
         "start_price_rub": lot.start_price_rub,
-        "current_price_rub": lot.current_price_rub,
+        "current_price_rub": lot.current_price_rub if current_confirmed else None,
+        "price_basis": basis,
         "min_price_rub": lot.min_price_rub,
         "deposit_rub": lot.deposit_rub,
         "bid_step_rub": lot.bid_step_rub,

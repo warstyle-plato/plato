@@ -107,8 +107,8 @@ def enrich_equity_from_documents(
     if lot.lot_kind is not LotKind.EQUITY_STAKE:
         return lot
     company = company_of(lot)
-    store = Path(store_dir) if store_dir else None
     key = store_key(lot)
+    store = Path(store_dir) if store_dir and key else None
     taken: list[dict[str, Any]] = []
     not_taken: list[dict[str, Any]] = []
     refused: list[dict[str, str]] = []

@@ -56,6 +56,7 @@ AUCTION_COLUMNS: tuple[Column, ...] = (
     Column("total_gfa_sqm", "Общий объём, м²", 18, "gfa"),
     Column("housing_gfa_sqm", "Жильё, м²", 16, "gfa"),
     Column("price", "Цена, ₽", 18, "money"),
+    Column("price_basis", "Основание цены", 39),
     Column("score", "Балл лота", 17, "score"),
     Column("application_start", "Начало приёма заявок", 21, "date"),
     Column("application_deadline", "Окончание приёма заявок", 21, "date"),
@@ -66,6 +67,10 @@ AUCTION_COLUMNS: tuple[Column, ...] = (
     # только читают (`lot_notes`). Пустой клетки нет: у отсутствия — причина.
     Column("plato_comment", "Комментарий Платона: чем интересен, чем опасен, что пишут", 70, "comment"),
     Column("url", "Источник", 42, "link"),
+    # URL is evidence, not identity (one EFRSB notice can contain many lots).
+    # Append columns to preserve every existing column position and type.
+    Column("source_platform", "Площадка (код)", 22),
+    Column("external_lot_id", "Идентификатор лота", 34),
 )
 
 # Статусы, которые говорят «торги идут». У лота с прошедшим сроком приёма

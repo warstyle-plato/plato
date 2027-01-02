@@ -916,6 +916,25 @@ def map_phasing(data: dict[str, Any]) -> tuple[dict[str, Any], list[Field]]:
     return out, notes
 
 
+def valid_auction_purchase_price(value: Any) -> bool:
+    import math
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def auction_purchase_requires_manual(preset: dict[str, Any]) -> bool:
+    """Only a currently verified, explicitly populated auction price can carry into the model."""
+    auction = preset.get("auction_import")
+    if not isinstance(auction, dict):
+        return False
+    filled = auction.get("filled_inputs")
+    econ = preset.get("economics") or {}
+    price = filled.get("purchase_price_mln") if isinstance(filled, dict) else None
+    return not (auction.get("price_basis") == "current_price_rub"
+                and valid_auction_purchase_price(price)
+                and isinstance(econ, dict) and econ.get("purchase_price_mln") == price
+                and (econ.get("origins") or {}).get("purchase_price_mln") == "source")
+
+
 def build_preview(data: dict[str, Any]) -> dict[str, Any]:
     """Что получится, если применить. Ничего не меняет."""
     preset = parse_preset(data)
@@ -925,6 +944,14 @@ def build_preview(data: dict[str, Any]) -> dict[str, Any]:
     # Предпосылки поверх документов, а не вместо: цена метра документом не
     # задаётся, но и площадь из ППТ ею не перебивается.
     inputs.update(economics)
+    auction_manual_price = auction_purchase_requires_manual(preset)
+    if auction_manual_price:
+        inputs.pop("purchase_price_mln", None)
+        economics_notes = [note for note in economics_notes
+                           if not note.note.startswith("цена приобретения / цена права КРТ")]
+        note = Field(TBD, "tbd", "Текущая цена входа не подтверждена. Укажите цену для расчёта вручную")
+        note.input_key, note.input_unit = "purchase_price_mln", "млн ₽"
+        economics_notes.append(note)
     # Незаявленная экономика — не «ноль» и не «как обычно», а умолчание движка,
     # и на экране оно неотличимо от посчитанного. Пресет КРТ Нагатино объявлял
     # площади и обязательства, но ни одной цены и ни одной ставки: квартиры
@@ -944,6 +971,7 @@ def build_preview(data: dict[str, Any]) -> dict[str, Any]:
     cadastres = cadastral_numbers(preset)
     return {
         "schema_version": preset.get("schema_version"),
+        "auction_manual_price_required": auction_manual_price,
         "project_name": str(project.get("name") or ""),
         "region": str(project.get("region") or ""),
         "address": str(project.get("address") or ""),

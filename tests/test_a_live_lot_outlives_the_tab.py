@@ -60,7 +60,8 @@ def test_the_server_remembers_which_lot_belongs_to_the_site(tmp_path):
     assert registry.tender_lots_known() == {}
     registry.remember_tender_lots({"varshavskoe-37": [LOT]})
     known = registry.tender_lots_known()
-    assert known["varshavskoe-37"]["lots"] == [LOT]
+    assert {k: known["varshavskoe-37"]["lots"][0][k] for k in LOT} == LOT
+    assert known["varshavskoe-37"]["lots"][0]["verification_state"] == "unverified"
     assert known["varshavskoe-37"]["seen_at"] > 0
 
     # Площадка, которой в этом заходе не нашлось, своё НЕ теряет: обход
@@ -69,7 +70,7 @@ def test_the_server_remembers_which_lot_belongs_to_the_site(tmp_path):
     assert "varshavskoe-37" in registry.tender_lots_known()
     # Пустой ответ по площадке тоже ничего не стирает по той же причине.
     registry.remember_tender_lots({"varshavskoe-37": []})
-    assert registry.tender_lots_known()["varshavskoe-37"]["lots"] == [LOT]
+    assert registry.tender_lots_known()["varshavskoe-37"]["lots"][0]["url"] == LOT["url"]
 
 
 def _app(tmp_path):
@@ -79,7 +80,7 @@ def _app(tmp_path):
     from market_search.krt_registry import KrtRegistry
 
     registry = KrtRegistry(tmp_path)
-    registry.remember_tender_lots({"varshavskoe-37": [LOT]})
+    registry.remember_tender_lots({"varshavskoe-37": [LOT]}, {"at": time.time(), "all_sources": True})
     app = FastAPI()
     app.state.market_discovery_service = SimpleNamespace(
         krt=SimpleNamespace(
@@ -161,7 +162,9 @@ def test_in_a_real_browser_the_auction_beats_the_publication(tmp_path):
             empty = page.evaluate("Object.keys(state.krtTenders||{}).length")
             # А со вчерашним сроком подачи «идут торги» больше не обещаем.
             page.evaluate("()=>{state.krt[0].tender_lots=[{deadline:'2020-01-01',"
-                          "deadline_iso:'2020-01-01T23:59:59+03:00'}]}")
+                          "deadline_iso:'2020-01-01T23:59:59+03:00',verification_state:'verified',last_verified_at:1577836800}]}")
+            ended = page.evaluate(READ)
+            page.evaluate("()=>{state.krt[0].tender_lots[0].verification_state='unverified';delete state.krt[0].tender_lots[0].last_verified_at}")
             stale = page.evaluate(READ)
             browser.close()
     finally:
@@ -183,6 +186,7 @@ def test_in_a_real_browser_the_auction_beats_the_publication(tmp_path):
     assert "ГК ФСК" in got["tender"], "молча снятая находка читается как «ничего нет»"
     # Прошедший срок подачи живым лотом не считается — и обещать «идут» нельзя.
     assert stale["live"] is False, "вчерашний срок обещает идущий аукцион"
-    assert ">торги были<" in stale["tender"], stale["tender"]
+    assert not ended["live"] and ">торги были<" in ended["tender"], ended["tender"]
+    assert ">торги не подтверждены<" in stale["tender"], stale["tender"]
     assert ">идут торги<" not in stale["tender"], stale["tender"]
     assert ">ГК ФСК<" in stale["marks"], "без живого лота находка обязана вернуться"
