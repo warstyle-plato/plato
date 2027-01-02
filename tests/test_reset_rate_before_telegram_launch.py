@@ -56,7 +56,10 @@ async function flush(){for(let n=0;n<30;n++)await Promise.resolve()}
 
 def _hold_rates(page):
     held=[]
-    def rate(route):held.append(route)
+    def rate(route):
+        held.append(route)
+        # The request event can precede the route callback in Playwright.
+        page.evaluate('(count) => { window.testHeldRateCount = count }', len(held))
     page.route('**/current-key-rate?*',rate)
     return held
 
@@ -155,6 +158,7 @@ def test_late_plain_reset_rate_leaves_the_actual_page_empty(monkeypatch):
         with page.expect_request('**/current-key-rate?*'):
             page.evaluate('resetAll()')
         # A fetch response is the event; no timer or invented new calculation.
+        page.wait_for_function('window.testHeldRateCount === 1',timeout=5000)
         assert len(held)==1
         held.pop().fulfill(json={'rate':17.25,'date':'2026-12-03','live':False})
         assert page.evaluate('resetAll.rateRefresh')is True
@@ -169,6 +173,7 @@ def test_late_reset_rate_cannot_rewrite_newer_page_inputs_or_a_result(monkeypatc
         held=_hold_rates(page)
         with page.expect_request('**/current-key-rate?*'):
             page.evaluate('()=>{resetAll();window.oldResetRate=resetAll.rateRefresh}')
+        page.wait_for_function('window.testHeldRateCount === 1',timeout=5000)
         assert len(held)==1
         if replacement=='calculate':
             page.evaluate("async()=>{inputs.rate_start_pct=9;rateStartPct.value=9;renderInputs();await calculate();window.newRateResult=lastResult}")
@@ -177,6 +182,7 @@ def test_late_reset_rate_cannot_rewrite_newer_page_inputs_or_a_result(monkeypatc
         else:
             with page.expect_request('**/current-key-rate?*'):
                 page.evaluate('resetAll();inputs.rate_start_pct=9;renderInputs()')
+            page.wait_for_function('window.testHeldRateCount === 2',timeout=5000)
             assert len(held)==2
         held.pop(0).fulfill(json={'rate':17.25,'date':'2026-12-03','live':False})
         assert page.evaluate('oldResetRate')is False
@@ -196,6 +202,7 @@ def test_reset_rate_failure_keeps_the_explicit_fallback_without_a_calculation(mo
         held=_hold_rates(page)
         with page.expect_request('**/current-key-rate?*'):
             page.evaluate('resetAll()')
+        page.wait_for_function('window.testHeldRateCount === 1',timeout=5000)
         assert len(held)==1
         held.pop().abort()
         assert page.evaluate('resetAll.rateRefresh')is True

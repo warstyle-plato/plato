@@ -183,3 +183,48 @@ def test_weighted_stalled_risk_visible_on_desktop_mobile_and_real_pdf():
             assert text.count('Демонтаж учебного крана') == 1
         finally:
             browser.close()
+
+
+def test_owner_target_is_never_used_as_the_permit_forecast():
+    value = fixture()
+    source = value['gantt'].setdefault('dependency_timeline', {})
+    gap = 'Без оценки окончания 2 строительных работ: двери и отделка.'
+    source['rnv'] = dict(state='partial', owner_rnv={'date': '2027-09-30'},
+                         approved='2027-09-30', indicative_forecast='2029-05-17', reasons=[gap])
+    tiles = {t['gpr_role']: t for t in report.tiles(value) if t.get('gpr_role')}
+    assert tiles['rnv']['value'] == 'Срок не определён'
+    assert 'План ввода — 30.09.2027' in tiles['rnv']['note']
+    assert gap in tiles['rnv']['note']
+    assert '17.05.2029' not in tiles['rnv']['note']
+    assert '88,0% проекта' in tiles['forecast']['note']
+    assert '97,9% готовности' in tiles['forecast']['note']
+    assert 'Это не процент выполнения' in tiles['forecast']['details']
+    source['rnv'].update(state='complete', forecast='2027-10-12')
+    permit = next(t for t in report.tiles(value) if t.get('gpr_role') == 'rnv')
+    assert permit['value'] == '12.10.2027'
+    assert gap not in permit['note']
+
+
+def test_long_forecast_explanation_is_reachable_on_small_screens():
+    from browser import chromium_or_skip
+    from playwright.sync_api import sync_playwright
+    tiles = report.tiles(fixture())
+    forecast = next(t for t in tiles if t.get('gpr_role') == 'forecast')
+    forecast['details'] = 'Группа работ. ' * 200
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(chromium_or_skip()))
+        try:
+            page = browser.new_page(has_touch=True)
+            page.set_content('<style>'+report.REPORT_STYLE+'</style>'+report._tiles_html(tiles))
+            box = page.locator('[data-gpr-role="forecast"] .gpr-explain')
+            box.locator('summary').tap()
+            for width, height in ((360, 700), (390, 844), (1366, 768)):
+                page.set_viewport_size(dict(width=width, height=height))
+                assert box.locator('p').evaluate("""p=>{
+                    const r=p.getBoundingClientRect();
+                    p.scrollTop=p.scrollHeight;
+                    return r.top>=0 && r.bottom<=innerHeight && p.scrollTop>0 &&
+                           p.scrollTop+p.clientHeight>=p.scrollHeight-1;
+                }""")
+        finally:
+            browser.close()

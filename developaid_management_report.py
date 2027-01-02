@@ -1087,6 +1087,7 @@ def sales(sales_project: str, kind: str, end: Any,
                                            bounds["start"].isoformat(),
                                            bounds["end"].isoformat()),
         # Брони из того же отчёта против договоров контрактации.
+        "booking_warning": salesroom.booking_coverage(part("salesroom"), bounds["end"].isoformat()),
         "bookings": salesroom.booking_outcomes(part("salesroom"), rows, uploaded or None,
                                                bounds["start"].isoformat(),
                                                bounds["end"].isoformat()),
@@ -2659,7 +2660,7 @@ def _booked_words(item: dict[str, Any]) -> str:
     return f"кв. {item['apartment']}{area}"
 
 
-def _bookings_line(block: dict[str, Any] | None, kind: str) -> str:
+def _bookings_line(block: dict[str, Any] | None, kind: str, *, stale: bool = False) -> str:
     """«Брони за неделю: из списка ушли 3 — 2 стали договорами, 1 снята без
     сделки (кв. 20, 90,2 м², держалась 12 дней)…» (владелец, 24.10.2026: «надо
     следить, сколько броней не вышло в сделку в итоге»)."""
@@ -2685,6 +2686,8 @@ def _bookings_line(block: dict[str, Any] | None, kind: str) -> str:
             parts.append(f"{len(registering)} передано на регистрацию по отчёту отдела продаж")
         text = (f"Брони за {PERIODS[kind]}: из списка ушли {len(period)} — "
                 + ", ".join(parts) + ".")
+    elif stale:
+        text = "В доступных списках за период уход броней не зафиксирован."
     else:
         text = f"Брони за {PERIODS[kind]}: из списка не ушла ни одна."
     total = block.get("total") or {}
@@ -2697,7 +2700,8 @@ def _bookings_line(block: dict[str, Any] | None, kind: str) -> str:
     held = block.get("held") or []
     if held:
         oldest = held[0]
-        text += (f" Сейчас в списке {len(held)} "
+        when = f"На {_day(block['latest'])}" if stale else "Сейчас"
+        text += (f" {when} в списке {len(held)} "
                  f"{_plural(len(held), 'бронь', 'брони', 'броней')}, самая давняя — "
                  f"{_booked_words(oldest)}, с {_day(oldest['first'])} "
                  f"({oldest['days']} {_plural(oldest['days'], 'день', 'дня', 'дней')}).")
@@ -3690,8 +3694,10 @@ def render_text(report: dict[str, Any]) -> str:
             lines.append(esc(_funnel_line(block, report["kind"])))
         if _managers_line(block):
             lines.append(esc(_managers_line(block)))
+        if block.get("booking_warning"):
+            lines.append(esc(block["booking_warning"]))
         if block.get("bookings"):
-            lines.append(esc(_bookings_line(block["bookings"], report["kind"])))
+            lines.append(esc(_bookings_line(block["bookings"], report["kind"], stale=bool(block.get("booking_warning")))))
         lines.append(esc(_signed_note(quarter, block.get("registered"))))
         if block.get("stale"):
             lines.append(f"Внимание: договоры загружены {_day(block['uploaded'])}, "
@@ -4469,9 +4475,17 @@ def tiles(report: dict[str, Any]) -> list[dict[str, str]]:
             out[-1]['gpr_role'] = 'tail_risk'
             # RNV stays an independent qualified milestone, never the work tail.
             rnv = _executive_schedule(report)
-            add('Прогноз РНВ', _day(rnv['rnv_forecast']) if rnv.get('rnv_forecast') else None,
-                'Подтверждённая цепочка до ввода.' if rnv.get('rnv_forecast')
-                else 'Нужен подтверждённый состав работ до ввода.')
+            context = rnv.get('rnv_context') or {}
+            target = context.get('approved') if context.get('owner_rnv') else None
+            note = 'Подтверждённая цепочка до ввода.'
+            if not rnv.get('rnv_forecast'):
+                note = ('План ввода — '+_day(target)+'. ' if target else '') + 'Для прогноза нужны перечень обязательных работ, сроки испытаний и приёмки до выдачи разрешения.'
+                gaps = [line for line in context.get('reasons') or []
+                        if isinstance(line, str) and line.startswith('Без оценки окончания ')]
+                if gaps:
+                    note += ' ' + gaps[0]
+            add('Прогноз РНВ', _day(rnv['rnv_forecast']) if rnv.get('rnv_forecast') else
+                ('Срок не определён' if target else None), note)
             out[-1]['group'] = 'gpr_readiness'
             out[-1]['gpr_role'] = 'rnv'
     elif _report_uses_owner(report):
@@ -4880,7 +4894,7 @@ def _tiles_html(items: list[dict[str, str]], footnote: str = "") -> str:
     esc = html.escape
     # Keep full source/forecast notes at their normal font size on the cover.
     # Inline print rules leave REPORT_PAGE's scoped screen styles intact.
-    return ("""<style>.gpr-explain{margin-top:5px;position:relative}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4;color:inherit}.gpr-explain p{position:fixed;z-index:120;left:50%;top:40%;transform:translateX(-50%);margin:4px 0;padding:12px;background:#fff;color:#192434;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;width:min(320px,80vw);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.gpr-method{margin-top:8px;overflow-wrap:anywhere}.gpr-method summary{cursor:pointer;font-size:inherit;line-height:1.4}.gpr-method p{font-size:inherit;line-height:1.45}@media(max-width:600px){.gpr-explain p{position:fixed;left:12px;right:12px;top:auto;bottom:85px;width:auto;transform:none;z-index:120}}@media print{.gpr-explain{display:none}
+    return ("""<style>.gpr-explain{margin-top:5px;position:relative}.gpr-explain summary{cursor:pointer;font-size:13px;line-height:1.4;color:inherit}.gpr-explain p{position:fixed;box-sizing:border-box;max-height:50vh;max-height:50dvh;overflow-y:auto;overscroll-behavior:contain;z-index:120;left:50%;top:40%;transform:translateX(-50%);margin:4px 0;padding:12px;background:#fff;color:#192434;border:1px solid #ccd4de;border-radius:8px;box-shadow:0 6px 20px #0002;width:min(320px,80vw);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.gpr-method{margin-top:8px;overflow-wrap:anywhere}.gpr-method summary{cursor:pointer;font-size:inherit;line-height:1.4}.gpr-method p{font-size:inherit;line-height:1.45}@media(max-width:600px){.gpr-explain p{position:fixed;left:12px;right:12px;top:auto;bottom:85px;width:auto;transform:none;z-index:120}}@media print{.gpr-explain{display:none}
 ol.toc{columns:4;column-gap:12px;margin-bottom:6px}
 .tiles{gap:4px;margin-top:6px}.tile{padding:3px 5px}
 .tile .v{margin:0;line-height:1.1}.tile .n{line-height:1.2}
@@ -5395,8 +5409,10 @@ def render_html(report: dict[str, Any]) -> str:
             out.append(_funnel_figure(block, report["kind"]))
         if _managers_line(block):
             out.append(f"<p class='note'>{esc(_managers_line(block))}</p>")
+        if block.get("booking_warning"):
+            out.append(f"<p class='note warn'>{esc(block['booking_warning'])}</p>")
         if block.get("bookings"):
-            out.append(f"<p>{esc(_bookings_line(block['bookings'], report['kind']))}</p>")
+            out.append(f"<p>{esc(_bookings_line(block['bookings'], report['kind'], stale=bool(block.get('booking_warning'))))}</p>")
         out.append(f"<p class='note'>{esc(_signed_note(quarter, block.get('registered')))}</p>")
         if block.get("stale"):
             out.append(f"<p class='note warn'>Договоры загружены {_day(block['uploaded'])}, "

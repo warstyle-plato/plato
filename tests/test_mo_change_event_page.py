@@ -1,7 +1,9 @@
+import pytest
 from tests.test_mo_vri_full_page import served, full_page  # noqa: F401
 from tests.test_mo_change_event import site, SOL, MYT
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_replacing_project_applies_only_relevant_conditional_fee(served, monkeypatch):
     with full_page(served, 1440) as (page, _, _):
         for number in (SOL, MYT):

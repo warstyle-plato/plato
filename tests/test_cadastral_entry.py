@@ -41,6 +41,7 @@ def test_router_tries_glavapu_before_the_region():
     assert "if(regionOnly&&(analysis||territoryRefused))return calculateMo(raw);" in page
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_ksr_reference_is_built_in_and_not_uploaded():
     """Справочник Кср зашит в поставку, грузить его пользователю не нужно."""
     page = main.PAGE
@@ -63,12 +64,14 @@ def test_region_parameters_are_reference_values_and_editable():
     assert "function syncMoParams(data)" in page
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_ksr_comes_from_the_reference_without_being_passed_in():
     result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=6.6667, district="Мытищи"))
     assert result["vri"]["market_price_rub_per_sqm"] == pytest.approx(238052.0)
     assert result["territory"]["district"] == "Городской округ Мытищи"
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_explicit_price_still_wins_over_the_reference():
     result = main.mo_calculate(main.MoCalculateRequest(
         site_area_ha=6.6667, district="Мытищи", market_price_rub_per_sqm=300000
@@ -123,6 +126,7 @@ def test_kd_comes_from_table_3_of_decree_1745():
     assert main._mo_vri_kd_table()["values"].__len__() == 56
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_kd_reference_is_exposed_per_district():
     districts = {item["name"]: item for item in main.mo_reference()["districts"]}
     assert districts["Городской округ Химки"]["vri_kd"] == pytest.approx(0.10)
@@ -131,6 +135,7 @@ def test_kd_reference_is_exposed_per_district():
     assert "1745" in main.mo_reference()["vri_kd"]["document"]
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_district_missing_from_table_3_is_not_guessed():
     """Подставлять чужую группу нельзя: Кд умножает плату на миллиарды.
 
@@ -147,6 +152,7 @@ def test_district_missing_from_table_3_is_not_guessed():
     assert result["vri"]["payment_used_mln"] is None
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_kd_changes_the_payment():
     mytishchi = main.mo_calculate(main.MoCalculateRequest(site_area_ha=6.6667, district="Мытищи"))
     voskhod = main.mo_calculate(main.MoCalculateRequest(site_area_ha=6.6667, district="Восход"))
@@ -154,6 +160,7 @@ def test_kd_changes_the_payment():
     assert voskhod["vri"]["kd"] == pytest.approx(0.05)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_explicit_kd_wins_over_the_table():
     result = main.mo_calculate(main.MoCalculateRequest(
         site_area_ha=6.6667, district="Мытищи", vri_kd=0.03

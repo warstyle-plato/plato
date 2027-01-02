@@ -96,6 +96,7 @@ def server():
     return ask
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_route_sends_the_reduced_fee_and_the_sum_into_the_project(server):
     full, reduced = server(0), server(50_000_000)
     assert reduced["inputs"]["land_rights_cost_mln"] == pytest.approx(
@@ -130,6 +131,7 @@ def _stand(server_answer, tail):
     return json.loads(out), taken
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_tep_recalc_sends_the_sum_again_and_keeps_it(server):
     answer = server(50_000_000)
     shown, taken = _stand(answer, "\n".join([
@@ -145,6 +147,7 @@ def test_the_tep_recalc_sends_the_sum_again_and_keeps_it(server):
     assert shown["sum"] == pytest.approx(50.0)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_calculation_sends_the_applied_sum_even_when_the_draft_differs(server):
     # Ошибку внутри своего try расчёт пишет в статус, а не бросает — стенд
     # такое имя сам не доберёт, поэтому константа берётся со страницы явно.
@@ -160,6 +163,7 @@ def test_the_calculation_sends_the_applied_sum_even_when_the_draft_differs(serve
     assert shown["sent"] == [50_000_000], f"пересчёт МО должен брать применённые 50, а не черновые 7 млн ₽: {shown}"
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_density_recalculation_cannot_apply_the_unconfirmed_vri_panel_draft(server):
     initial = server(0)
     after_applied = server(0, density=31000)
@@ -224,6 +228,7 @@ def test_the_block_shows_one_ruble_not_zero():
     assert json.loads(shown) == ["1 ₽", "12.5 млн ₽", "—"]
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_a_new_parcel_drops_the_agreement_and_says_so(server):
     shown, taken = _stand(server(0), "\n".join([
         "resetTerritoryData();",
@@ -329,6 +334,7 @@ def _book_text(**over) -> str:
     return " ".join(texts)
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_book_names_the_deduction_only_when_there_is_one():
     named = "Плата уменьшена на сумму компенсации по соглашению с областью (1310-ПП, Ксу*)"
     calc = {"vri": {"compensation_applied_rub": 1_250_500_000.0, "payment_used_mln": 100.0}}

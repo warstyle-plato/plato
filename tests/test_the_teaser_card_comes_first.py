@@ -717,6 +717,7 @@ def test_the_mini_app_counts_another_region_with_the_card(monkeypatch) -> None:
     assert "Норм этого региона у нас нет" in got["seen"]
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_the_mini_app_counts_the_moscow_region_with_the_card(monkeypatch) -> None:
     """Московская область: нормы области, как «Получить ТЭП» на сайте, и
     поверх — строки карточки. Сведений ЕГРН в песочнице нет — расчёт области

@@ -29,6 +29,7 @@ def _calc(district: str, **extra):
 
 
 @pytest.mark.parametrize("district", ["Пущино", "Городской округ Протвино", "Дзержинский", "Электрогорск"])
+@pytest.mark.usefixtures("mo_december_2026")
 def test_district_outside_table_3_gets_no_payment_and_a_named_reason(district):
     result = _calc(district)
     vri = result["vri"]
@@ -52,12 +53,14 @@ def test_district_outside_table_3_gets_no_payment_and_a_named_reason(district):
     assert not any("по умолчанию" in text for text in result["warnings"])
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_manual_kd_alone_cannot_replace_missing_district_price():
     vri = _calc("Пущино", vri_kd=0.05)["vri"]
     assert vri["kd"] == pytest.approx(0.05) and vri["kd_basis"] == "задан вручную"
     assert vri["market_price_rub_per_sqm"] is None and vri["payment_used_rub"] is None
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_manual_kd_and_explicit_scenario_price_compute_outside_table_3():
     result = _calc("Пущино", vri_kd=0.05, market_price_rub_per_sqm=205000)
     assert result["vri"]["market_price_source"] == "Ручной сценарий"
@@ -73,6 +76,7 @@ def test_manual_kd_and_explicit_scenario_price_compute_outside_table_3():
     assert not any("Кд не установлен" in text for text in result["warnings"])
 
 
+@pytest.mark.usefixtures("mo_december_2026")
 def test_district_from_table_3_is_computed_as_before():
     result = _calc("Мытищи")
     vri = result["vri"]
