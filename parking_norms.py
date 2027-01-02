@@ -724,6 +724,7 @@ def mo_required(
     """
     amount = _number(value)
     assumptions: list[str] = []
+    applicability_reason = ""
     rule = mo_rule(function)
     if rule is None:
         if str(function or "").strip() in MO_FALLBACK_EXCLUDED:
@@ -737,7 +738,13 @@ def mo_required(
                 "min_denominator": MO_FALLBACK_DENOMINATOR,
                 "max_denominator": MO_FALLBACK_DENOMINATOR}
         source, confirmed = MO_FALLBACK_SOURCE, True
-        assumptions.append("функция в таблице не найдена — применено правило 1 место на 50 м²")
+        applicability_reason = (
+            "Применимость 1/50 не подтверждена. Нужно проверить по проекту назначение "
+            "и размещение помещений: без конкретного назначения, встроенные или "
+            "пристроенные на первом этаже жилья либо многоуровневый паркинг.")
+        assumptions.append("Показан расчётный сценарий 1 место на 50 м². "
+                           "Отсутствующее или неизвестное назначение само по себе "
+                           "не подтверждает условия п. 5.12.")
     else:
         # Сверенная строка несёт свой источник: общая пометка таблицы про неё
         # неверна, и наоборот — её сверка не распространяется на соседей.
@@ -795,6 +802,8 @@ def mo_required(
         "selection_mode": mode,
         "normative_source": source,
         "source_confirmed": confirmed,
+        "applicability_confirmed": False if applicability_reason else None,
+        "reason": applicability_reason,
         "assumptions": assumptions,
     }
 

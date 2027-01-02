@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "scope": "One caption instruction carrier only: neutral automatic-reset wording; no quantity/formula/typed-method/ownership/source-current/legal admission.",
+  "parent_head": "05ab0b83bb78c4c91fad215f4b4daebc57b93ce6",
+  "path": "engine/page_js_tep.py",
+  "old": {
+    "id": "engine/page_js_tep.py:69c3a758cfd77d0accef:1",
+    "line": 814,
+    "text": "label+=` <span class=\"tep-note\">${byHand?'Решение проекта':importedParking&&importedParking.estimate===true?'По оценке':importedParking&&importedParking.estimate===false?'По нормативу':'По расчёту (метод неизвестен)'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт норматив, очистить поле — вернуться к нему сейчас':''}.`",
+    "owner": "renderTep",
+    "kind": "ui-caption-carrier",
+    "classification": "technical",
+    "source_sha256": "4d7591f7b8607bcc354c47bdf072600c046636fd771a2dcacacf4fd64327dd7d",
+    "git_blob": "2a47d6a916d65254c6700e013e21e5bc3b876d53",
+    "line_sha256": "69c3a758cfd77d0accef3b0e692541d0685fe69697207894da166d40c9585bf6",
+    "numeric_literals": []
+  },
+  "new": {
+    "id": "engine/page_js_tep.py:cf3a36356d7f58ea4f05:1",
+    "line": 814,
+    "text": "label+=` <span class=\"tep-note\">${byHand?'Решение проекта':importedParking&&importedParking.estimate===true?'По оценке':importedParking&&importedParking.estimate===false?'По нормативу':'По расчёту (метод неизвестен)'}: ${num(spaces)} м/м × ${num(factPer)} м²/место (гросс) = ${num(area)} м². Менять — в разделе «Подземный паркинг»${byHand?'; правка ТЭП вернёт автоматический расчёт, очистить поле — вернуться к нему сейчас':''}.`",
+    "owner": "renderTep",
+    "kind": "ui-caption-carrier",
+    "classification": "technical",
+    "source_sha256": "6c7cffd34cbcb2e686580ad528bc615300fe88d25ad2393e1938f70aa88beff2",
+    "git_blob": "ec266394b71c9b48e65e9633f5caf72b53026aae",
+    "line_sha256": "cf3a36356d7f58ea4f055fe4883918dc5f0a9bc3fc9b0b5214e56d7c4e00a6eb",
+    "numeric_literals": []
+  },
+  "instruction_transition": {
+    "from": "правка ТЭП вернёт норматив",
+    "to": "правка ТЭП вернёт автоматический расчёт"
+  },
+  "numeric_literals_unchanged": true,
+  "typed_branches_unchanged": true,
+  "history": "Separate append-only transition; retired-caption-bindings-20261222.json unchanged. Current source SHA/blob are historical review anchors, not perpetual whole-source pins."
+}

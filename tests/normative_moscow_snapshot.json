@@ -1,0 +1,116 @@
+{
+  "loadedAt": "2026-12-19T03:25:25.605Z",
+  "costIndicators": {
+    "constant_price_change": 1.9775,
+    "denominator_own": 1.00001,
+    "denominator_rent": 1.001,
+    "uupss_doo_place": 4980.45,
+    "uupss_school_place": 5066.73,
+    "uupss_policlinic_place": 8149.59,
+    "coeff_social_compensation": 1.2,
+    "depr_index_last_month": 1.0394,
+    "constant_cost": 166.23078
+  },
+  "costIndicatorMeta": {
+    "constant_price_change": {
+      "unit": "коэфф.",
+      "category": "dgi",
+      "docId": "dgi-price-coefficient",
+      "actNumber": "№ 441",
+      "clause": "п. 1",
+      "editionDate": "2026-10-29",
+      "effectiveFrom": "2026-10-29",
+      "note": "Коэффициент изменения цен ДГИ (Кизм)"
+    },
+    "denominator_own": {
+      "unit": "коэфф.",
+      "category": "vri_cost",
+      "docId": "593-pp",
+      "actNumber": "№ 593-ПП",
+      "clause": "прил. 1, п. 2.1",
+      "editionDate": "2026-12-04",
+      "effectiveFrom": "2026-12-04",
+      "note": "Знаменатель формулы смены ВРИ в собственности"
+    },
+    "denominator_rent": {
+      "unit": "коэфф.",
+      "category": "vri_cost",
+      "docId": "273-pp",
+      "actNumber": "№ 273-ПП",
+      "clause": "прил. 8 (формула аренды)",
+      "editionDate": "2026-12-04",
+      "effectiveFrom": "2026-12-04",
+      "note": "Знаменатель формулы смены ВРИ в аренде"
+    },
+    "uupss_doo_place": {
+      "unit": "тыс. руб./место",
+      "category": "uupss",
+      "docId": "mke-uupss",
+      "actNumber": "№ МКЭ-ОД/26-84",
+      "clause": "прил. 1, табл. 1, п. 2",
+      "editionDate": "2026-10-02",
+      "effectiveFrom": "2026-10-02",
+      "note": "ДОО с учётом технологического присоединения"
+    },
+    "uupss_school_place": {
+      "unit": "тыс. руб./место",
+      "category": "uupss",
+      "docId": "mke-uupss",
+      "actNumber": "№ МКЭ-ОД/26-84",
+      "clause": "прил. 1, табл. 1, п. 4",
+      "editionDate": "2026-10-02",
+      "effectiveFrom": "2026-10-02",
+      "note": "ОО с учётом технологического присоединения"
+    },
+    "uupss_policlinic_place": {
+      "unit": "тыс. руб./пос. в смену",
+      "category": "uupss",
+      "docId": "mke-uupss",
+      "actNumber": "№ МКЭ-ОД/26-84",
+      "clause": "прил. 1, табл. 1, п. 6",
+      "editionDate": "2026-10-02",
+      "effectiveFrom": "2026-10-02",
+      "note": "Поликлиники с учётом технологического присоединения"
+    },
+    "coeff_social_compensation": {
+      "unit": "коэфф.",
+      "category": "social_comp",
+      "docId": "3135-pp",
+      "actNumber": "№ 3135-ПП",
+      "clause": "прил. 2, п. 2.5",
+      "editionDate": "2026-12-04",
+      "effectiveFrom": "2026-12-04",
+      "note": "Коэффициент компенсации неразмещения ДОО и школ"
+    },
+    "depr_index_last_month": {
+      "unit": "коэфф.",
+      "category": "depr",
+      "docId": "depr-cost-indices",
+      "actNumber": "№ ДПР-Р-29/26",
+      "clause": "прил., стр. Строительство, сентябрь 2026",
+      "editionDate": "2026-11-27",
+      "effectiveFrom": "2026-11-27",
+      "note": "Последний месяц пред. квартала к дек. базового года (Q4 2026)"
+    },
+    "constant_cost": {
+      "unit": "коэфф.",
+      "category": "dipp",
+      "docId": "dipp-34-20",
+      "actNumber": "№ ДИПП-ПР-34/20",
+      "clause": "п. 1",
+      "editionDate": "2026-03-10",
+      "effectiveFrom": "2026-03-10",
+      "note": "Коэффициент затрат ДИиПП (Кзатр; ред. ДИПП-ПР-33/26, уже проиндексирован к дек. 2025)"
+    }
+  },
+  "parkingNorms": {
+    "guest_share_of_permanent": 0.1,
+    "permanent_residents_per_flat": 2.1,
+    "permanent_flat_base_d": 0.8,
+    "on_site_vpp": 90
+  },
+  "socialNorms": {
+    "doo_zone1": 44,
+    "school_zone1": 90
+  }
+}

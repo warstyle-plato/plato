@@ -212,6 +212,9 @@ def check_mo(ref: dict[str, Any], mo: dict[str, Any]) -> list[Check]:
     cad = ref["cad"]
     out: list[Check] = []
     vri = mo.get("vri") or {}
+    if ref.get("same_vri") and any("2.6" in str(p.get("permitted_use")) for p in vri.get("parcels", [])):
+        out.append(Check(cad, "В26", QUESTION, f"2.6 → 2.6, плата {vri.get('payment_used_mln')} млн ₽. "
+                         "Применимость требует отдельного решения владельца."))
     delta = _num(vri.get("delta_rub"))
     used = _num(vri.get("payment_used_mln"))
     said_none = any("не определяется" in str(w) for w in vri.get("warnings") or [])
@@ -280,9 +283,17 @@ def run_parcel(base: str, ref: dict[str, Any], timeout: float) -> list[Check]:
                        {"cadastral_numbers": cad, "cadastral_analysis": analysis}, timeout)
     if tep is None:
         return [Check(cad, "Т0", NO_DATA, f"ТЭП калькулятора не ответил ({error})")]
+    money = []
+    if ref.get("vri_mln"):
+        n = tep.get("normalized") or {}
+        amount = _num(n.get("change_vri_mln"))
+        same = _num(n.get("spp_total_sqm")) == 20328 and not (tep.get("source") or {}).get("restrict_ha")
+        status = NO_DATA if amount is None or not same else OK if amount == ref["vri_mln"] else VIOLATION
+        money.append(Check(cad, "ВРИ", status, f"ВРИ {amount} млн ₽, эталон {ref['vri_mln']} млн ₽ "
+                           f"при СПП 20 328 м², приказ ДГИ № 441, п. 1 от 29.10.2026"))
     warnings = [str(w) for w in tep.get("warnings") or []]
     text = " ".join(warnings + [str(w) for w in tep.get("notes") or []])
-    return (check_screening(ref, screening, text) + check_moscow_tep(ref, tep)
+    return (money + check_screening(ref, screening, text) + check_moscow_tep(ref, tep)
             + check_drift_warning(ref, warnings) + check_restrict_area(ref, tep, screening))
 
 

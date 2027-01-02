@@ -17,11 +17,12 @@ from urllib.parse import urlparse
 import normatives_registry
 import project_types
 import project_regions
+from normative_sources import moscow_rule
 
 PRESETS = {
     "msk_mkd_3_2": {
         "label": "Москва: обычный режим п. 3.2 (подтверждён договором)",
-        "region": "msk", "rates": [1.5, 1.5, 3, 5, 7, 8], "tail_rate_pct": 10,
+        "region": "msk", "rule_id": "msk.rent.ordinary",
         "short_source": "273-ПП, п. 3.2",
         "source": "273-ПП, пп. 3.1, 3.2, 3.2.1, 3.2.3; редакция 25.03.2026",
         "normative_id": "moscow-273pp-land-rent",
@@ -29,7 +30,7 @@ PRESETS = {
     },
     "msk_mkd_arch_confirmed": {
         "label": "Москва: подтверждены архитектурные условия п. 3.5(2)",
-        "region": "msk", "rates": [1.35, 1.35, 2.7, 4.5, 6.3, 7.2], "tail_rate_pct": 9,
+        "region": "msk", "rule_id": "msk.rent.arch",
         "short_source": "273-ПП, п. 3.5(2)",
         "source": "273-ПП, п. 3.5(2), требования 305-ПП; редакция 25.03.2026",
         "normative_id": "moscow-273pp-land-rent",
@@ -48,6 +49,8 @@ PRESETS = {
 # самого акта на портале органа власти и сводный текст, по которому сверена
 # редакция.
 for _preset in PRESETS.values():
+    if "rule_id" in _preset:
+        _preset.update(moscow_rule(_preset["rule_id"], "regime_start", None)["value"])
     _link = normatives_registry.official_link(_preset["normative_id"])
     _preset["url"] = _link["url"]
     _preset["url_label"] = (_preset["short_source"].split(",")[0] + " на "
@@ -805,6 +808,10 @@ def build(inputs: dict[str, Any], project_start: date, rve: date,
         return total
     rates: dict[int, float | None] = {}
     if preset:
+        if "rule_id" in preset:
+            rule = moscow_rule(preset["rule_id"], "regime_start", anchor)
+            out["rent_rule"] = rule
+            preset = {**preset, **rule["value"]}
         rates = {i + 1: float(value) for i, value in enumerate(preset["rates"])}
         tail = "preset"
     else:

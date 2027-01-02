@@ -1,0 +1,861 @@
+{
+  "schema": "retired-caption-bindings-v1",
+  "scope": "Historical technical line bindings retired from the active map after their source statements were replaced. This ledger gives no new technical, numeric, source, legal or current-edition admission. Existing historical review files remain unchanged.",
+  "parent_head": "c0e4a8e4850ca140fe98b3e527ce5841525e131d",
+  "parent_active_mapping_count": 2520,
+  "parent_active_mapping_canonical_sha256": "69d8c6af258efa7ecadb5339f8a02fb1766cbe7a48263d1f88ffeff71b589014",
+  "current_active_mapping_count": 2509,
+  "retired_count": 11,
+  "records": [
+    {
+      "id": "engine/norms.py:039b98b9ea9dc2ee14b9:1",
+      "classification": "technical",
+      "last_present_parent": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "first_replaced_commit": "c0e4a8e4850ca140fe98b3e527ce5841525e131d",
+      "old_source": {
+        "git_blob": "6c1ea2de49cf3d062f9c81dde5b7ecefa734a2ce",
+        "sha256": "b487c7117c28f0f5e10f5f8a0fe53f63baab5149bf2def4217443aa6caecb685",
+        "line": 1981,
+        "text": "\"estimate_note\": str(residents.get(\"basis\") or \"\") if residents.get(\"estimate\") is True else \"\",",
+        "owner": {
+          "name": "project_parking_requirement",
+          "lines": [
+            1936,
+            1984
+          ],
+          "sha256": "67d7df209370dfe85326a7afc097f72f71fae375d837867c38ce42a5985ed917"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 8,
+              "kind": "str",
+              "value": "estimate_note"
+            },
+            {
+              "column": 43,
+              "kind": "str",
+              "value": "basis"
+            },
+            {
+              "column": 55,
+              "kind": "str",
+              "value": ""
+            },
+            {
+              "column": 76,
+              "kind": "str",
+              "value": "estimate"
+            },
+            {
+              "column": 91,
+              "kind": "bool",
+              "value": true
+            },
+            {
+              "column": 101,
+              "kind": "str",
+              "value": ""
+            }
+          ]
+        },
+        "context": {
+          "start_line": 1979,
+          "text": "        \"parts\": parts,\n        \"estimate\": (residents.get(\"estimate\") if residents else False),\n        \"estimate_note\": str(residents.get(\"basis\") or \"\") if residents.get(\"estimate\") is True else \"\",\n        \"missing\": list(demand.get(\"missing\") or []) + list(demand.get(\"social_missing\") or []),\n        \"basis_readiness\": parking_basis_readiness(demand),"
+        }
+      },
+      "transition_diff_sha256": "fc1f5844267f52099ae871a46f41e8e8ba94ece434fdbbde2bfbef2e00113fb8",
+      "reason": "The estimate note uses the same cleaned resident basis as total parts and no longer falsely excludes already included attached demand.",
+      "current_replacements": [
+        {
+          "id": "engine/norms.py:1432fb17c97e7b534199:1",
+          "classification": "technical",
+          "line": 1981,
+          "text": "\"estimate_note\": residents_basis if residents.get(\"estimate\") is True else \"\",",
+          "owner": {
+            "name": "project_parking_requirement",
+            "lines": [
+              1936,
+              1984
+            ],
+            "sha256": "5d6edbe60c38bea334ecd21ac72106b9f0122ba694f216b9773c24727e0cd391"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/norms.py:33050409ddffc4114116:1",
+      "classification": "technical",
+      "last_present_parent": "90672bd8eda937fb66842fde1432b0a3faeba5f7",
+      "first_replaced_commit": "47563396cf2545daa9616d7495581660d6dc55a9",
+      "old_source": {
+        "git_blob": "5dc670c34df141da1e1ca407b3c6ede73d6fbe68",
+        "sha256": "900816a3a345cf60f6ef7f1c091da87fceb5908ab36505d895a48d3cec54559c",
+        "line": 1989,
+        "text": "basis_note = \"Требует проверки: \" + \"; \".join(missing) if missing else \"\"",
+        "owner": {
+          "name": "parking_provision",
+          "lines": [
+            1979,
+            2002
+          ],
+          "sha256": "63b24fde19e6a00bc7c1d1015a044239d0b05ec12003da8f744710cd7bdb91ae"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 17,
+              "kind": "str",
+              "value": "Требует проверки: "
+            },
+            {
+              "column": 55,
+              "kind": "str",
+              "value": "; "
+            },
+            {
+              "column": 90,
+              "kind": "str",
+              "value": ""
+            }
+          ]
+        },
+        "context": {
+          "start_line": 1987,
+          "text": "    missing = list(dict.fromkeys(str(line) for line in\n                   ((requirement or {}).get(\"missing\") or []) if line))\n    basis_note = \"Требует проверки: \" + \"; \".join(missing) if missing else \"\"\n    built = float(built or 0.0)\n    ratio = built / required if required > 0 else None"
+        }
+      },
+      "transition_diff_sha256": "16b078550ef3df7920ce5ec78af4642023b4c232ff7988f60fe40a5a7e4cc34a",
+      "reason": "Caption reason carrier now uses combined missing and typed-readiness reasons; the old missing-only branch is gone.",
+      "current_replacements": [
+        {
+          "id": "engine/norms.py:795edff3ae19984392f0:1",
+          "classification": "technical",
+          "line": 2009,
+          "text": "basis_note = \"Требует проверки: \" + \"; \".join(reasons) if reasons else \"\"",
+          "owner": {
+            "name": "parking_provision",
+            "lines": [
+              1987,
+              2032
+            ],
+            "sha256": "a6b921c224e1ab65bfb47a555dd657721c9938fbbf8b316d9a89028611d02cb9"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/norms.py:736b16f2fc46d7dff6f8:1",
+      "classification": "technical",
+      "last_present_parent": "90672bd8eda937fb66842fde1432b0a3faeba5f7",
+      "first_replaced_commit": "47563396cf2545daa9616d7495581660d6dc55a9",
+      "old_source": {
+        "git_blob": "5dc670c34df141da1e1ca407b3c6ede73d6fbe68",
+        "sha256": "900816a3a345cf60f6ef7f1c091da87fceb5908ab36505d895a48d3cec54559c",
+        "line": 1996,
+        "text": "basis = \"в расчётном сценарии\" if missing else \"по норме\"",
+        "owner": {
+          "name": "parking_provision",
+          "lines": [
+            1979,
+            2002
+          ],
+          "sha256": "63b24fde19e6a00bc7c1d1015a044239d0b05ec12003da8f744710cd7bdb91ae"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 16,
+              "kind": "str",
+              "value": "в расчётном сценарии"
+            },
+            {
+              "column": 73,
+              "kind": "str",
+              "value": "по норме"
+            }
+          ]
+        },
+        "context": {
+          "start_line": 1994,
+          "text": "                 if built else \"\")\n    else:\n        basis = \"в расчётном сценарии\" if missing else \"по норме\"\n        label = (f\"{_parking_count_text(built)} мест / {_parking_count_text(required)} {basis} = \"\n                 + f\"{ratio:.2f}\".replace(\".\", \",\") + \"×\")"
+        }
+      },
+      "transition_diff_sha256": "16b078550ef3df7920ce5ec78af4642023b4c232ff7988f60fe40a5a7e4cc34a",
+      "reason": "The caption scenario condition includes typed basis and declared-method reasons; no arithmetic or legal coefficient changed.",
+      "current_replacements": [
+        {
+          "id": "engine/norms.py:ae2e8f38645da4db7bfe:1",
+          "classification": "technical",
+          "line": 2025,
+          "text": "basis = \"в расчётном сценарии\" if reasons or estimate_note else \"по норме\"",
+          "owner": {
+            "name": "parking_provision",
+            "lines": [
+              1987,
+              2032
+            ],
+            "sha256": "a6b921c224e1ab65bfb47a555dd657721c9938fbbf8b316d9a89028611d02cb9"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/norms.py:7aa1b304f67c6dc5280d:1",
+      "classification": "technical",
+      "last_present_parent": "47563396cf2545daa9616d7495581660d6dc55a9",
+      "first_replaced_commit": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "old_source": {
+        "git_blob": "f1f6bc48f624d071e78f882bd14b79a4021270ff",
+        "sha256": "01359127617c1b44160a1d1fd1a4bd25a4733cbe708a24c5215724bd3b8f6e3a",
+        "line": 2001,
+        "text": "basis = \"в расчётном сценарии\" if reasons else \"по норме\"",
+        "owner": {
+          "name": "parking_provision",
+          "lines": [
+            1980,
+            2008
+          ],
+          "sha256": "4c650daa0ba9f4ece2b6c23705624696ddba7532afe0227abe82c9a1310b967f"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 16,
+              "kind": "str",
+              "value": "в расчётном сценарии"
+            },
+            {
+              "column": 73,
+              "kind": "str",
+              "value": "по норме"
+            }
+          ]
+        },
+        "context": {
+          "start_line": 1999,
+          "text": "                 if built else \"\")\n    else:\n        basis = \"в расчётном сценарии\" if reasons else \"по норме\"\n        label = (f\"{_parking_count_text(built)} мест / {_parking_count_text(required)} {basis} = \"\n                 + f\"{ratio:.2f}\".replace(\".\", \",\") + \"×\")"
+        }
+      },
+      "transition_diff_sha256": "c109e3ae51be9c3c3ba1c9c85656cc754d18fb59f9f89cf429a676a1dcec7704",
+      "reason": "The intermediate reasons-only caption was replaced by the reasons-or-estimate-note condition.",
+      "current_replacements": [
+        {
+          "id": "engine/norms.py:ae2e8f38645da4db7bfe:1",
+          "classification": "technical",
+          "line": 2025,
+          "text": "basis = \"в расчётном сценарии\" if reasons or estimate_note else \"по норме\"",
+          "owner": {
+            "name": "parking_provision",
+            "lines": [
+              1987,
+              2032
+            ],
+            "sha256": "a6b921c224e1ab65bfb47a555dd657721c9938fbbf8b316d9a89028611d02cb9"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/norms.py:b79cb39b788336b186da:1",
+      "classification": "technical",
+      "last_present_parent": "47563396cf2545daa9616d7495581660d6dc55a9",
+      "first_replaced_commit": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "old_source": {
+        "git_blob": "f1f6bc48f624d071e78f882bd14b79a4021270ff",
+        "sha256": "01359127617c1b44160a1d1fd1a4bd25a4733cbe708a24c5215724bd3b8f6e3a",
+        "line": 2306,
+        "text": "if \"rows\" not in demand and \"social_rows\" not in demand:",
+        "owner": {
+          "name": "parking_basis_readiness",
+          "lines": [
+            2278,
+            2310
+          ],
+          "sha256": "fe703916376ecf4c00fc9a25e3df893829fe870cc57155303c158644dc7b710c"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 7,
+              "kind": "str",
+              "value": "rows"
+            },
+            {
+              "column": 32,
+              "kind": "str",
+              "value": "social_rows"
+            }
+          ]
+        },
+        "context": {
+          "start_line": 2304,
+          "text": "            gaps.append({\"kind\": kind, \"state\": state, \"tep_key\": str(row.get(\"tep_key\") or \"\"),\n                         \"message\": message})\n    if \"rows\" not in demand and \"social_rows\" not in demand:\n        gaps.append({\"kind\": \"evidence\", \"state\": \"unknown\", \"tep_key\": \"\",\n                     \"message\": PARKING_BASIS_LEGACY_NOTE})"
+        }
+      },
+      "transition_diff_sha256": "c109e3ae51be9c3c3ba1c9c85656cc754d18fb59f9f89cf429a676a1dcec7704",
+      "reason": "A missing-key-only test became explicit typed detail-presence and known-empty checks. These existing finite status carriers do not admit numeric parking arithmetic.",
+      "current_replacements": [
+        {
+          "id": "engine/norms.py:a833a93c720444f19901:1",
+          "classification": "technical",
+          "line": 2310,
+          "text": "rows = list(demand.get(\"rows\") or []) + list(demand.get(\"social_rows\") or [])",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:32853003318a4b3e9ac7:1",
+          "classification": "technical",
+          "line": 2334,
+          "text": "known_empty = (isinstance(demand.get(\"rows\"), list)",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:1388cd7042ba83abddd0:1",
+          "classification": "technical",
+          "line": 2335,
+          "text": "and isinstance(demand.get(\"social_rows\"), list) and not rows",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:d10d3e08b57be34d3c66:1",
+          "classification": "technical",
+          "line": 2336,
+          "text": "and all(type(value) in (int, float) and value == 0 for value in (",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:c28bf7d645c325ed9ab5:1",
+          "classification": "technical",
+          "line": 2337,
+          "text": "demand.get(\"required_total\"), demand.get(\"social_required_total\")))",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:b709dc335d2e0e4b5031:1",
+          "classification": "technical",
+          "line": 2339,
+          "text": "or all(type(value) in (int, float) and value == 0 for value in (",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:4d71d806abb2dd7d1501:1",
+          "classification": "technical",
+          "line": 2340,
+          "text": "project_required.get(\"attached\"), project_required.get(\"social\")))))",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:ee8b0f97995c1810feb5:1",
+          "classification": "technical",
+          "line": 2342,
+          "text": "row.get(\"required_spaces\") is None for row in rows)",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        },
+        {
+          "id": "engine/norms.py:ced604012e20346089d0:1",
+          "classification": "technical",
+          "line": 2343,
+          "text": "if detail_missing:",
+          "owner": {
+            "name": "parking_basis_readiness",
+            "lines": [
+              2302,
+              2352
+            ],
+            "sha256": "75cc25fdab42aa715b07ff50e3309286647f32c60e08f5e4764e159b224545ac"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/norms.py:b9e2886ef8373a29c023:1",
+      "classification": "technical",
+      "last_present_parent": "47563396cf2545daa9616d7495581660d6dc55a9",
+      "first_replaced_commit": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "old_source": {
+        "git_blob": "f1f6bc48f624d071e78f882bd14b79a4021270ff",
+        "sha256": "01359127617c1b44160a1d1fd1a4bd25a4733cbe708a24c5215724bd3b8f6e3a",
+        "line": 2320,
+        "text": "return parking_provision(built or 0.0, None)",
+        "owner": {
+          "name": "parking_provision_view",
+          "lines": [
+            2313,
+            2325
+          ],
+          "sha256": "986fefe3a81605d0e372a64e64bc4c4c7bf36c4c87557bcad74b88c86d7f5eae"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 42,
+              "kind": "float",
+              "value": 0.0
+            },
+            {
+              "column": 47,
+              "kind": "NoneType",
+              "value": null
+            }
+          ]
+        },
+        "context": {
+          "start_line": 2318,
+          "text": "    \"\"\"\n    if not parking:\n        return parking_provision(built or 0.0, None)\n    previous = parking.get(\"provision\") or {}\n    requirement = dict(parking.get(\"project_required\") or {})"
+        }
+      },
+      "transition_diff_sha256": "c109e3ae51be9c3c3ba1c9c85656cc754d18fb59f9f89cf429a676a1dcec7704",
+      "reason": "The built-or-0.0 fallback was removed. None remains unknown; the replacement return has no scanner candidate or numeric fallback.",
+      "current_replacements": [],
+      "current_noncandidate_replacements": [
+        {
+          "line": 2362,
+          "text": "return parking_provision(built, None)",
+          "candidate": false,
+          "owner": {
+            "name": "parking_provision_view",
+            "lines": [
+              2355,
+              2367
+            ],
+            "sha256": "fd1cc3d15ef2eb18c198e6887fc4c5be1aed73bc0847bfca67d3fecaa364e99c"
+          }
+        }
+      ]
+    },
+    {
+      "id": "engine/norms.py:c92dd876e9c3737d9b34:1",
+      "classification": "technical",
+      "last_present_parent": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "first_replaced_commit": "c0e4a8e4850ca140fe98b3e527ce5841525e131d",
+      "old_source": {
+        "git_blob": "6c1ea2de49cf3d062f9c81dde5b7ecefa734a2ce",
+        "sha256": "b487c7117c28f0f5e10f5f8a0fe53f63baab5149bf2def4217443aa6caecb685",
+        "line": 2005,
+        "text": "if method is not True and method is not False and (requirement or {}).get(\"residents_permanent\"):",
+        "owner": {
+          "name": "parking_provision",
+          "lines": [
+            1987,
+            2030
+          ],
+          "sha256": "16e16a4914f60ea19d044a904c1c3c14ce932b07c91a540bd50c848938ef73ea"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 21,
+              "kind": "bool",
+              "value": true
+            },
+            {
+              "column": 44,
+              "kind": "bool",
+              "value": false
+            },
+            {
+              "column": 78,
+              "kind": "str",
+              "value": "residents_permanent"
+            }
+          ]
+        },
+        "context": {
+          "start_line": 2003,
+          "text": "    estimate_note = (str((requirement or {}).get(\"estimate_note\") or\n                         \"Оценка по средней квартире; состав квартир не задан\") if method is True else \"\")\n    if method is not True and method is not False and (requirement or {}).get(\"residents_permanent\"):\n        estimate_note = \"Метод расчёта потребности жителей неизвестен; нужен пересчёт\"\n    basis_note = \"Требует проверки: \" + \"; \".join(reasons) if reasons else \"\""
+        }
+      },
+      "transition_diff_sha256": "fc1f5844267f52099ae871a46f41e8e8ba94ece434fdbbde2bfbef2e00113fb8",
+      "reason": "The unknown-method presence condition covers guest-only demand as well as permanent demand; strict booleans are preserved.",
+      "current_replacements": [
+        {
+          "id": "engine/norms.py:daaecf324bb9cd471c56:1",
+          "classification": "technical",
+          "line": 2005,
+          "text": "if method is not True and method is not False and (",
+          "owner": {
+            "name": "parking_provision",
+            "lines": [
+              1987,
+              2032
+            ],
+            "sha256": "a6b921c224e1ab65bfb47a555dd657721c9938fbbf8b316d9a89028611d02cb9"
+          }
+        },
+        {
+          "id": "engine/norms.py:efaa4a4d12c7e6e7db83:1",
+          "classification": "technical",
+          "line": 2006,
+          "text": "(requirement or {}).get(\"residents_permanent\")",
+          "owner": {
+            "name": "parking_provision",
+            "lines": [
+              1987,
+              2032
+            ],
+            "sha256": "a6b921c224e1ab65bfb47a555dd657721c9938fbbf8b316d9a89028611d02cb9"
+          }
+        },
+        {
+          "id": "engine/norms.py:6589ce752dc6c91011d7:1",
+          "classification": "technical",
+          "line": 2007,
+          "text": "or (requirement or {}).get(\"residents_guest\")):",
+          "owner": {
+            "name": "parking_provision",
+            "lines": [
+              1987,
+              2032
+            ],
+            "sha256": "a6b921c224e1ab65bfb47a555dd657721c9938fbbf8b316d9a89028611d02cb9"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/page_js_tep.py:16a80f7c7484bc640503:1",
+      "classification": "technical",
+      "last_present_parent": "47563396cf2545daa9616d7495581660d6dc55a9",
+      "first_replaced_commit": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "old_source": {
+        "git_blob": "66e4286ad065688bd4ae14172b3bc15a4149787d",
+        "sha256": "048264072f675de65575832b15553b095f62e0d8c543b3cb09297f835d8504a0",
+        "line": 492,
+        "text": "if(provision.basis_readiness&&provision.basis_readiness.status)return label;",
+        "owner": {
+          "name": "parkingProvisionText",
+          "lines": [
+            489,
+            496
+          ],
+          "sha256": "c707b538a5aa06d7ab32c612588ff3006faf5d1b794db9cb211be38bb6d87b87"
+        },
+        "literal_values": {
+          "kind": "embedded_js_line",
+          "numeric_tokens": []
+        },
+        "context": {
+          "start_line": 490,
+          "text": " const provision=projectParking().provision||{},label=String(provision.label||'');\n if(!label&&!Object.keys(provision).length)return '';\n if(provision.basis_readiness&&provision.basis_readiness.status)return label;\n // Старый ответ не доказывает основание пустым missing. Числа не пересчитываем.\n const note=__DEVELOPAID_PARKING_LEGACY_NOTE__;"
+        }
+      },
+      "transition_diff_sha256": "33250f8d2c2474193be375dd0f0a1cbec3920c4f11608645e13eaa19d0c5b4b5",
+      "reason": "The saved readiness label also checks that the resident method is known; unchanged counts are read from the saved result.",
+      "current_replacements": [
+        {
+          "id": "engine/page_js_tep.py:c60f1268e0ce572e0808:1",
+          "classification": "technical",
+          "line": 494,
+          "text": "if(provision.basis_readiness&&provision.basis_readiness.status&&!unknownMethod)return label;",
+          "owner": {
+            "name": "parkingProvisionText",
+            "lines": [
+              489,
+              498
+            ],
+            "sha256": "0d31c8588f799774873a4adab2c3f65301859bf61be301ed886d47626cc4c439"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/page_js_tep.py:d2b80833f205c4314010:1",
+      "classification": "technical",
+      "last_present_parent": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "first_replaced_commit": "c0e4a8e4850ca140fe98b3e527ce5841525e131d",
+      "old_source": {
+        "git_blob": "c1eed3eb5df383ce344b5faaa1b2752a50537434",
+        "sha256": "ea9a4639ea6a267a5cfeddf0faf5f568a29d8edcd4b7a0f3f8b29a57fd711dac",
+        "line": 492,
+        "text": "const unknownMethod=Number(requirement.residents_permanent||0)>0&&typeof requirement.estimate!=='boolean';",
+        "owner": {
+          "name": "parkingProvisionText",
+          "lines": [
+            489,
+            498
+          ],
+          "sha256": "0752cd44a1d6d96fc2d8230316855c70f4f5908152f3b29ebfbb23f645c3145b"
+        },
+        "literal_values": {
+          "kind": "embedded_js_line",
+          "numeric_tokens": [
+            "0",
+            "0"
+          ]
+        },
+        "context": {
+          "start_line": 490,
+          "text": " const parking=projectParking(),provision=parking.provision||{},label=String(provision.label||'');\n const requirement=parking.project_required||{};\n const unknownMethod=Number(requirement.residents_permanent||0)>0&&typeof requirement.estimate!=='boolean';\n if(!label&&!Object.keys(provision).length)return '';\n if(provision.basis_readiness&&provision.basis_readiness.status&&!unknownMethod)return label;"
+        }
+      },
+      "transition_diff_sha256": "801ec4b30df54dfc3894a6af09b7f7d56f095e67582df2c39bf5d3a5117f6526",
+      "reason": "The old Number(...||0)>0 presence expression is replaced by Boolean(permanent||guest). It has no numeric scanner candidate; the downstream typed readiness carrier is separately bound.",
+      "current_replacements": [
+        {
+          "id": "engine/page_js_tep.py:c60f1268e0ce572e0808:1",
+          "classification": "technical",
+          "line": 494,
+          "text": "if(provision.basis_readiness&&provision.basis_readiness.status&&!unknownMethod)return label;",
+          "owner": {
+            "name": "parkingProvisionText",
+            "lines": [
+              489,
+              498
+            ],
+            "sha256": "0d31c8588f799774873a4adab2c3f65301859bf61be301ed886d47626cc4c439"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": [
+        {
+          "line": 492,
+          "text": "const unknownMethod=Boolean(requirement.residents_permanent||requirement.residents_guest)&&typeof requirement.estimate!=='boolean';",
+          "candidate": false,
+          "owner": {
+            "name": "parkingProvisionText",
+            "lines": [
+              489,
+              498
+            ],
+            "sha256": "0d31c8588f799774873a4adab2c3f65301859bf61be301ed886d47626cc4c439"
+          }
+        }
+      ]
+    },
+    {
+      "id": "engine/xlsx_book_v4_sheets.py:b68e63df9687bf2579f9:1",
+      "classification": "technical",
+      "last_present_parent": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "first_replaced_commit": "c0e4a8e4850ca140fe98b3e527ce5841525e131d",
+      "old_source": {
+        "git_blob": "b044e4e6e71d25ed36e86030afd78cb50d8ff169",
+        "sha256": "efa859143f0552ca06a342c45f2bcac0be0bf07cb62aeaacadc4659b727c2af5",
+        "line": 615,
+        "text": "if float(_provision.get(\"required\") or 0.0) > 0 or _provision.get(\"basis_note\"):",
+        "owner": {
+          "name": "_v4_finance_hints",
+          "lines": [
+            579,
+            729
+          ],
+          "sha256": "47ca6df8e99f2538a031fb1ae9e2dcc0d00898b3b4e92a5b65e60d1ff1ec6d0d"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 28,
+              "kind": "str",
+              "value": "required"
+            },
+            {
+              "column": 43,
+              "kind": "float",
+              "value": 0.0
+            },
+            {
+              "column": 50,
+              "kind": "int",
+              "value": 0
+            },
+            {
+              "column": 70,
+              "kind": "str",
+              "value": "basis_note"
+            }
+          ]
+        },
+        "context": {
+          "start_line": 613,
+          "text": "    # числами движка (`parking_provision`): норму книга не считает.\n    _provision = parking_provision_view((bundle.get(\"consolidated\") or {}).get(\"parking\") or {})\n    if float(_provision.get(\"required\") or 0.0) > 0 or _provision.get(\"basis_note\"):\n        hints[\"parking_provision\"] = {\"built\": _provision.get(\"built\"),\n                                      \"required\": _provision.get(\"required\"),"
+        }
+      },
+      "transition_diff_sha256": "d5e2535ed64d5a66f23dc5c2da7d08c8a9d538e338618cb098b29e1cf506af6b",
+      "reason": "The required-or-0.0 > 0/note guard is replaced by explicit known built/required operand presence, preserving known zero. No numeric default or threshold remains in that guard.",
+      "current_replacements": [
+        {
+          "id": "engine/xlsx_book_v4_sheets.py:ab99cd17c164682e8083:1",
+          "classification": "technical",
+          "line": 615,
+          "text": "if (_provision.get(\"built\") is not None or _provision.get(\"required\") is not None",
+          "owner": {
+            "name": "_v4_finance_hints",
+            "lines": [
+              579,
+              730
+            ],
+            "sha256": "0d79744640d3fe42a80434bda571807ebb3a1d733ef73e4955c6c4dc72bc0ee1"
+          }
+        },
+        {
+          "id": "engine/xlsx_book_v4_sheets.py:434026e521e2d2220cbb:1",
+          "classification": "technical",
+          "line": 616,
+          "text": "or _provision.get(\"basis_note\")):",
+          "owner": {
+            "name": "_v4_finance_hints",
+            "lines": [
+              579,
+              730
+            ],
+            "sha256": "0d79744640d3fe42a80434bda571807ebb3a1d733ef73e4955c6c4dc72bc0ee1"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    },
+    {
+      "id": "engine/xlsx_book_v4_sheets.py:f40148a73f08a970bfb5:1",
+      "classification": "technical",
+      "last_present_parent": "47563396cf2545daa9616d7495581660d6dc55a9",
+      "first_replaced_commit": "d9028621a7aca2b3c542cb8d3e22b41d67b3c475",
+      "old_source": {
+        "git_blob": "d4c8361d1a811a35dfdcdef49e3877076ac78f8b",
+        "sha256": "15baa7be4dab9726f65f8cb0e3de7cb62a278fcc7c748088c951622a33cff30e",
+        "line": 617,
+        "text": "\"required\": float(_provision.get(\"required\") or 0.0),",
+        "owner": {
+          "name": "_v4_finance_hints",
+          "lines": [
+            579,
+            729
+          ],
+          "sha256": "59fcc0fbc2624e1a928c9a565c9d09628cbd9f0eb05329419ae565f23e842c2f"
+        },
+        "literal_values": {
+          "kind": "python_ast_constants",
+          "values": [
+            {
+              "column": 38,
+              "kind": "str",
+              "value": "required"
+            },
+            {
+              "column": 71,
+              "kind": "str",
+              "value": "required"
+            },
+            {
+              "column": 86,
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        "context": {
+          "start_line": 615,
+          "text": "    if float(_provision.get(\"required\") or 0.0) > 0 or _provision.get(\"basis_note\"):\n        hints[\"parking_provision\"] = {\"built\": float(_provision.get(\"built\") or 0.0),\n                                      \"required\": float(_provision.get(\"required\") or 0.0),\n                                      \"basis_note\": str(_provision.get(\"basis_note\") or \"\")}\n    # ТЦ и офисы вне ДДУ: книга получает результат движка листом"
+        }
+      },
+      "transition_diff_sha256": "dd25a7e696816f922bf3dae492bc2a9824156de33777aa35f347722b9f3a1b6f",
+      "reason": "The required-or-0.0 float fallback was removed; the workbook receives the existing required operand including None or real zero.",
+      "current_replacements": [
+        {
+          "id": "engine/xlsx_book_v4_sheets.py:072b01044df918ff3bb5:1",
+          "classification": "technical",
+          "line": 618,
+          "text": "\"required\": _provision.get(\"required\"),",
+          "owner": {
+            "name": "_v4_finance_hints",
+            "lines": [
+              579,
+              730
+            ],
+            "sha256": "0d79744640d3fe42a80434bda571807ebb3a1d733ef73e4955c6c4dc72bc0ee1"
+          }
+        }
+      ],
+      "current_noncandidate_replacements": []
+    }
+  ],
+  "unchanged_evidence": {
+    "docs/normative/known-office-readiness-review-20261221.json": "0714411b286893524c86b4b6e3184b900974dfb0156ba2e918ef5397b848c057",
+    "docs/normative/parking-caption-contract-20261221.json": "6d84c98cd82d34c91feaf26002944abf39be10d75b9ca557a859455dae48c7a1",
+    "scripts/normative_coverage.py": "d232a72cbcdfbe760a99fdf13d2711d744ba57a0203777bdeb4b8df575e80b8d"
+  },
+  "current_sources": {
+    "engine/norms.py": {
+      "sha256": "05eb6fc1300b051ddaa7b220ff62fa5548003be8d4d5f2cfc609aae851af89d8",
+      "git_blob": "886c7b7aecd81591bcd6dcd345fe737731ae5891"
+    },
+    "engine/page_js_tep.py": {
+      "sha256": "4d7591f7b8607bcc354c47bdf072600c046636fd771a2dcacacf4fd64327dd7d",
+      "git_blob": "2a47d6a916d65254c6700e013e21e5bc3b876d53"
+    },
+    "engine/xlsx_book_v4_sheets.py": {
+      "sha256": "5d5cf38e3e7a4c83db96ace6a5eb4ee5d2e0081fefd09530206a5a1cf97e8167",
+      "git_blob": "40c56aae48984cc98333ed0f6d59681eda953385"
+    }
+  }
+}

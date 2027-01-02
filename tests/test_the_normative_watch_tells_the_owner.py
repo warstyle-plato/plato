@@ -83,7 +83,10 @@ def test_the_queue_is_taken_once(queue) -> None:
     registry._queue_announcements([{"id": "a", "result": "changed"}])
     first = registry.take_announcements()
     assert [x["id"] for x in first] == ["a"]
-    assert registry.take_announcements() == [], "очередь отдалась дважды"
+    assert registry.take_announcements() == first
+    claim = dict(action="claim", targets=[42])
+    assert len(registry.announcement_delivery(claim)["packets"]) == 1
+    assert registry.announcement_delivery(claim)["packets"] == []
 
 
 def test_an_empty_queue_is_not_a_message(queue) -> None:
@@ -435,7 +438,7 @@ def test_reading_the_queue_does_not_take_it(queue) -> None:
     assert registry.queued_count() == 1
     assert registry.queued_count() == 1
     assert len(registry.take_announcements()) == 1
-    assert registry.queued_count() == 0
+    assert registry.queued_count() == 1
 
 
 def test_the_page_says_what_the_watch_did() -> None:

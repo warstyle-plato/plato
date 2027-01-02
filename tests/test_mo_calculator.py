@@ -485,18 +485,17 @@ def test_market_price_manual_upload_and_readback():
     assert table["period"] == "III–IV кварталы 2025"
 
 
-@pytest.mark.usefixtures("mo_december_2026")
-def test_market_price_is_used_as_ksr_by_default():
+def test_import_cannot_replace_dated_ksr():
     main.mo_market_price_set(main.MoMarketPriceRequest(
         rows=[{"municipality": "Городской округ Мытищи", "price_rub_per_sqm": 208733}],
         period="III–IV кварталы 2025",
     ))
-    result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, density_sqm_per_ha=9000, district="Мытищи"))
+    result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, density_sqm_per_ha=9000, district="Мытищи", application_date="2026-12-31"))
     vri = result["vri"]
-    assert vri["market_price_rub_per_sqm"] == pytest.approx(208733.0)
+    assert vri["market_price_rub_per_sqm"] == pytest.approx(238052.0)
     assert vri["market_price_source"] == "распоряжение Комитета по ценам и тарифам МО"
-    assert vri["market_price_period"] == "III–IV кварталы 2025"
-    assert vri["payment_used_rub"] == pytest.approx(208733.0 * 90000 * 0.1, rel=1e-9)
+    assert vri["market_price_period"] == "III, IV кварталы 2026 года"
+    assert vri["payment_used_rub"] == pytest.approx(238052.0 * 90000 * 0.1, rel=1e-9)
 
 
 @pytest.mark.usefixtures("mo_december_2026")
@@ -508,24 +507,32 @@ def test_explicit_ksr_wins_over_reference():
         site_area_ha=10, district="Мытищи", market_price_rub_per_sqm=250000,
     ))
     assert result["vri"]["market_price_rub_per_sqm"] == pytest.approx(250000.0)
-    assert result["vri"]["market_price_source"] == "запрос"
+    assert result["vri"]["market_price_source"] == "Ручной сценарий"
 
 
-@pytest.mark.usefixtures("mo_december_2026")
-def test_without_reference_falls_back_to_upks():
-    result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, district="Мытищи"))
-    assert result["vri"]["market_price_source"] == "УПКС ОКС округа"
-    assert any("не найдена в справочнике" in item for item in result["warnings"])
+def test_without_reference_never_substitutes_upks(monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(main, "_mo_today", lambda: date(2027,7,1))
+    request = dict(site_area_ha=10, district="Мытищи")
+    with pytest.raises(HTTPException, match="Кср на дату не подтверждён") as exc:
+        main.mo_calculate(main.MoCalculateRequest(**request))
+    assert exc.value.status_code == 422
+    result = main.mo_calculate(main.MoCalculateRequest(
+        **request, scenario_contract=2, allow_physical_preview=True))
+    assert result["physical_preview"] and result["financial_summary"] is None
+    assert result["vri"]["market_price_rub_per_sqm"] is None
+    assert result["vri"]["payment_used_rub"] is None
 
 
 @pytest.mark.usefixtures("mo_december_2026")
 def test_reference_endpoint_reports_market_price_state():
-    assert main.mo_reference()["market_price"]["count"] == 0
+    from datetime import date
+    assert main.mo_reference(date(2026,12,31))["market_price"]["count"] == 56
     main.mo_market_price_set(main.MoMarketPriceRequest(
         rows=[{"municipality": "Городской округ Мытищи", "price_rub_per_sqm": 208733}], period="III–IV кв. 2025",
     ))
-    state = main.mo_reference()["market_price"]
-    assert state["count"] == 1 and state["period"] == "III–IV кв. 2025"
+    state = main.mo_reference(date(2027,1,1))["market_price"]
+    assert state["count"] == 56 and "379-Р" in state["document"]
 
 
 def test_totals_row_is_not_a_district():
@@ -550,8 +557,8 @@ def test_region_average_is_used_when_district_has_no_row():
     assert price == pytest.approx(198907.0)
     assert level == "среднее по области"
     result = main.mo_calculate(main.MoCalculateRequest(site_area_ha=10, district="Городской округ Протвино"))
-    assert "среднее по области" in result["vri"]["market_price_source"]
-    assert any("нет отдельной строки" in item for item in result["warnings"])
+    assert result["vri"]["market_price_rub_per_sqm"] is None
+    assert result["vri"]["payment_used_rub"] is None
 
 
 def test_shipped_reference_holds_the_2026_decree(tmp_path, monkeypatch):

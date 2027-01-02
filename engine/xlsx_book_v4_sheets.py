@@ -164,7 +164,7 @@ def _v4_restyle_row(xml: str, row: int, styles: dict[str, str], *,
     return xml[:found.start()] + found.group(1) + body + found.group(3) + xml[found.end():]
 
 
-def _v4_normative_sources_rows(xml: str, region: str, missing: list[str]) -> str:
+def _v4_normative_sources_rows(xml: str, region: str, missing: list[str], *, ksr=None) -> str:
     """Нормативные основания расчёта — строками того же листа «Источники».
 
     Второго листа под них не заводим: лист «Источники» у шаблона уже есть и
@@ -201,6 +201,9 @@ def _v4_normative_sources_rows(xml: str, region: str, missing: list[str]) -> str
     scope_here = project_regions.LABELS[region]
     foreign = {"Москва", "Московская область"} - {scope_here}
     kept = [row for row in rows if str(row.get("scope") or "").strip() not in foreign]
+    if region == "mo":
+        kept = [r for r in kept if (r.get("district_table") or {}).get("id") != "mo.ksr"
+                or r.get("id") == ksr]
     if not kept:
         missing.append(f"Источники: в реестре нет актов юрисдикции «{scope_here}»")
         return xml
@@ -611,11 +614,12 @@ def _v4_finance_hints(bundle: dict[str, Any]) -> dict[str, Any]:
     hints["irr_project"] = {"value": _summary.get("irr_project")}
     # Обеспеченность парковкой — места и вся нормативная потребность проекта
     # числами движка (`parking_provision`): норму книга не считает.
-    _provision = (((bundle.get("consolidated") or {}).get("parking") or {})
-                  .get("provision") or {})
-    if float(_provision.get("required") or 0.0) > 0:
-        hints["parking_provision"] = {"built": float(_provision.get("built") or 0.0),
-                                      "required": float(_provision["required"])}
+    _provision = parking_provision_view((bundle.get("consolidated") or {}).get("parking") or {})
+    if (_provision.get("built") is not None or _provision.get("required") is not None
+            or _provision.get("basis_note")):
+        hints["parking_provision"] = {"built": _provision.get("built"),
+                                      "required": _provision.get("required"),
+                                      "basis_note": str(_provision.get("basis_note") or "")}
     # ТЦ и офисы вне ДДУ: книга получает результат движка листом
     # «Нежильё — стратегия» (`v4_nonres_sheet`) — таблицу отчёта и месячные ряды.
     _consolidated = bundle.get("consolidated") or {}

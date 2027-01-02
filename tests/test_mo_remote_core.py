@@ -354,18 +354,29 @@ def test_webhook_is_not_registered_when_disabled(monkeypatch):
 
 # --- интерфейс на одном сервере, данные ЕГРН на другом ------------------------
 
-@pytest.mark.usefixtures("mo_december_2026")
 def test_endpoints_forward_when_the_core_is_configured(monkeypatch):
     """Браузер зовёт эти методы относительной ссылкой — они и должны пересылать."""
     calls = []
     monkeypatch.setattr(main, "_MO_CALC_API_URL", "https://developaid.ru/mo/calculate")
-    event = {"payable_rub": None, "model_amount_mln": None}
-    monkeypatch.setattr(main, "_core_post",
-                        lambda url, payload, timeout: calls.append((url, payload)) or {
-                            "scenario_contract": 2, "vri": {"event": event, "payment_used_mln": None},
-                            "inputs": {"land_rights_cost_mln": None, "_mo_vri_event": event}})
+    from datetime import date
+    monkeypatch.setattr(main, "_mo_today", lambda: date(2027, 1, 1))
+    def forward(url, payload, timeout):
+        calls.append((url, payload))
+        if not url.endswith("/mo/calculate"):
+            return {}
+        with monkeypatch.context() as local:
+            local.setattr(main, "_MO_CALC_API_URL", "")
+            local.setattr(main, "_mo_parcels_from_query", lambda *_: (
+                [dict(cadastral_number=ONE_NUMBER, area_sqm=24000, address="г. Мытищи")], []))
+            local.setattr(main, "land_restrictions", lambda *_: None)
+            return main.mo_calculate(main.MoCalculateRequest(**payload))
 
-    main.mo_calculate(main.MoCalculateRequest(query=ONE_NUMBER, site_area_ha=2.4, district="Мытищи"))
+    monkeypatch.setattr(main, "_core_post", forward)
+    result = main.mo_calculate(main.MoCalculateRequest(
+        query=ONE_NUMBER, site_area_ha=2.4, district="Мытищи",
+        scenario_contract=2, allow_physical_preview=True))
+    assert result["physical_preview"] and result["financial_summary"] is None
+    assert result["vri"]["market_price_rub_per_sqm"] == 254672
     main.land_lookup(main.LandLookupRequest(query=ADDRESS))
     main.analyze_cadastral_territory(main.CadastralAnalysisRequest(cadastral_numbers=[ONE_NUMBER]))
 

@@ -54,8 +54,17 @@ def test_district_outside_table_3_gets_no_payment_and_a_named_reason(district):
 
 
 @pytest.mark.usefixtures("mo_december_2026")
-def test_manual_kd_still_computes_for_a_district_outside_table_3():
-    result = _calc("Пущино", vri_kd=0.05)
+def test_manual_kd_alone_cannot_replace_missing_district_price():
+    vri = _calc("Пущино", vri_kd=0.05)["vri"]
+    assert vri["kd"] == pytest.approx(0.05) and vri["kd_basis"] == "задан вручную"
+    assert vri["market_price_rub_per_sqm"] is None and vri["payment_used_rub"] is None
+
+
+@pytest.mark.usefixtures("mo_december_2026")
+def test_manual_kd_and_explicit_scenario_price_compute_outside_table_3():
+    result = _calc("Пущино", vri_kd=0.05, market_price_rub_per_sqm=205000)
+    assert result["vri"]["market_price_source"] == "Ручной сценарий"
+    assert not result["vri"]["market_price_document"]
     vri = result["vri"]
     assert vri["kd"] == pytest.approx(0.05)
     assert vri["kd_basis"] == "задан вручную"

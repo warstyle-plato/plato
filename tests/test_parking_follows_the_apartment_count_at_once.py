@@ -31,12 +31,29 @@ import main as wrapper  # noqa: E402
 PORT = 18293
 
 READ = """() => {
-  const tepText = document.getElementById('tep').innerText;
+  const parkingInput = document.querySelector(`#tep input[onchange*="'underground_parking','units'"]`);
+  const parkingRow = parkingInput && parkingInput.closest('tr');
+  if (!parkingRow) throw new Error('Строка подземного паркинга не найдена');
+  const needNode = Array.from(parkingRow.querySelectorAll('.tep-note')).find(node => {
+    const text = node.innerText.trim();
+    return text.startsWith('Оценка потребности:') || text.startsWith('Потребность:')
+      || text.startsWith('Потребность (метод неизвестен):');
+  });
+  const apartmentRow = document.querySelector(`#tep input[onchange*="'apartments','units'"]`).closest('tr');
+  const apartmentNote = Array.from(apartmentRow.querySelectorAll('.tep-note'))
+    .find(node => node.innerText.trim().startsWith('Средняя квартира'));
+  const visible = node => {
+    if (!node) return false;
+    const style = getComputedStyle(node), box = node.getBoundingClientRect();
+    return style.display !== 'none' && style.visibility !== 'hidden' && box.width > 0 && box.height > 0;
+  };
   return {
     units: tep.apartments.units,
     spaces: tep.underground_parking.units,
-    need: (tepText.match(/Потребность[^\\n]*/) || [''])[0],
-    note: (tepText.match(/Средняя квартира[^\\n]*/) || [''])[0],
+    need: needNode ? needNode.innerText.trim() : '',
+    need_visible: visible(needNode),
+    estimate: parkingRequirement().estimate,
+    note: apartmentNote ? apartmentNote.innerText.trim() : '',
     field: Number(document.getElementById('f_underground_manual_spaces')
                   ? document.getElementById('f_underground_manual_spaces').value : -1),
   };
@@ -44,6 +61,17 @@ READ = """() => {
 
 
 import pytest  # noqa: E402
+
+
+def _assert_current_parking_estimate(seen, count, spaces):
+    assert seen["units"] == count and seen["spaces"] == spaces
+    assert seen["need_visible"] and seen["estimate"] is True
+    text = " ".join(seen["need"].split())
+    assert text.startswith("Оценка потребности:")
+    assert f"{count:,} квартир".replace(",", " ") in text
+    assert f"= {spaces:,} м/м".replace(",", " ") in text
+    assert "Оценка по средней квартире" in text and "2118-ПП" in text and "п. 2" in text
+    assert "оценка, состава квартир до АГР нет" in text
 
 
 @pytest.mark.parametrize("pair_by_norm", [False, True], ids=["empty-pair", "pair-filled-by-norm"])
@@ -66,7 +94,8 @@ def test_parking_moves_with_the_apartment_count_while_the_calculation_runs(pair_
             page.evaluate("() => openTab('tep')")
             before = page.evaluate(READ)
             # Расчёт «идёт»: ответ не приходит, пока проверка не закончится.
-            page.route("**/calculate*", lambda route: None)
+            held_requests = []
+            page.route("**/calculate*", lambda route: held_requests.append(route))
             cell = page.locator("input[onchange*=\"'apartments','units'\"]").first
             seen = []
             for count in ("1000", "500"):
@@ -78,7 +107,9 @@ def test_parking_moves_with_the_apartment_count_while_the_calculation_runs(pair_
 
     assert not errors, errors
     first, second = seen
-    assert first["units"] == 1000 and second["units"] == 500
+    assert len(held_requests) >= 2, "проверка должна держать ответы расчёта"
+    _assert_current_parking_estimate(first, 1000, 1320)
+    _assert_current_parking_estimate(second, 500, 880)
     assert first["spaces"] != before["spaces"], (before, first)
     assert second["spaces"] < first["spaces"], "места не пошли за числом квартир"
     assert "1 000 квартир" in first["need"].replace(" ", " "), first["need"]
@@ -90,3 +121,13 @@ def test_parking_moves_with_the_apartment_count_while_the_calculation_runs(pair_
         assert second["field"] == second["spaces"], "поле мест осталось от прежней нормы"
     # Подпись средней квартиры — от нового числа квартир, а не от прежнего.
     assert first["note"] != second["note"], "подпись квартир не перерисовалась"
+    assert first["field"] == (first["spaces"] if pair_by_norm else 0)
+    assert second["field"] == (second["spaces"] if pair_by_norm else 0)
+    # Эти наблюдения взяты с настоящей страницы; поломки самого контракта
+    # должны обнаруживаться даже при корректно найденном DOM-узле.
+    for broken in (
+            dict(first, need="", need_visible=False),
+            dict(first, spaces=660, estimate=False, need="Потребность: 660 м/м по прежней норме"),
+            dict(first, spaces=before["spaces"], need=before["need"])):
+        with pytest.raises(AssertionError):
+            _assert_current_parking_estimate(broken, 1000, 1320)

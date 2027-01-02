@@ -318,7 +318,7 @@ function getGlavapuUnderground(){
  // Площадь квартир — продаваемая жилья: это она в норме 2118-ПП.
  const apartments=Number((tep.apartments&&tep.apartments.saleable)||0);
  const count=Number((tep.apartments&&tep.apartments.units)||0);
- let permanent=impPermanent,guest=impGuest,basis='норматив ГлавАПУ по нормативному ТЭП';
+ let permanent=impPermanent,guest=impGuest,basis='норматив ГлавАПУ по нормативному ТЭП',estimate=false;
  // Пока квартиры те же, что у выгрузки (импорт кладёт площадь и число как
  // есть), места города и остаются; правили площадь или число квартир — норма
  // от новых, та же, что без выгрузки (`permanentByNorm`). Правило то же, что
@@ -331,6 +331,7 @@ function getGlavapuUnderground(){
   permanent=own.permanent;
   guest=Math.ceil(permanent*PARKING_2118.guest_share);
   basis=own.basis;
+  estimate=own.estimate;
  }
  let mfc=impMfc;
  const wasOffice=Number(n.office_gba_sqm||0);
@@ -344,7 +345,7 @@ function getGlavapuUnderground(){
  if(spaces<=0)return null;
  const per=undergroundAreaPerSpace();
  const mfcArea=impMfc>0&&mfc===impMfc?(Number(n.mfc_parking_area_sqm||0)||mfc*per):mfc*per;
- return {permanent,guest,mfc,spaces,basis,gns:(permanent+guest)*per+mfcArea};
+ return {permanent,guest,mfc,spaces,basis,gns:(permanent+guest)*per+mfcArea,estimate};
 }
 
 // Постановление считает места всегда, а не только когда есть выгрузка
@@ -367,11 +368,13 @@ function permanentByNorm(apartments,count){
   const avg=apartments/count;
   const band=avg<PARKING_2118.bands.small_max?'small':(avg<=PARKING_2118.bands.medium_max?'medium':'large');
   return {permanent:Math.ceil(count*PARKING_2118.mix[band]),
-          basis:'2118-ПП, п. 2 по средней квартире '+avg.toFixed(1).replace('.',',')+' м² ('
-                +num(Math.round(count))+' квартир × '+String(PARKING_2118.mix[band]).replace('.',',')+')'};
+          estimate:true,
+          basis:'Оценка по средней квартире на основе коэффициентов п. 2 2118-ПП: '+avg.toFixed(1).replace('.',',')+' м² ('
+                +num(Math.round(count))+' квартир × '+String(PARKING_2118.mix[band]).replace('.',',')+') — оценка, состава квартир до АГР нет'};
  }
  return {permanent:Math.ceil(apartments/(PARKING_2118.sqm_per_person*PARKING_2118.household)
                              *PARKING_2118.per_flat),
+         estimate:false,
          basis:'2118-ПП, п. 1 от '+num(Math.round(apartments))+' м² квартир (число квартир не задано)'};
 }
 
@@ -386,6 +389,7 @@ function normativeUnderground(){
  const spaces=permanent+guest;
  if(spaces<=0)return null;
  return {permanent,guest,mfc:0,spaces,basis,
+         estimate:own.estimate,
          gns:spaces*undergroundAreaPerSpace()};
 }
 
@@ -421,6 +425,7 @@ function moNormativeUnderground(){
  const permanent=up(population*m.parking_permanent_per_1000/1000*m.parking_permanent_share);
  if(permanent<=0)return null;
  return {permanent,guest:0,mfc:0,spaces:permanent,
+         estimate:false,
          basis:'РНГП Московской области: '+num(population)+' чел. от '+num(Math.round(apartments))
                +' м² квартир, только постоянное хранение',
          gns:permanent*undergroundAreaPerSpace()};
@@ -568,7 +573,8 @@ function undergroundShortfallNote(){
   .reduce((sum,o)=>sum+(inputs[o.prefix+'_enabled']?Number(inputs[o.prefix+'_spaces']||0):0),0);
  const fact=(off?0:(manualSpaces>0?manualSpaces:Math.round(manualArea/undergroundAreaPerSpace())))+(off?above:0);
  if(fact>=required.spaces)return '';
- return 'В проекте '+fact+' м/м, потребность по норме — '+required.spaces+
+ const method=required.estimate===true?'оценка потребности':required.estimate===false?'потребность по норме':'потребность (метод неизвестен)';
+ return 'В проекте '+fact+' м/м, '+method+' — '+required.spaces+
         ' м/м ('+(required.basis||'')+'): не хватает '+(required.spaces-fact)+'.';
 }
 

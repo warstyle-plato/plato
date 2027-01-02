@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "reviewed_on": "2026-12-21",
+  "scope": "Только техническое происхождение точных строк кэша/сигналов; финансовые DTO и исходные книги не получают нормативной приёмки.",
+  "modules": {
+    "developaid_reports_cache_events.py": {
+      "sha256": "792082a416bd16ef91f88a952e33b0a3db2bc468709fc0cc952c93902e84581b",
+      "candidates": 25,
+      "groups": {
+        "<docstring>": {
+          "lines": [
+            1,
+            6
+          ],
+          "reason": "Контракт технического уведомления после принятой записи; не хранит данные, ключ или решение об источнике.",
+          "ids": [
+            "developaid_reports_cache_events.py:418f307115cec0e4fa3c:1",
+            "developaid_reports_cache_events.py:de908847d6b40becadef:1"
+          ]
+        },
+        "MAX_EVENT_PROJECTS": {
+          "lines": [
+            20,
+            20
+          ],
+          "reason": "Предел размера очереди технических идентификаторов проектов; при переполнении отправляется общее уведомление, не меняется финансовое значение.",
+          "ids": [
+            "developaid_reports_cache_events.py:324d162fb148c4469a5e:1"
+          ]
+        },
+        "<fork_registration>": {
+          "lines": [
+            38,
+            39
+          ],
+          "reason": "Регистрация технического after-fork callback, если API поддерживается.",
+          "ids": [
+            "developaid_reports_cache_events.py:b07af8b21c8fead18dee:1"
+          ]
+        },
+        "notify_source_changed": {
+          "lines": [
+            42,
+            49
+          ],
+          "reason": "Проверка процесса-владельца и уведомление callback после успешной записи; ошибка уведомления не отменяет источник.",
+          "ids": [
+            "developaid_reports_cache_events.py:38ea733fab8c3ee31418:1",
+            "developaid_reports_cache_events.py:816f13961feba14e1be8:1"
+          ]
+        },
+        "_scope": {
+          "lines": [
+            53,
+            69
+          ],
+          "reason": "Контекст вложенной операции и отправка объединённых уведомлений после выхода из внешних блокировок.",
+          "ids": [
+            "developaid_reports_cache_events.py:829d6405bd1e3d03a895:1",
+            "developaid_reports_cache_events.py:308e42d2a4b60cf81340:1",
+            "developaid_reports_cache_events.py:308e42d2a4b60cf81340:2",
+            "developaid_reports_cache_events.py:80020f750cfef8766a89:1",
+            "developaid_reports_cache_events.py:579ff05bd0d1a92ffc33:1"
+          ]
+        },
+        "after_source_write": {
+          "lines": [
+            72,
+            109
+          ],
+          "reason": "Явные позиции/имена аргументов, предикат успеха, дедупликация и ограничение очереди; обёртки sync/async передают исходный результат, не интерпретируют финансовые данные.",
+          "ids": [
+            "developaid_reports_cache_events.py:5a095f39c0ae31b333d5:1",
+            "developaid_reports_cache_events.py:3361a4d999975121fa8f:1",
+            "developaid_reports_cache_events.py:76b9b39b8d17387d6f7d:1",
+            "developaid_reports_cache_events.py:60f5e768921fa405f51f:1",
+            "developaid_reports_cache_events.py:408f304c98405a18ae7f:1",
+            "developaid_reports_cache_events.py:bcf5572a96b19c7d6651:1",
+            "developaid_reports_cache_events.py:c6677ec0cb0ec715416f:1",
+            "developaid_reports_cache_events.py:675c27cf4847cf5fe49a:1",
+            "developaid_reports_cache_events.py:83db0ed477045d21e0ea:1",
+            "developaid_reports_cache_events.py:b7b9222282dc313c1d67:1",
+            "developaid_reports_cache_events.py:75007429769bd43ec757:1",
+            "developaid_reports_cache_events.py:dc64c7d3154d7db1260c:1",
+            "developaid_reports_cache_events.py:d144b0864da1b5e41b02:1",
+            "developaid_reports_cache_events.py:d6f572479cc4d7330b8f:1"
+          ]
+        }
+      }
+    },
+    "developaid_reports_build_state.py": {
+      "sha256": "0ba46697630054f2826dc4cb8d3e784b769fb93c621e828e03d1733fd16568a8",
+      "candidates": 3,
+      "groups": {
+        "<docstring>": {
+          "lines": [
+            1,
+            1
+          ],
+          "reason": "Технический opt-in контекст наблюдения ошибок сборки, не нормативное право/разрешение.",
+          "ids": [
+            "developaid_reports_build_state.py:1dbdf7458c7a30c6a1e1:1"
+          ]
+        },
+        "technical_failure": {
+          "lines": [
+            18,
+            21
+          ],
+          "reason": "Дедупликация технических меток сбоя в активном контексте; без изменения DTO источника.",
+          "ids": [
+            "developaid_reports_build_state.py:e9217256dd184736616a:1",
+            "developaid_reports_build_state.py:787f06cacbc47b37effc:1"
+          ]
+        }
+      }
+    },
+    "developaid_monthly_budget_cache.py": {
+      "sha256": "f9d6fefcd8f6ff7ec3f2f34b7902b342a1cfec2031f2cfd3182eba96c105db71",
+      "candidates": 17,
+      "groups": {
+        "<docstring>": {
+          "lines": [
+            1,
+            5
+          ],
+          "reason": "Граница технического кэша: производные JSON DTO, исходные байты/выбор источника не сохраняются.",
+          "ids": [
+            "developaid_monthly_budget_cache.py:b34887230f4b3e86c01b:1"
+          ]
+        },
+        "MAX_ENTRIES": {
+          "lines": [
+            15,
+            15
+          ],
+          "reason": "Максимальное число удерживаемых DTO, техническое ограничение памяти, не количество финансовых периодов.",
+          "ids": [
+            "developaid_monthly_budget_cache.py:2ebffcf23247ac9c5858:1"
+          ]
+        },
+        "MAX_BYTES": {
+          "lines": [
+            16,
+            16
+          ],
+          "reason": "Бюджет памяти 8 MiB с переводом 1024 байт; не стоимость/площадь или денежный лимит.",
+          "ids": [
+            "developaid_monthly_budget_cache.py:d3b30d9bf39414b2ea03:1"
+          ]
+        },
+        "_json_dto": {
+          "lines": [
+            19,
+            29
+          ],
+          "reason": "Допустимые типы JSON и проверка конечности чисел, без подстановки нуля при пропуске.",
+          "ids": [
+            "developaid_monthly_budget_cache.py:3b741fa64d1e83ede6f3:1",
+            "developaid_monthly_budget_cache.py:0609f0fadc3ec11b3c03:1",
+            "developaid_monthly_budget_cache.py:e041dd0308a8cff084f7:1",
+            "developaid_monthly_budget_cache.py:13a3c70c0c3f15b1bd5f:1",
+            "developaid_monthly_budget_cache.py:a668714afb3b022ecfd8:1"
+          ]
+        },
+        "cached": {
+          "lines": [
+            32,
+            74
+          ],
+          "reason": "Ключ точных неизменяемых байтов, LRU/блокировка/подсчёт памяти, свежая JSON-копия для каждого читателя и очистка; parser и проверка текущего источника остаются у вызывающего кода.",
+          "ids": [
+            "developaid_monthly_budget_cache.py:b887d7292ac585c5d25e:1",
+            "developaid_monthly_budget_cache.py:44ef74184ce248972954:1",
+            "developaid_monthly_budget_cache.py:6844a7e1e91774fc1308:1",
+            "developaid_monthly_budget_cache.py:19eee165061ae6d40d25:1",
+            "developaid_monthly_budget_cache.py:5ee12f4f4c41f311512c:1",
+            "developaid_monthly_budget_cache.py:90486c4749c30744e8c6:1",
+            "developaid_monthly_budget_cache.py:b8de592b921207285275:1",
+            "developaid_monthly_budget_cache.py:b763193a80e82c861c62:1",
+            "developaid_monthly_budget_cache.py:b887d7292ac585c5d25e:2"
+          ]
+        }
+      }
+    }
+  }
+}

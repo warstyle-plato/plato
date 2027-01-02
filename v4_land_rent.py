@@ -240,6 +240,9 @@ def build_sheet(inputs: dict[str, Any], result: dict[str, Any], styles: dict[str
     if mode not in MODES:
         from developaid_land_rent import PRESETS
         preset = PRESETS.get(mode)
+        selected = result.get("rent_rule")
+        if preset and selected and selected["id"] == preset.get("rule_id"):
+            preset = {**preset, **selected["value"]}
     displayed_mode = MODES.get(mode, preset["label"] if preset else "Неподтверждённый режим")
     if result.get("status") == "not_applicable":
         displayed_mode = MODES["not_applicable"]

@@ -82,7 +82,7 @@ async function loadMoReference(){
  }catch(e){}
 }
 
-// Кср не вводят руками: он определяется округом по распоряжению 114-Р.
+// Кср не вводят руками: он определяется округом на дату заявления.
 // Поле только показывает подставленное, а ручной ввод — осознанное исключение.
 function syncMoPrice(){
  const field=document.getElementById('moPrice');
@@ -95,7 +95,7 @@ function syncMoPrice(){
   field.value=Math.round(found.price);
   if(unit)unit.textContent=found.basis==='округ'
    ? '₽/м². Цена по округу участка · '+(found.document||'')
-   : '₽/м². Округа нет в распоряжении 114-Р, поэтому взято среднее по области';
+   : '₽/м². Нет цены по округу';
  }else{
   field.value='';
   if(unit)unit.textContent='₽/м². Определится по округу участка';
@@ -214,7 +214,7 @@ function renderMoVriBenefitEditor(){
    }else fields+=number('rub_per_place','Стоимость засчитываемого места, ₽','по отдельному расчёту или соглашению')+text('valuation_basis','Документ стоимости места','НЦС, сметный расчёт или соглашение');
    note='Базовая оценка одного здания: ставка НЦС определяется по его полной мощности, затем умножается на засчитываемые места. Для нескольких зданий, индексации и особенностей проекта выберите отдельную ставку с источником. Цены НЦС на 01.01.2026 для Московской области, без НДС. Порог профицита — строго больше 10%.';
   }else if(row.kind==='resettlement'){
-   fields=number('area_sqm','Расселяемая аварийная площадь, м²','укажите площадь')+text('district','Муниципалитет переселения','например, Мытищи')+number('rub_per_sqm','Стоимость метра, ₽/м²','КЦТ по муниципалитету')+text('valuation_basis','Источник ручной стоимости');
+   fields=number('area_sqm','Расселяемая аварийная площадь, м²','укажите площадь')+text('valuation_date','Дата оценки по документу 1310-ПП','ГГГГ-ММ-ДД')+text('district','Муниципалитет переселения','например, Мытищи')+number('rub_per_sqm','Стоимость метра, ₽/м²','КЦТ по муниципалитету')+text('valuation_basis','Источник ручной стоимости');
    note='Укажите аварийную площадь по обязательствам переселения. Цена КЦТ берётся по муниципалитету переселения. Со = Об × Цм — предварительная оценка по положению КРТ; стоимость для Ксу* подтверждается ДоКРТ.';
   }else if(row.kind==='victims'){
    const value=row.amount_rub==null?'':row.amount_rub/1e6;
@@ -553,8 +553,8 @@ function renderMoPriceState(state,kdState){
    (state.period?' на '+escapeHtml(state.period):'')+'.</b>'+
    (state.region_average?' В среднем по области — '+landNum(state.region_average,0)+' ₽/м².':'')+
    (state.document?'<br><span style="color:#888">'+escapeHtml(state.document)+'</span>':'')+
-   '<br>Цена метра и кадастровая стоимость подставляются по округу сами, загружать ничего не нужно.'
-  :'Справочник цен на жильё сейчас недоступен. Цену метра возьмём из поля выше, а если оно пустое — из удельного показателя кадастровой стоимости (УПКС) жилья в округе.';
+   '<br>Если в распоряжении нет цены для округа, среднее по области её не заменяет. Без подтверждённого удельного показателя кадастровой стоимости (УПКС) земли на выбранную дату плату за смену ВРИ рассчитать нельзя.'
+  :'Справочник цен на жильё сейчас недоступен. Укажите цену вручную для сценария.';
  const kd=Number((kdState||{}).count||0);
  if(kd){
   node.innerHTML+='<br><br><b>Коэффициент доходности (Кд) известен для '+kd+' муниципальных образований.</b>'+
@@ -577,11 +577,12 @@ async function calculateMo(queryText){
  dropGlavapuPreview();
  status.textContent='Участок в Московской области. Считаю по нормам области ТЭП, школы и детсады и плату за смену разрешённого использования…';
  try{
+  const applicationDate=document.getElementById('moApplicationDate')?.value||null;
   const response=await fetch('/mo/calculate',{
    method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({
     query,
-    application_date:moDay(),allow_physical_preview:true,
+    application_date:applicationDate,allow_physical_preview:true,
     scenario_contract:2,
     limit:30,
     site_area_ha:area||0,
@@ -602,6 +603,8 @@ async function calculateMo(queryText){
    throw new Error(serverDetail(data)||'Не удалось рассчитать проект');
   }
   if(query&&data.scenario_contract!==2)throw new Error('Обновите страницу: ядро вернуло старый формат сценария ВРИ.');
+  if(applicationDate!==(document.getElementById('moApplicationDate')?.value||null))return;
+  if(applicationDate&&(data.physical_preview?data.vri?.application_date:data.vri?.table_versions?.as_of)!==applicationDate)throw new Error('Не подтверждена дата заявления');
   if(data.physical_preview){
    showMoPhysicalPreview(data);
    return;
@@ -732,6 +735,7 @@ function renderMo(data){
   ['Кадастровая стоимость сейчас',landNum(v.cadastral_value_current_rub/1e6,1)+' млн ₽'],
   ['Кадастровая стоимость целевая',landNum(v.cadastral_value_target_rub/1e6,1)+' млн ₽'],
   ['Разница ∆КС',landNum(v.delta_rub/1e6,1)+' млн ₽'],
+  ['Дата Кср',(v.table_versions?.scenario_date?'Сценарий · ':'')+(v.table_versions?.as_of||'—')],
   ['Кср / Кд',(v.market_price_rub_per_sqm!=null?landNum(v.market_price_rub_per_sqm,0)+' ₽/м²':'—')+' · '+landNum(v.kd,2)+
     (v.market_price_source==='запрос'?' · Ручной сценарий':v.market_price_source?' · '+v.market_price_source:'')+(v.market_price_period?' · '+v.market_price_period:'')],
   ['К1 / К',(v.k1!=null?landNum(v.k1,4):'—')+' · '+(v.k!=null?landNum(v.k,4):'—')],
@@ -826,8 +830,10 @@ async function applyMo(options){
 function renderStoredMo(){
  syncMoCompensation();
  const stored=inputs._mo_calc;
- const field=document.getElementById('moApplicationDate');
- if(field){field.value=stored?.vri?.application_date||'';loadMoReference()}
+ const dateField=document.getElementById('moApplicationDate');
+ const version=stored?.vri?.table_versions;
+ if(dateField)dateField.value=version?.scenario_date?'':(version?.as_of||'');
+ if(dateField)loadMoReference();
  if(!stored)return;
  const query=document.getElementById('moQuery');
  if(query)query.value=stored.query||'';

@@ -138,7 +138,8 @@ def estimate(config: dict, *, inputs: dict, tep: dict, social_needs: dict | None
                 if rate is None:
                     if not district:
                         raise ValueError("Выберите муниципалитет переселения: по нему определяется цена метра.")
-                    price = (market_prices or {}).get(district)
+                    valuation = str(row.get("valuation_date") or "")
+                    price = (market_prices or {}).get((district, valuation) if valuation else district)
                     if not isinstance(price, dict) or price.get("basis") != "округ":
                         raise ValueError("Для муниципалитета переселения нет точной ставки КЦТ; укажите подтверждённую стоимость метра.")
                     rate = number(price.get("price"), "цену метра по муниципалитету")

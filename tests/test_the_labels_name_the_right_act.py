@@ -197,7 +197,9 @@ def test_the_market_price_example_names_the_current_order() -> None:
 def test_the_school_fallback_is_called_a_fallback() -> None:
     from engine_source import engine_source
     text = engine_source()
-    head = text.index('"school_places_per_1000": 109.0')
+    import mo_rngp_reference as ref
+    assert core.MO_NORMS_DEFAULT["school_places_per_1000"] == ref.SOCIAL_SCHOOL_PLACES["value"] == 109.0
+    head = text.index('"school_places_per_1000": _mo_ref.SOCIAL_SCHOOL_PLACES["value"]')
     assert "при отсутствии сведений о демографическом составе" in text[head - 600:head]
     assert "п. 5.18" in text[head - 600:head]
     assert "1420-ПП" in text[head - 600:head]
