@@ -441,6 +441,25 @@ def initialize_ledger_once(path: Path) -> None:
         db.close()
 
 
+def content_hash(text: str) -> str:
+    import unicodedata
+    normalized = " ".join(unicodedata.normalize("NFC", text).split())
+    return hashlib.sha256(normalized.encode()).hexdigest()
+
+
+def check_content(db, digest, kind, *, reserve):
+    """Called under BEGIN IMMEDIATE. No changes to prior edition receipts."""
+    if reserve:
+        db.execute("CREATE TABLE IF NOT EXISTS editorial_content "
+                   "(digest TEXT PRIMARY KEY, kind TEXT NOT NULL)")
+        db.execute("INSERT OR IGNORE INTO editorial_content VALUES(?,?)", (digest, kind))
+    elif not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='editorial_content'").fetchone():
+        return
+    row = db.execute("SELECT kind FROM editorial_content WHERE digest=?", (digest,)).fetchone()
+    if row and row != (kind,):
+        raise Rejected("duplicate_across_editions")
+
+
 class Ledger:
     """Persistent at-most-once claims. No automatic retry of attempted parts."""
     def __init__(self, path: Path) -> None:
@@ -472,6 +491,7 @@ class Ledger:
         key = edition.issue.isoformat()
         self.db.execute("BEGIN IMMEDIATE")
         try:
+            check_content(self.db, content_hash("".join(edition.parts)), "weekly", reserve=True)
             # Pin numeric Telegram channel across issues; never silently send to
             # a different channel later if username ownership changes.
             self.db.execute("INSERT OR IGNORE INTO editorial_target VALUES(1, ?)", (channel_id,))
