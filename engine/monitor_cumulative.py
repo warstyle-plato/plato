@@ -84,6 +84,7 @@ class MonitorContractDiskWeekly(MonitorCumulativeProject):
 
 class MonitorContractDiskWeeklySettings(MonitorContractDiskWeekly):
     include_existing: bool = False
+    include_acts: bool = False
     source: str = _CumulativeField(min_length=1, max_length=512)
     enabled: bool
     expected_revision: str = _CumulativeField(pattern=r'^([0-9a-f]{64})?$')
@@ -1808,7 +1809,7 @@ def _monitor_disk_weekly_call(req, operation):
             raise HTTPException(400, 'Выберите проект.')
         common = {'epoch': _monitor_disk_weekly_epoch, 'service_ready': _monitor_disk_weekly_ready()}
         if operation == 'settings':
-            result = weekly.configure(project, req.source, req.enabled, req.expected_revision, include_existing=req.include_existing, **common)
+            result = weekly.configure(project, req.source, req.enabled, req.expected_revision, include_existing=req.include_existing, include_acts=req.include_acts, **common)
         elif operation == 'reviewed':
             result = weekly.acknowledge(project, req.expected_revision, req.pending_revision, req.observation_ids, **common)
         else:

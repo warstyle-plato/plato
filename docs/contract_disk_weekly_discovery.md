@@ -5,10 +5,17 @@ check its catalog every seven days after enabling or the last successful check.
 A successful manual scan of the enabled URI also requests an early worker pass.
 The metadata child has no download capability. After publication a separate
 native step checks newly discovered and changed content in the same scope.
-The first catalog and coverage changes establish a baseline without backfill.
+The first catalog defaults to inventory only. A settings save by the current
+administrator may include existing legal PDFs and KS-6a XLSX (include_existing)
+and, separately, existing act folders (include_acts also requires include_existing).
+The authorization epoch covers both grants. Existing connections gain neither
+permission on upgrade. A coverage change is never itself an intake trigger.
+The status distinguishes excluded inventory from a completed review. Current,
+unacknowledged changes predating the queue use the regular classifier. A previous
+manual-date-only KS-6a result may retry once for the same source, path and digest.
 The worker checks PDF ownership and visible EDO approval marks before using
 the normal document upload path. Visible marks do not verify a certificate.
-Books, scans without verified requisites, unsigned documents and ambiguous
+Act workbooks, scans without verified requisites, unsigned documents and ambiguous
 matches need review. The card retains its existing source and schedule guards.
 Automatic additions are visible from the worker's UTC processing date.
 Unfinished downloads remain due for an hourly retry. Rechecking uses the
